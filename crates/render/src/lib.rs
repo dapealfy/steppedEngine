@@ -32,6 +32,8 @@ pub struct View {
     pub grid: bool,
     /// Marks the ground where a brush points.
     pub brush: Option<Ring>,
+    /// Leaves out the haze over distance, for maps.
+    pub clear_air: bool,
 }
 
 /// The outline of a brush on the ground.
@@ -200,6 +202,11 @@ impl Renderer {
         }
     }
 
+    /// What [`Renderer::picture`] returns and [`Renderer::show`] draws onto.
+    pub fn output_format(&self) -> wgpu::TextureFormat {
+        self.output_format
+    }
+
     /// Draws the scene into the renderer's own image, `size` pixels large.
     pub fn draw(
         &mut self,
@@ -215,18 +222,20 @@ impl Renderer {
         let aspect = size.x as f32 / size.y as f32;
         let sun = world.scene.sun.direction();
         let view_projection = frame::view_projection(camera, aspect);
-        let seen = Selection::new(heights, camera.eye, &Volume::new(view_projection));
+        let half_height = (camera.fov * 0.5).tan();
+        let reach = ground::finest_reach(half_height);
+        let seen = Selection::new(heights, camera.eye, reach, &Volume::new(view_projection));
         let (nearest, furthest) = seen.depths(camera.eye, camera.forward());
         let cascades = frame::cascades(camera, aspect, sun, nearest, furthest);
-        let casting = cascades
-            .map(|cascade| Selection::new(heights, camera.eye, &Volume::new(cascade.matrix)));
+        let casting = cascades.map(|cascade| {
+            Selection::new(heights, camera.eye, reach, &Volume::new(cascade.matrix))
+        });
         let mut views = vec![&seen];
         views.extend(&casting);
         let batches = self.ground.upload(gpu, &views);
         self.ground.show(gpu, world.terrain);
         self.water.upload(gpu, world.pools);
 
-        let half_height = (camera.fov * 0.5).tan();
         let uniforms = FrameUniforms {
             view_projection,
             eye: camera.eye,
@@ -238,10 +247,11 @@ impl Renderer {
             forward: camera.forward(),
             grid: f32::from(view.grid),
             sun,
-            reach: ground::FINEST_REACH,
+            reach,
             sea: world.scene.sea.unwrap_or(-1.0e6),
             snow: f32::from(world.scene.sea.is_none()),
-            _pad: [0.0; 2],
+            haze: f32::from(!view.clear_air),
+            _pad: 0.0,
             brush: view.brush.map_or(Vec4::ZERO, |ring| {
                 vec4(ring.at.x, ring.at.y, ring.radius, ring.inner)
             }),

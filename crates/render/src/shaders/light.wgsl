@@ -74,6 +74,9 @@ fn sun_reaches(world: vec3f, normal: vec3f) -> f32 {
 
 // What is left of a colour after the air between it and the camera.
 fn through_air(colour: vec3f, screen: vec2f, metres: f32) -> vec3f {
+    if frame.haze == 0.0 {
+        return colour;
+    }
     let depth = sqrt(clamp(metres * 0.001 / AIR_REACH, 0.0, 1.0));
     // The first slice fades in from nothing at the camera.
     let near = clamp(depth * AIR_SLICES, 0.0, 1.0);

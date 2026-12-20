@@ -1,7 +1,9 @@
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use egui_wgpu::ScreenDescriptor;
 use glam::{UVec2, uvec2, vec2};
+use serde_json::json;
 use studio_core::{Command, CommandError, Document, Gpu, HeightField, Id, Lake, Pool, Scene};
 use studio_render::{GpuTimer, Renderer, View, World};
 
@@ -18,21 +20,51 @@ const PAUSE: f64 = 0.8;
 /// The whole app except its window. The window and `--screenshot --ui` both
 /// draw with [`Studio::frame`], so a checked screenshot is what the window shows.
 pub struct Studio {
-    document: Document,
-    ground: Ground,
+    pub document: Document,
+    pub ground: Ground,
     pub view: ViewState,
     selected: Option<Id>,
     brush: Brush,
     hand: Hand,
     /// The latest change made in the interface.
     last_change: Option<LastChange>,
-    /// What the user should know, and until when.
-    message: Option<(String, f64)>,
+    message: Option<Message>,
+    /// What to tell MCP clients, if the server runs.
+    pub setup: Option<Setup>,
     meter: Meter,
-    renderer: Renderer,
+    pub renderer: Renderer,
     timer: Option<GpuTimer>,
     ctx: egui::Context,
     painter: egui_wgpu::Renderer,
+}
+
+/// Something the user should know for a while.
+struct Message {
+    text: String,
+    /// In seconds.
+    until: f64,
+    /// Whether it is only news, and nothing went wrong.
+    calm: bool,
+}
+
+/// How to connect an AI with the app.
+pub struct Setup {
+    /// A command for Claude Code.
+    pub command: String,
+    /// For the settings of other clients.
+    pub json: String,
+}
+
+impl Setup {
+    /// `bridge` is where the program that connects clients lies.
+    pub fn new(bridge: &Path) -> Self {
+        let bridge = bridge.display().to_string();
+        let servers = json!({ "mcpServers": { "terrain-studio": { "command": bridge } } });
+        Self {
+            command: format!("claude mcp add terrain-studio -- \"{bridge}\""),
+            json: format!("{servers:#}"),
+        }
+    }
 }
 
 struct LastChange {
@@ -64,6 +96,7 @@ impl Studio {
             hand: Hand::default(),
             last_change: None,
             message: None,
+            setup: None,
             meter: Meter::default(),
             renderer: Renderer::new(gpu, output_format),
             ground,
@@ -142,13 +175,21 @@ impl Studio {
         });
     }
 
-    /// Shows a message for some seconds.
-    pub fn tell(&mut self, message: String) {
-        const SECONDS: f64 = 6.0;
-        let now = self.ctx.input(|input| input.time);
-        self.message = Some((message, now + SECONDS));
+    /// Shows a problem for some seconds.
+    pub fn tell(&mut self, problem: String) {
+        self.say(problem, 6.0, false);
+    }
+
+    /// Shows what happens for a moment.
+    pub fn mention(&mut self, news: &str) {
+        self.say(news.into(), 3.0, true);
+    }
+
+    fn say(&mut self, text: String, seconds: f64, calm: bool) {
+        let until = self.ctx.input(|input| input.time) + seconds;
+        self.message = Some(Message { text, until, calm });
         self.ctx
-            .request_repaint_after(Duration::from_secs_f64(SECONDS));
+            .request_repaint_after(Duration::from_secs_f64(seconds));
     }
 
     /// Fills the hollow under the pointer, if it can hold a lake.
@@ -212,6 +253,11 @@ impl Studio {
         } else {
             self.document.redo();
         }
+        self.outside_change();
+    }
+
+    /// Takes note that the scene has changed without the interface.
+    pub fn outside_change(&mut self) {
         self.last_change = None;
         // What was selected may be gone.
         let scene = self.document.scene();
@@ -235,7 +281,7 @@ impl Studio {
         let view = View {
             camera: self.view.camera,
             grid: self.view.grid,
-            brush: None,
+            ..Default::default()
         };
         self.renderer.picture(gpu, world, &view, size)
     }
@@ -254,7 +300,7 @@ impl Studio {
         let gpu_ms = self.timer.as_mut().and_then(|timer| timer.take(gpu));
 
         let time = input.time.unwrap_or_default();
-        self.message.take_if(|(_, until)| *until <= time);
+        self.message.take_if(|message| message.until <= time);
         let (mut commands, mut actions) = (Vec::new(), Vec::new());
         let mut pointer = None;
         let mut viewport = egui::Rect::NOTHING;
@@ -268,7 +314,11 @@ impl Studio {
                 brush: &mut self.brush,
                 pointer: &mut pointer,
                 reading: self.meter.reading(),
-                message: self.message.as_ref().map(|(text, _)| text.as_str()),
+                message: self
+                    .message
+                    .as_ref()
+                    .map(|message| (message.text.as_str(), message.calm)),
+                setup: self.setup.as_ref(),
                 commands: &mut commands,
                 actions: &mut actions,
             };
@@ -306,6 +356,7 @@ impl Studio {
             camera: self.view.camera,
             grid: self.view.grid,
             brush: brush::ring(&self.brush, pointer),
+            clear_air: false,
         };
         let world = World {
             scene: self.document.scene(),
@@ -590,7 +641,7 @@ mod tests {
         press_in_the_middle(&mut rig, 1);
         assert!(rig.studio.scene().lakes.is_empty());
         let message = rig.studio.message.as_ref().unwrap();
-        assert!(message.0.contains("no hollow"), "{}", message.0);
+        assert!(message.text.contains("no hollow"), "{}", message.text);
         assert_eq!(rig.studio.brush.tool, None);
 
         rig.studio.brush.tool = Some(Tool::Lower);

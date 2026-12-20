@@ -139,6 +139,20 @@ impl HeightField {
         self.bounds[self.bounds.len() - 1][0]
     }
 
+    /// Rise per metre to the east and to the south.
+    pub fn rise(&self, x: f32, z: f32) -> glam::Vec2 {
+        let step = self.spacing();
+        glam::vec2(
+            self.height(x + step, z) - self.height(x - step, z),
+            self.height(x, z + step) - self.height(x, z - step),
+        ) / (2.0 * step)
+    }
+
+    /// The bounds of all the finest tiles, in rows from the north-west.
+    pub fn finest_bounds(&self) -> &[(f32, f32)] {
+        &self.bounds[0]
+    }
+
     pub fn contains(&self, x: f32, z: f32) -> bool {
         x.abs().max(z.abs()) <= self.size * 0.5
     }

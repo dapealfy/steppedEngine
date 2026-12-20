@@ -267,19 +267,17 @@ fn import(studio: &mut Studio, path: &Path) -> Result<(), String> {
 }
 
 /// Where projects go unless the user chooses another place.
+#[cfg(not(test))]
 pub fn projects_folder() -> Option<PathBuf> {
-    Some(home()?.join("Documents").join("Terrain Studio"))
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    Some(home.join("Documents").join("Terrain Studio"))
 }
 
-/// The app's own folder.
-pub fn support_folder() -> Option<PathBuf> {
-    let support = home()?.join("Library/Application Support/Terrain Studio");
-    fs::create_dir_all(&support).ok()?;
-    Some(support)
-}
-
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+/// Tests keep their hands off the user's projects.
+#[cfg(test)]
+pub fn projects_folder() -> Option<PathBuf> {
+    let folder = format!("terrain-studio-projects-{}", std::process::id());
+    Some(std::env::temp_dir().join(folder))
 }
 
 /// A copy of unsaved changes for when the app or the Mac crashes, and a note of

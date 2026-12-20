@@ -9,6 +9,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 # macOS takes the name in the menu bar from the executable.
 cp target/release/terrain-studio "$app/Contents/MacOS/Terrain Studio"
+# Connects MCP clients with the running app.
+cp target/release/terrain-mcp "$app/Contents/MacOS/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,5 +26,6 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+codesign --force --sign - "$app/Contents/MacOS/terrain-mcp"
 codesign --force --sign - "$app"
 echo "$app"

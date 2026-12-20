@@ -1,0 +1,1463 @@
+//! Does what an AI asks for, with the same commands that the interface uses.
+
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+
+use glam::{UVec2, Vec2, Vec3, uvec2, vec2, vec3};
+use serde_json::{Value, json};
+use studio_core::project::{self, tidy};
+use studio_core::sites::{self, Site, bearing, find_sites};
+use studio_core::{
+    Canvas, Command, Document, Gpu, HeightField, Heightmap, Id, Lake, Layer, LayerKind, MaskBy,
+    MaskRule, Picture, Raster, Scene, Stamp, Stroke, Sun, Touch,
+};
+use studio_mcp::{
+    Bounds, Call, CaptureView, Edit, FindSites, LayerChange, PaintMask, Point, QueryTerrain, Reply,
+    SculptTool, SiteKind, Spot, StampName, ViewKind, WorldName, layer_to_json,
+};
+use studio_render::{Camera, View, World};
+
+use crate::brush::sculpting_layer;
+use crate::files::{Files, projects_folder};
+use crate::ground::Ground;
+use crate::studio::Studio;
+use crate::{map, navigate};
+
+/// How far below its rim a lake ends if nobody says otherwise, in metres.
+const FREE: f32 = 0.5;
+
+/// An answer, perhaps with a picture.
+type Answer = Result<(Value, Option<Vec<u8>>), String>;
+
+pub struct Desk<'a> {
+    pub gpu: &'a Gpu,
+    pub studio: &'a mut Studio,
+    pub files: &'a mut Files,
+    /// Whether the user has a question about files to answer.
+    pub asking: bool,
+}
+
+impl Desk<'_> {
+    pub fn answer(&mut self, call: Call) -> Reply {
+        match self.run(call) {
+            Ok((mut value, picture)) => {
+                tidy(&mut value);
+                Reply {
+                    text: value.to_string(),
+                    picture,
+                    failed: false,
+                }
+            }
+            Err(problem) => Reply::failure(problem),
+        }
+    }
+
+    fn run(&mut self, call: Call) -> Answer {
+        let value = match call {
+            Call::CaptureView(view) => return self.capture(&view),
+            Call::GetScene => self.describe(),
+            Call::QueryTerrain(query) => self.query(&query)?,
+            Call::FindSites(wanted) => self.sites(&wanted)?,
+            Call::Edit(edit) => {
+                let name = name_of(&edit);
+                let (mut done, changed) = self.change(name, vec![edit])?;
+                let mut value = done.swap_remove(0);
+                merge(&mut value, changed);
+                value
+            }
+            Call::Batch(edits) => {
+                let (done, changed) = self.change("Several changes by AI", edits)?;
+                let mut value = json!({ "done": done });
+                merge(&mut value, changed);
+                value
+            }
+            Call::Undo(steps) => self.step(steps, true)?,
+            Call::Redo(steps) => self.step(steps, false)?,
+            Call::ListProjects => json!({ "projects": project_names() }),
+            Call::NewProject(new) => {
+                let scene = match (new.world, new.size) {
+                    (WorldName::Level, size) => {
+                        let size = size.unwrap_or(2048) as f32;
+                        if !Scene::SIZES.contains(&size) {
+                            return Err(format!("size must be one of {:?}", Scene::SIZES));
+                        }
+                        Scene::new(size)
+                    }
+                    (_, Some(_)) => return Err("only level ground comes in several sizes".into()),
+                    (WorldName::Island, None) => Scene::island(),
+                    (WorldName::Valley, None) => Scene::valley(),
+                };
+                self.before_replacing()?;
+                self.files.start_new(self.gpu, self.studio, scene);
+                self.describe()
+            }
+            Call::OpenProject(wanted) => {
+                let names = project_names();
+                if !names.contains(&wanted.name) {
+                    return Err(format!(
+                        "there is no project called {}. There are: {}",
+                        wanted.name,
+                        names.join(", ")
+                    ));
+                }
+                self.before_replacing()?;
+                let folder = projects_folder().ok_or("there is no folder for projects")?;
+                let folder = folder.join(wanted.name);
+                self.files.open(self.gpu, self.studio, &folder)?;
+                self.describe()
+            }
+            Call::SaveProject(save) => {
+                let folder = self.folder_to_save(save.name)?;
+                self.files.save_to(self.studio.scene(), &folder)?;
+                json!({ "saved": self.files.name(), "folder": folder })
+            }
+        };
+        Ok((value, None))
+    }
+
+    /// Nothing unsaved may get lost, whoever made it.
+    fn before_replacing(&self) -> Result<(), String> {
+        if self.asking {
+            return Err("the user is answering a question about files right now".into());
+        }
+        if self.files.is_modified(self.studio.scene()) {
+            return Err("the open project has unsaved changes. Save it with save_project first, under a name if it has none.".into());
+        }
+        Ok(())
+    }
+
+    fn folder_to_save(&self, name: Option<String>) -> Result<PathBuf, String> {
+        if self.asking {
+            return Err("the user is answering a question about files right now".into());
+        }
+        let Some(name) = name else {
+            let known = self.files.folder().map(Path::to_path_buf);
+            return known.ok_or("the project has never been saved, so it needs a name".into());
+        };
+        let plain = !name.trim().is_empty() && !name.starts_with('.') && name.len() <= 100;
+        if !plain || name.contains(['/', '\\', ':', '\0']) {
+            return Err(format!("{name:?} can't be the name of a folder"));
+        }
+        let folder = projects_folder().ok_or("there is no folder for projects")?;
+        let folder = folder.join(name.trim());
+        if project::is_project(&folder) && self.files.folder() != Some(&folder) {
+            return Err(format!(
+                "there already is a project called {}. Choose another name.",
+                name.trim()
+            ));
+        }
+        Ok(folder)
+    }
+
+    /// Everything that `get_scene` tells.
+    fn describe(&mut self) -> Value {
+        self.studio
+            .ground
+            .finish(self.gpu, self.studio.document.scene());
+        let (studio, files) = (&self.studio, &self.files);
+        let (scene, heights) = (studio.scene(), studio.heights());
+        let half = 0.5 * scene.size;
+        let layers: Vec<Value> = scene
+            .layers
+            .iter()
+            .map(|layer| describe_layer(layer, scene))
+            .collect();
+        let lakes: Vec<Value> = scene
+            .lakes
+            .iter()
+            .map(|lake| describe_lake(lake, &studio.ground))
+            .collect();
+        let mut value = json!({
+            "project": {
+                "name": files.name(),
+                "has_been_saved": files.folder().is_some(),
+                "unsaved_changes": files.is_modified(scene),
+            },
+            "world": {
+                "size": scene.size,
+                "west": -half, "north": -half, "east": half, "south": half,
+                "metres_between_samples": heights.spacing(),
+            },
+            "ground": ground_range(heights),
+            "sun": { "azimuth": scene.sun.azimuth, "elevation": scene.sun.elevation },
+            "sea_level": scene.sea,
+            "layers_from_bottom_to_top": layers,
+            "lakes": lakes,
+            "next_undo": studio.document.can_undo(),
+            "next_redo": studio.document.can_redo(),
+        });
+        if let Some(sea) = scene.sea {
+            let tiles = heights.finest_bounds();
+            let dry = tiles
+                .iter()
+                .map(|&(low, high)| 0.5 * (f32::from(low > sea) + f32::from(high > sea)));
+            let square = (HeightField::TILE / 1000.0).powi(2);
+            value["ground"]["land_square_km"] =
+                json!(tenth(dry.sum::<f32>() * square * 10.0) / 10.0);
+        }
+        value
+    }
+
+    fn query(&mut self, query: &QueryTerrain) -> Result<Value, String> {
+        let scene = self.studio.document.scene();
+        self.studio.ground.finish(self.gpu, scene);
+        let ground = &self.studio.ground;
+        let heights = ground.heights();
+        let measure = |place: Vec2| -> Result<Value, String> {
+            inside(scene, place)?;
+            let height = heights.height(place.x, place.y);
+            let rise = heights.rise(place.x, place.y);
+            let mut value = json!({
+                "x": tenth(place.x), "z": tenth(place.y),
+                "height": tenth(height),
+                "slope": tenth(rise.length().atan().to_degrees()),
+            });
+            if rise.length() > 0.01 {
+                value["falls_towards"] = json!(bearing(-rise).round());
+            }
+            if let Some(water) = surface(scene, ground, place).filter(|water| *water > height) {
+                value["under_water"] = json!(tenth(water - height));
+            }
+            Ok(value)
+        };
+        match (&query.points, &query.line, &query.grid) {
+            (Some(points), None, None) => {
+                count("points", points.len(), 1..=256)?;
+                let places = points.iter().map(|&point| measure(point.into()));
+                Ok(json!({ "places": places.collect::<Result<Vec<_>, _>>()? }))
+            }
+            (None, Some(line), None) => {
+                count("count", line.count as usize, 2..=256)?;
+                let (from, to) = (Vec2::from(line.from), Vec2::from(line.to));
+                let places = (0..line.count)
+                    .map(|index| measure(from.lerp(to, index as f32 / (line.count - 1) as f32)));
+                Ok(json!({
+                    "metres": tenth(from.distance(to)),
+                    "places": places.collect::<Result<Vec<_>, _>>()?,
+                }))
+            }
+            (None, None, Some(grid)) => {
+                count("columns", grid.columns as usize, 2..=64)?;
+                count("rows", grid.rows as usize, 2..=64)?;
+                let area = check_area(scene, &grid.area)?;
+                let at = |low: f32, high: f32, index: u32, count: u32| {
+                    low + (high - low) * index as f32 / (count - 1) as f32
+                };
+                let columns: Vec<f32> = (0..grid.columns)
+                    .map(|index| at(area.west, area.east, index, grid.columns))
+                    .collect();
+                let rows = (0..grid.rows).map(|index| {
+                    let z = at(area.north, area.south, index, grid.rows);
+                    let heights = columns.iter().map(|&x| tenth(heights.height(x, z)));
+                    json!({ "z": tenth(z), "heights": heights.collect::<Vec<_>>() })
+                });
+                Ok(json!({
+                    "x": columns.iter().map(|&x| tenth(x)).collect::<Vec<_>>(),
+                    "rows_from_north": rows.collect::<Vec<_>>(),
+                }))
+            }
+            _ => Err("give exactly one of points, line and grid".into()),
+        }
+    }
+
+    fn sites(&mut self, wanted: &FindSites) -> Result<Value, String> {
+        let scene = self.studio.document.scene();
+        let ground = self.studio.ground.finish(self.gpu, scene).heights();
+        let radius = wanted.radius.unwrap_or(50.0);
+        within("radius", radius, 10.0..=1000.0)?;
+        let slope = wanted.max_slope.unwrap_or(4.0);
+        within("max_slope", slope, 0.5..=20.0)?;
+        let limit = wanted.count.unwrap_or(8) as usize;
+        count("count", limit, 1..=30)?;
+        let site = match wanted.kind {
+            SiteKind::Flat => Site::Flat { radius, slope },
+            SiteKind::Peak => Site::Peak,
+            SiteKind::Ridge => Site::Ridge,
+            SiteKind::Cliff => Site::Cliff,
+            SiteKind::Beach => Site::Beach,
+            SiteKind::Hollow => Site::Hollow,
+        };
+        let near = match wanted.near {
+            Some(near) => {
+                inside(scene, near.into())?;
+                Some((Vec2::from(near), wanted.within.unwrap_or(1000.0)))
+            }
+            None => None,
+        };
+        let found = find_sites(ground, scene.sea, site, near, limit);
+        let sites: Vec<Value> = found
+            .iter()
+            .map(
+                |sites::Found {
+                     place,
+                     height,
+                     measures,
+                 }| {
+                    let mut value = json!({
+                        "x": place.x.round(), "z": place.y.round(),
+                        "height": tenth(*height),
+                    });
+                    for (name, measure) in measures {
+                        value[*name] = json!(tenth(*measure));
+                    }
+                    value
+                },
+            )
+            .collect();
+        let mut value = json!({ "sites": sites });
+        if sites.is_empty() {
+            value["note"] = match site {
+                Site::Flat { .. } => "Nothing is flat enough there. Try a smaller radius, a larger max_slope, or make a site with a plateau layer or the flatten brush.",
+                Site::Hollow => "No hollow there holds water. Make one with a crater layer or the lower brush.",
+                _ => "There is nothing of this kind there.",
+            }
+            .into();
+        }
+        Ok(value)
+    }
+
+    fn capture(&mut self, wanted: &CaptureView) -> Answer {
+        let studio = &mut *self.studio;
+        studio.ground.finish(self.gpu, studio.document.scene());
+        let mut scene = studio.document.scene().clone();
+        let (ground, heights) = (&studio.ground, studio.ground.heights());
+        let kind = wanted.view.unwrap_or(match wanted.eye {
+            Some(_) => ViewKind::Camera,
+            None => ViewKind::Map,
+        });
+        for side in [wanted.width, wanted.height].into_iter().flatten() {
+            count("width and height", side as usize, 200..=2048)?;
+        }
+        let half = 0.5 * scene.size;
+        let whole = Bounds {
+            west: -half,
+            north: -half,
+            east: half,
+            south: half,
+        };
+        let area = check_area(&scene, &wanted.area.unwrap_or(whole))?;
+        let size = match kind {
+            ViewKind::Map => map_size(&area, wanted.width, wanted.height),
+            ViewKind::Current => {
+                let shown = studio.view.drawn.as_vec2();
+                let width = wanted.width.unwrap_or(960);
+                let height = width as f32 * shown.y / shown.x;
+                uvec2(
+                    width,
+                    wanted
+                        .height
+                        .unwrap_or(height.round() as u32)
+                        .clamp(200, 2048),
+                )
+            }
+            _ => uvec2(wanted.width.unwrap_or(960), wanted.height.unwrap_or(600)),
+        };
+        let aspect = size.x as f32 / size.y as f32;
+        let fov = wanted.fov.unwrap_or(45.0);
+        within("fov", fov, 10.0..=100.0)?;
+        let place = |spot: &Spot, above: f32| {
+            let at = vec2(spot.x, spot.z);
+            let base = || surface(&scene, ground, at).unwrap_or(f32::MIN);
+            let floor = || base().max(heights.height(spot.x, spot.z));
+            let y = spot
+                .y
+                .unwrap_or_else(|| floor() + spot.above_ground.unwrap_or(above));
+            vec3(spot.x, y, spot.z)
+        };
+        let mut note = None;
+        let mut camera = match kind {
+            ViewKind::Map => map::camera(&area, scene.sea.unwrap_or(heights.range().0)),
+            ViewKind::Current => studio.view.camera,
+            ViewKind::Overview => {
+                let from = navigate::SOUTH_EAST;
+                navigate::overview(heights, scene.sea, from, fov.to_radians(), aspect)
+            }
+            ViewKind::Camera => {
+                let eye = wanted.eye.as_ref().ok_or("a camera needs an eye")?;
+                let eye = place(eye, 2.0);
+                let target = wanted
+                    .target
+                    .as_ref()
+                    .map_or(Vec3::ZERO, |it| place(it, 0.0));
+                let lowest = navigate::lowest_eye(eye, heights);
+                if eye.y < lowest {
+                    note = Some(format!(
+                        "The eye was underground, so it was raised to {lowest:.1}."
+                    ));
+                }
+                let eye = eye.with_y(eye.y.max(lowest));
+                Camera {
+                    fov: fov.to_radians(),
+                    ..Camera::looking_at(eye, target)
+                }
+            }
+        };
+        if !camera.eye.is_finite() || !camera.forward().is_finite() {
+            return Err("the eye and the target make no sense together".into());
+        }
+        camera.fov = camera.fov.max(1e-3);
+        let is_map = kind == ViewKind::Map;
+        if is_map {
+            // Light from the north-west, which is how people read maps.
+            scene.sun = Sun {
+                azimuth: 315.0,
+                elevation: 45.0,
+            };
+        }
+        let world = World {
+            scene: &scene,
+            terrain: ground.shown(),
+            heights,
+            pools: ground.pools(),
+        };
+        let view = View {
+            camera,
+            grid: false,
+            brush: None,
+            clear_air: is_map,
+        };
+        let mut pixels = studio.renderer.picture(self.gpu, world, &view, size);
+        if is_map {
+            map::draw_grid(&mut pixels, size, &area);
+        }
+        let order = match studio.renderer.output_format() {
+            wgpu::TextureFormat::Bgra8Unorm => jpeg_encoder::ColorType::Bgra,
+            _ => jpeg_encoder::ColorType::Rgba,
+        };
+        let mut picture = Vec::new();
+        jpeg_encoder::Encoder::new(&mut picture, 85)
+            .encode(&pixels, size.x as u16, size.y as u16, order)
+            .map_err(|error| error.to_string())?;
+
+        let mut value = json!({ "width": size.x, "height": size.y });
+        if is_map {
+            value["shows"] = bounds_to_json(&area);
+            value["metres_per_pixel"] = json!((area.east - area.west) / size.x as f32);
+        } else {
+            let eye = camera.eye.to_array().map(tenth);
+            value["eye"] = json!(eye);
+            value["looks_towards"] = json!(camera.heading.to_degrees().round());
+            value["looks_up_by"] = json!(camera.pitch.to_degrees().round());
+        }
+        if let Some(note) = note {
+            value["note"] = note.into();
+        }
+        Ok((value, Some(picture)))
+    }
+
+    /// Takes changes back or brings them again.
+    fn step(&mut self, steps: u32, back: bool) -> Result<Value, String> {
+        count("steps", steps as usize, 1..=Document::HISTORY)?;
+        let before = self.before();
+        let document = &mut self.studio.document;
+        let step = || {
+            if back {
+                document.undo()
+            } else {
+                document.redo()
+            }
+        };
+        let names: Vec<&str> = std::iter::repeat_with(step)
+            .take(steps as usize)
+            .map_while(|name| name)
+            .collect();
+        if names.is_empty() {
+            let what = if back { "undo" } else { "redo" };
+            return Err(format!("there is nothing to {what}"));
+        }
+        let what = if back { "undone" } else { "redone" };
+        let mut value = json!({ what: names });
+        merge(&mut value, self.after(before));
+        Ok(value)
+    }
+
+    /// Makes changes as a single step, or none of them. Returns what each of
+    /// them did, and what became of the ground.
+    fn change(
+        &mut self,
+        name: &'static str,
+        edits: Vec<Edit>,
+    ) -> Result<(Vec<Value>, Value), String> {
+        let before = self.before();
+        let several = edits.len() > 1;
+        let folders: Vec<PathBuf> = self
+            .files
+            .folder()
+            .map(Path::to_path_buf)
+            .into_iter()
+            .chain(projects_folder())
+            .collect();
+        let Studio {
+            document, ground, ..
+        } = &mut *self.studio;
+        let done = document.group(name, |document| {
+            let mut maker = Maker {
+                gpu: self.gpu,
+                document,
+                ground,
+                folders: &folders,
+            };
+            let make = |(index, edit): (usize, &Edit)| {
+                let made = maker.make(edit);
+                made.map_err(|problem| match several {
+                    true => format!("call {index}: {problem}. Nothing has been changed."),
+                    false => problem,
+                })
+            };
+            edits
+                .iter()
+                .enumerate()
+                .map(make)
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        Ok((done, self.after(before)))
+    }
+
+    /// The ground before a change, to tell afterwards what became of it.
+    fn before(&mut self) -> Vec<(f32, f32)> {
+        let studio = &mut *self.studio;
+        let terrain = studio.ground.finish(self.gpu, studio.document.scene());
+        terrain.heights().finest_bounds().to_vec()
+    }
+
+    /// What became of the ground, and what looks like a mistake.
+    fn after(&mut self, before: Vec<(f32, f32)>) -> Value {
+        let studio = &mut *self.studio;
+        studio.outside_change();
+        studio.ground.finish(self.gpu, studio.document.scene());
+        let scene = studio.document.scene();
+        let heights = studio.ground.heights();
+        let mut value = json!({ "ground": ground_range(heights) });
+        let after = heights.finest_bounds();
+        value["ground"]["changed"] = changed(&before, after, scene.size);
+        let warnings = warnings(scene, &studio.ground);
+        if !warnings.is_empty() {
+            value["warnings"] = json!(warnings);
+        }
+        value
+    }
+}
+
+/// Carries out single changes.
+struct Maker<'a> {
+    gpu: &'a Gpu,
+    document: &'a mut Document,
+    ground: &'a mut Ground,
+    /// Where files may come from.
+    folders: &'a [PathBuf],
+}
+
+impl Maker<'_> {
+    fn apply(&mut self, command: Command) -> Result<Option<Id>, String> {
+        let outcome = self.document.apply(command);
+        outcome.map(|it| it.id).map_err(|error| error.to_string())
+    }
+
+    fn layer(&self, id: u32) -> Result<&Layer, String> {
+        let layer = self.document.scene().layer(Id(id));
+        layer.ok_or_else(|| format!("there is no layer {id}"))
+    }
+
+    fn make(&mut self, edit: &Edit) -> Result<Value, String> {
+        match edit {
+            Edit::Layers(edit) => {
+                count("changes", edit.changes.len(), 1..=64)?;
+                let mut layers = Vec::new();
+                for (index, change) in edit.changes.iter().enumerate() {
+                    let made = self.change_layer(change);
+                    layers.push(made.map_err(|problem| match edit.changes.len() {
+                        1 => problem,
+                        _ => format!("change {index}: {problem}"),
+                    })?);
+                }
+                Ok(json!({ "layers": layers }))
+            }
+            Edit::Sculpt(sculpt) => self.sculpt(sculpt),
+            Edit::PaintMask(paint) => self.paint_mask(paint),
+            Edit::ImportHeightmap(import) => {
+                let path = self.find_file(&import.file)?;
+                let (picture, bits) = Picture::read(&path)
+                    .map_err(|problem| format!("can't read {}: {problem}", import.file))?;
+                let mut layer = Layer::new(LayerKind::Heightmap(Heightmap {
+                    centre: import.centre.map_or(Vec2::ZERO, Vec2::from),
+                    width: import.width.unwrap_or(self.document.scene().size),
+                    lowest: import.lowest.unwrap_or(0.0),
+                    highest: import.highest.unwrap_or(500.0),
+                    picture: picture.into(),
+                }));
+                let stem = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned());
+                if let Some(name) = import.name.clone().or(stem) {
+                    layer.name = name;
+                }
+                let name = layer.name.clone();
+                let position = None;
+                let id = self.apply(Command::AddLayer { layer, position })?;
+                let mut value = json!({ "layers": [{ "id": id, "name": name, "did": "added" }] });
+                if bits < 16 {
+                    value["note"] = "The picture has only 256 shades, so its slopes have steps. A smoothing layer on top helps.".into();
+                }
+                Ok(value)
+            }
+            Edit::CreateLake(create) => {
+                let place = Vec2::from(create.place);
+                inside(self.document.scene(), place)?;
+                let count = self.document.scene().lakes.len();
+                let mut lake = Lake {
+                    id: Id::default(),
+                    name: create.name.clone().unwrap_or(match count {
+                        0 => "Lake".into(),
+                        _ => format!("Lake {}", count + 1),
+                    }),
+                    place,
+                    level: Lake::BRIM,
+                };
+                let scene = self.document.scene();
+                let heights = self.ground.finish(self.gpu, scene).heights();
+                let ground = heights.height(place.x, place.y);
+                let pool = lake
+                    .fill(heights, scene.sea)
+                    .filter(|pool| pool.depth > 2.0 * FREE);
+                let Some(pool) = pool else {
+                    return Err(format!(
+                        "no water would stay at {place}, where the ground is {ground:.1} m high: it is not in a hollow. Dig one first, or look for one with find_sites"
+                    ));
+                };
+                lake.level = create.level.unwrap_or(pool.brim - FREE);
+                if lake.fill(heights, scene.sea).is_none() {
+                    return Err(format!(
+                        "level {} is below the ground at {place}, which is {ground:.1} m high",
+                        lake.level
+                    ));
+                }
+                let too_high = lake.level > pool.brim;
+                let id = self.apply(Command::AddLake(lake))?.unwrap_or_default();
+                let mut value = self.lake(id);
+                if too_high {
+                    value["note"] = format!(
+                        "The water only stands {:.1} m high, because it runs over the rim there.",
+                        pool.brim
+                    )
+                    .into();
+                }
+                Ok(value)
+            }
+            Edit::UpdateObject(update) => {
+                let id = Id(update.id);
+                let lake = self.document.scene().lake(id);
+                let mut lake = lake
+                    .ok_or_else(|| format!("there is no lake {}", update.id))?
+                    .clone();
+                if let Some(name) = &update.name {
+                    lake.name.clone_from(name);
+                }
+                if let Some(place) = update.place {
+                    lake.place = place.into();
+                }
+                if let Some(level) = update.level {
+                    lake.level = level;
+                }
+                self.apply(Command::SetLake(lake))?;
+                Ok(self.lake(id))
+            }
+            Edit::DeleteObject(delete) => {
+                self.apply(Command::RemoveLake(Id(delete.id)))?;
+                Ok(json!({ "deleted": delete.id }))
+            }
+            Edit::Environment(set) => {
+                if set.sea_level.is_some() && set.no_sea {
+                    return Err("sea_level and no_sea contradict each other".into());
+                }
+                if let Some(sun) = set.sun {
+                    self.apply(Command::SetSun(Sun {
+                        azimuth: sun.azimuth,
+                        elevation: sun.elevation,
+                    }))?;
+                }
+                if set.sea_level.is_some() || set.no_sea {
+                    self.apply(Command::SetSea(set.sea_level))?;
+                }
+                let scene = self.document.scene();
+                Ok(json!({ "sun": scene.sun, "sea_level": scene.sea }))
+            }
+        }
+    }
+
+    fn lake(&mut self, id: Id) -> Value {
+        let scene = self.document.scene();
+        self.ground.finish(self.gpu, scene);
+        let lake = scene.lake(id).expect("it was just made or changed");
+        json!({ "lake": describe_lake(lake, self.ground) })
+    }
+
+    fn change_layer(&mut self, change: &LayerChange) -> Result<Value, String> {
+        let (id, did) = match change {
+            LayerChange::Add(add) => {
+                let layer = add.to_layer()?;
+                let position = add.position;
+                (self.apply(Command::AddLayer { layer, position })?, "added")
+            }
+            LayerChange::Update(update) => {
+                let mut layer = self.layer(update.id)?.clone();
+                update.change(&mut layer)?;
+                (self.apply(Command::SetLayer(layer))?, "changed")
+            }
+            LayerChange::Move { id, position } => {
+                let (id, position) = (Id(*id), *position);
+                (self.apply(Command::MoveLayer { id, position })?, "moved")
+            }
+            LayerChange::Remove { id } => {
+                let name = self.layer(*id)?.name.clone();
+                self.apply(Command::RemoveLayer(Id(*id)))?;
+                return Ok(json!({ "id": id, "name": name, "did": "removed" }));
+            }
+        };
+        let id = id.unwrap_or_default();
+        let layers = &self.document.scene().layers;
+        let position = layers.iter().position(|layer| layer.id == id).unwrap_or(0);
+        let name = &layers[position].name;
+        Ok(json!({ "id": id, "name": name, "position": position, "did": did }))
+    }
+
+    fn sculpt(&mut self, it: &studio_mcp::Sculpt) -> Result<Value, String> {
+        let path = check_path(self.document.scene(), &it.path)?;
+        within("radius", it.radius, 2.0..=2000.0)?;
+        let touch = Touch {
+            path: &path,
+            radius: it.radius,
+            softness: it.softness.unwrap_or(0.8),
+        };
+        within("softness", touch.softness, 0.0..=1.0)?;
+        let share = it.share.unwrap_or(1.0);
+        within("share", share, 0.0..=1.0)?;
+        let metres = || {
+            let metres = it.metres.ok_or("raise, lower and stamp need metres")?;
+            within("metres", metres, 0.0..=2000.0)?;
+            Ok::<f32, String>(metres)
+        };
+
+        let scene = self.document.scene();
+        let layer = match it.layer {
+            Some(id) => Some(self.layer(id)?),
+            None => sculpting_layer(self.document, None),
+        };
+        let id = layer.map(|layer| layer.id);
+        let blank = Raster::new(scene.resolution() as usize);
+        let map = match layer {
+            Some(layer) => {
+                let map = layer.map(Canvas::Ground);
+                map.ok_or_else(|| format!("layer {} is not for sculpting", layer.id.0))?
+            }
+            None => &blank,
+        };
+        let mut stroke = Stroke::new(map, scene.size);
+        let ground = self.ground.finish(self.gpu, scene).heights();
+        match it.tool {
+            SculptTool::Raise => stroke.lift(ground, &touch, metres()?),
+            SculptTool::Lower => stroke.lift(ground, &touch, -metres()?),
+            // About as much as holding the brush still for a second.
+            SculptTool::Smooth => (0..6).for_each(|_| stroke.smooth(ground, &touch, share)),
+            SculptTool::Flatten => {
+                let start = path[0];
+                let height = it.height.unwrap_or_else(|| ground.height(start.x, start.y));
+                within("height", height, -1000.0..=4000.0)?;
+                stroke.flatten(ground, &touch, height, share);
+            }
+            SculptTool::Stamp => {
+                let stamp = match it.stamp.ok_or("stamp needs a shape in `stamp`")? {
+                    StampName::Peak => Stamp::Peak,
+                    StampName::Hill => Stamp::Hill,
+                    StampName::Ridge => Stamp::Ridge,
+                    StampName::Mesa => Stamp::Mesa,
+                    StampName::Crater => Stamp::Crater,
+                    StampName::Crags => Stamp::Crags,
+                };
+                let shape = stamp.shape(self.gpu);
+                let first = Touch {
+                    path: &path[..1],
+                    ..touch
+                };
+                stroke.stamp(&shape, &first, it.turn.unwrap_or(0.0), metres()?);
+            }
+        }
+        let map = stroke.map().clone().into();
+        let command = match id {
+            Some(id) => Command::Paint {
+                id,
+                on: Canvas::Ground,
+                map,
+            },
+            None => Command::AddLayer {
+                layer: Layer::new(LayerKind::Sculpt(studio_core::Sculpt { map })),
+                position: None,
+            },
+        };
+        let id = self.apply(command)?;
+        Ok(json!({ "layer": id }))
+    }
+
+    fn paint_mask(&mut self, it: &PaintMask) -> Result<Value, String> {
+        let path = check_path(self.document.scene(), &it.path)?;
+        within("radius", it.radius, 2.0..=2000.0)?;
+        let touch = Touch {
+            path: &path,
+            radius: it.radius,
+            softness: it.softness.unwrap_or(0.8),
+        };
+        within("softness", touch.softness, 0.0..=1.0)?;
+        let value = it.value.unwrap_or(1.0);
+        within("value", value, 0.0..=1.0)?;
+        let mut layer = self.layer(it.layer)?.clone();
+        let is_new = layer.map(Canvas::Mask).is_none();
+        if is_new {
+            layer.mask.push(MaskRule::new(MaskBy::Painted));
+            self.apply(Command::SetLayer(layer))?;
+        }
+        let scene = self.document.scene();
+        let size = scene.size;
+        let blank = Raster::new(scene.resolution() as usize);
+        let painted = self.layer(it.layer)?.map(Canvas::Mask);
+        let mut map = match painted {
+            Some(map) if !it.clear_first => (**map).clone(),
+            _ => blank,
+        };
+        touch.press(&mut map, size, |_, weight, old| {
+            old + (value - old) * weight
+        });
+        let (id, on) = (Id(it.layer), Canvas::Mask);
+        self.apply(Command::Paint {
+            id,
+            on,
+            map: map.into(),
+        })?;
+        let mut result = json!({ "layer": it.layer });
+        if is_new {
+            result["note"] = "The layer's mask has a painted rule now, so the layer applies only where it is painted.".into();
+        }
+        Ok(result)
+    }
+
+    /// Finds a file in the folders that an AI may read from, and nowhere else.
+    fn find_file(&self, name: &str) -> Result<PathBuf, String> {
+        for folder in self.folders {
+            // Links and `..` are followed before comparing.
+            let (Ok(folder), Ok(path)) = (folder.canonicalize(), folder.join(name).canonicalize())
+            else {
+                continue;
+            };
+            if path.starts_with(&folder) && path.is_file() {
+                return Ok(path);
+            }
+        }
+        let folders: Vec<_> = self
+            .folders
+            .iter()
+            .map(|it| it.display().to_string())
+            .collect();
+        Err(format!(
+            "there is no file {name} in {}",
+            folders.join(" or ")
+        ))
+    }
+}
+
+fn name_of(edit: &Edit) -> &'static str {
+    match edit {
+        Edit::Layers(_) => "Change layers by AI",
+        Edit::Sculpt(_) => "Sculpt by AI",
+        Edit::PaintMask(_) => "Paint a mask by AI",
+        Edit::ImportHeightmap(_) => "Import a heightmap by AI",
+        Edit::CreateLake(_) => "Add a lake by AI",
+        Edit::UpdateObject(_) => "Change a lake by AI",
+        Edit::DeleteObject(_) => "Delete a lake by AI",
+        Edit::Environment(_) => "Change sun and sea by AI",
+    }
+}
+
+/// What the user reads while an AI works.
+pub fn news(call: &Call) -> &'static str {
+    match call {
+        Call::GetScene | Call::QueryTerrain(_) | Call::FindSites(_) | Call::ListProjects => {
+            "AI: looking around"
+        }
+        Call::CaptureView(_) => "AI: taking a picture",
+        Call::Edit(Edit::Layers(_)) => "AI: changing layers",
+        Call::Edit(Edit::Sculpt(_)) => "AI: sculpting",
+        Call::Edit(Edit::PaintMask(_)) => "AI: painting a mask",
+        Call::Edit(Edit::ImportHeightmap(_)) => "AI: importing a heightmap",
+        Call::Edit(Edit::CreateLake(_) | Edit::UpdateObject(_) | Edit::DeleteObject(_)) => {
+            "AI: working on a lake"
+        }
+        Call::Edit(Edit::Environment(_)) => "AI: changing sun and sea",
+        Call::Batch(_) => "AI: making several changes",
+        Call::Undo(_) | Call::Redo(_) => "AI: undoing or redoing",
+        Call::NewProject(_) | Call::OpenProject(_) => "AI: opening a project",
+        Call::SaveProject(_) => "AI: saving the project",
+    }
+}
+
+/// The projects in the user's folder for them.
+fn project_names() -> Vec<String> {
+    let folders = projects_folder().and_then(|folder| folder.read_dir().ok());
+    let folders = folders.into_iter().flatten().flatten();
+    let mut names: Vec<String> = folders
+        .filter(|folder| project::is_project(&folder.path()))
+        .filter_map(|folder| folder.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
+fn describe_layer(layer: &Layer, scene: &Scene) -> Value {
+    let mut value = layer_to_json(layer);
+    let painted = |canvas| {
+        let area = layer.map(canvas)?.painted();
+        let spacing = scene.size / (scene.resolution() - 1) as f32;
+        let place = |at: usize| at as f32 * spacing - 0.5 * scene.size;
+        Some(area.map_or(Value::Null, |area| {
+            bounds_to_json(&Bounds {
+                west: place(area.low[0]),
+                north: place(area.low[1]),
+                east: place(area.high[0] - 1),
+                south: place(area.high[1] - 1),
+            })
+        }))
+    };
+    for (canvas, key) in [
+        (Canvas::Ground, "sculpted_within"),
+        (Canvas::Mask, "mask_painted_within"),
+    ] {
+        if let Some(area) = painted(canvas) {
+            value[key] = area;
+        }
+    }
+    if let LayerKind::Heightmap(heightmap) = &layer.kind {
+        let picture = &heightmap.picture;
+        value["picture"] = json!({ "width": picture.width, "height": picture.height });
+    }
+    value
+}
+
+fn describe_lake(lake: &Lake, ground: &Ground) -> Value {
+    let mut value = json!({
+        "id": lake.id,
+        "name": lake.name,
+        "place": lake.place.to_array().map(tenth),
+        "level": tenth(lake.level),
+    });
+    match ground.pool(lake.id) {
+        Some(pool) => {
+            value["surface"] = json!(tenth(pool.surface));
+            value["depth"] = json!(tenth(pool.depth));
+            value["hectares"] = json!(tenth(pool.extent / 10_000.0));
+            value["rim"] = json!(tenth(pool.brim));
+        }
+        None => value["dry"] = true.into(),
+    }
+    value
+}
+
+/// Height of the water over a place, if there is any around.
+fn surface(scene: &Scene, ground: &Ground, place: Vec2) -> Option<f32> {
+    let covers = |[low, high]: &[Vec2; 2]| place.cmpge(*low).all() && place.cmple(*high).all();
+    let mut pools = ground.pools().iter();
+    let lake = pools.find(|pool| pool.strips.iter().any(covers));
+    lake.map(|pool| pool.surface).or(scene.sea)
+}
+
+fn ground_range(heights: &HeightField) -> Value {
+    let (lowest, highest) = heights.range();
+    json!({ "lowest": tenth(lowest), "highest": tenth(highest) })
+}
+
+/// Where the ground is different from before, and by how much.
+fn changed(before: &[(f32, f32)], after: &[(f32, f32)], size: f32) -> Value {
+    // New heights are never exactly the old ones, so a centimetre doesn't count.
+    const NOTHING: f32 = 0.01;
+    let side = before.len().isqrt();
+    let mut area: Option<[usize; 4]> = None;
+    let (mut raised, mut lowered) = (0.0_f32, 0.0_f32);
+    for (index, (old, new)) in before.iter().zip(after).enumerate() {
+        let (low, high) = (new.0 - old.0, new.1 - old.1);
+        if low.abs().max(high.abs()) < NOTHING {
+            continue;
+        }
+        raised = raised.max(low).max(high);
+        lowered = lowered.max(-low).max(-high);
+        let (x, z) = (index % side, index / side);
+        let [west, north, east, south] = area.unwrap_or([x, z, x, z]);
+        area = Some([west.min(x), north.min(z), east.max(x), south.max(z)]);
+    }
+    let Some([west, north, east, south]) = area else {
+        return Value::Null;
+    };
+    let place = |tile: usize| tile as f32 * HeightField::TILE - 0.5 * size;
+    let mut value = bounds_to_json(&Bounds {
+        west: place(west),
+        north: place(north),
+        east: place(east + 1),
+        south: place(south + 1),
+    });
+    value["raised_by_up_to"] = json!(tenth(raised));
+    value["lowered_by_up_to"] = json!(tenth(lowered));
+    value
+}
+
+/// What looks like a mistake, in words that say what to do about it.
+fn warnings(scene: &Scene, ground: &Ground) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let heights = ground.heights();
+    let (lowest, highest) = heights.range();
+    let half = 0.5 * scene.size;
+    for layer in &scene.layers {
+        let mut kind = layer.kind.clone();
+        let points = kind.points();
+        let outside = points.iter().all(|(_, at)| at.abs().max_element() > half);
+        if !points.is_empty() && outside {
+            warnings.push(format!(
+                "Layer {} ({}) is placed outside the world, which ends at {half}.",
+                layer.id.0, layer.name
+            ));
+        }
+        let unpainted = layer
+            .map(Canvas::Mask)
+            .is_some_and(|map| map.painted().is_none());
+        let inverted = layer
+            .mask
+            .iter()
+            .any(|rule| rule.by == MaskBy::Painted && rule.invert);
+        if unpainted && !inverted {
+            warnings.push(format!(
+                "Layer {} ({}) does nothing until its mask is painted with paint_mask.",
+                layer.id.0, layer.name
+            ));
+        }
+    }
+    for lake in scene
+        .lakes
+        .iter()
+        .filter(|lake| ground.pool(lake.id).is_none())
+    {
+        warnings.push(format!(
+            "Lake {} ({}) is dry: there is no hollow below its level at its place.",
+            lake.id.0, lake.name
+        ));
+    }
+    if let Some(sea) = scene.sea {
+        if highest <= sea {
+            warnings.push("All of the ground lies below the sea.".into());
+        } else if lowest > sea {
+            warnings.push("There is a sea, but all of the ground lies above it.".into());
+        } else {
+            let sides = ["north", "south", "west", "east"];
+            let along = (0..=200).map(|step| (step as f32 / 100.0 - 1.0) * half);
+            let shores: Vec<&str> = sides
+                .into_iter()
+                .filter(|side| {
+                    along.clone().any(|at| {
+                        let height = match *side {
+                            "north" => heights.height(at, -half),
+                            "south" => heights.height(at, half),
+                            "west" => heights.height(-half, at),
+                            _ => heights.height(half, at),
+                        };
+                        height > sea
+                    })
+                })
+                .collect();
+            if !shores.is_empty() {
+                warnings.push(format!(
+                    "Land reaches the edge of the world in the {}, where it ends like a wall.",
+                    shores.join(", ")
+                ));
+            }
+        }
+    }
+    warnings
+}
+
+fn merge(value: &mut Value, more: Value) {
+    if let (Value::Object(value), Value::Object(more)) = (value, more) {
+        value.extend(more);
+    }
+}
+
+fn bounds_to_json(area: &Bounds) -> Value {
+    let Bounds {
+        west,
+        north,
+        east,
+        south,
+    } = *area;
+    json!({ "west": west, "north": north, "east": east, "south": south })
+}
+
+fn map_size(area: &Bounds, width: Option<u32>, height: Option<u32>) -> UVec2 {
+    let aspect = (area.east - area.west) / (area.south - area.north);
+    // Pixels are square, so one side follows from the other.
+    let width = match (width, height) {
+        (Some(width), _) => width as f32,
+        (None, Some(height)) => height as f32 * aspect,
+        (None, None) => 900.0 * aspect.min(1.0),
+    };
+    let size = vec2(width, width / aspect);
+    let size = size * (2048.0 / size.max_element()).min(1.0);
+    size.round().as_uvec2().max(UVec2::splat(16))
+}
+
+/// The part of an area that lies in the world.
+fn check_area(scene: &Scene, area: &Bounds) -> Result<Bounds, String> {
+    let half = 0.5 * scene.size;
+    let area = Bounds {
+        west: area.west.max(-half),
+        north: area.north.max(-half),
+        east: area.east.min(half),
+        south: area.south.min(half),
+    };
+    let (width, height) = (area.east - area.west, area.south - area.north);
+    // NaN fails this too.
+    if width >= 10.0 && height >= 10.0 && width / height <= 8.0 && height / width <= 8.0 {
+        Ok(area)
+    } else {
+        Err(format!(
+            "the area must lie in the world, which goes from {} to {half}, be at least 10 m wide, and not be very long and narrow. West and north are the smaller numbers",
+            -half
+        ))
+    }
+}
+
+fn inside(scene: &Scene, place: Vec2) -> Result<(), String> {
+    let half = 0.5 * scene.size;
+    if place.abs().max_element() <= half {
+        Ok(())
+    } else {
+        Err(format!(
+            "{place} lies outside the world, which goes from {} to {half}",
+            -half
+        ))
+    }
+}
+
+fn check_path(scene: &Scene, path: &[Point]) -> Result<Vec<Vec2>, String> {
+    count("path", path.len(), 1..=512)?;
+    let path: Vec<Vec2> = path.iter().map(|&point| point.into()).collect();
+    path.iter().try_for_each(|&place| inside(scene, place))?;
+    Ok(path)
+}
+
+fn within(what: &str, value: f32, limits: RangeInclusive<f32>) -> Result<(), String> {
+    if limits.contains(&value) {
+        Ok(())
+    } else {
+        let (low, high) = (limits.start(), limits.end());
+        Err(format!(
+            "{what} is {value}, but must be from {low} to {high}"
+        ))
+    }
+}
+
+fn count(what: &str, value: usize, limits: RangeInclusive<usize>) -> Result<(), String> {
+    if limits.contains(&value) {
+        Ok(())
+    } else {
+        let (low, high) = (limits.start(), limits.end());
+        Err(format!("{what}: {value} is not from {low} to {high}"))
+    }
+}
+
+fn tenth(value: f32) -> f32 {
+    (value * 10.0).round() / 10.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Rig {
+        gpu: Gpu,
+        studio: Studio,
+        files: Files,
+    }
+
+    impl Rig {
+        fn new(scene: Scene) -> Self {
+            let gpu = Gpu::open().expect("these tests need a GPU");
+            let format = wgpu::TextureFormat::Bgra8Unorm;
+            Self {
+                studio: Studio::new(&gpu, format, scene.clone()),
+                files: Files::new(&scene),
+                gpu,
+            }
+        }
+
+        fn reply(&mut self, tool: &str, arguments: Value) -> Reply {
+            let mut desk = Desk {
+                gpu: &self.gpu,
+                studio: &mut self.studio,
+                files: &mut self.files,
+                asking: false,
+            };
+            desk.answer(Call::parse(tool, arguments).unwrap())
+        }
+
+        #[track_caller]
+        fn ok(&mut self, tool: &str, arguments: Value) -> Value {
+            let reply = self.reply(tool, arguments);
+            assert!(!reply.failed, "{tool}: {}", reply.text);
+            serde_json::from_str(&reply.text).unwrap()
+        }
+
+        #[track_caller]
+        fn refused(&mut self, tool: &str, arguments: Value) -> String {
+            let reply = self.reply(tool, arguments);
+            assert!(reply.failed, "{tool}: {}", reply.text);
+            reply.text
+        }
+
+        fn height(&mut self, x: f32, z: f32) -> f64 {
+            let found = self.ok("query_terrain", json!({ "points": [[x, z]] }));
+            found["places"][0]["height"].as_f64().unwrap()
+        }
+    }
+
+    fn mountain(x: f32, z: f32) -> Value {
+        json!({ "add": {
+            "kind": "mountain",
+            "name": "Agung",
+            "settings": { "centre": [x, z], "radius": 150, "height": 90, "ruggedness": 0 },
+        }})
+    }
+
+    #[test]
+    fn changes_say_what_they_did_and_can_be_undone() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let made = rig.ok(
+            "edit_layers",
+            json!({ "changes": [mountain(200.0, -100.0)] }),
+        );
+        let id = made["layers"][0]["id"].as_u64().unwrap();
+        assert_eq!(made["ground"]["highest"], 90.0);
+        let changed = &made["ground"]["changed"];
+        let side = |name: &str| changed[name].as_f64().unwrap();
+        assert!((32.0..=64.0).contains(&side("west")) && (48.0..=64.0).contains(&side("south")));
+        assert_eq!(changed["raised_by_up_to"], 90.0);
+        assert_eq!(made.get("warnings"), None);
+
+        let update =
+            json!({ "update": { "id": id, "settings": { "height": 40 }, "strength": 0.5 } });
+        let made = rig.ok("edit_layers", json!({ "changes": [update] }));
+        assert_eq!(made["ground"]["highest"], 20.0);
+        let scene = rig.ok("get_scene", json!({}));
+        let layer = &scene["layers_from_bottom_to_top"][0];
+        assert_eq!(
+            (&layer["name"], &layer["settings"]["height"]),
+            (&json!("Agung"), &json!(40.0))
+        );
+        assert_eq!(scene["next_undo"], "Change layers by AI");
+
+        let undone = rig.ok("undo", json!({ "steps": 5 }));
+        assert_eq!(undone["undone"].as_array().unwrap().len(), 2);
+        assert_eq!(undone["ground"]["highest"], 0.0);
+        assert!(rig.refused("undo", json!({})).contains("nothing to undo"));
+        assert_eq!(rig.ok("redo", json!({}))["ground"]["highest"], 90.0);
+    }
+
+    #[test]
+    fn a_batch_happens_completely_or_not_at_all() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let add =
+            json!({ "tool": "edit_layers", "arguments": { "changes": [mountain(0.0, 0.0)] } });
+        let flatten = |layer: Value| {
+            json!({ "tool": "sculpt", "arguments": {
+                "tool": "flatten", "path": [[0, 0]], "radius": 60, "height": 50, "layer": layer,
+            }})
+        };
+        let refused = rig.refused("batch", json!({ "calls": [add, flatten(json!(99))] }));
+        assert!(
+            refused.contains("call 1") && refused.contains("no layer 99"),
+            "{refused}"
+        );
+        assert!(rig.studio.scene().layers.is_empty());
+
+        // The second change already sees the ground that the first one made.
+        rig.ok("batch", json!({ "calls": [add, flatten(Value::Null)] }));
+        assert_eq!(rig.height(0.0, 0.0), 50.0);
+        assert_eq!(rig.studio.scene().layers.len(), 2);
+        rig.ok("undo", json!({}));
+        assert!(rig.studio.scene().layers.is_empty());
+    }
+
+    #[test]
+    fn brushes_and_masks_work_where_they_are_told() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let raise = json!({
+            "tool": "raise", "path": [[-100, 0], [100, 0]], "radius": 30, "metres": 12,
+        });
+        let layer = rig.ok("sculpt", raise)["layer"].clone();
+        assert_eq!((rig.height(0.0, 0.0), rig.height(0.0, 40.0)), (12.0, 0.0));
+        let stamp = json!({
+            "tool": "stamp", "path": [[300, 300]], "radius": 80, "metres": 25, "stamp": "mesa",
+        });
+        assert_eq!(
+            rig.ok("sculpt", stamp)["layer"],
+            layer,
+            "it stays on one layer"
+        );
+        assert!(rig.height(300.0, 300.0) > 15.0);
+        for wrong in [
+            json!({ "tool": "raise", "path": [[0, 0]], "radius": 30 }),
+            json!({ "tool": "raise", "path": [[0, 0]], "radius": 9000, "metres": 1 }),
+            json!({ "tool": "raise", "path": [[0, 900]], "radius": 30, "metres": 1 }),
+            json!({ "tool": "raise", "path": [], "radius": 30, "metres": 1 }),
+            json!({ "tool": "stamp", "path": [[0, 0]], "radius": 30, "metres": 1 }),
+        ] {
+            rig.refused("sculpt", wrong);
+        }
+
+        let hills = json!({ "add": {
+            "kind": "plateau",
+            "settings": { "radius": 400, "height": 70, "ruggedness": 0 },
+            "mask": [{ "by": "painted" }],
+        }});
+        let made = rig.ok("edit_layers", json!({ "changes": [hills] }));
+        assert!(made["warnings"][0].as_str().unwrap().contains("paint_mask"));
+        let id = made["layers"][0]["id"].clone();
+        rig.ok(
+            "paint_mask",
+            json!({ "layer": id, "path": [[0, -200]], "radius": 40, "softness": 0 }),
+        );
+        assert_eq!(
+            (rig.height(0.0, -200.0), rig.height(0.0, -250.0)),
+            (70.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn lakes_need_a_hollow() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let lake = json!({ "place": [50, 60], "name": "Batur" });
+        let refused = rig.refused("create_lake", lake.clone());
+        assert!(refused.contains("not in a hollow"), "{refused}");
+        rig.ok(
+            "sculpt",
+            json!({ "tool": "lower", "path": [[50, 60]], "radius": 90, "metres": 20 }),
+        );
+        let hollow = rig.ok("find_sites", json!({ "kind": "hollow" }));
+        assert_eq!(hollow["sites"][0]["rim"], 0.0);
+        let made = rig.ok("create_lake", lake);
+        let id = made["lake"]["id"].clone();
+        assert_eq!(
+            (&made["lake"]["surface"], &made["lake"]["name"]),
+            (&json!(-0.5), &json!("Batur"))
+        );
+        let place = rig.ok("query_terrain", json!({ "points": [[50, 60]] }));
+        assert_eq!(place["places"][0]["under_water"], 19.5);
+        let lower = rig.ok("update_object", json!({ "id": id, "level": -8 }));
+        assert_eq!(lower["lake"]["depth"], 12.0);
+        rig.ok("delete_object", json!({ "id": id }));
+        assert!(rig.studio.ground.pools().is_empty());
+    }
+
+    #[test]
+    fn mistakes_come_back_as_warnings() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let made = rig.ok("edit_layers", json!({ "changes": [mountain(2000.0, 0.0)] }));
+        assert!(
+            made["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("outside the world")
+        );
+        assert_eq!(made["ground"]["changed"], Value::Null);
+        rig.ok("undo", json!({}));
+        let made = rig.ok("set_environment", json!({ "sea_level": 10 }));
+        assert!(
+            made["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("below the sea")
+        );
+        rig.ok("edit_layers", json!({ "changes": [mountain(0.0, -512.0)] }));
+        let made = rig.ok(
+            "set_environment",
+            json!({ "sun": { "azimuth": 90, "elevation": 20 } }),
+        );
+        let warning = made["warnings"][0].as_str().unwrap();
+        assert!(
+            warning.contains("edge of the world in the north,"),
+            "{warning}"
+        );
+    }
+
+    #[test]
+    fn pictures_are_small_files_of_the_right_size() {
+        let mut rig = Rig::new(Scene::valley());
+        let area = json!({ "west": -500, "east": 500, "north": 0, "south": 500 });
+        for (arguments, size) in [
+            (json!({}), [900, 900]),
+            (
+                json!({ "view": "map", "area": area, "width": 600 }),
+                [600, 300],
+            ),
+            (json!({ "view": "overview" }), [960, 600]),
+            (
+                json!({ "eye": { "x": 0, "z": 0, "above_ground": 5 }, "width": 400, "height": 300 }),
+                [400, 300],
+            ),
+        ] {
+            let reply = rig.reply("capture_view", arguments.clone());
+            let picture = reply
+                .picture
+                .unwrap_or_else(|| panic!("{arguments}: {}", reply.text));
+            assert!(picture.starts_with(&[0xff, 0xd8]) && picture.len() < 400_000);
+            let value: Value = serde_json::from_str(&reply.text).unwrap();
+            assert_eq!(
+                [&value["width"], &value["height"]],
+                size.map(Value::from).each_ref()
+            );
+        }
+        rig.refused("capture_view", json!({ "view": "camera" }));
+        rig.refused("capture_view", json!({ "width": 9000 }));
+    }
+
+    #[test]
+    fn projects_are_saved_under_names_and_never_lost() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        rig.ok("edit_layers", json!({ "changes": [mountain(0.0, 0.0)] }));
+        let refused = rig.refused("new_project", json!({ "world": "valley" }));
+        assert!(refused.contains("unsaved changes"));
+        assert!(rig.refused("save_project", json!({})).contains("name"));
+        for name in ["", "../outside", "/tmp/outside", ".hidden", "a:b"] {
+            rig.refused("save_project", json!({ "name": name }));
+        }
+        rig.ok("save_project", json!({ "name": "First island" }));
+        rig.ok("new_project", json!({ "world": "level", "size": 2048 }));
+        assert_eq!(
+            rig.ok("list_projects", json!({}))["projects"],
+            json!(["First island"])
+        );
+        rig.refused("save_project", json!({ "name": "First island" }));
+        rig.refused("open_project", json!({ "name": "../First island" }));
+        let opened = rig.ok("open_project", json!({ "name": "First island" }));
+        assert_eq!(opened["ground"]["highest"], 90.0);
+
+        // Files come from the folder of the projects, and from nowhere else.
+        let folder = projects_folder().unwrap();
+        let raw: Vec<u8> = (0..64_u16 * 64).flat_map(u16::to_le_bytes).collect();
+        std::fs::write(folder.join("slope.r16"), &raw).unwrap();
+        let outside = std::env::temp_dir().join(format!("outside-{}.r16", std::process::id()));
+        std::fs::write(&outside, &raw).unwrap();
+        let sneaky = format!("../{}", outside.file_name().unwrap().to_str().unwrap());
+        for file in [outside.to_str().unwrap(), &sneaky, "nothing.png"] {
+            let refused = rig.refused("import_heightmap", json!({ "file": file }));
+            assert!(refused.contains("there is no file"), "{refused}");
+        }
+        rig.ok(
+            "import_heightmap",
+            json!({ "file": "slope.r16", "highest": 100 }),
+        );
+        std::fs::remove_file(outside).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

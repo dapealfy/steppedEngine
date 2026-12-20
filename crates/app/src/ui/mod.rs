@@ -21,6 +21,7 @@ use crate::brush::{Brush, Pointer};
 use crate::files::FileAction;
 use crate::navigate::{self, Mode, ViewState};
 use crate::perf::{FPS_FLOOR, MEMORY_LIMIT, MEMORY_NORMAL, Reading};
+use crate::studio::Setup;
 
 const BAR: Color32 = Color32::from_rgb(0x2a, 0x2c, 0x2f);
 const PANEL: Color32 = Color32::from_rgb(0x21, 0x22, 0x25);
@@ -101,8 +102,9 @@ pub struct Workbench<'a> {
     /// What the brush is told to do.
     pub pointer: &'a mut Option<Pointer>,
     pub reading: Reading,
-    /// Something the user should know right now.
-    pub message: Option<&'a str>,
+    /// Something the user should know right now, and whether it is only news.
+    pub message: Option<(&'a str, bool)>,
+    pub setup: Option<&'a Setup>,
     /// Changes to the scene that the user asked for.
     pub commands: &'a mut Vec<Command>,
     /// What else the user asked for.
@@ -207,11 +209,13 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
         ground,
         view,
         brush,
+        setup,
         actions,
         ..
     } = bench;
     ui.horizontal_centered(|ui| {
         ui.menu_button("File", |ui| file_menu(ui, actions));
+        ui.menu_button("AI", |ui| ai_menu(ui, *setup));
         // The longer shortcut first, because egui takes it for the shorter one too.
         for (keys, action) in [
             (SAVE_AS, FileAction::SaveAs),
@@ -302,6 +306,29 @@ fn file_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.separator();
     let import = FileAction::ImportHeightmap;
     choose(ui, "Import heightmap…", None, import);
+}
+
+/// How to let an AI work in the app.
+fn ai_menu(ui: &mut Ui, setup: Option<&Setup>) {
+    ui.set_max_width(290.0);
+    let Some(setup) = setup else {
+        empty(ui, "No AI can connect right now.");
+        return;
+    };
+    empty(
+        ui,
+        "An AI can build in this window while you watch. It connects over MCP, only from this Mac.",
+    );
+    ui.add_space(4.0);
+    for (label, text) in [
+        ("Copy command for Claude Code", &setup.command),
+        ("Copy JSON for other clients", &setup.json),
+    ] {
+        if ui.button(label).clicked() {
+            ui.ctx().copy_text(text.clone());
+            ui.close();
+        }
+    }
 }
 
 fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut Vec<Command>) {
@@ -445,9 +472,11 @@ fn status(ui: &mut Ui, bench: &Workbench<'_>) {
             (None, Mode::Fly) => "W A S D to move, Q and E for down and up, Shift to hurry, drag to look",
         };
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let (text, color) = bench
-                .message
-                .map_or((hint, QUIET), |message| (message, CAUTION));
+            let (text, color) = match bench.message {
+                None => (hint, QUIET),
+                Some((news, true)) => (news, TEXT),
+                Some((problem, false)) => (problem, CAUTION),
+            };
             ui.add(Label::new(RichText::new(text).small().color(color)).truncate());
         });
     });
@@ -652,6 +681,7 @@ mod tests {
                     pointer: &mut self.pointer,
                     reading: Reading::default(),
                     message: None,
+                    setup: None,
                     commands: &mut self.commands,
                     actions: &mut self.actions,
                 };

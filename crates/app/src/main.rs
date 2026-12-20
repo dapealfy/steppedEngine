@@ -6,9 +6,11 @@ mod files;
 mod ground;
 mod headless;
 mod macos;
+mod map;
 mod navigate;
 mod perf;
 mod studio;
+mod tools;
 mod ui;
 mod window;
 

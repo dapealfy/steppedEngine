@@ -129,7 +129,7 @@ fn shade_water(in: Varyings) -> @location(0) vec4f {
     colour = through_air(colour, screen, metres);
     // The air map ends at 12 km. Beyond that the sky map knows better.
     let haze = sky_light(sky_map, smooth_sampler, -view);
-    colour = mix(colour, haze, smoothstep(5000.0, 12000.0, metres));
+    colour = mix(colour, haze, smoothstep(5000.0, 12000.0, metres) * frame.haze);
 
     // Thins out where it meets the land.
     let solid = smoothstep(0.0, 0.5, depth);

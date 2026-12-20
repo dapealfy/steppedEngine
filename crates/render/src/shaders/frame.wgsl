@@ -30,7 +30,9 @@ struct Frame {
     sea: f32,
     // 1 where snow can lie, 0 where it is too warm.
     snow: f32,
-    pad: vec2f,
+    // 1 with haze over distance, 0 for maps.
+    haze: f32,
+    pad: f32,
     // Where a brush points: its place, its radius, and where it begins to fade.
     brush: vec4f,
     cascades: array<Cascade, 4>,

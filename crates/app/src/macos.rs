@@ -1,12 +1,35 @@
 //! What winit leaves to the app on macOS.
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::ffi::class_addMethod;
-use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Imp, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::NSApplication;
+use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
+
+/// Keeps macOS from slowing the app down while its window is hidden, for as long
+/// as it is held.
+pub struct Awake {
+    _activity: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+}
+
+pub fn stay_awake() -> Awake {
+    let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep;
+    let reason = ns_string!("An AI may be working in the app");
+    Awake {
+        _activity: NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, reason),
+    }
+}
+
+/// The program that connects MCP clients. It lies beside this one.
+pub fn bridge() -> Option<PathBuf> {
+    let bridge = std::env::current_exe().ok()?.with_file_name("terrain-mcp");
+    bridge.is_file().then_some(bridge)
+}
 
 static UNSAVED: AtomicBool = AtomicBool::new(false);
 static ASK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();

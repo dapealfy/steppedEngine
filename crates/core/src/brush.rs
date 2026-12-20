@@ -216,7 +216,7 @@ impl Stroke {
 }
 
 /// The average of each number and those up to `reach` places away in both directions.
-fn average(values: &[f32], width: usize, reach: usize) -> Vec<f32> {
+pub(crate) fn average(values: &[f32], width: usize, reach: usize) -> Vec<f32> {
     let height = values.len() / width;
     let mut across = vec![0.0; values.len()];
     for (row, out) in values.chunks(width).zip(across.chunks_mut(width)) {

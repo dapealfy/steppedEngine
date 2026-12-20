@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 studio-core.workspace = true
 studio-render.workspace = true
+studio-mcp.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 egui.workspace = true
@@ -15,6 +16,8 @@ egui-wgpu.workspace = true
 egui-winit.workspace = true
 glam.workspace = true
 png.workspace = true
+jpeg-encoder.workspace = true
+serde_json.workspace = true
 pollster.workspace = true
 libc.workspace = true
 objc2.workspace = true

@@ -11,9 +11,16 @@ use crate::frame::Volume;
 
 /// Quads a side of a patch. Matches ground.wgsl.
 const QUADS: u32 = 64;
-/// How far from the camera the finest level of detail is used, in metres. Each
-/// level reaches four times the width of its patches.
-pub const FINEST_REACH: f32 = 4.0 * HeightField::TILE;
+/// How far from the camera the finest level of detail is used through a normal
+/// lens, in metres. Each level reaches four times the width of its patches.
+const FINEST_REACH: f32 = 4.0 * HeightField::TILE;
+
+/// The same for any lens. A long one magnifies what is far away, so it needs
+/// more detail there. `half_height` is the tangent of half its angle.
+pub fn finest_reach(half_height: f32) -> f32 {
+    const NORMAL: f32 = 0.414;
+    FINEST_REACH * (NORMAL / half_height).max(1.0)
+}
 const QUARTER: u32 = 1 << 18;
 
 /// Matches `Patch` in ground.wgsl.
@@ -38,9 +45,14 @@ pub struct Selection {
 impl Selection {
     /// Levels of detail follow the distance from `eye`. That is the camera even
     /// for shadow maps, so that shadows fit the ground they fall on.
-    pub fn new(field: &HeightField, eye: Vec3, volume: &Volume) -> Self {
+    pub fn new(field: &HeightField, eye: Vec3, reach: f32, volume: &Volume) -> Self {
         let mut selection = Self::default();
-        let search = Search { field, eye, volume };
+        let search = Search {
+            field,
+            eye,
+            reach,
+            volume,
+        };
         selection.visit(&search, field.coarsest(), 0, 0);
         selection
     }
@@ -110,6 +122,8 @@ impl Selection {
 struct Search<'a> {
     field: &'a HeightField,
     eye: Vec3,
+    /// How far the finest level of detail reaches.
+    reach: f32,
     volume: &'a Volume,
 }
 
@@ -132,7 +146,7 @@ impl Search<'_> {
     }
 
     fn within_reach(&self, level: usize, low: Vec3, high: Vec3) -> bool {
-        let reach = FINEST_REACH * (1 << level) as f32;
+        let reach = self.reach * (1 << level) as f32;
         self.eye.distance(self.eye.clamp(low, high)) < reach
     }
 }
@@ -468,7 +482,7 @@ mod tests {
         let field = rolling_ground();
         let indices = patch_indices();
         for eye in views() {
-            let selection = Selection::new(&field, eye, &Volume::everything());
+            let selection = Selection::new(&field, eye, FINEST_REACH, &Volume::everything());
             let mut crossings: HashMap<[[u32; 2]; 2], i32> = HashMap::new();
             let mut area = 0.0_f64;
             let whole = selection.whole.iter().map(|patch| (patch, &indices[..]));
@@ -514,14 +528,14 @@ mod tests {
     fn detail_is_fine_up_close_and_stays_affordable() {
         let field = rolling_ground();
         for eye in views() {
-            let selection = Selection::new(&field, eye, &Volume::everything());
+            let selection = Selection::new(&field, eye, FINEST_REACH, &Volume::everything());
             let triangles = (selection.whole.len() as u32 * 4 + selection.quarters.len() as u32)
                 * QUADS.pow(2)
                 / 2;
             assert!(triangles < 4_000_000, "{triangles} from {eye}");
         }
         let eye = vec3(3.7, field.height(3.7, -12.2) + 2.0, -12.2);
-        let selection = Selection::new(&field, eye, &Volume::everything());
+        let selection = Selection::new(&field, eye, FINEST_REACH, &Volume::everything());
         let under = selection.whole.iter().find(|patch| {
             let offset = Vec2::new(eye.x, eye.z) - patch.origin;
             offset.min_element() >= 0.0 && offset.max_element() < patch.quad * QUADS as f32
@@ -533,7 +547,7 @@ mod tests {
     fn walls_surround_the_world() {
         let field = rolling_ground();
         for eye in views() {
-            let selection = Selection::new(&field, eye, &Volume::everything());
+            let selection = Selection::new(&field, eye, FINEST_REACH, &Volume::everything());
             let mut lengths = [0.0; 4];
             for wall in &selection.walls {
                 let count = if wall.bits & QUARTER != 0 {

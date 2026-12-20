@@ -260,7 +260,7 @@ fn begin(
 
 /// The layer that brushes shape: the selected one if it is for sculpting, or
 /// else the topmost. `None` if a stroke has to make one first.
-fn sculpting_layer(document: &Document, selected: Option<Id>) -> Option<&Layer> {
+pub fn sculpting_layer(document: &Document, selected: Option<Id>) -> Option<&Layer> {
     let fits = |layer: &&Layer| layer.visible && layer.map(Canvas::Ground).is_some();
     let scene = document.scene();
     selected

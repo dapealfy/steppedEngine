@@ -9,6 +9,7 @@ use egui::ViewportId;
 use glam::uvec2;
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use studio_core::{Gpu, Scene};
+use studio_mcp::{App, Call, Reply, Server, oneshot};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
@@ -18,9 +19,10 @@ use winit::window::{Theme, Window, WindowId};
 
 use crate::cli::Flight;
 use crate::files::{self, Answer, FileAction, Files, Next, Question};
-use crate::macos;
+use crate::macos::{self, Awake};
 use crate::perf::{Bench, Frame};
-use crate::studio::Studio;
+use crate::studio::{Setup, Studio};
+use crate::tools::{self, Desk};
 
 /// Full frame rate continues this long after the last input.
 const LINGER: Duration = Duration::from_millis(500);
@@ -35,6 +37,8 @@ enum Message {
     Answer(Answer),
     /// macOS wants the app to quit, but there are unsaved changes.
     Quit,
+    /// An AI asks for something, and waits for the reply.
+    Call(Box<Call>, oneshot::Sender<Reply>),
 }
 
 pub fn run(project: Option<PathBuf>, flight: Option<Flight>) -> Result<(), Box<dyn Error>> {
@@ -45,7 +49,14 @@ pub fn run(project: Option<PathBuf>, flight: Option<Flight>) -> Result<(), Box<d
             let scene = flight.world.scene()?;
             (Files::new(&scene), scene, None)
         }
-        None => Files::start(files::support_folder(), project, Scene::island()),
+        None => {
+            let support = studio_mcp::support_folder();
+            if let Some(folder) = &support {
+                // Without its folder the app still works, only less safely.
+                let _ = std::fs::create_dir_all(folder);
+            }
+            Files::start(support, project, Scene::island())
+        }
     };
     let mut shell = Shell {
         gpu: Gpu::open()?,
@@ -53,6 +64,7 @@ pub fn run(project: Option<PathBuf>, flight: Option<Flight>) -> Result<(), Box<d
         files,
         start: Some((scene, message)),
         main: None,
+        control: None,
         asking: false,
         bench: flight.as_ref().map(|flight| Bench::new(flight.length)),
         flight,
@@ -69,6 +81,8 @@ struct Shell {
     /// What the window shows first, and tells the user.
     start: Option<(Scene, Option<String>)>,
     main: Option<MainWindow>,
+    /// Lets an AI work in the app.
+    control: Option<(Server, Awake)>,
     /// Whether the user has a question to answer.
     asking: bool,
     bench: Option<Bench>,
@@ -113,6 +127,9 @@ impl ApplicationHandler<Message> for Shell {
             // Without the event loop there is nothing left to quit.
             let _ = proxy.send_event(Message::Quit);
         });
+        if self.bench.is_none() {
+            self.start_server();
+        }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, message: Message) {
@@ -125,6 +142,20 @@ impl ApplicationHandler<Message> for Shell {
                 self.go_on(event_loop, next);
             }
             Message::Quit => self.act(event_loop, FileAction::Quit),
+            Message::Call(call, reply) => {
+                let Some(main) = &mut self.main else { return };
+                main.studio.mention(tools::news(&call));
+                let mut desk = Desk {
+                    gpu: &self.gpu,
+                    studio: &mut main.studio,
+                    files: &mut self.files,
+                    asking: self.asking,
+                };
+                // If nobody waits for it any more, it is done all the same.
+                let _ = reply.send(desk.answer(*call));
+                main.wake();
+                self.follow_files();
+            }
         }
     }
 
@@ -170,6 +201,29 @@ fn is_activity(event: &WindowEvent, wants_repaint: bool) -> bool {
 }
 
 impl Shell {
+    /// Lets MCP clients in. Their calls are carried out here, on the main
+    /// thread, whether the window is visible or not.
+    fn start_server(&mut self) {
+        let Some(folder) = studio_mcp::support_folder() else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let app: App = Arc::new(move |call| {
+            let (sender, receiver) = oneshot::channel();
+            // If the app has quit, the dropped sender tells the client.
+            let _ = proxy.send_event(Message::Call(Box::new(call), sender));
+            receiver
+        });
+        let Some(main) = &mut self.main else { return };
+        match Server::start(&folder, app) {
+            Ok(server) => {
+                main.studio.setup = macos::bridge().map(|bridge| Setup::new(&bridge));
+                self.control = Some((server, macos::stay_awake()));
+            }
+            Err(error) => main.studio.tell(format!("No AI can connect: {error}")),
+        }
+    }
+
     fn act(&mut self, event_loop: &ActiveEventLoop, action: FileAction) {
         // One question at a time.
         if self.asking {

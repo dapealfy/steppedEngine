@@ -13,6 +13,7 @@ pub mod project;
 mod raster;
 mod readback;
 mod scene;
+pub mod sites;
 mod terrain;
 
 pub use brush::{Stamp, Stroke, Touch};
