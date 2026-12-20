@@ -1,6 +1,8 @@
 //! What an AI can ask for. The tools' schemas are made from these types, so
 //! they promise exactly what the app accepts.
 
+use std::borrow::Cow;
+
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -180,8 +182,7 @@ pub struct AddLayer {
     pub kind: KindName,
     /// The settings of this kind. Those left out start at their usual values.
     #[serde(default)]
-    #[schemars(schema_with = "settings_schema")]
-    pub settings: Map<String, Value>,
+    pub settings: Settings,
     /// What to call it, so that people recognise it.
     pub name: Option<String>,
     /// How much of the layer is used, from 0 to 1.
@@ -203,8 +204,7 @@ pub struct UpdateLayer {
     pub id: u32,
     /// Only the settings to change. `get_scene` lists those the layer has.
     #[serde(default)]
-    #[schemars(schema_with = "settings_schema")]
-    pub settings: Map<String, Value>,
+    pub settings: Settings,
     pub name: Option<String>,
     pub visible: Option<bool>,
     #[schemars(range(min = 0, max = 1))]
@@ -214,6 +214,21 @@ pub struct UpdateLayer {
     /// Replaces all rules of the mask. An empty list makes the layer apply everywhere.
     #[schemars(length(max = 4))]
     pub mask: Option<Vec<Rule>>,
+}
+
+/// What shapes a layer, depending on its kind.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(transparent)]
+pub struct Settings(pub Map<String, Value>);
+
+impl JsonSchema for Settings {
+    fn schema_name() -> Cow<'static, str> {
+        "Settings".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        settings_schema()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -651,7 +666,7 @@ impl AddLayer {
             }
         };
         let mut layer = Layer::new(kind);
-        change_settings(&mut layer, &self.settings)?;
+        change_settings(&mut layer, &self.settings.0)?;
         if let Some(name) = &self.name {
             layer.name.clone_from(name);
         }
@@ -662,7 +677,7 @@ impl AddLayer {
 
 impl UpdateLayer {
     pub fn change(&self, layer: &mut Layer) -> Result<(), String> {
-        change_settings(layer, &self.settings)?;
+        change_settings(layer, &self.settings.0)?;
         if let Some(name) = &self.name {
             layer.name.clone_from(name);
         }
@@ -784,7 +799,7 @@ fn change_settings(layer: &mut Layer, settings: &Map<String, Value>) -> Result<(
 
 /// One schema for the settings of each kind, made from the list that the app
 /// checks every change against.
-fn settings_schema(_: &mut SchemaGenerator) -> Schema {
+fn settings_schema() -> Schema {
     let mut kinds: Vec<Value> = Vec::new();
     for mut kind in LayerKind::examples() {
         let name = match &kind {
@@ -940,7 +955,7 @@ mod tests {
     /// The limits in the schema are those that the app checks.
     #[test]
     fn schemas_promise_what_the_app_accepts() {
-        let schema = serde_json::to_value(settings_schema(&mut Default::default())).unwrap();
+        let schema = serde_json::to_value(settings_schema()).unwrap();
         let kinds = schema["anyOf"].as_array().unwrap();
         assert_eq!(kinds.len(), 9);
         for kind in kinds {

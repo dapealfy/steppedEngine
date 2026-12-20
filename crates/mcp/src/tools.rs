@@ -213,6 +213,6 @@ mod tests {
     fn schemas_stay_small_enough_to_read() {
         let all = serde_json::to_string(&tools()).unwrap();
         println!("{} characters of tools", all.len());
-        assert!(all.len() < 40_000, "{} characters", all.len());
+        assert!(all.len() < 33_000, "{} characters", all.len());
     }
 }
