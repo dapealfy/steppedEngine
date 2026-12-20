@@ -13,6 +13,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Theme, Window, WindowId};
 
+use crate::cli::Flight;
 use crate::perf::{Bench, Frame};
 use crate::studio::Studio;
 
@@ -23,12 +24,13 @@ const IDLE: Duration = Duration::from_secs(1);
 /// Not an sRGB format: egui blends in gamma space, and the renderer encodes its own output.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-pub fn run(bench: Option<Duration>) -> Result<(), Box<dyn Error>> {
+pub fn run(flight: Option<Flight>) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
     let mut shell = Shell {
         gpu: Gpu::open()?,
         main: None,
-        bench: bench.map(Bench::new),
+        bench: flight.map(|flight| Bench::new(flight.length)),
+        flight,
         failure: None,
     };
     event_loop.run_app(&mut shell)?;
@@ -39,6 +41,7 @@ struct Shell {
     gpu: Gpu,
     main: Option<MainWindow>,
     bench: Option<Bench>,
+    flight: Option<Flight>,
     failure: Option<Box<dyn Error>>,
 }
 
@@ -58,7 +61,7 @@ struct MainWindow {
 impl ApplicationHandler for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.main.is_none() {
-            match MainWindow::open(&self.gpu, event_loop) {
+            match MainWindow::open(&self.gpu, event_loop, self.flight) {
                 Ok(main) => self.main = Some(main),
                 Err(error) => self.fail(event_loop, error),
             }
@@ -134,7 +137,11 @@ impl Shell {
 }
 
 impl MainWindow {
-    fn open(gpu: &Gpu, event_loop: &ActiveEventLoop) -> Result<Self, Box<dyn Error>> {
+    fn open(
+        gpu: &Gpu,
+        event_loop: &ActiveEventLoop,
+        flight: Option<Flight>,
+    ) -> Result<Self, Box<dyn Error>> {
         let attributes = Window::default_attributes()
             .with_title("Terrain Studio")
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
@@ -150,7 +157,10 @@ impl MainWindow {
         config.color_space = wgpu::SurfaceColorSpace::Srgb;
         surface.configure(&gpu.device, &config);
 
-        let studio = Studio::new(gpu, FORMAT);
+        let mut studio = Studio::new(gpu, FORMAT);
+        if let Some(flight) = flight {
+            studio.view.resolution = flight.resolution;
+        }
         let input = egui_winit::State::new(
             studio.context().clone(),
             ViewportId::ROOT,

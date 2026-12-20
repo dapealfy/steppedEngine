@@ -101,6 +101,8 @@ fn ground(@builtin(vertex_index) index: u32, tile: Patch) -> Varyings {
 
 @vertex
 fn ground_shadow(@builtin(vertex_index) index: u32, tile: Patch) -> @builtin(position) vec4f {
+    // Exactly the ground that the camera sees. A coarser one would cut across
+    // hollows and shade the real ground below it.
     let cascade = (tile.bits >> 8u) & 255u;
     return frame.cascades[cascade].matrix * vec4f(place(tile, cell_of(index)), 1.0);
 }

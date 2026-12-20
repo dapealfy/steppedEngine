@@ -14,7 +14,8 @@ Terrain Studio
       --eye X,Y,Z                     where the camera stands, in metres
       --target X,Y,Z                  what it looks at
       --sun DIRECTION,HEIGHT          in degrees, clockwise from north and above the horizon
-  terrain-studio --bench SECONDS      open the app, keep the camera turning, print measurements
+  terrain-studio --bench SECONDS      open the app, fly over the scene, print measurements
+      --resolution PERCENT            draw the scene smaller, from 25 to 100
 
 X points east, Y up and Z south. A height like +20 is measured from the ground.
 ";
@@ -22,8 +23,16 @@ X points east, Y up and Z south. A height like +20 is measured from the ground.
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Help,
-    Window { bench: Option<Duration> },
+    Window { bench: Option<Flight> },
     Screenshot(Shot),
+}
+
+/// A measured flight over the scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flight {
+    pub length: Duration,
+    /// Scene pixels per window pixel, along each side.
+    pub resolution: f32,
 }
 
 #[derive(Debug, PartialEq)]
@@ -48,7 +57,7 @@ pub struct Spot {
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, String> {
     let mut arguments = arguments.into_iter();
     let (mut file, mut bench, mut size) = (None, None, None);
-    let (mut eye, mut target, mut sun) = (None, None, None);
+    let (mut eye, mut target, mut sun, mut resolution) = (None, None, None, None);
     let mut ui = false;
     while let Some(name) = arguments.next() {
         let mut value = || {
@@ -61,6 +70,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             "--ui" => ui = true,
             "--screenshot" => file = Some(PathBuf::from(value()?)),
             "--bench" => bench = Some(seconds(&value()?)?),
+            "--resolution" => resolution = Some(percentage(&value()?)?),
             "--size" => size = Some(dimensions(&value()?)?),
             "--eye" => eye = Some(spot(&value()?)?),
             "--target" => target = Some(spot(&value()?)?),
@@ -72,10 +82,17 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
         if ui || size.is_some() || eye.is_some() || target.is_some() || sun.is_some() {
             return Err("--ui, --size, --eye, --target and --sun only go with --screenshot".into());
         }
+        if resolution.is_some() && bench.is_none() {
+            return Err("--resolution only goes with --bench".into());
+        }
+        let bench = bench.map(|length| Flight {
+            length,
+            resolution: resolution.unwrap_or(1.0),
+        });
         return Ok(Request::Window { bench });
     };
-    if bench.is_some() {
-        return Err("--bench measures the window, so it can't go with --screenshot".into());
+    if bench.is_some() || resolution.is_some() {
+        return Err("--bench and --resolution can't go with --screenshot".into());
     }
     let default_size = if ui {
         uvec2(2560, 1600)
@@ -98,6 +115,14 @@ fn seconds(text: &str) -> Result<Duration, String> {
         .filter(|&seconds: &u64| seconds > 0)
         .map(Duration::from_secs)
         .ok_or_else(|| format!("{text} is not a number of seconds"))
+}
+
+fn percentage(text: &str) -> Result<f32, String> {
+    text.parse()
+        .ok()
+        .filter(|percent| (25.0..=100.0).contains(percent))
+        .map(|percent: f32| percent / 100.0)
+        .ok_or_else(|| format!("{text} is not a percentage from 25 to 100"))
 }
 
 fn dimensions(text: &str) -> Result<UVec2, String> {
@@ -145,8 +170,13 @@ mod tests {
     #[test]
     fn opens_a_window_by_default() {
         assert_eq!(parse(""), Ok(Request::Window { bench: None }));
-        let bench = Some(Duration::from_secs(600));
-        assert_eq!(parse("--bench 600"), Ok(Request::Window { bench }));
+        let flight = |resolution| {
+            let length = Duration::from_secs(600);
+            let bench = Some(Flight { length, resolution });
+            Ok(Request::Window { bench })
+        };
+        assert_eq!(parse("--bench 600"), flight(1.0));
+        assert_eq!(parse("--bench 600 --resolution 50"), flight(0.5));
     }
 
     #[test]
@@ -186,6 +216,8 @@ mod tests {
             "--sun 120,5",
             "--screenshot a.png --bench 5",
             "--bench 0",
+            "--bench 5 --resolution 10",
+            "--resolution 50",
             "--ui",
             "--nonsense",
         ] {

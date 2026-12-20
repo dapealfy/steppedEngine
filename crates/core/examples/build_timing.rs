@@ -1,5 +1,5 @@
 //! Measures how long terrain takes to build, to keep sliders responsive:
-//! `cargo run --release -p studio-core --example timing`
+//! `cargo run --release -p studio-core --example build_timing`
 
 use std::time::Instant;
 

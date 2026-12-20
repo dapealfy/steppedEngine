@@ -380,12 +380,13 @@ fn patch_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 }
 
 /// Two triangles for every quad, counter-clockwise from above. The north-west
-/// quarter comes first, so that it can be drawn alone.
+/// quarter comes first, so that it can be drawn alone. Quads go in narrow
+/// columns, because the GPU only remembers the last few corners it has placed.
 fn patch_indices() -> Vec<u16> {
     let mut quads: Vec<(u32, u32)> = (0..QUADS)
         .flat_map(|z| (0..QUADS).map(move |x| (x, z)))
         .collect();
-    quads.sort_by_key(|&(x, z)| x.max(z) >= QUADS / 2);
+    quads.sort_by_key(|&(x, z)| (x.max(z) >= QUADS / 2, x / 8, z, x));
     quads
         .into_iter()
         .flat_map(|(x, z)| {

@@ -89,11 +89,15 @@ impl Studio {
         let layers = &self.document.scene().layers;
         let dragging = self.ctx.input(|input| input.pointer.any_down());
         let drafting = dragging && !self.terrain.shows(layers);
-        let shown = if drafting {
-            &mut self.draft
+        let (shown, other) = if drafting {
+            (&mut self.draft, &mut self.terrain)
         } else {
-            &mut self.terrain
+            (&mut self.terrain, &mut self.draft)
         };
+        // Heights still on their way from the other one would turn up much later.
+        if other.heights_pending() {
+            other.take_heights(gpu);
+        }
         shown.build(gpu, layers);
         if shown.heights_pending() {
             self.ctx.request_repaint();
