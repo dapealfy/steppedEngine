@@ -1,5 +1,7 @@
 [package]
 name = "terrain-studio"
+# What plain `cargo run` starts, among the programs of the whole workspace.
+default-run = "terrain-studio"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
