@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+studio-core.workspace = true
 axum.workspace = true
 base64.workspace = true
 rmcp.workspace = true

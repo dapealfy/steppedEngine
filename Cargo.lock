@@ -2614,6 +2614,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "studio-core",
  "tokio",
 ]
 

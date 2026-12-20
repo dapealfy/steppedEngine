@@ -1,0 +1,218 @@
+//! The tools and how they are explained to an AI.
+
+use std::sync::Arc;
+
+use rmcp::model::{Implementation, ServerCapabilities, ServerConfig, Tool, ToolAnnotations};
+use schemars::{JsonSchema, SchemaGenerator};
+use serde_json::{Map, Value};
+
+use crate::calls::*;
+
+const INSTRUCTIONS: &str = "\
+Terrain Studio is an app that builds landscapes. You work in the running app while a person watches.
+
+Axes: X points east, Y up and Z south. Places on the ground are written [x, z], in metres from the middle of the world, so north is negative z. Heights are in metres, and the sea usually lies at 0. Compass bearings are in degrees: 0 is north, 90 is east.
+
+Work in a loop: look, change, look again. Begin with get_scene, which gives the size of the world and the IDs of everything in it. Every change returns what it did and warns about problems. Then check it with capture_view: a map shows where things are, and a camera close to the ground shows what a visitor sees.
+
+The ground is a stack of layers. Each one changes what the layers below it made. Put large forms first (island, mountains, canyons), then noise for detail, with masks to keep it off beaches and building sites, then sculpting on top. Coordinates on a captured map are exact enough to place things with.
+
+The person may change the scene as well, so look again before you rely on what you saw earlier. Do not remove or undo what you did not make unless you are asked to. Use batch for changes that only make sense together. Save only when asked to, or when the project already has a name.";
+
+pub fn info() -> ServerConfig {
+    let capabilities = ServerCapabilities::builder().enable_tools().build();
+    ServerConfig::new(capabilities)
+        .with_server_info(
+            Implementation::new("terrain-studio", env!("CARGO_PKG_VERSION"))
+                .with_title("Terrain Studio"),
+        )
+        .with_instructions(INSTRUCTIONS)
+}
+
+/// What a tool does to the scene.
+enum Effect {
+    /// Only looks.
+    Looks,
+    /// Changes something, and can be undone.
+    Changes,
+    /// Replaces the open project.
+    Replaces,
+}
+
+pub fn tools() -> Vec<Tool> {
+    use Effect::{Changes, Looks, Replaces};
+    vec![
+        tool::<Nothing>(
+            "get_scene",
+            "Look at the scene",
+            "Returns the project, the size of the world, the sun, the sea, all layers from bottom to top with their settings, and the lakes. Begin with this.",
+            Looks,
+        ),
+        tool::<QueryTerrain>(
+            "query_terrain",
+            "Measure the ground",
+            "Returns height, slope and the direction of the slope at given places or along a line, or heights on a grid. Give exactly one of `points`, `line` and `grid`.",
+            Looks,
+        ),
+        tool::<FindSites>(
+            "find_sites",
+            "Find places",
+            "Finds flat ground to build on, peaks, ridges, cliffs, beaches, or hollows that can hold a lake, with their measurements.",
+            Looks,
+        ),
+        tool::<CaptureView>(
+            "capture_view",
+            "Take a picture",
+            "Returns a picture: a map from straight above with coordinates, an overview, what the user sees, or the view of any camera. This is how you see your work.",
+            Looks,
+        ),
+        tool::<EditLayers>(
+            "edit_layers",
+            "Change the layers",
+            "Adds, changes, moves and removes the layers that the ground is made of. Everything in one call is one step to undo. Returns the IDs, the part of the ground that changed, and warnings.",
+            Changes,
+        ),
+        tool::<Sculpt>(
+            "sculpt",
+            "Sculpt the ground",
+            "Shapes the ground with a brush along a path: raise, lower, smooth, flatten (for building sites and roads) or stamp (a peak, a crater and so on). It works on a sculpting layer above the other layers.",
+            Changes,
+        ),
+        tool::<PaintMask>(
+            "paint_mask",
+            "Paint a mask",
+            "Paints by hand where a layer applies.",
+            Changes,
+        ),
+        tool::<ImportHeightmap>(
+            "import_heightmap",
+            "Import a heightmap",
+            "Adds a layer that takes its heights from a picture file.",
+            Changes,
+        ),
+        tool::<CreateLake>(
+            "create_lake",
+            "Create a lake",
+            "Fills a hollow of the ground with water. It never stands higher than the rim. `find_sites` with kind `hollow` finds places.",
+            Changes,
+        ),
+        tool::<UpdateObject>(
+            "update_object",
+            "Change a lake",
+            "Changes the name, the place or the level of a lake.",
+            Changes,
+        ),
+        tool::<DeleteObject>(
+            "delete_object",
+            "Delete a lake",
+            "Deletes a lake by its ID.",
+            Changes,
+        ),
+        tool::<SetEnvironment>(
+            "set_environment",
+            "Set sun and sea",
+            "Moves the sun, sets the height of the sea or takes it away.",
+            Changes,
+        ),
+        tool::<Batch>(
+            "batch",
+            "Make several changes at once",
+            "Runs several changes as one step to undo. If one of them fails, none of them has happened. It takes the tools that change the scene, with their usual arguments.",
+            Changes,
+        ),
+        tool::<Steps>(
+            "undo",
+            "Undo",
+            "Takes back the latest changes, whoever made them, and returns what they were.",
+            Changes,
+        ),
+        tool::<Steps>("redo", "Redo", "Brings back what was undone last.", Changes),
+        tool::<Nothing>(
+            "list_projects",
+            "List the projects",
+            "Returns the names of the saved projects.",
+            Looks,
+        ),
+        tool::<NewProject>(
+            "new_project",
+            "Start a new project",
+            "Replaces the open project with level ground or an example. It is refused while there are unsaved changes: save them first.",
+            Replaces,
+        ),
+        tool::<OpenProject>(
+            "open_project",
+            "Open a project",
+            "Opens a saved project. It is refused while there are unsaved changes: save them first.",
+            Replaces,
+        ),
+        tool::<SaveProject>(
+            "save_project",
+            "Save the project",
+            "Saves the project in the user's folder for projects. The first time it needs a name.",
+            Replaces,
+        ),
+    ]
+}
+
+fn tool<T: JsonSchema>(
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    effect: Effect,
+) -> Tool {
+    let mut tool = Tool::new(name, description, Arc::new(schema::<T>()));
+    tool.annotations = Some(
+        ToolAnnotations::with_title(title)
+            .read_only(matches!(effect, Effect::Looks))
+            // Nothing is ever lost: changes can be undone, and unsaved ones are protected.
+            .destructive(false)
+            .open_world(false),
+    );
+    tool
+}
+
+fn schema<T: JsonSchema>() -> Map<String, Value> {
+    let schema = SchemaGenerator::default().into_root_schema_for::<T>();
+    let mut schema = match serde_json::to_value(schema) {
+        Ok(Value::Object(schema)) => schema,
+        other => unreachable!("structs have schemas that are objects, not {other:?}"),
+    };
+    for noise in ["$schema", "title", "description"] {
+        schema.remove(noise);
+    }
+    // Some clients insist on it even if there is nothing to ask for.
+    schema
+        .entry("properties")
+        .or_insert_with(|| Map::new().into());
+    schema
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_is_strict_and_known() {
+        for tool in tools() {
+            let schema = &tool.input_schema;
+            assert_eq!(schema["type"], "object", "{}", tool.name);
+            assert_eq!(schema["additionalProperties"], false, "{}", tool.name);
+            assert!(tool.description.unwrap().len() > 20);
+            // Nothing at all is an answer about arguments, not about the tool.
+            if let Err(problem) = Call::parse(&tool.name, Value::Object(Map::new())) {
+                assert!(
+                    problem.contains("missing field"),
+                    "{}: {problem}",
+                    tool.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn schemas_stay_small_enough_to_read() {
+        let all = serde_json::to_string(&tools()).unwrap();
+        println!("{} characters of tools", all.len());
+        assert!(all.len() < 40_000, "{} characters", all.len());
+    }
+}

@@ -510,7 +510,7 @@ impl MaskRule {
         ];
         if self.by == MaskBy::Noise {
             settings.push(Setting::new(
-                "Patch size",
+                "Size",
                 Unit::Metres,
                 5.0..=2000.0,
                 &mut self.size,

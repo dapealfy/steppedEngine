@@ -1,1 +1,15 @@
-//! The tools that let an AI build scenes in the running app.
+//! Lets an AI work in the running app, over the Model Context Protocol.
+//!
+//! The server lives inside the app and only listens to this computer. Programs
+//! that can't talk to it directly use the bridge, `terrain-mcp`.
+
+pub mod bridge;
+mod calls;
+mod connection;
+mod http;
+mod server;
+mod tools;
+
+pub use calls::*;
+pub use connection::{Connection, support_folder};
+pub use server::{App, Reply, Server};
