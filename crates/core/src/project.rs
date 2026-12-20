@@ -16,8 +16,9 @@ use crate::{LayerKind, MaskBy, Picture, Raster, Scene, Tile};
 
 const SCENE: &str = "scene.json";
 const MAPS: &str = "maps";
+const MODELS: &str = "models";
 /// Goes up when older versions of the app can't read what this one writes.
-const FORMAT: u64 = 1;
+const FORMAT: u64 = 2;
 /// As many samples a side as the largest world has.
 const MAX_SIDE: usize = 4097;
 /// How a file with a painted map begins.
@@ -86,6 +87,15 @@ pub fn save(scene: &Scene, folder: &Path) -> Result<(), ProjectError> {
             }
         }
     }
+    for (index, planting) in scene.plantings.iter().enumerate() {
+        for (number, rule) in planting.mask.iter().enumerate() {
+            if rule.by == MaskBy::Painted {
+                let map = store(&map_to_bytes(&rule.map), "map")?;
+                text["plantings"][index]["mask"][number]["map"] = map;
+            }
+        }
+    }
+    keep_models(scene, &folder.join(MODELS))?;
     tidy(&mut text);
     let whole = json!({ "format": FORMAT, "scene": text });
     let whole = serde_json::to_string_pretty(&whole).expect("it is plain data");
@@ -104,6 +114,29 @@ pub fn save(scene: &Scene, folder: &Path) -> Result<(), ProjectError> {
     Ok(())
 }
 
+/// Copies the prepared models of a scene into its project. Those that nothing
+/// uses any more stay until the project is opened again, because undoing can
+/// still bring them back.
+fn keep_models(scene: &Scene, models: &Path) -> Result<(), ProjectError> {
+    for import in &scene.imports {
+        let to = models.join(&import.file);
+        if to.is_file() {
+            continue;
+        }
+        let draft = to.with_extension("part");
+        let copy = || {
+            fs::create_dir_all(models)?;
+            fs::copy(&import.path, &draft)?;
+            fs::rename(&draft, &to)
+        };
+        copy().map_err(|error| {
+            let _ = fs::remove_file(&draft);
+            ProjectError::Disk(import.path.clone(), error)
+        })?;
+    }
+    Ok(())
+}
+
 pub fn load(folder: &Path) -> Result<Scene, ProjectError> {
     let path = folder.join(SCENE);
     let text = fs::read_to_string(&path).map_err(|error| match error.kind() {
@@ -115,7 +148,8 @@ pub fn load(folder: &Path) -> Result<Scene, ProjectError> {
     let broken = |problem: String| ProjectError::Broken(path.clone(), problem);
     let whole: Value = serde_json::from_str(&text).map_err(|error| broken(error.to_string()))?;
     match whole["format"].as_u64() {
-        Some(FORMAT) => {}
+        // The first format had no plants.
+        Some(1..=FORMAT) => {}
         Some(later) if later > FORMAT => return Err(ProjectError::TooNew),
         _ => return Err(broken("it does not say which format it has".into())),
     }
@@ -158,8 +192,46 @@ pub fn load(folder: &Path) -> Result<Scene, ProjectError> {
             }
         }
     }
+    for (index, planting) in scene.plantings.iter_mut().enumerate() {
+        for (number, rule) in planting.mask.iter_mut().enumerate() {
+            if rule.by == MaskBy::Painted {
+                rule.map = map(&text["plantings"][index]["mask"][number]["map"])?;
+            }
+        }
+    }
+    let models = folder.join(MODELS);
+    for import in &mut scene.imports {
+        if !is_model_name(&import.file) {
+            return Err(broken("a model has no proper file name".into()));
+        }
+        import.path = models.join(&import.file);
+        if !import.path.is_file() {
+            let missing = io::Error::from(io::ErrorKind::NotFound);
+            return Err(ProjectError::Disk(import.path.clone(), missing));
+        }
+    }
     check_scene(&mut scene).map_err(|error| broken(error.to_string()))?;
+    for file in fs::read_dir(&models).into_iter().flatten().flatten() {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if is_model_name(&name) && !scene.imports.iter().any(|it| it.file == name) {
+            // A file that can't be deleted does no harm.
+            let _ = fs::remove_file(file.path());
+        }
+    }
     Ok(scene)
+}
+
+/// The name of a prepared model with this content.
+pub fn model_name(bytes: &[u8]) -> String {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    format!("{:016x}.model", hasher.finish())
+}
+
+fn is_model_name(name: &str) -> bool {
+    let hash = name.strip_suffix(".model").unwrap_or_default();
+    hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// The names that [`save`] gives to maps.

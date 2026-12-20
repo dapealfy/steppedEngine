@@ -109,7 +109,10 @@ impl Studio {
 
     /// Loads textures and models. Without them the app works, but looks plain.
     pub fn load_library(&mut self, gpu: &Gpu) {
-        if let Err(problem) = self.renderer.load(gpu, &studio_assets::library()) {
+        if let Err(problem) = self
+            .renderer
+            .load(gpu, &studio_assets::library_folder(), &[])
+        {
             eprintln!("{problem}");
             self.tell(
                 "Textures are missing. Run scripts/fetch-assets.py, then cargo run --release --bin prepare-assets.".into(),
@@ -287,6 +290,7 @@ impl Studio {
             terrain: self.ground.shown(),
             heights: self.ground.heights(),
             pools: self.ground.pools(),
+            revision: self.ground.revision(),
         };
         let view = View {
             camera: self.view.camera,
@@ -367,12 +371,14 @@ impl Studio {
             grid: self.view.grid,
             brush: brush::ring(&self.brush, pointer),
             clear_air: false,
+            time: self.ctx.input(|input| input.time) as f32,
         };
         let world = World {
             scene: self.document.scene(),
             terrain: self.ground.shown(),
             heights: self.ground.heights(),
             pools: self.ground.pools(),
+            revision: self.ground.revision(),
         };
         self.renderer.draw(
             gpu,

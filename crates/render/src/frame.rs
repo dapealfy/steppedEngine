@@ -31,7 +31,8 @@ pub struct FrameUniforms {
     pub sea: f32,
     pub snow: f32,
     pub haze: f32,
-    pub _pad: f32,
+    /// Seconds, for whatever moves in the wind.
+    pub time: f32,
     /// Where a brush points: its place, its radius, and where it begins to fade.
     pub brush: Vec4,
     pub cascades: [Cascade; CASCADES],
@@ -45,6 +46,11 @@ pub struct Cascade {
     pub texel: f32,
     pub end: f32,
     _pad: [f32; 2],
+}
+
+impl Cascade {
+    /// Whatever stands this far towards the sun still throws its shadow, in metres.
+    pub const BEHIND: f32 = 4000.0;
 }
 
 pub fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
@@ -62,9 +68,6 @@ pub fn cascades(
     nearest: f32,
     furthest: f32,
 ) -> [Cascade; CASCADES] {
-    // Casters this far towards the sun still throw their shadow.
-    const BEHIND: f32 = 4000.0;
-
     // Moving the camera changes the range all the time. Coarse steps keep the
     // shadow maps from changing with it, which would make shadows flicker.
     let step = |metres: f32, round: fn(f32) -> f32| (round(metres.log2() * 2.0) * 0.5).exp2();
@@ -79,7 +82,8 @@ pub fn cascades(
         let share = (index + 1) as f32 / CASCADES as f32;
         let even = near + (far - near) * share;
         let by_ratio = near * (far / near).powf(share);
-        let end = even + (by_ratio - even) * 0.92;
+        // Mostly by ratio, so that even the shadows of leaves are sharp up close.
+        let end = even + (by_ratio - even) * 0.98;
 
         // The smallest sphere around this part of the view. A sphere keeps its
         // size when the camera turns.
@@ -99,7 +103,7 @@ pub fn cascades(
             x + radius,
             y - radius,
             y + radius,
-            -centre.z - radius - BEHIND,
+            -centre.z - radius - Cascade::BEHIND,
             -centre.z + radius,
         );
         Cascade {
@@ -130,6 +134,14 @@ impl Volume {
     #[cfg(test)]
     pub fn everything() -> Self {
         Self { planes: vec![] }
+    }
+
+    /// Its sides, facing inwards. Multiplied with a place they give its distance.
+    pub fn sides(&self) -> [Vec4; 5] {
+        std::array::from_fn(|index| {
+            let plane = self.planes.get(index).copied().unwrap_or(Vec4::W);
+            plane / plane.truncate().length().max(1e-9)
+        })
     }
 
     /// Whether a box may be partly inside. It errs on the side of yes.

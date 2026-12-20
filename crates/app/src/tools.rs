@@ -409,12 +409,14 @@ impl Desk<'_> {
             terrain: ground.shown(),
             heights,
             pools: ground.pools(),
+            revision: ground.revision(),
         };
         let view = View {
             camera,
             grid: false,
             brush: None,
             clear_air: is_map,
+            time: 0.0,
         };
         let mut pixels = studio.renderer.picture(self.gpu, world, &view, size);
         if is_map {

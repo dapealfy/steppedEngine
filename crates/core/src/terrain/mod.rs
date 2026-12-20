@@ -11,10 +11,10 @@ use std::sync::{Arc, mpsc};
 use wgpu::util::DeviceExt;
 
 use crate::{Area, Gpu, Layer, Picture, Raster, Scene};
-use atlas::Atlas;
 use passes::{LayerViews, Parameters, Part, Pass, Passes};
 use steps::{Step, repainted, steps};
 
+pub use atlas::Atlas;
 pub use field::HeightField;
 
 /// Uniform buffers are read at offsets that are multiples of this.

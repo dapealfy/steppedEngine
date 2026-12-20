@@ -180,7 +180,7 @@ pub struct Ground {
 impl Ground {
     pub fn new(
         gpu: &Gpu,
-        [frame, light]: [&wgpu::BindGroupLayout; 2],
+        [frame, light, nothing, plants]: [&wgpu::BindGroupLayout; 4],
         target: wgpu::TextureFormat,
         depth: wgpu::TextureFormat,
         samples: u32,
@@ -226,10 +226,13 @@ impl Ground {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let pipeline = |vertex: &str, shaded: bool, cull_mode| {
-            let groups = [Some(frame), Some(&layout), shaded.then_some(light)];
+            // The same groups as everything else in the same pass, even those that are
+            // not used. With gaps, wgpu 30 mixes up the textures on Metal.
+            let third = if shaded { light } else { nothing };
+            let groups = [Some(frame), Some(&layout), Some(third), Some(plants)];
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(vertex),
-                bind_group_layouts: if shaded { &groups } else { &groups[..2] },
+                bind_group_layouts: &groups,
                 immediate_size: 0,
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -406,7 +409,7 @@ impl Ground {
         pass.draw(0..QUADS * 6, batch.walls.clone());
     }
 
-    /// Draws the terrain into a shadow map. Expects the frame to be bound.
+    /// Draws the terrain into a shadow map. Expects the other groups to be bound.
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
         pass.set_pipeline(&self.shadow);
         self.draw_patches(pass, batch);

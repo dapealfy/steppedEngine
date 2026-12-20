@@ -50,6 +50,7 @@ fn main() {
             terrain: &terrain,
             heights,
             pools: &[],
+            revision: 0,
         };
         let view = View {
             camera,

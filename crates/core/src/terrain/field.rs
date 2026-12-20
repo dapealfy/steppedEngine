@@ -134,6 +134,29 @@ impl HeightField {
         self.bounds[level][z * side + x]
     }
 
+    /// How low and how high the ground is between two corners. It may look a
+    /// little further around.
+    pub fn range_between(&self, low: glam::Vec2, high: glam::Vec2) -> (f32, f32) {
+        let wide = (high - low).max_element();
+        let mut level = 0;
+        while level < self.coarsest() && Self::TILE * (1 << level) as f32 <= wide {
+            level += 1;
+        }
+        let last = (1 << (self.coarsest() - level)) - 1;
+        let tile = |metres: f32| {
+            let at = (metres + 0.5 * self.size) / (Self::TILE * (1 << level) as f32);
+            (at.max(0.0) as usize).min(last)
+        };
+        let mut range = (f32::MAX, f32::MIN);
+        for z in tile(low.y)..=tile(high.y) {
+            for x in tile(low.x)..=tile(high.x) {
+                let (low, high) = self.bounds(level, x, z);
+                range = (range.0.min(low), range.1.max(high));
+            }
+        }
+        range
+    }
+
     /// The lowest and highest point of all.
     pub fn range(&self) -> (f32, f32) {
         self.bounds[self.bounds.len() - 1][0]

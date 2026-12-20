@@ -1,0 +1,1491 @@
+//! Plants, rocks and models. The GPU grows them from rules wherever something
+//! looks, and decides itself what to draw: see grow.wgsl, arrange.wgsl and
+//! plants.wgsl. The processor only says which squares of ground to go through.
+
+use std::path::{Path, PathBuf};
+
+use bytemuck::{Pod, Zeroable};
+use glam::{EulerRot, Quat, Vec2, Vec3, Vec4, vec2, vec3};
+use studio_assets::library::{self, Form, ModelIndex, Stack};
+use studio_assets::mesh::Packed;
+use studio_assets::{Format, Pack};
+use studio_core::{
+    Atlas, Gpu, Group, HeightField, MaskBy, Object, Planting, Pool, Raster, Scene, Terrain,
+    find_built_in,
+};
+use wgpu::util::DeviceExt;
+
+use crate::World;
+use crate::frame::{Cascade, SHADOW_SIZE, Volume};
+
+/// The camera and the nearest three shadow maps. These numbers match growth.wgsl.
+pub const VIEWS: usize = 4;
+const MODELS: usize = 96;
+const VERSIONS: usize = 4;
+const LISTS: usize = VIEWS * MODELS * VERSIONS;
+/// Cells along each side of a tile.
+const CELLS: f32 = 16.0;
+/// Stands for "no version" in a model's shadows.
+const NONE: u32 = 9;
+
+/// How many plants, and how many uses of them in all views, a frame has room for.
+const MOST_INSTANCES: u32 = 260_000;
+const MOST_USES: u32 = 420_000;
+const MOST_TILES: usize = 16_384;
+/// Texels along each side of the map that says where trees cover the ground.
+const COVER: u32 = 1024;
+
+/// Versions with holes come this many draws after the solid ones, and pictures
+/// from all sides as many after those.
+const DRAWS: usize = 7 * MODELS;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct Rule {
+    by: u32,
+    invert: u32,
+    low: f32,
+    high: f32,
+    fade: f32,
+    size: f32,
+    _pad: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct PlantingData {
+    cell: f32,
+    seed: u32,
+    choices: u32,
+    count: u32,
+    smallest: f32,
+    largest: f32,
+    lean: f32,
+    sink: f32,
+    rules: u32,
+    painted: u32,
+    reach: f32,
+    lowest: f32,
+    crowns: f32,
+    _pad: [f32; 3],
+    mask: [Rule; Planting::MAX_RULES],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct Model {
+    centre: Vec3,
+    radius: f32,
+    height: f32,
+    sheet: f32,
+    sheet_radius: f32,
+    versions: u32,
+    sheet_centre: Vec3,
+    reach: f32,
+    needs: [f32; 4],
+    shadows: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct Version {
+    corner: i32,
+    solid: [u32; 2],
+    cutout: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct Choice {
+    until: f32,
+    model: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct Tile {
+    x: i32,
+    z: i32,
+    planting: u32,
+    views: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct Instance {
+    position: Vec3,
+    scale: f32,
+    turn: [f32; 4],
+    model: u32,
+    tone: f32,
+    phase: f32,
+    _pad: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Growth {
+    sides: [[Vec4; 6]; VIEWS],
+    pixels: f32,
+    models: u32,
+    objects: u32,
+    map_tiles: u32,
+    map_step: u32,
+    most_instances: u32,
+    most_uses: u32,
+    square: u32,
+    plantings: u32,
+    _pad: [u32; 3],
+}
+
+/// Models on the GPU: those of the library, and those of the project.
+struct Models {
+    forms: Vec<Form>,
+    corners: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    table: wgpu::Buffer,
+    versions: wgpu::Buffer,
+    /// Colours and normals, up close and as pictures from all sides.
+    textures: [wgpu::TextureView; 4],
+    /// The first index of the square that shows a picture.
+    square: u32,
+}
+
+/// What the buffers were last filled from.
+#[derive(Default)]
+struct Known {
+    plantings: Vec<Planting>,
+    sea: Option<f32>,
+    spacing: f32,
+    objects: Vec<Object>,
+    ground: u64,
+    pools: Option<Vec<Pool>>,
+    heights: Option<wgpu::Texture>,
+}
+
+pub struct Plants {
+    /// Layout of what drawing needs, bind group 3.
+    pub layout: wgpu::BindGroupLayout,
+    models: Models,
+    sampler: wgpu::Sampler,
+    group: wgpu::BindGroup,
+    grow: Passes,
+    buffers: Buffers,
+    atlas: Atlas,
+    lakes: wgpu::Texture,
+    /// How much of the ground lies below trees, and whether that is up to date.
+    cover: wgpu::Texture,
+    cover_group: wgpu::BindGroup,
+    covered: bool,
+    surface_sampler: wgpu::Sampler,
+    maps: Option<wgpu::BindGroup>,
+    rules: Option<wgpu::BindGroup>,
+    known: Known,
+    /// For each planting that is shown: what the shader needs, and how to find
+    /// the squares where it may grow.
+    shown: Vec<Shown>,
+    objects: u32,
+    solid: wgpu::RenderPipeline,
+    cutout: [wgpu::RenderPipeline; 2],
+    sheet: [wgpu::RenderPipeline; 2],
+    solid_shadow: wgpu::RenderPipeline,
+    cutout_shadow: wgpu::RenderPipeline,
+    sheet_shadow: wgpu::RenderPipeline,
+}
+
+struct Shown {
+    data: PlantingData,
+    /// The heights that its rules leave over.
+    heights: (f32, f32),
+    tallest: f32,
+}
+
+struct Passes {
+    frame: wgpu::BindGroup,
+    maps_layout: wgpu::BindGroupLayout,
+    rules_layout: wgpu::BindGroupLayout,
+    grow: wgpu::ComputePipeline,
+    place: wgpu::ComputePipeline,
+    cover: wgpu::ComputePipeline,
+    arrange: wgpu::ComputePipeline,
+    sort: wgpu::ComputePipeline,
+    arrange_group: Option<wgpu::BindGroup>,
+    sort_group: Option<wgpu::BindGroup>,
+}
+
+struct Buffers {
+    growth: wgpu::Buffer,
+    plantings: wgpu::Buffer,
+    tiles: wgpu::Buffer,
+    choices: wgpu::Buffer,
+    places: wgpu::Buffer,
+    objects: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    uses: wgpu::Buffer,
+    counters: wgpu::Buffer,
+    order: wgpu::Buffer,
+    sorted: wgpu::Buffer,
+    draws: wgpu::Buffer,
+    groups: wgpu::Buffer,
+}
+
+/// What the scene pass and the shadow passes are drawn with.
+pub struct Targets<'a> {
+    /// Layouts with four groups each: the frame, the terrain, the light (or
+    /// nothing), and the plants.
+    pub scene: &'a wgpu::PipelineLayout,
+    pub shadow: &'a wgpu::PipelineLayout,
+    pub light: wgpu::TextureFormat,
+    pub depth: wgpu::TextureFormat,
+    pub samples: u32,
+}
+
+/// Layout of bind group 3.
+pub fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let seen = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty,
+        count: None,
+    };
+    let stack = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+        multisampled: false,
+    };
+    let storage = wgpu::BufferBindingType::Storage { read_only: true };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("plants"),
+        entries: &[
+            buffer(0, storage),
+            buffer(1, storage),
+            buffer(2, wgpu::BufferBindingType::Uniform),
+            seen(3, stack),
+            seen(4, stack),
+            seen(5, stack),
+            seen(6, stack),
+            seen(
+                7,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+            seen(
+                8,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+        ],
+    })
+}
+
+impl Plants {
+    pub fn new(
+        gpu: &Gpu,
+        frame: &wgpu::Buffer,
+        layout: wgpu::BindGroupLayout,
+        targets: &Targets<'_>,
+    ) -> Self {
+        let device = &gpu.device;
+        let models = Models::none(gpu);
+        let buffers = Buffers::new(device);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("plants"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let cover = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cover"),
+            size: wgpu::Extent3d {
+                width: COVER,
+                height: COVER,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let group = draw_group(device, &layout, (&buffers, &cover), &models, &sampler);
+        let source = concat!(
+            include_str!("shaders/frame.wgsl"),
+            include_str!("shaders/atmosphere.wgsl"),
+            include_str!("shaders/light.wgsl"),
+            include_str!("shaders/plants.wgsl"),
+        );
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("plants"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline =
+            |vertex, fragment, kind| pipeline(device, &module, targets, vertex, fragment, kind);
+        use Kind::{Covering, Shadow, Shown as Front, Solid};
+        let grow = Passes::new(device, frame);
+        let cover_group = group_of(
+            device,
+            &grow.cover.get_bind_group_layout(3),
+            &[wgpu::BindingResource::TextureView(
+                &cover.create_view(&Default::default()),
+            )],
+        );
+        Self {
+            solid: pipeline("plant", Some("shade_solid"), Solid),
+            cutout: [
+                pipeline("plant", Some("cover_cutout"), Covering),
+                pipeline("plant", Some("shade_cutout"), Front),
+            ],
+            sheet: [
+                pipeline("sheet", Some("cover_sheet"), Covering),
+                pipeline("sheet", Some("shade_sheet"), Front),
+            ],
+            solid_shadow: pipeline("plant_shadow", None, Shadow),
+            cutout_shadow: pipeline("cutout_shadow", Some("keep_solid"), Shadow),
+            sheet_shadow: pipeline("sheet_shadow", Some("keep_solid_sheet"), Shadow),
+            layout,
+            models,
+            sampler,
+            group,
+            grow,
+            cover,
+            cover_group,
+            covered: false,
+            buffers,
+            atlas: Atlas::new(gpu),
+            lakes: lake_map(gpu, &[], 1.0),
+            surface_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("slopes"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            }),
+            maps: None,
+            rules: None,
+            known: Known::default(),
+            shown: Vec::new(),
+            objects: 0,
+        }
+    }
+
+    /// The forms of every asset, for whoever wants to know their size.
+    pub fn forms(&self) -> &[Form] {
+        &self.models.forms
+    }
+
+    /// Takes the models of the library, and those of a project from their own files.
+    pub fn load(&mut self, gpu: &Gpu, library: &Path, project: &[PathBuf]) -> Result<(), String> {
+        let path = library.join(library::FILE);
+        let paths = std::iter::once(&path).chain(project);
+        let packs = paths
+            .map(|path| Pack::open(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.models = Models::load(gpu, packs)?;
+        let device = &gpu.device;
+        self.group = draw_group(
+            device,
+            &self.layout,
+            (&self.buffers, &self.cover),
+            &self.models,
+            &self.sampler,
+        );
+        // Everything else depends on the models.
+        self.known = Known::default();
+        (self.rules, self.grow.arrange_group) = (None, None);
+        Ok(())
+    }
+
+    /// Finds out what there is to draw for the camera and the shadow maps.
+    /// `pixels` is how many of them a metre covers one metre ahead.
+    pub fn grow(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        world: &World<'_>,
+        eye: Vec3,
+        (camera, cascades): (&Volume, &[Cascade]),
+        pixels: f32,
+    ) {
+        self.follow(gpu, world);
+        let mut sides = [[Vec4::W; 6]; VIEWS];
+        sides[0][..5].copy_from_slice(&camera.sides());
+        for (sides, cascade) in sides[1..].iter_mut().zip(cascades) {
+            sides[..5].copy_from_slice(&Volume::new(cascade.matrix).sides());
+            sides[5] = sunward(cascade);
+        }
+        let mut tiles = self.tiles(world.heights, eye, &sides);
+        tiles.truncate(MOST_TILES);
+        let maps = self.shown.iter().find(|it| it.data.painted != u32::MAX);
+        let side = world.scene.resolution();
+        let growth = Growth {
+            sides,
+            pixels,
+            models: self.models.forms.len() as u32,
+            objects: self.objects,
+            map_tiles: if maps.is_some() {
+                side.div_ceil(Raster::TILE as u32)
+            } else {
+                1
+            },
+            // A draft of the terrain has fewer samples than the map.
+            map_step: (world.terrain.spacing() * (side - 1) as f32 / world.scene.size)
+                .round()
+                .max(1.0) as u32,
+            most_instances: MOST_INSTANCES,
+            most_uses: MOST_USES,
+            square: self.models.square,
+            plantings: self.shown.len() as u32,
+            _pad: [0; 3],
+        };
+        let queue = &gpu.queue;
+        queue.write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
+        queue.write_buffer(&self.buffers.tiles, 0, bytemuck::cast_slice(&tiles));
+
+        self.prepare_groups(gpu, world.terrain);
+        encoder.clear_buffer(&self.buffers.counters, 0, None);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("grow plants"),
+            timestamp_writes: None,
+        });
+        let passes = &self.grow;
+        pass.set_bind_group(0, &passes.frame, &[]);
+        pass.set_bind_group(1, &self.maps, &[]);
+        pass.set_bind_group(2, &self.rules, &[]);
+        if !std::mem::replace(&mut self.covered, true) {
+            pass.set_pipeline(&passes.cover);
+            pass.set_bind_group(3, &self.cover_group, &[]);
+            pass.dispatch_workgroups(COVER.div_ceil(8), COVER.div_ceil(8), 1);
+        }
+        if !tiles.is_empty() {
+            pass.set_pipeline(&passes.grow);
+            pass.dispatch_workgroups(tiles.len() as u32, 1, 1);
+        }
+        if self.objects > 0 {
+            pass.set_pipeline(&passes.place);
+            pass.dispatch_workgroups(self.objects.div_ceil(64), 1, 1);
+        }
+        drop(pass);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("arrange plants"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&passes.arrange);
+        pass.set_bind_group(0, &passes.arrange_group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+        drop(pass);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("sort plants"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&passes.sort);
+        pass.set_bind_group(0, &passes.sort_group, &[]);
+        pass.dispatch_workgroups_indirect(&self.buffers.groups, 0);
+    }
+
+    /// The bind group for drawing. Every pipeline in a pass expects it.
+    pub fn group(&self) -> &wgpu::BindGroup {
+        &self.group
+    }
+
+    /// Draws what the camera sees. Expects all four groups to be bound.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let ([cover, shade], [cover_sheet, shade_sheet]) = (&self.cutout, &self.sheet);
+        self.draw_view(pass, 0, [Some(&self.solid), Some(cover), Some(cover_sheet)]);
+        self.draw_view(pass, 0, [None, Some(shade), Some(shade_sheet)]);
+    }
+
+    /// Draws into the shadow map of a cascade.
+    pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, cascade: usize) {
+        let pipelines = [&self.solid_shadow, &self.cutout_shadow, &self.sheet_shadow].map(Some);
+        if cascade + 1 < VIEWS {
+            self.draw_view(pass, cascade + 1, pipelines);
+        }
+    }
+
+    fn draw_view(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: usize,
+        pipelines: [Option<&wgpu::RenderPipeline>; 3],
+    ) {
+        let models = self.models.forms.len() as u32;
+        if models == 0 {
+            return;
+        }
+        pass.set_vertex_buffer(0, self.models.corners.slice(..));
+        pass.set_index_buffer(self.models.indices.slice(..), wgpu::IndexFormat::Uint32);
+        let parts = [
+            (0, models * 3),
+            (3 * MODELS, models * 3),
+            (6 * MODELS, models),
+        ];
+        for (pipeline, (first, count)) in pipelines.into_iter().zip(parts) {
+            let Some(pipeline) = pipeline else { continue };
+            let offset = (view * DRAWS + first) * 20;
+            pass.set_pipeline(pipeline);
+            pass.multi_draw_indexed_indirect(&self.buffers.draws, offset as u64, count);
+        }
+    }
+
+    /// Brings the buffers up to date with the scene.
+    fn follow(&mut self, gpu: &Gpu, world: &World<'_>) {
+        let scene = world.scene;
+        let spacing = world.terrain.spacing();
+        let current = (&self.known.plantings, self.known.sea, self.known.spacing);
+        if current != (&scene.plantings, scene.sea, spacing) {
+            self.known.plantings.clone_from(&scene.plantings);
+            (self.known.sea, self.known.spacing) = (scene.sea, spacing);
+            self.follow_plantings(gpu, scene);
+        }
+        let current = (&self.known.objects, self.known.ground);
+        if current != (&scene.objects, world.revision) {
+            self.known.objects.clone_from(&scene.objects);
+            if self.known.ground != world.revision {
+                self.known.ground = world.revision;
+                self.covered = false;
+            }
+            self.follow_objects(gpu, scene, world.heights);
+        }
+        if self.known.pools.as_deref() != Some(world.pools) {
+            self.known.pools = Some(world.pools.to_vec());
+            self.lakes = lake_map(gpu, world.pools, scene.size);
+            self.maps = None;
+        }
+    }
+
+    fn follow_plantings(&mut self, gpu: &Gpu, scene: &Scene) {
+        self.covered = false;
+        let visible = || scene.plantings.iter().filter(|it| it.visible);
+        let maps: Vec<&Raster> = visible()
+            .filter_map(|it| it.map().map(AsRef::as_ref))
+            .collect();
+        self.atlas.hold(gpu, &maps);
+        let (mut choices, mut places): (Vec<Choice>, Vec<u32>) = (Vec::new(), Vec::new());
+        self.shown.clear();
+        for planting in visible() {
+            let first = choices.len();
+            let whole: f32 = planting.mix.iter().map(|it| it.share).sum();
+            let mut until = 0.0;
+            let (mut tallest, mut furthest, mut crown) = (0.0_f32, 0.0_f32, 0.0);
+            for part in &planting.mix {
+                let forms = || {
+                    let forms = self.models.forms.iter().enumerate();
+                    forms.filter(|(_, form)| form.asset == part.asset)
+                };
+                let count = forms().count().max(1) as f32;
+                for (index, form) in forms() {
+                    until += part.share / whole / count;
+                    tallest = tallest.max(form.high[1] - form.low[1]);
+                    furthest = furthest.max(reach(form));
+                    if form.sheet.is_some() {
+                        // Crowns are not quite as wide as the box around them.
+                        let wide = 0.4 * (form.high[0] - form.low[0] + form.high[2] - form.low[2]);
+                        let area = std::f32::consts::PI * (0.5 * wide).powi(2);
+                        crown += area * part.share / whole / count;
+                    }
+                    choices.push(Choice {
+                        until,
+                        model: index as u32,
+                    });
+                }
+            }
+            if choices.len() == first {
+                // The library is missing, or an imported model.
+                continue;
+            }
+            let painted = planting.map().map(|map| {
+                let first = places.len() as u32;
+                places.extend(self.atlas.places(map));
+                first
+            });
+            let tallest = tallest * planting.largest;
+            let data = self.planting_data(planting, scene);
+            let size = 0.5 * (planting.smallest + planting.largest);
+            let data = PlantingData {
+                reach: furthest * planting.largest,
+                crowns: crown * size * size * planting.density / 10_000.0,
+                choices: first as u32,
+                count: (choices.len() - first) as u32,
+                painted: painted.unwrap_or(u32::MAX),
+                ..data
+            };
+            let mut heights = (data.lowest, f32::MAX);
+            for rule in &planting.mask {
+                if rule.by == MaskBy::Height && !rule.invert {
+                    heights.0 = heights.0.max(rule.from - rule.fade);
+                    heights.1 = heights.1.min(rule.to + rule.fade);
+                }
+            }
+            self.shown.push(Shown {
+                data,
+                heights,
+                tallest,
+            });
+        }
+        let data: Vec<PlantingData> = self.shown.iter().map(|it| it.data).collect();
+        let device = &gpu.device;
+        let storage = |label, bytes: &[u8]| {
+            // Empty buffers can't be bound.
+            let bytes = if bytes.is_empty() { &[0; 256] } else { bytes };
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        };
+        self.buffers.plantings = storage("plantings", bytemuck::cast_slice(&data));
+        self.buffers.choices = storage("choices", bytemuck::cast_slice(&choices));
+        self.buffers.places = storage("painted places", bytemuck::cast_slice(&places));
+        // The atlas may have moved to a larger texture.
+        (self.rules, self.maps) = (None, None);
+    }
+
+    fn planting_data(&self, planting: &Planting, scene: &Scene) -> PlantingData {
+        let mut mask = [Rule::default(); Planting::MAX_RULES];
+        for (slot, rule) in mask.iter_mut().zip(&planting.mask) {
+            *slot = Rule {
+                by: rule.by as u32,
+                invert: rule.invert.into(),
+                low: rule.from,
+                high: rule.to,
+                fade: rule.fade,
+                size: rule.size,
+                _pad: [0.0; 2],
+            };
+        }
+        let group = |asset: &str| find_built_in(asset).map(|it| it.group);
+        let grows = planting.mix.iter().any(|it| {
+            let group = group(&it.asset);
+            matches!(group, Some(Group::Trees | Group::Plants | Group::Grass))
+        });
+        PlantingData {
+            cell: 100.0 / planting.density.sqrt(),
+            seed: planting.seed,
+            smallest: planting.smallest,
+            largest: planting.largest.max(planting.smallest),
+            lean: planting.lean,
+            sink: planting.sink,
+            rules: planting.mask.len() as u32,
+            // No plant of the land grows in the sea.
+            lowest: match scene.sea {
+                Some(sea) if grows => sea + 0.3,
+                _ => -1.0e6,
+            },
+            mask,
+            ..Default::default()
+        }
+    }
+
+    fn follow_objects(&mut self, gpu: &Gpu, scene: &Scene, heights: &HeightField) {
+        let mut instances = Vec::with_capacity(scene.objects.len());
+        for object in &scene.objects {
+            let forms = self.models.forms.iter().enumerate();
+            let forms: Vec<usize> = forms
+                .filter(|(_, form)| form.asset == object.asset)
+                .map(|(index, _)| index)
+                .collect();
+            if forms.is_empty() {
+                continue;
+            }
+            let chosen = forms[object.form as usize % forms.len()];
+            let place = object.place;
+            let ground = heights.height(place.x, place.y);
+            instances.push(Instance {
+                position: vec3(place.x, ground + object.above, place.y),
+                scale: object.scale,
+                turn: turn(object.turn).to_array(),
+                model: chosen as u32,
+                tone: 0.5,
+                phase: (place.x * 0.13 + place.y * 0.29).rem_euclid(1.0),
+                _pad: 0.0,
+            });
+        }
+        self.objects = instances.len() as u32;
+        let bytes: &[u8] = bytemuck::cast_slice(&instances);
+        if bytes.len() as u64 > self.buffers.objects.size() {
+            let size = bytes.len().next_power_of_two() as u64;
+            let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+            self.buffers.objects = buffer(&gpu.device, "objects", size, usage);
+            self.rules = None;
+        }
+        gpu.queue.write_buffer(&self.buffers.objects, 0, bytes);
+    }
+
+    /// The squares of ground to go through, with the views that each can be seen
+    /// in. Those near the camera come first.
+    fn tiles(&self, heights: &HeightField, eye: Vec3, sides: &[[Vec4; 6]; VIEWS]) -> Vec<Tile> {
+        let mut tiles = Vec::new();
+        let half = 0.5 * heights.size();
+        let eye_at = vec2(eye.x, eye.z);
+        for (planting, shown) in (0..).zip(&self.shown) {
+            let start = tiles.len();
+            let data = &shown.data;
+            let side = data.cell * CELLS;
+            let low = (eye_at - data.reach).max(Vec2::splat(-half));
+            let high = (eye_at + data.reach).min(Vec2::splat(half));
+            if low.cmpge(high).any() {
+                continue;
+            }
+            let cell = |metres: f32| (metres / side).floor() as i32;
+            for z in cell(low.y)..=cell(high.y) {
+                for x in cell(low.x)..=cell(high.x) {
+                    let from = vec2(x as f32, z as f32) * side;
+                    let to = from + side;
+                    if eye_at.distance(eye_at.clamp(from, to)) > data.reach {
+                        continue;
+                    }
+                    let (floor, top) = heights.range_between(from, to);
+                    if top < shown.heights.0 || floor > shown.heights.1 {
+                        continue;
+                    }
+                    let spread = shown.tallest * 0.6;
+                    let low = vec3(from.x - spread, floor - 1.0, from.y - spread);
+                    let high = vec3(to.x + spread, top + shown.tallest, to.y + spread);
+                    if eye.distance(eye.clamp(low, high)) > data.reach {
+                        continue;
+                    }
+                    let views = (0..VIEWS).filter(|&view| touches(&sides[view], low, high));
+                    let views = views.fold(0, |views, view| views | 1 << view);
+                    if views != 0 {
+                        tiles.push(Tile {
+                            x,
+                            z,
+                            planting,
+                            views,
+                        });
+                    }
+                }
+            }
+            let distance = |tile: &Tile| {
+                let middle = (vec2(tile.x as f32, tile.z as f32) + 0.5) * side;
+                middle.distance_squared(eye_at)
+            };
+            tiles[start..].sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        }
+        tiles
+    }
+
+    fn prepare_groups(&mut self, gpu: &Gpu, terrain: &Terrain) {
+        let device = &gpu.device;
+        let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
+        if self.known.heights.as_ref() != Some(terrain.height_map()) {
+            self.known.heights = Some(terrain.height_map().clone());
+            self.maps = None;
+        }
+        use wgpu::BindingResource::{Sampler, TextureView};
+        if self.maps.is_none() {
+            let (heights, surface) = (view(terrain.height_map()), view(terrain.surface_map()));
+            let (lakes, pages) = (view(&self.lakes), self.atlas.view());
+            self.maps = Some(group_of(
+                device,
+                &self.grow.maps_layout,
+                &[
+                    TextureView(&heights),
+                    TextureView(&surface),
+                    Sampler(&self.surface_sampler),
+                    TextureView(&lakes),
+                    TextureView(&pages),
+                ],
+            ));
+        }
+        let b = &self.buffers;
+        if self.rules.is_none() {
+            let all = [
+                &b.growth,
+                &b.plantings,
+                &self.models.table,
+                &b.tiles,
+                &b.choices,
+                &b.places,
+                &b.objects,
+                &b.instances,
+                &b.uses,
+                &b.counters,
+            ];
+            let all = all.map(wgpu::Buffer::as_entire_binding);
+            self.rules = Some(group_of(device, &self.grow.rules_layout, &all));
+        }
+        if self.grow.arrange_group.is_none() {
+            let parts = [
+                (0, &b.growth),
+                (1, &self.models.versions),
+                (2, &b.counters),
+                (3, &b.order),
+                (4, &b.draws),
+                (5, &b.groups),
+            ];
+            let layout = self.grow.arrange.get_bind_group_layout(0);
+            self.grow.arrange_group = Some(numbered_group(device, &layout, &parts));
+            let parts = [
+                (0, &b.growth),
+                (2, &b.counters),
+                (3, &b.order),
+                (6, &b.uses),
+                (7, &b.sorted),
+            ];
+            let layout = self.grow.sort.get_bind_group_layout(0);
+            self.grow.sort_group = Some(numbered_group(device, &layout, &parts));
+        }
+    }
+}
+
+/// How an object is turned: see [`Object::turn`].
+pub fn turn(degrees: Vec3) -> Quat {
+    let angles = degrees.map(f32::to_radians);
+    // Seen from above, clockwise is the negative way around the vertical axis.
+    Quat::from_euler(EulerRot::YXZ, -angles.y, angles.x, -angles.z)
+}
+
+/// How far away a form is still shown at its usual size, in metres. Trees end
+/// where the ground takes on the looks of their crowns: see ground.wgsl.
+fn reach(form: &Form) -> f32 {
+    let tall = form.high[1] - form.low[1];
+    let group = find_built_in(&form.asset).map_or(Group::Imported, |it| it.group);
+    match group {
+        _ if form.sheet.is_some() => (tall * 170.0).min(2600.0),
+        Group::Grass => (30.0 + 60.0 * tall).min(75.0),
+        Group::Plants => (30.0 + 60.0 * tall).min(150.0),
+        _ => (60.0 + 250.0 * tall).min(2600.0),
+    }
+}
+
+/// The side of a shadow map's view that faces the sun. What stands further
+/// that way throws its shadow somewhere else, unless it is a mountain.
+fn sunward(cascade: &Cascade) -> Vec4 {
+    /// How long the shadows of plants get, in metres.
+    const LONGEST: f32 = 180.0;
+    let radius = 0.5 * cascade.texel * SHADOW_SIZE as f32;
+    let nearest = (Cascade::BEHIND - LONGEST) / (Cascade::BEHIND + 2.0 * radius);
+    let plane = cascade.matrix.row(2) - Vec4::W * nearest;
+    plane / plane.truncate().length().max(1e-9)
+}
+
+fn touches(sides: &[Vec4; 6], low: Vec3, high: Vec3) -> bool {
+    sides.iter().all(|side| {
+        let furthest = Vec3::select(side.truncate().cmpgt(Vec3::ZERO), high, low);
+        side.dot(furthest.extend(1.0)) >= 0.0
+    })
+}
+
+/// The height of the water over every part of the world, and far below
+/// everything where there is no lake.
+fn lake_map(gpu: &Gpu, pools: &[Pool], size: f32) -> wgpu::Texture {
+    let side: usize = if pools.is_empty() { 1 } else { 1024 };
+    let mut heights = vec![-1.0e6_f32; side * side];
+    let at = |metres: f32| {
+        let at = (metres / size + 0.5) * side as f32;
+        (at.max(0.0) as usize).min(side - 1)
+    };
+    for pool in pools {
+        for [low, high] in &pool.strips {
+            for z in at(low.y)..=at(high.y) {
+                for x in at(low.x)..=at(high.x) {
+                    let height = &mut heights[z * side + x];
+                    *height = height.max(pool.surface);
+                }
+            }
+        }
+    }
+    gpu.device.create_texture_with_data(
+        &gpu.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("lakes"),
+            size: wgpu::Extent3d {
+                width: side as u32,
+                height: side as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        Default::default(),
+        bytemuck::cast_slice(&heights),
+    )
+}
+
+impl Models {
+    /// Nothing to draw, for when the library is missing.
+    fn none(gpu: &Gpu) -> Self {
+        let stack = Stack {
+            side: 4,
+            levels: 1,
+            layers: 1,
+        };
+        let texture = || stacked(gpu, "nothing", wgpu::TextureFormat::Rgba8Unorm, stack);
+        Self::new(
+            gpu,
+            Vec::new(),
+            &[0; 64],
+            &[0; 6],
+            [texture(), texture(), texture(), texture()],
+        )
+    }
+
+    fn load(gpu: &Gpu, mut packs: Vec<Pack<ModelIndex>>) -> Result<Self, String> {
+        if !gpu.device.features().contains(
+            wgpu::Features::TEXTURE_COMPRESSION_BC | wgpu::Features::INDIRECT_FIRST_INSTANCE,
+        ) {
+            return Err("this GPU can't draw plants".into());
+        }
+        let first = packs[0].about.clone();
+        let whole = |stack: fn(&ModelIndex) -> Stack| Stack {
+            layers: packs
+                .iter()
+                .map(|pack| stack(&pack.about).layers)
+                .sum::<u32>()
+                .max(1),
+            ..stack(&first)
+        };
+        let (textures, sheets) = (whole(|it| it.textures), whole(|it| it.sheets));
+        let same = |a: Stack, b: Stack| (a.side, a.levels) == (b.side, b.levels);
+        let count: usize = packs.iter().map(|pack| pack.about.forms.len()).sum();
+        let fits = packs
+            .iter()
+            .all(|pack| same(pack.about.textures, textures) && same(pack.about.sheets, sheets));
+        if !fits || textures.side > 8192 || sheets.side > 8192 {
+            return Err("the models were prepared by another version of the app".into());
+        }
+        if count > MODELS {
+            return Err(format!("there are {count} models, more than {MODELS}"));
+        }
+        use wgpu::TextureFormat::{Bc5RgUnorm, Bc7RgbaUnorm, Bc7RgbaUnormSrgb};
+        let stacks = [
+            stacked(gpu, "plants, colours", Bc7RgbaUnormSrgb, textures),
+            stacked(gpu, "plants, normals", Bc5RgUnorm, textures),
+            stacked(gpu, "sheets, colours", Bc7RgbaUnormSrgb, sheets),
+            stacked(gpu, "sheets, normals", Bc7RgbaUnorm, sheets),
+        ];
+        let (mut forms, mut corners, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut layer, mut sheet) = (0, 0);
+        for pack in &mut packs {
+            let about = pack.about.clone();
+            let (corner, index) = (corners.len() / size_of::<Packed>(), indices.len() / 4);
+            let mut own: Vec<Packed> = bytemuck::pod_collect_to_vec(&pack.read(0)?);
+            for corner in &mut own {
+                corner.surface[0] += layer as u8;
+            }
+            corners.extend_from_slice(bytemuck::cast_slice(&own));
+            indices.extend(pack.read(1)?);
+            for mut form in about.forms {
+                for span in &mut form.details {
+                    span.corner += corner as u32;
+                    span.solid[0] += index as u32;
+                    span.cutout[0] += index as u32;
+                }
+                if let Some(view) = &mut form.sheet {
+                    view.layer += sheet;
+                }
+                forms.push(form);
+            }
+            let colour = (Format::Colour, Format::Pair);
+            let parts = [
+                (0, about.textures.layers, layer, colour),
+                (
+                    2,
+                    about.sheets.layers,
+                    sheet,
+                    (Format::Colour, Format::Numbers),
+                ),
+            ];
+            let mut block = 2;
+            for (stack, layers, first, formats) in parts {
+                for own in 0..layers {
+                    for (texture, format) in [(stack, formats.0), (stack + 1, formats.1)] {
+                        let blocks = pack.read(block)?;
+                        crate::surfaces::upload(
+                            gpu,
+                            &stacks[texture],
+                            first + own,
+                            format,
+                            &blocks,
+                        )?;
+                        block += 1;
+                    }
+                    // Lets go of the copies, so that they don't pile up in memory.
+                    gpu.queue.submit([]);
+                    gpu.device
+                        .poll(wgpu::PollType::wait_indefinitely())
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+            layer += about.textures.layers;
+            sheet += about.sheets.layers;
+        }
+        let indices: Vec<u32> = bytemuck::pod_collect_to_vec(&indices);
+        Ok(Self::new(gpu, forms, &corners, &indices, stacks))
+    }
+
+    fn new(
+        gpu: &Gpu,
+        forms: Vec<Form>,
+        corners: &[u8],
+        indices: &[u32],
+        textures: [wgpu::Texture; 4],
+    ) -> Self {
+        let mut table = [Model::zeroed(); MODELS];
+        let mut versions = vec![Version::default(); MODELS * 3];
+        // The square of a picture comes behind all other triangles.
+        let mut indices = indices.to_vec();
+        let square = indices.len() as u32;
+        indices.extend([0, 1, 2, 0, 2, 3]);
+        for (index, form) in forms.iter().enumerate() {
+            table[index] = model(form);
+            for (slot, span) in versions[index * 3..].iter_mut().zip(&form.details) {
+                *slot = Version {
+                    corner: span.corner as i32,
+                    solid: span.solid,
+                    cutout: span.cutout,
+                };
+            }
+        }
+        let device = &gpu.device;
+        let init = |label, contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        use wgpu::BufferUsages as Usage;
+        Self {
+            corners: init("corners of plants", corners, Usage::VERTEX),
+            indices: init(
+                "triangles of plants",
+                bytemuck::cast_slice(&indices),
+                Usage::INDEX,
+            ),
+            table: init("models", bytemuck::cast_slice(&table), Usage::UNIFORM),
+            versions: init("versions", bytemuck::cast_slice(&versions), Usage::STORAGE),
+            textures: textures.map(|texture| {
+                texture.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2Array),
+                    ..Default::default()
+                })
+            }),
+            forms,
+            square,
+        }
+    }
+}
+
+/// What the shaders know about a form.
+fn model(form: &Form) -> Model {
+    let (low, high) = (Vec3::from(form.low), Vec3::from(form.high));
+    let centre = 0.5 * (low + high);
+    let height = (high.y - low.y).max(0.01);
+    let mut needs = [0.0; 4];
+    for (need, span) in needs.iter_mut().zip(&form.details) {
+        // A triangle should cover some pixels, or it costs more than it shows.
+        let triangles = (span.solid[1] + span.cutout[1]) / 3;
+        *need = (40.0 * triangles as f32).sqrt();
+    }
+    let group = find_built_in(&form.asset).map_or(Group::Imported, |it| it.group);
+    let shadows = match group {
+        Group::Grass => [NONE; 4],
+        _ if form.sheet.is_some() => [1, 2, 3, NONE],
+        _ if height > 1.0 => [2, 2, NONE, NONE],
+        _ => [2, NONE, NONE, NONE],
+    };
+    let last = form.details.len() as u32 - 1;
+    Model {
+        centre,
+        radius: 0.5 * low.distance(high),
+        height,
+        sheet: form.sheet.map_or(-1.0, |view| view.layer as f32),
+        sheet_radius: form.sheet.map_or(0.0, |view| view.radius),
+        versions: form.details.len() as u32,
+        sheet_centre: form.sheet.map_or(centre, |view| view.centre.into()),
+        reach: reach(form),
+        needs,
+        shadows: shadows.map(|version| match version {
+            0..=2 => version.min(last),
+            other => other,
+        }),
+    }
+}
+
+fn stacked(gpu: &Gpu, label: &str, format: wgpu::TextureFormat, stack: Stack) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: stack.side,
+            height: stack.side,
+            depth_or_array_layers: stack.layers,
+        },
+        mip_level_count: stack.levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+impl Buffers {
+    fn new(device: &wgpu::Device) -> Self {
+        use wgpu::BufferUsages as Usage;
+        let storage = |label, count: usize, each: usize| {
+            buffer(
+                device,
+                label,
+                (count * each) as u64,
+                Usage::STORAGE | Usage::COPY_DST,
+            )
+        };
+        Self {
+            growth: buffer(
+                device,
+                "growth",
+                size_of::<Growth>() as u64,
+                Usage::UNIFORM | Usage::COPY_DST,
+            ),
+            plantings: storage("plantings", 1, 256),
+            tiles: storage("tiles", MOST_TILES, size_of::<Tile>()),
+            choices: storage("choices", 1, 256),
+            places: storage("painted places", 1, 256),
+            objects: storage("objects", 64, size_of::<Instance>()),
+            instances: storage("plants", MOST_INSTANCES as usize, size_of::<Instance>()),
+            uses: storage("uses of plants", MOST_USES as usize, 8),
+            counters: storage("counters", 4 + LISTS, 4),
+            order: storage("order", 2 * LISTS, 4),
+            sorted: storage("sorted plants", MOST_USES as usize, 4),
+            draws: buffer(
+                device,
+                "draws",
+                (VIEWS * DRAWS * 20) as u64,
+                Usage::STORAGE | Usage::INDIRECT,
+            ),
+            groups: buffer(device, "groups", 12, Usage::STORAGE | Usage::INDIRECT),
+        }
+    }
+}
+
+impl Passes {
+    fn new(device: &wgpu::Device, frame: &wgpu::Buffer) -> Self {
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let buffer = |binding, ty| {
+            entry(
+                binding,
+                wgpu::BindingType::Buffer {
+                    ty,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            )
+        };
+        let texture = |binding, filterable, view_dimension| {
+            entry(
+                binding,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable },
+                    view_dimension,
+                    multisampled: false,
+                },
+            )
+        };
+        let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries,
+            })
+        };
+        use wgpu::BufferBindingType::{Storage, Uniform};
+        use wgpu::TextureViewDimension::{D2, D2Array};
+        let (read, write) = (Storage { read_only: true }, Storage { read_only: false });
+        let frame_layout = layout("frame", &[buffer(0, Uniform)]);
+        let filtering = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let maps_layout = layout(
+            "maps for growing",
+            &[
+                texture(0, false, D2),
+                texture(1, true, D2),
+                entry(2, filtering),
+                texture(3, false, D2),
+                texture(4, false, D2Array),
+            ],
+        );
+        let rules_layout = layout(
+            "rules for growing",
+            &[
+                buffer(0, Uniform),
+                buffer(1, read),
+                buffer(2, Uniform),
+                buffer(3, read),
+                buffer(4, read),
+                buffer(5, read),
+                buffer(6, read),
+                buffer(7, write),
+                buffer(8, write),
+                buffer(9, write),
+            ],
+        );
+        let module = |label, source: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+        };
+        let grow = module(
+            "grow",
+            concat!(
+                include_str!("shaders/frame.wgsl"),
+                include_str!("../../core/src/terrain/noise.wgsl"),
+                include_str!("shaders/growth.wgsl"),
+                include_str!("shaders/grow.wgsl"),
+            ),
+        );
+        let arrange = module(
+            "arrange",
+            concat!(
+                include_str!("shaders/growth.wgsl"),
+                include_str!("shaders/arrange.wgsl"),
+            ),
+        );
+        let grow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("grow"),
+            bind_group_layouts: &[Some(&frame_layout), Some(&maps_layout), Some(&rules_layout)],
+            immediate_size: 0,
+        });
+        let cover_map = layout(
+            "cover",
+            &[entry(
+                0,
+                wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    view_dimension: D2,
+                },
+            )],
+        );
+        let cover_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("cover"),
+            bind_group_layouts: &[
+                Some(&frame_layout),
+                Some(&maps_layout),
+                Some(&rules_layout),
+                Some(&cover_map),
+            ],
+            immediate_size: 0,
+        });
+        let pipeline = |module, entry, layout| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout,
+                module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Self {
+            frame: group_of(device, &frame_layout, &[frame.as_entire_binding()]),
+            grow: pipeline(&grow, "grow", Some(&grow_layout)),
+            place: pipeline(&grow, "place", Some(&grow_layout)),
+            cover: pipeline(&grow, "cover", Some(&cover_layout)),
+            arrange: pipeline(&arrange, "arrange", None),
+            sort: pipeline(&arrange, "sort", None),
+            arrange_group: None,
+            sort_group: None,
+            maps_layout,
+            rules_layout,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Solid,
+    /// Only finds out what is in front, where textures have holes.
+    Covering,
+    /// Draws what is in front.
+    Shown,
+    Shadow,
+}
+
+fn pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    targets: &Targets<'_>,
+    vertex: &str,
+    fragment: Option<&str>,
+    kind: Kind,
+) -> wgpu::RenderPipeline {
+    let corners = [Some(wgpu::VertexBufferLayout {
+        array_stride: size_of::<Packed>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Snorm8x4, 2 => Float16x2, 3 => Unorm8x4, 4 => Unorm8x4, 5 => Uint8x4
+        ],
+    })];
+    // Pictures from all sides make their own corners.
+    let buffers: &[_] = if vertex.starts_with("sheet") {
+        &[]
+    } else {
+        &corners
+    };
+    let shadow = kind == Kind::Shadow;
+    let target = [Some(wgpu::ColorTargetState {
+        format: targets.light,
+        blend: None,
+        write_mask: if kind == Kind::Covering {
+            wgpu::ColorWrites::empty()
+        } else {
+            wgpu::ColorWrites::ALL
+        },
+    })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(vertex),
+        layout: Some(if shadow {
+            targets.shadow
+        } else {
+            targets.scene
+        }),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some(vertex),
+            compilation_options: Default::default(),
+            buffers,
+        },
+        // Leaves are seen from both sides.
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: targets.depth,
+            depth_write_enabled: Some(kind != Kind::Shown),
+            // The camera's depth is reversed, a shadow map's is not.
+            depth_compare: Some(match kind {
+                Kind::Shadow => wgpu::CompareFunction::Less,
+                Kind::Shown => wgpu::CompareFunction::Equal,
+                Kind::Solid | Kind::Covering => wgpu::CompareFunction::Greater,
+            }),
+            stencil: Default::default(),
+            bias: if shadow {
+                wgpu::DepthBiasState {
+                    constant: 1,
+                    slope_scale: 1.5,
+                    clamp: 0.0,
+                }
+            } else {
+                Default::default()
+            },
+        }),
+        multisample: wgpu::MultisampleState {
+            count: if shadow { 1 } else { targets.samples },
+            alpha_to_coverage_enabled: kind == Kind::Covering,
+            ..Default::default()
+        },
+        fragment: fragment.map(|entry| wgpu::FragmentState {
+            module,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets: if shadow { &[] } else { &target },
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn draw_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    (buffers, cover): (&Buffers, &wgpu::Texture),
+    models: &Models,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    use wgpu::BindingResource::{Sampler, TextureView};
+    let [colours, normals, sheet_colours, sheet_normals] = &models.textures;
+    group_of(
+        device,
+        layout,
+        &[
+            buffers.instances.as_entire_binding(),
+            buffers.sorted.as_entire_binding(),
+            models.table.as_entire_binding(),
+            TextureView(colours),
+            TextureView(normals),
+            TextureView(sheet_colours),
+            TextureView(sheet_normals),
+            Sampler(sampler),
+            TextureView(&cover.create_view(&Default::default())),
+        ],
+    )
+}
+
+/// A bind group whose resources are numbered from 0.
+fn group_of(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    resources: &[wgpu::BindingResource<'_>],
+) -> wgpu::BindGroup {
+    let entries: Vec<_> = resources
+        .iter()
+        .zip(0..)
+        .map(|(resource, binding)| wgpu::BindGroupEntry {
+            binding,
+            resource: resource.clone(),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &entries,
+    })
+}
+
+fn numbered_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffers: &[(u32, &wgpu::Buffer)],
+) -> wgpu::BindGroup {
+    let entries: Vec<_> = buffers
+        .iter()
+        .map(|(binding, buffer)| wgpu::BindGroupEntry {
+            binding: *binding,
+            resource: buffer.as_entire_binding(),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &entries,
+    })
+}
+
+fn buffer(
+    device: &wgpu::Device,
+    label: &str,
+    size: u64,
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage,
+        mapped_at_creation: false,
+    })
+}

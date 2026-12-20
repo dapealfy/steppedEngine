@@ -21,6 +21,8 @@ pub struct Image {
 pub enum Content {
     /// An sRGB colour, and any number in alpha.
     Colour,
+    /// An sRGB colour, and how solid it is in alpha.
+    Cutout,
     /// The first two parts of a direction, in red and green.
     Normal,
     /// Four plain numbers.
@@ -42,6 +44,26 @@ impl Image {
         } else {
             Err("it is neither a JPEG nor a PNG".into())
         }
+    }
+
+    /// Writes a PNG to look at. Whatever is not solid shows a plain sky.
+    pub fn write_for_viewing(&self, path: &Path) -> Result<(), String> {
+        let problem = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+        let file = fs::File::create(path).map_err(|error| problem(&error))?;
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.width, self.height);
+        encoder.set_color(png::ColorType::Rgb);
+        let pixels = self.pixels.iter().flat_map(|&[r, g, b, a]| {
+            let over = |value: u8, sky: u32| {
+                let (value, a) = (u32::from(value), u32::from(a));
+                ((value * a + sky * (255 - a)) / 255) as u8
+            };
+            [over(r, 140), over(g, 165), over(b, 190)]
+        });
+        let pixels: Vec<u8> = pixels.collect();
+        let mut writer = encoder.write_header().map_err(|error| problem(&error))?;
+        writer
+            .write_image_data(&pixels)
+            .map_err(|error| problem(&error))
     }
 
     /// The same picture with half the pixels along each side.
@@ -66,6 +88,16 @@ impl Image {
                     };
                     [light(0), light(1), light(2), mean(3)]
                 }
+                Content::Cutout => {
+                    // Empty pixels have next to no say in the colour.
+                    let weight = |pixel: &[u8; 4]| f32::from(pixel[3]) + 0.5;
+                    let whole: f32 = four.iter().map(weight).sum();
+                    let light = |channel: usize| {
+                        let parts = four.iter().map(|it| linear(it[channel]) * weight(it));
+                        srgb(parts.sum::<f32>() / whole)
+                    };
+                    [light(0), light(1), light(2), mean(3)]
+                }
                 Content::Normal => {
                     let mut sum = [0.0_f32; 3];
                     for pixel in four {
@@ -84,6 +116,49 @@ impl Image {
         Self {
             width,
             height,
+            pixels: pixels.collect(),
+        }
+    }
+
+    /// The picture as a square with `side` pixels along each side.
+    pub fn fitted(&self, side: u32) -> Self {
+        let mut image = self.clone();
+        while image.width.min(image.height) >= 2 * side {
+            image = image.halved(Content::Cutout);
+        }
+        if (image.width, image.height) == (side, side) {
+            return image;
+        }
+        let at = |x: i64, y: i64| {
+            let x = x.clamp(0, i64::from(image.width) - 1);
+            let y = y.clamp(0, i64::from(image.height) - 1);
+            image.pixels[(y * i64::from(image.width) + x) as usize]
+        };
+        let pixels = (0..side * side).map(|index| {
+            let place = |at: u32, size: u32| (at as f32 + 0.5) / side as f32 * size as f32 - 0.5;
+            let (x, y) = (
+                place(index % side, image.width),
+                place(index / side, image.height),
+            );
+            let (left, top) = (x.floor(), y.floor());
+            let (s, t) = (x - left, y - top);
+            let (left, top) = (left as i64, top as i64);
+            let four = [
+                (at(left, top), (1.0 - s) * (1.0 - t)),
+                (at(left + 1, top), s * (1.0 - t)),
+                (at(left, top + 1), (1.0 - s) * t),
+                (at(left + 1, top + 1), s * t),
+            ];
+            std::array::from_fn(|channel| {
+                let parts = four
+                    .iter()
+                    .map(|(pixel, share)| f32::from(pixel[channel]) * share);
+                parts.sum::<f32>().round() as u8
+            })
+        });
+        Self {
+            width: side,
+            height: side,
             pixels: pixels.collect(),
         }
     }

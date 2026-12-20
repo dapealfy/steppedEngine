@@ -3,22 +3,26 @@
 mod camera;
 mod frame;
 mod ground;
+mod plants;
 mod sky;
 mod surfaces;
 mod timer;
 mod water;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use glam::{UVec2, Vec2, Vec4, vec4};
 use studio_core::{Gpu, HeightField, Pool, Scene, Terrain, read_texture};
 
 use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
 use ground::{Ground, Selection, texture_entry};
+use plants::{Plants, Targets};
 use sky::Sky;
 use water::Water;
 
 pub use camera::Camera;
+pub use plants::turn;
+pub use studio_assets::library::Form;
 pub use timer::GpuTimer;
 
 /// Light is added up in linear HDR and turned into display colours at the very end.
@@ -37,6 +41,8 @@ pub struct View {
     pub brush: Option<Ring>,
     /// Leaves out the haze over distance, for maps.
     pub clear_air: bool,
+    /// Seconds, for whatever moves in the wind.
+    pub time: f32,
 }
 
 /// The outline of a brush on the ground.
@@ -58,6 +64,8 @@ pub struct World<'a> {
     pub heights: &'a HeightField,
     /// The water of the scene's lakes on this ground.
     pub pools: &'a [Pool],
+    /// Another number whenever the heights have changed.
+    pub revision: u64,
 }
 
 pub struct Renderer {
@@ -67,7 +75,10 @@ pub struct Renderer {
     light_group: wgpu::BindGroup,
     sky: Sky,
     ground: Ground,
+    plants: Plants,
     water: Water,
+    /// Stands where the light does not belong, in shadow passes.
+    nothing: wgpu::BindGroup,
     /// One view of the shadow texture for each cascade.
     shadow_maps: [wgpu::TextureView; CASCADES],
     sky_pipeline: wgpu::RenderPipeline,
@@ -143,24 +154,38 @@ impl Renderer {
         });
         let (light_layout, light_group) = light_group(device, uniform, &sky, &shadows, &smooth);
 
+        let nothing_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nothing"),
+            entries: &[],
+        });
+        let plants_layout = plants::layout(device);
         let ground = Ground::new(
             gpu,
-            [&frame_layout, &light_layout],
+            [
+                &frame_layout,
+                &light_layout,
+                &nothing_layout,
+                &plants_layout,
+            ],
             LIGHT_FORMAT,
             DEPTH_FORMAT,
             SAMPLES,
         );
-        let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("scene"),
-            // The same groups as the ground, which is drawn in the same pass. With a gap
-            // instead of the second one, wgpu 30 mixes up the textures on Metal.
-            bind_group_layouts: &[
-                Some(&frame_layout),
-                Some(&ground.layout),
-                Some(&light_layout),
-            ],
-            immediate_size: 0,
-        });
+        let layout = |label, third| {
+            // The same groups for everything in a pass: see `Ground::new`.
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[
+                    Some(&frame_layout),
+                    Some(&ground.layout),
+                    Some(third),
+                    Some(&plants_layout),
+                ],
+                immediate_size: 0,
+            })
+        };
+        let scene_layout = layout("scene", &light_layout);
+        let shadow_layout = layout("shadows", &nothing_layout);
         let sky_pipeline = full_image_pipeline(
             device,
             concat!(
@@ -182,8 +207,26 @@ impl Renderer {
             output_format,
             None,
         );
+        let plants = Plants::new(
+            gpu,
+            &frame,
+            plants_layout,
+            &Targets {
+                scene: &scene_layout,
+                shadow: &shadow_layout,
+                light: LIGHT_FORMAT,
+                depth: DEPTH_FORMAT,
+                samples: SAMPLES,
+            },
+        );
         Self {
             output_format,
+            nothing: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nothing"),
+                layout: &nothing_layout,
+                entries: &[],
+            }),
+            plants,
             frame,
             frame_group,
             light_group,
@@ -205,10 +248,17 @@ impl Renderer {
         }
     }
 
-    /// Takes the prepared textures from a folder. Until then, and if that fails,
-    /// everything has plain colours.
-    pub fn load(&mut self, gpu: &Gpu, library: &Path) -> Result<(), String> {
-        self.ground.load(gpu, library)
+    /// Takes the prepared textures and models from a folder, and those that a
+    /// project brings along. Until then, and if that fails, the ground has plain
+    /// colours and nothing grows on it.
+    pub fn load(&mut self, gpu: &Gpu, library: &Path, project: &[PathBuf]) -> Result<(), String> {
+        self.ground.load(gpu, library)?;
+        self.plants.load(gpu, library, project)
+    }
+
+    /// The forms of every plant, rock and model that was loaded.
+    pub fn forms(&self) -> &[Form] {
+        self.plants.forms()
     }
 
     /// What [`Renderer::picture`] returns and [`Renderer::show`] draws onto.
@@ -233,7 +283,8 @@ impl Renderer {
         let view_projection = frame::view_projection(camera, aspect);
         let half_height = (camera.fov * 0.5).tan();
         let reach = ground::finest_reach(half_height);
-        let seen = Selection::new(heights, camera.eye, reach, &Volume::new(view_projection));
+        let visible = Volume::new(view_projection);
+        let seen = Selection::new(heights, camera.eye, reach, &visible);
         let (nearest, furthest) = seen.depths(camera.eye, camera.forward());
         let cascades = frame::cascades(camera, aspect, sun, nearest, furthest);
         let casting = cascades.map(|cascade| {
@@ -260,7 +311,7 @@ impl Renderer {
             sea: world.scene.sea.unwrap_or(-1.0e6),
             snow: f32::from(world.scene.sea.is_none()),
             haze: f32::from(!view.clear_air),
-            _pad: 0.0,
+            time: view.time,
             brush: view.brush.map_or(Vec4::ZERO, |ring| {
                 vec4(ring.at.x, ring.at.y, ring.radius, ring.inner)
             }),
@@ -280,7 +331,11 @@ impl Renderer {
                 timestamp_writes: timer.map(GpuTimer::first_pass),
             }),
         );
-        for (map, batch) in self.shadow_maps.iter().zip(&batches[1..]) {
+        let pixels = size.y as f32 / (2.0 * half_height);
+        let volumes = (&visible, &cascades[..]);
+        self.plants
+            .grow(gpu, encoder, &world, camera.eye, volumes, pixels);
+        for (index, (map, batch)) in self.shadow_maps.iter().zip(&batches[1..]).enumerate() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadows"),
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -294,7 +349,10 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_bind_group(2, &self.nothing, &[]);
+            pass.set_bind_group(3, self.plants.group(), &[]);
             self.ground.draw_shadow(&mut pass, batch);
+            self.plants.draw_shadow(&mut pass, index);
         }
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -320,7 +378,9 @@ impl Renderer {
         });
         pass.set_bind_group(0, &self.frame_group, &[]);
         pass.set_bind_group(2, &self.light_group, &[]);
+        pass.set_bind_group(3, self.plants.group(), &[]);
         self.ground.draw(&mut pass, &batches[0]);
+        self.plants.draw(&mut pass);
         self.water.draw(&mut pass, world.scene.sea.is_some());
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);

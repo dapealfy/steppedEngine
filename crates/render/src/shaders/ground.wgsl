@@ -131,6 +131,41 @@ fn wall(@builtin(vertex_index) index: u32, tile: Patch) -> Varyings {
     return Varyings(frame.view_projection * vec4f(world, 1.0), world, 1u);
 }
 
+// How much of the ground lies below trees.
+@group(3) @binding(7) var plant_sampler: sampler;
+@group(3) @binding(8) var cover_map: texture_2d<f32>;
+
+// Trees are drawn up to here, in metres. Matches plants.rs. Further away the
+// ground itself looks like their crowns.
+const TREES_END = 2600.0;
+
+// The crowns of a forest from far away: how bright each spot is, and which way
+// it leans.
+fn crowns(p: vec2f) -> vec3f {
+    const WIDE = 8.5;
+    let at = p / WIDE;
+    let cell = vec2i(floor(at));
+    var nearest = 9.0;
+    var away = vec2f(0.0);
+    var tone = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let there = cell + vec2i(x, y);
+            let middle = vec2f(there) + 0.2 + 0.6 * vec2f(hash(there), hash(there + 91));
+            let offset = at - middle;
+            let distance = dot(offset, offset) * (0.8 + 0.5 * hash(there + 37));
+            if distance < nearest {
+                nearest = distance;
+                away = offset;
+                tone = hash(there + 53);
+            }
+        }
+    }
+    // Gaps between crowns are dark.
+    let light = mix(1.15, 0.35, smoothstep(0.12, 0.55, nearest)) * mix(0.75, 1.25, tone);
+    return vec3f(light, away * 1.5);
+}
+
 // Materials
 
 struct Place {
@@ -141,6 +176,8 @@ struct Place {
     normal: vec3f,
     // Metres to the camera.
     away: f32,
+    // How much of it lies below trees.
+    cover: f32,
 }
 
 struct Covering {
@@ -191,7 +228,7 @@ fn lay(kind: u32, at: Place) -> Covering {
 }
 
 // How much there is of each material.
-fn shares(world: vec3f, normal: vec3f, curvature: f32) -> array<f32, KINDS> {
+fn shares(world: vec3f, normal: vec3f, curvature: f32, cover: f32) -> array<f32, KINDS> {
     let p = world.xz;
     let broad = patches(p / 90.0) * 0.6 + patches(p / 23.0 + 7.3) * 0.4;
     let fine = patches(p / 3.1) * 0.6 + patches(p / 0.7 + 3.1) * 0.4;
@@ -212,8 +249,10 @@ fn shares(world: vec3f, normal: vec3f, curvature: f32) -> array<f32, KINDS> {
     result[SCREE] = loose * mix(0.35, 0.9, high) + green * high * 0.75;
     result[SOIL] = loose * mix(0.65, 0.1, high) + green * 0.45 * smoothstep(0.58, 0.8, fine);
     let leafy = smoothstep(0.62, 0.85, patches(p / 31.0 + 3.7)) * (1.0 - 0.8 * frame.snow);
-    result[LITTER] = green * (1.0 - high) * leafy * 0.45;
-    result[GRASS] = green * (1.0 - high) * (1.0 - 0.45 * leafy);
+    // Fallen leaves gather below trees, and grass finds no light there.
+    let fallen = max(0.35 * leafy, smoothstep(0.15, 0.75, cover) * (0.5 + 0.5 * leafy));
+    result[LITTER] = green * (1.0 - high) * fallen;
+    result[GRASS] = green * (1.0 - high) * (1.0 - fallen);
 
     // Snow lies where it is cold and not too steep.
     let cold = frame.snow * smoothstep(400.0, 470.0, uneven + (fine - 0.5) * 30.0)
@@ -235,7 +274,7 @@ fn shares(world: vec3f, normal: vec3f, curvature: f32) -> array<f32, KINDS> {
 // The two materials that there is most of. Where they meet, the higher one
 // shows, the way stones stick out of sand.
 fn covering(at: Place, curvature: f32) -> Covering {
-    var all = shares(at.world, at.normal, curvature);
+    var all = shares(at.world, at.normal, curvature, at.cover);
     var first = 0u;
     var second = 1u;
     if all[1] > all[0] {
@@ -311,13 +350,16 @@ fn shade(in: Varyings) -> @location(0) vec4f {
     var colour = vec3f(0.0);
     var roughness = 0.95;
     var bump = vec3f(0.0);
+    var shade_of_trees = 0.0;
     if in.wall == 1u {
         normal = normalize(cross(dy, dx));
         open = 0.8;
         let bands = patches(vec2f(in.world.y / 6.0, 0.5)) * 0.6 + patches(vec2f(in.world.y / 1.7, 9.5)) * 0.4;
         colour = mix(vec3f(0.080, 0.066, 0.052), vec3f(0.135, 0.112, 0.088), bands);
     } else {
-        let it = covering(Place(in.world, dx, dy, normal, away), measured.z);
+        let on_map = in.world.xz / (2.0 * frame.half_size) + 0.5;
+        let cover = textureSampleLevel(cover_map, plant_sampler, on_map, 0.0).r;
+        let it = covering(Place(in.world, dx, dy, normal, away, cover), measured.z);
         let slow = patches(in.world.xz / 210.0 + 5.1) * 0.6 + patches(in.world.xz / 61.0) * 0.4;
         colour = it.colour * (0.82 + 0.36 * slow);
         bump = it.bump;
@@ -327,6 +369,21 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         let wet = 1.0 - smoothstep(0.15, 0.9, in.world.y - frame.sea + 0.4 * it.height);
         colour *= 1.0 - 0.45 * wet;
         roughness = mix(it.roughness, 0.4, wet);
+        shade_of_trees = cover;
+        // Where trees are too small to be drawn, the ground takes on their looks.
+        let forest = cover * smoothstep(0.55 * TREES_END, 0.95 * TREES_END, away);
+        if forest > 0.0 {
+            let crown = crowns(in.world.xz);
+            // Crowns narrower than a pixel only leave their average.
+            let blur = smoothstep(2.0, 7.0, max(footprint.x, footprint.y));
+            let light = mix(crown.x, 0.8, blur);
+            let green = mix(vec3f(0.030, 0.055, 0.014), vec3f(0.052, 0.082, 0.020), slow);
+            colour = mix(colour, green * light, forest);
+            bump = mix(bump, vec3f(crown.y, 0.0, crown.z) * (1.0 - blur), forest);
+            open = mix(open, 0.9 * measured.w, forest);
+            roughness = mix(roughness, 0.95, forest);
+            shade_of_trees = cover - forest;
+        }
     }
     if frame.grid > 0.0 {
         colour = measuring_grid(colour, in.world.xz, footprint);
@@ -340,8 +397,11 @@ fn shade(in: Varyings) -> @location(0) vec4f {
     var lit = 0.0;
     if dot(detailed, frame.sun) > 0.0 {
         lit = sun_reaches(in.world, normal);
+        // Shadow maps hold trees only up to some distance.
+        lit *= 1.0 - 0.8 * shade_of_trees * smoothstep(600.0, 950.0, away);
     }
-    let seen = reflected(colour, roughness, detailed, view, open, lit);
+    open *= 1.0 - 0.5 * shade_of_trees;
+    let seen = reflected(colour, roughness, detailed, view, open, lit, 1.0);
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
     let finished = through_air(seen, screen, away) * light.exposure;

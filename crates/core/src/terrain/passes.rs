@@ -110,7 +110,11 @@ impl Passes {
                 uniform(2, size_of::<Part>()),
             ],
         });
-        let layers = device.create_shader_module(wgpu::include_wgsl!("layers.wgsl"));
+        let source = concat!(include_str!("noise.wgsl"), include_str!("layers.wgsl"));
+        let layers = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("layers"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
         let surface = device.create_shader_module(wgpu::include_wgsl!("surface.wgsl"));
         let pipeline = |module, layout, entry| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

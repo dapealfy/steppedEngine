@@ -165,7 +165,7 @@ fn descriptor(
 }
 
 /// Fills one layer of a compressed texture with all of its mip levels.
-fn upload(
+pub fn upload(
     gpu: &Gpu,
     texture: &wgpu::Texture,
     layer: u32,

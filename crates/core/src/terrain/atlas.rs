@@ -111,17 +111,19 @@ impl Atlas {
         );
     }
 
+    /// The place of each tile of a held map, in rows from the north-west. 0
+    /// stands for tiles that are blank.
+    pub fn places(&self, map: &Raster) -> Vec<u32> {
+        let place = |tile: &Arc<Tile>| self.places[&tile.address()].0;
+        let tiles = map.tiles().iter();
+        tiles.map(|tile| tile.as_ref().map_or(0, place)).collect()
+    }
+
     /// A small map that says in which place each tile of a held map lies.
     /// Without a map everything is blank.
     pub fn index(&self, gpu: &Gpu, map: Option<&Raster>) -> wgpu::TextureView {
         let across = map.map_or(1, Raster::tiles_across) as u32;
-        let places: Vec<u32> = map.map_or(vec![0], |map| {
-            let place = |tile: &Arc<Tile>| self.places[&tile.address()].0;
-            map.tiles()
-                .iter()
-                .map(|tile| tile.as_ref().map_or(0, place))
-                .collect()
-        });
+        let places = map.map_or(vec![0], |map| self.places(map));
         let texture = gpu.device.create_texture_with_data(
             &gpu.queue,
             &wgpu::TextureDescriptor {

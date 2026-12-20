@@ -37,8 +37,17 @@ fn surroundings(n: vec3f, open: f32) -> vec3f {
 }
 
 // What a surface throws back towards the camera. `open` is how much of the sky
-// it can see, and `lit` how much of the sun reaches it.
-fn reflected(colour: vec3f, roughness: f32, n: vec3f, view: vec3f, open: f32, lit: f32) -> vec3f {
+// it can see, `lit` how much of the sun reaches it, and `sheen` how much of its
+// gloss is left.
+fn reflected(
+    colour: vec3f,
+    roughness: f32,
+    n: vec3f,
+    view: vec3f,
+    open: f32,
+    lit: f32,
+    sheen: f32,
+) -> vec3f {
     let toward_sun = max(dot(n, frame.sun), 0.0);
     let toward_eye = max(dot(n, view), 0.05);
     let middle = normalize(view + frame.sun);
@@ -49,10 +58,10 @@ fn reflected(colour: vec3f, roughness: f32, n: vec3f, view: vec3f, open: f32, li
     let mirrored = 0.04 + 0.96 * pow(1.0 - max(dot(view, middle), 0.0), 5.0);
     let hidden = mix(2.0 * toward_sun * toward_eye, toward_sun + toward_eye, a);
     let gloss = a * a / (PI * spread * spread) * mirrored * 0.5 / max(hidden, 0.01);
-    let sun = light.sun * toward_sun * lit * (colour / PI + gloss);
+    let sun = light.sun * toward_sun * lit * (colour / PI + gloss * sheen);
     // Gloss of the sky, as if all of it were as bright as that part of it.
     let grazing = 0.04 + max(0.96 - roughness, 0.0) * pow(1.0 - toward_eye, 5.0);
-    let sky = skylight(reflect(-view, n)) * grazing * open / PI;
+    let sky = skylight(reflect(-view, n)) * grazing * open * sheen / PI;
     return sun + sky + colour / PI * surroundings(n, open);
 }
 
@@ -90,6 +99,27 @@ fn sun_reaches(world: vec3f, normal: vec3f) -> f32 {
         return lit;
     }
     return mix(lit, cascade_shadow(index + 1u, world, normal), blend);
+}
+
+// The same for leaves, whose shadows hide behind so much detail that a few looks
+// at the shadow map are enough.
+fn sun_on_leaves(world: vec3f, normal: vec3f) -> f32 {
+    let ahead = dot(world - frame.eye, frame.forward);
+    var index = 0u;
+    while index < 3u && ahead > frame.cascades[index].end {
+        index++;
+    }
+    let cascade = frame.cascades[index];
+    let lifted = world + normal * cascade.texel * 1.5 + frame.sun * cascade.texel * 1.5;
+    let at = (cascade.matrix * vec4f(lifted, 1.0)).xyz;
+    let uv = at.xy * vec2f(0.5, -0.5) + 0.5;
+    let step = 0.8 / vec2f(textureDimensions(shadow_maps));
+    var lit = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let offset = vec2f(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * step;
+        lit += textureSampleCompareLevel(shadow_maps, shadow_sampler, uv + offset, index, at.z);
+    }
+    return lit * 0.25;
 }
 
 // What is left of a colour after the air between it and the camera.

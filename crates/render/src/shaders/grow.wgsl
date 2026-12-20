@@ -1,0 +1,251 @@
+// Grows plants and rocks from rules, every frame anew, wherever the camera or a
+// shadow map looks. Nothing is stored, so a whole island of forest takes no
+// memory, and it grows back the same.
+//
+// Three steps: `grow` finds out what there is and how finely each has to be
+// drawn, `arrange` works out how many of each version there are, and `sort`
+// puts them in order, so that all of one version are drawn with a single call.
+
+@group(1) @binding(0) var heights: texture_2d<f32>;
+@group(1) @binding(1) var surface: texture_2d<f32>;
+@group(1) @binding(2) var surface_sampler: sampler;
+// Height of the water in lakes, and far below everything elsewhere.
+@group(1) @binding(3) var lakes: texture_2d<f32>;
+@group(1) @binding(4) var pages: texture_2d_array<f32>;
+
+@group(2) @binding(0) var<uniform> growth: Growth;
+@group(2) @binding(1) var<storage, read> plantings: array<Planting>;
+@group(2) @binding(2) var<uniform> models: array<Model, MODELS>;
+@group(2) @binding(3) var<storage, read> tiles: array<Tile>;
+@group(2) @binding(4) var<storage, read> choices: array<Choice>;
+@group(2) @binding(5) var<storage, read> places: array<u32>;
+@group(2) @binding(6) var<storage, read> objects: array<Instance>;
+@group(2) @binding(7) var<storage, read_write> instances: array<Instance>;
+@group(2) @binding(8) var<storage, read_write> uses: array<Use>;
+@group(2) @binding(9) var<storage, read_write> counters: Counters;
+
+fn height_sample(at: vec2i) -> f32 {
+    let last = vec2i(textureDimensions(heights)) - 1;
+    return textureLoad(heights, clamp(at, vec2i(0), last), 0).r;
+}
+
+fn spline(t: f32) -> vec4f {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return 0.5 * vec4f(
+        -t3 + 2.0 * t2 - t,
+        3.0 * t3 - 5.0 * t2 + 2.0,
+        -3.0 * t3 + 4.0 * t2 + t,
+        t3 - t2,
+    );
+}
+
+// The same smooth curve that the ground follows up close.
+fn exact_height(p: vec2f) -> f32 {
+    let at = (p + frame.half_size) / frame.spacing;
+    let cell = vec2i(floor(at));
+    let across = spline(fract(at.x));
+    let down = spline(fract(at.y));
+    var total = 0.0;
+    for (var y = 0; y < 4; y++) {
+        let row = vec4f(
+            height_sample(cell + vec2i(-1, y - 1)),
+            height_sample(cell + vec2i(0, y - 1)),
+            height_sample(cell + vec2i(1, y - 1)),
+            height_sample(cell + vec2i(2, y - 1)),
+        );
+        total += down[y] * dot(across, row);
+    }
+    return total;
+}
+
+fn painted(first: u32, p: vec2f) -> f32 {
+    const TILE = 128u;
+    const ACROSS = 8u;
+    let at = vec2u(round((p + frame.half_size) / frame.spacing)) * growth.map_step;
+    let tile = at / TILE;
+    let place = places[first + tile.y * growth.map_tiles + tile.x];
+    if place == 0u {
+        return 0.0;
+    }
+    let corner = vec2u(place % ACROSS, place / ACROSS % ACROSS) * TILE;
+    return clamp(textureLoad(pages, corner + at % TILE, place / (ACROSS * ACROSS), 0).r, 0.0, 1.0);
+}
+
+// How far the rules of a planting accept a place.
+fn accepted(planting: u32, p: vec2f, height: f32, uv: vec2f) -> f32 {
+    var weight = 1.0;
+    for (var i = 0u; i < plantings[planting].rules; i++) {
+        let rule = plantings[planting].mask[i];
+        var inside = 0.0;
+        if rule.by == 4u {
+            inside = painted(plantings[planting].painted, p);
+        } else {
+            var value = height;
+            if rule.by == 1u {
+                // Over some metres, so that single steps do not matter.
+                let level = max(log2(8.0 / frame.spacing), 0.0);
+                value = degrees(atan(length(textureSampleLevel(surface, surface_sampler, uv, level).xy)));
+            } else if rule.by == 2u {
+                value = textureSampleLevel(surface, surface_sampler, uv, 0.0).z;
+            } else if rule.by == 3u {
+                value = bumps(p / rule.size, 4.0, plantings[planting].seed + 303u);
+            }
+            let fade = max(rule.fade, 1e-3);
+            inside = smoothstep(rule.low - fade, rule.low, value)
+                * (1.0 - smoothstep(rule.high, rule.high + fade, value));
+        }
+        weight *= select(inside, 1.0 - inside, rule.invert != 0u);
+        if weight <= 0.0 {
+            return 0.0;
+        }
+    }
+    return weight;
+}
+
+fn turned(q: vec4f, v: vec3f) -> vec3f {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+// Adds something to every view that sees it.
+fn show(it: Instance, views: u32) {
+    let model = models[it.model];
+    let middle = it.position + turned(it.turn, model.centre) * it.scale;
+    let radius = model.radius * it.scale;
+    let away = max(distance(middle, frame.eye) - radius * 0.5, 0.1);
+    let pixels = model.height * it.scale / away * growth.pixels;
+    var index = 0xffffffffu;
+    for (var view = 0u; view < VIEWS; view++) {
+        if ((views >> view) & 1u) == 0u {
+            continue;
+        }
+        var seen = true;
+        for (var side = 0; side < 6; side++) {
+            seen = seen && dot(growth.sides[view][side], vec4f(middle, 1.0)) > -radius;
+        }
+        if !seen {
+            continue;
+        }
+        var version = 0u;
+        if view == 0u {
+            while version < model.versions && pixels < model.needs[version] {
+                version++;
+            }
+            if version == model.versions {
+                version = select(model.versions - 1u, SHEET, model.sheet >= 0.0);
+            }
+        } else {
+            version = model.shadows[view - 1u];
+            if version == NONE {
+                continue;
+            }
+        }
+        if index == 0xffffffffu {
+            index = atomicAdd(&counters.instances, 1u);
+            if index >= growth.most_instances {
+                return;
+            }
+            instances[index] = it;
+        }
+        let list = (view * MODELS + it.model) * VERSIONS + version;
+        let slot = atomicAdd(&counters.uses, 1u);
+        if slot < growth.most_uses {
+            uses[slot] = Use(index | (view << 28u), list);
+            atomicAdd(&counters.lists[list], 1u);
+        }
+    }
+}
+
+@compute @workgroup_size(16, 16)
+fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u) {
+    let tile = tiles[group.x];
+    let it = plantings[tile.planting];
+    let cell = vec2i(tile.x, tile.z) * 16 + vec2i(local.xy);
+    let first = scramble(bitcast<vec2u>(cell) + vec2u(it.seed * 7919u, it.seed * 104729u));
+    let second = scramble(first);
+    let third = scramble(second);
+    let place = unit(first);
+    let luck = unit(second);
+    let more = unit(third);
+
+    let p = (vec2f(cell) + 0.08 + 0.84 * place) * it.cell;
+    if any(abs(p) >= vec2f(frame.half_size)) {
+        return;
+    }
+    let uv = (p + frame.half_size + 0.5 * frame.spacing) / (2.0 * frame.half_size + frame.spacing);
+    let nearest = vec2i(round((p + frame.half_size) / frame.spacing));
+    let rough_height = height_sample(nearest);
+    if rough_height < it.lowest {
+        return;
+    }
+    let away = distance(vec3f(p.x, rough_height, p.y), frame.eye);
+    var chosen = 0u;
+    for (var i = 0u; i < it.count; i++) {
+        let choice = choices[it.choices + i];
+        chosen = choice.model;
+        if more.x < choice.until {
+            break;
+        }
+    }
+    let odds = unit(scramble(third));
+    let size = mix(it.smallest, it.largest, odds.x);
+    // Towards the end of their reach plants get rare and small instead of vanishing.
+    let reach = models[chosen].reach * size;
+    let left = 1.0 - smoothstep(0.6 * reach, reach, away);
+    if luck.y >= left {
+        return;
+    }
+    if luck.x >= accepted(tile.planting, p, rough_height, uv) {
+        return;
+    }
+    let height = exact_height(p);
+    // Nothing grows in water that is deeper than a step.
+    let water = textureLoad(lakes, vec2i(uv * vec2f(textureDimensions(lakes))), 0).r;
+    if height < water - 0.1 {
+        return;
+    }
+
+    let rise = textureSampleLevel(surface, surface_sampler, uv, 0.0).xy;
+    let up = normalize(vec3f(-rise.x * it.lean, 1.0, -rise.y * it.lean));
+    // First around the vertical, then tipped over to the side.
+    let half_turn = more.y * 3.14159265;
+    let spin = vec4f(0.0, sin(half_turn), 0.0, cos(half_turn));
+    let tip = normalize(vec4f(up.z, 0.0, -up.x, 1.0 + up.y));
+    let turn = vec4f(
+        tip.w * spin.xyz + spin.w * tip.xyz + cross(tip.xyz, spin.xyz),
+        tip.w * spin.w - dot(tip.xyz, spin.xyz),
+    );
+    let shown = size * smoothstep(0.0, 0.2, left - luck.y);
+    let position = vec3f(p.x, height, p.y) - up * it.sink;
+    show(Instance(position, shown, turn, chosen, odds.y, place.x, 0.0), tile.views);
+}
+
+// Adds what was placed by hand.
+@compute @workgroup_size(64)
+fn place(@builtin(global_invocation_id) id: vec3u) {
+    if id.x < growth.objects {
+        show(objects[id.x], (1u << VIEWS) - 1u);
+    }
+}
+
+// How much of the ground lies below trees, for the whole world. The ground is
+// darker there and covered with leaves, and far away it looks like their crowns.
+@group(3) @binding(0) var cover_map: texture_storage_2d<rgba8unorm, write>;
+
+@compute @workgroup_size(8, 8)
+fn cover(@builtin(global_invocation_id) id: vec3u) {
+    let size = vec2f(textureDimensions(cover_map));
+    if any(vec2f(id.xy) >= size) {
+        return;
+    }
+    let p = ((vec2f(id.xy) + 0.5) / size - 0.5) * 2.0 * frame.half_size;
+    let uv = (p + frame.half_size + 0.5 * frame.spacing) / (2.0 * frame.half_size + frame.spacing);
+    let height = height_sample(vec2i(round((p + frame.half_size) / frame.spacing)));
+    var crowns = 0.0;
+    for (var i = 0u; i < growth.plantings; i++) {
+        if plantings[i].crowns > 0.0 && height >= plantings[i].lowest {
+            crowns += plantings[i].crowns * accepted(i, p, height, uv);
+        }
+    }
+    textureStore(cover_map, id.xy, vec4f(1.0 - exp(-crowns), 0.0, 0.0, 1.0));
+}

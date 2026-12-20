@@ -36,6 +36,10 @@ rfd = { version = "0.18.0", default-features = false }
 bytemuck = { version = "1.25", features = ["derive"] }
 png = "0.18.1"
 zune-jpeg = "0.5.17"
+# Without its own way of loading files, which would bring a second image library.
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+meshopt = "0.7.0"
+half = "2.7.1"
 # Compresses textures on the processor; its GPU half would bring a second wgpu.
 block_compression = { version = "0.11.0", default-features = false, features = ["bc15", "bc7"] }
 jpeg-encoder = "0.7.1"

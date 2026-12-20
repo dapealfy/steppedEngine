@@ -830,6 +830,7 @@ fn settings_schema() -> Schema {
                 Unit::Metres => ", in metres",
                 Unit::Degrees => ", in degrees",
                 Unit::Share => ", from 0 to 1",
+                Unit::PerHectare => ", on a hectare",
                 Unit::None => "",
             };
             let mut schema = json!({

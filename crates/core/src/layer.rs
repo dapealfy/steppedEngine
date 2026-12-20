@@ -533,6 +533,8 @@ pub enum Unit {
     Degrees,
     /// From 0 to 1, shown as a percentage.
     Share,
+    /// How many there are on a square 100 metres wide.
+    PerHectare,
 }
 
 /// A number that can be changed, together with its limits. Sliders, checks and
@@ -546,7 +548,7 @@ pub struct Setting<'a> {
 }
 
 impl<'a> Setting<'a> {
-    fn new(
+    pub(crate) fn new(
         name: &'static str,
         unit: Unit,
         limits: RangeInclusive<f32>,

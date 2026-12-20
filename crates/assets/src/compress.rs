@@ -14,12 +14,14 @@ pub enum Format {
     Colour,
     /// Two numbers that have nothing to do with each other (BC5).
     Pair,
+    /// Four plain numbers (BC7).
+    Numbers,
 }
 
 impl Format {
     fn variant(self) -> CompressionVariant {
         match self {
-            Self::Colour => CompressionVariant::BC7(BC7Settings::alpha_fast()),
+            Self::Colour | Self::Numbers => CompressionVariant::BC7(BC7Settings::alpha_fast()),
             Self::Pair => CompressionVariant::BC5,
         }
     }

@@ -1,6 +1,8 @@
 //! Measures how long the GPU needs for a frame, without a window or a display
 //! to hold it up. Good for comparing changes:
 //! `cargo run --release -p studio-render --example frame_timing`
+//! Behind `--`, `island` measures the large world, and parts of names after that
+//! leave only those plantings: `island Grass`, or `island -` for none.
 
 use glam::{UVec2, uvec2, vec3};
 use studio_core::{Gpu, Lake, Scene, Terrain};
@@ -11,10 +13,16 @@ const FRAMES: usize = 240;
 fn main() {
     let gpu = Gpu::open().expect("a GPU");
     // "island" as an argument measures the large world.
-    let scene = match std::env::args().nth(1).as_deref() {
+    let mut scene = match std::env::args().nth(1).as_deref() {
         Some("island") => Scene::island(),
         _ => Scene::valley(),
     };
+    // Further arguments leave only the plantings whose names contain one of them.
+    let only: Vec<String> = std::env::args().skip(2).collect();
+    if !only.is_empty() {
+        let named = |name: &str| only.iter().any(|part| name.contains(part.as_str()));
+        scene.plantings.retain(|planting| named(&planting.name));
+    }
     let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
     terrain.build(&gpu, &scene.layers);
     terrain.heights_now(&gpu);
@@ -26,9 +34,10 @@ fn main() {
         terrain: &terrain,
         heights,
         pools: &pools,
+        revision: 0,
     };
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
-    if let Err(problem) = renderer.load(&gpu, &studio_assets::library()) {
+    if let Err(problem) = renderer.load(&gpu, &studio_assets::library_folder(), &[]) {
         println!("without textures: {problem}");
     }
 

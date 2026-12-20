@@ -3,7 +3,10 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use crate::{Canvas, Id, Lake, Layer, LayerKind, MaskBy, Raster, Scene, Setting, Sun, Tile};
+use crate::{
+    Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Object, Planting, Raster, Scene,
+    Setting, Sun, Tile,
+};
 
 /// One change to a scene. Buttons, brush strokes and AI requests all become commands.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,7 +22,7 @@ pub enum Command {
     },
     /// Replaces the layer that has the same ID.
     SetLayer(Layer),
-    /// Replaces what is painted on a layer.
+    /// Replaces what is painted on a layer or a planting.
     Paint {
         id: Id,
         on: Canvas,
@@ -36,12 +39,26 @@ pub enum Command {
     /// Replaces the lake that has the same ID.
     SetLake(Lake),
     RemoveLake(Id),
+    /// Lets something grow by rules. The scene chooses the ID.
+    AddPlanting(Planting),
+    /// Replaces the planting that has the same ID.
+    SetPlanting(Planting),
+    RemovePlanting(Id),
+    /// Places something by hand. The scene chooses the ID.
+    AddObject(Object),
+    /// Replaces the object that has the same ID.
+    SetObject(Object),
+    RemoveObject(Id),
+    /// Brings a prepared model into the project. The scene chooses the ID.
+    AddImport(Import),
+    /// Takes a model out of the project, unless something still uses it.
+    RemoveImport(Id),
 }
 
 /// What a command did.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Outcome {
-    /// The layer or lake that was added or changed.
+    /// Whatever was added or changed.
     pub id: Option<Id>,
 }
 
@@ -66,6 +83,14 @@ impl Command {
             Self::AddLake(_) => "Add a lake",
             Self::SetLake(_) => "Change a lake",
             Self::RemoveLake(_) => "Delete a lake",
+            Self::AddPlanting(_) => "Add plants or rocks",
+            Self::SetPlanting(_) => "Change plants or rocks",
+            Self::RemovePlanting(_) => "Delete plants or rocks",
+            Self::AddObject(_) => "Place an object",
+            Self::SetObject(_) => "Change an object",
+            Self::RemoveObject(_) => "Delete an object",
+            Self::AddImport(_) => "Import a model",
+            Self::RemoveImport(_) => "Remove a model",
         }
     }
 
@@ -76,6 +101,8 @@ impl Command {
             (Self::SetSun(_), Self::SetSun(_)) | (Self::SetSea(_), Self::SetSea(_)) => true,
             (Self::SetLayer(a), Self::SetLayer(b)) => a.id == b.id,
             (Self::SetLake(a), Self::SetLake(b)) => a.id == b.id,
+            (Self::SetPlanting(a), Self::SetPlanting(b)) => a.id == b.id,
+            (Self::SetObject(a), Self::SetObject(b)) => a.id == b.id,
             _ => false,
         }
     }
@@ -117,6 +144,14 @@ impl Command {
                 scene.layers[index] = layer;
                 Some(id)
             }
+            Self::Paint { id, on, map } if scene.planting(id).is_some() => {
+                let index = find_planting(scene, id)?;
+                let planting = &mut scene.plantings[index];
+                let canvas = planting.map_mut().filter(|_| on == Canvas::Mask);
+                *canvas.ok_or(CommandError::NoCanvas(id, on))? = map;
+                check_rules(&planting.name, &mut planting.mask, resolution)?;
+                Some(id)
+            }
             Self::Paint { id, on, map } => {
                 let index = find(scene, id)?;
                 let layer = &mut scene.layers[index];
@@ -155,6 +190,74 @@ impl Command {
                 scene.lakes.remove(find_lake(scene, id)?);
                 None
             }
+            Self::AddPlanting(mut planting) => {
+                check_planting(&mut planting, scene, resolution)?;
+                if scene.plantings.len() >= Scene::MAX_PLANTINGS {
+                    return Err(CommandError::TooMany("plantings", Scene::MAX_PLANTINGS));
+                }
+                planting.id = scene.next_id();
+                let id = planting.id;
+                scene.plantings.push(planting);
+                Some(id)
+            }
+            Self::SetPlanting(mut planting) => {
+                check_planting(&mut planting, scene, resolution)?;
+                let index = find_planting(scene, planting.id)?;
+                let id = planting.id;
+                scene.plantings[index] = planting;
+                Some(id)
+            }
+            Self::RemovePlanting(id) => {
+                scene.plantings.remove(find_planting(scene, id)?);
+                None
+            }
+            Self::AddObject(mut object) => {
+                check_object(&object, scene)?;
+                if scene.objects.len() >= Scene::MAX_OBJECTS {
+                    return Err(CommandError::TooMany("objects", Scene::MAX_OBJECTS));
+                }
+                object.id = scene.next_id();
+                let id = object.id;
+                scene.objects.push(object);
+                Some(id)
+            }
+            Self::SetObject(object) => {
+                check_object(&object, scene)?;
+                let index = find_object(scene, object.id)?;
+                let id = object.id;
+                scene.objects[index] = object;
+                Some(id)
+            }
+            Self::RemoveObject(id) => {
+                scene.objects.remove(find_object(scene, id)?);
+                None
+            }
+            Self::AddImport(mut import) => {
+                if scene.imports.len() >= Scene::MAX_IMPORTS {
+                    return Err(CommandError::TooMany("imported models", Scene::MAX_IMPORTS));
+                }
+                if scene.has_asset(&import.key) {
+                    return Err(CommandError::KeyTaken(import.key));
+                }
+                import.id = scene.next_id();
+                let id = import.id;
+                scene.imports.push(import);
+                Some(id)
+            }
+            Self::RemoveImport(id) => {
+                let mut imports = scene.imports.iter();
+                let index = imports.position(|it| it.id == id);
+                let index = index.ok_or(CommandError::NoSuch("model", id))?;
+                let key = &scene.imports[index].key;
+                let planted = scene.plantings.iter().flat_map(|it| &it.mix);
+                if planted.map(|it| &it.asset).any(|asset| asset == key)
+                    || scene.objects.iter().any(|it| it.asset == *key)
+                {
+                    return Err(CommandError::InUse(scene.imports[index].name.clone()));
+                }
+                scene.imports.remove(index);
+                None
+            }
         };
         if scene.tiles().count() > Scene::MAX_TILES {
             return Err(CommandError::TooMuchPaint);
@@ -185,6 +288,17 @@ pub enum CommandError {
         layer: String,
     },
     TooMuchPaint,
+    /// There is nothing of this kind with this ID.
+    NoSuch(&'static str, Id),
+    /// A scene holds only so many of them.
+    TooMany(&'static str, usize),
+    /// No asset has this key.
+    NoSuchAsset(String),
+    /// A planting needs from one to [`Planting::MAX_MIX`] assets.
+    WrongMix(String),
+    KeyTaken(String),
+    /// The model can't go while something uses it.
+    InUse(String),
     /// A world must have one of [`Scene::SIZES`].
     WrongSize(f32),
     SameId(Id),
@@ -224,6 +338,21 @@ impl fmt::Display for CommandError {
                 write!(f, "{layer}: painted for a world of another size")
             }
             Self::TooMuchPaint => write!(f, "there is no room left for more painted ground"),
+            Self::NoSuch(what, Id(id)) => write!(f, "there is no {what} {id}"),
+            Self::TooMany(what, count) => write!(f, "a scene holds {count} {what}"),
+            Self::NoSuchAsset(key) => write!(f, "there is no asset called {key}"),
+            Self::WrongMix(name) => {
+                let most = Planting::MAX_MIX;
+                write!(
+                    f,
+                    "{name}: it needs from 1 to {most} assets, and not all of them may have a share of 0"
+                )
+            }
+            Self::KeyTaken(key) => write!(f, "there already is an asset called {key}"),
+            Self::InUse(name) => write!(
+                f,
+                "{name} is still used. Delete its plantings and objects first"
+            ),
             Self::WrongSize(size) => write!(
                 f,
                 "a world can't be {size} metres wide, only one of {:?}",
@@ -263,9 +392,37 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
         check_layer(layer, resolution)?;
     }
     scene.lakes.iter().try_for_each(check_lake)?;
-    let layers = scene.layers.iter().map(|layer| layer.id);
+    for (what, count, most) in [
+        ("plantings", scene.plantings.len(), Scene::MAX_PLANTINGS),
+        ("objects", scene.objects.len(), Scene::MAX_OBJECTS),
+        ("imported models", scene.imports.len(), Scene::MAX_IMPORTS),
+    ] {
+        if count > most {
+            return Err(CommandError::TooMany(what, most));
+        }
+    }
+    let mut keys = HashSet::new();
+    for key in scene.imports.iter().map(|import| &import.key) {
+        if crate::find_built_in(key).is_some() || !keys.insert(key) {
+            return Err(CommandError::KeyTaken(key.clone()));
+        }
+    }
+    let mut plantings = std::mem::take(&mut scene.plantings);
+    for planting in &mut plantings {
+        check_planting(planting, scene, resolution)?;
+    }
+    scene.plantings = plantings;
+    for object in &scene.objects {
+        check_object(object, scene)?;
+    }
     let mut seen = HashSet::new();
-    for id in layers.chain(scene.lakes.iter().map(|lake| lake.id)) {
+    let ids: Vec<Id> = (scene.layers.iter().map(|it| it.id))
+        .chain(scene.lakes.iter().map(|it| it.id))
+        .chain(scene.plantings.iter().map(|it| it.id))
+        .chain(scene.objects.iter().map(|it| it.id))
+        .chain(scene.imports.iter().map(|it| it.id))
+        .collect();
+    for id in ids {
         if !seen.insert(id) {
             return Err(CommandError::SameId(id));
         }
@@ -278,6 +435,60 @@ fn find_lake(scene: &Scene, id: Id) -> Result<usize, CommandError> {
     let mut lakes = scene.lakes.iter();
     let found = lakes.position(|lake| lake.id == id);
     found.ok_or(CommandError::NoSuchLake(id))
+}
+
+fn find_planting(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut plantings = scene.plantings.iter();
+    let found = plantings.position(|planting| planting.id == id);
+    found.ok_or(CommandError::NoSuch("planting", id))
+}
+
+fn find_object(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut objects = scene.objects.iter();
+    let found = objects.position(|object| object.id == id);
+    found.ok_or(CommandError::NoSuch("object", id))
+}
+
+/// Checks a planting, and gives it an empty map where it has none yet.
+fn check_planting(
+    planting: &mut Planting,
+    scene: &Scene,
+    resolution: usize,
+) -> Result<(), CommandError> {
+    let name = planting.name.clone();
+    let some = planting.mix.iter().any(|it| it.share > 0.0);
+    if planting.mix.len() > Planting::MAX_MIX || !some {
+        return Err(CommandError::WrongMix(name));
+    }
+    for part in &planting.mix {
+        if !scene.has_asset(&part.asset) {
+            return Err(CommandError::NoSuchAsset(part.asset.clone()));
+        }
+        check(
+            format!("{name}: share of {}", part.asset),
+            part.share,
+            0.0..=1000.0,
+        )?;
+    }
+    for setting in planting.settings() {
+        check_setting(&name, setting)?;
+    }
+    check_rules(&name, &mut planting.mask, resolution)
+}
+
+fn check_object(object: &Object, scene: &Scene) -> Result<(), CommandError> {
+    let name = &object.name;
+    if !scene.has_asset(&object.asset) {
+        return Err(CommandError::NoSuchAsset(object.asset.clone()));
+    }
+    for at in object.place.to_array() {
+        check(format!("{name}: place"), at, -Scene::REACH..=Scene::REACH)?;
+    }
+    check(format!("{name}: above"), object.above, -1000.0..=4000.0)?;
+    for angle in object.turn.to_array() {
+        check(format!("{name}: turn"), angle, -360.0..=360.0)?;
+    }
+    check(format!("{name}: scale"), object.scale, Object::SCALES)
 }
 
 fn check_lake(lake: &Lake) -> Result<(), CommandError> {
@@ -311,17 +522,9 @@ fn check(
 
 /// Checks a layer, and gives it empty maps where it has none yet.
 fn check_layer(layer: &mut Layer, resolution: usize) -> Result<(), CommandError> {
-    for canvas in [Canvas::Ground, Canvas::Mask] {
-        let Some(map) = layer.map_mut(canvas) else {
-            continue;
-        };
-        if map.side() == 0 {
-            *map = Arc::new(Raster::new(resolution));
-        } else if map.side() != resolution {
-            return Err(CommandError::WrongMap {
-                layer: layer.name.clone(),
-            });
-        }
+    let name = layer.name.clone();
+    if let Some(map) = layer.map_mut(Canvas::Ground) {
+        check_map(&name, map, resolution)?;
     }
     let Layer {
         name,
@@ -330,24 +533,6 @@ fn check_layer(layer: &mut Layer, resolution: usize) -> Result<(), CommandError>
         mask,
         ..
     } = layer;
-    let painted = mask.iter().filter(|rule| rule.by == MaskBy::Painted);
-    if mask.len() > Layer::MAX_RULES || painted.count() > 1 {
-        return Err(CommandError::TooManyRules {
-            layer: name.clone(),
-        });
-    }
-    let check_setting = |Setting {
-                             name: setting,
-                             value,
-                             limits,
-                             ..
-                         }: Setting<'_>| {
-        check(
-            format!("{name}: {}", setting.to_lowercase()),
-            *value,
-            limits,
-        )
-    };
     check(format!("{name}: strength"), *strength, 0.0..=1.0)?;
     for (point, at) in kind.points() {
         for value in at.to_array() {
@@ -355,9 +540,43 @@ fn check_layer(layer: &mut Layer, resolution: usize) -> Result<(), CommandError>
             check(what, value, -Scene::REACH..=Scene::REACH)?;
         }
     }
-    kind.settings().into_iter().try_for_each(check_setting)?;
-    for rule in mask {
-        rule.settings().into_iter().try_for_each(check_setting)?;
+    for setting in kind.settings() {
+        check_setting(name, setting)?;
+    }
+    check_rules(name, mask, resolution)
+}
+
+fn check_setting(owner: &str, setting: Setting<'_>) -> Result<(), CommandError> {
+    let what = format!("{owner}: {}", setting.name.to_lowercase());
+    check(what, *setting.value, setting.limits)
+}
+
+/// Checks the rules of a mask, and gives a painted one an empty map if it has none.
+fn check_rules(owner: &str, rules: &mut [MaskRule], resolution: usize) -> Result<(), CommandError> {
+    let painted = rules.iter().filter(|rule| rule.by == MaskBy::Painted);
+    if rules.len() > Layer::MAX_RULES || painted.count() > 1 {
+        return Err(CommandError::TooManyRules {
+            layer: owner.into(),
+        });
+    }
+    for rule in rules {
+        if rule.by == MaskBy::Painted {
+            check_map(owner, &mut rule.map, resolution)?;
+        }
+        for setting in rule.settings() {
+            check_setting(owner, setting)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_map(owner: &str, map: &mut Arc<Raster>, resolution: usize) -> Result<(), CommandError> {
+    if map.side() == 0 {
+        *map = Arc::new(Raster::new(resolution));
+    } else if map.side() != resolution {
+        return Err(CommandError::WrongMap {
+            layer: owner.into(),
+        });
     }
     Ok(())
 }

@@ -2,25 +2,44 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach is in [PLAN.md](PLAN.md).
 
-**Now:** milestone 2 is under way and paused since 2026-12-20. `main` runs. It has worlds up to 8 km, the sea, the island, and undo. Brushes, saving and AI control are still missing.
+**Now:** milestone 5 (rocks, trees, grass, scattering, import) is under way on the branch `milestone-5`, paused in the evening of 2026-12-20. The user chose to skip milestones 3 and 4 for now. Milestone 2's brushes, saving and AI control are in `main`, which is also the last state whose tests all passed.
 
 ## Where to continue
 
-The user will say when. The unfinished brush work is on the branch `brushes-in-progress`, one commit on top of a4551be. There `studio-core` compiles but nothing is tested, and the app, the examples and the tests still call the old `heights_now` and `take_heights`. It holds:
+The user asked for one full test and lint run at the very end instead of tests after each step. So nothing on this branch has been tested since 043317d, only built and looked at.
 
-- `raster.rs`: painted maps in shared tiles of 128 samples a side.
-- `Terrain::touch_up`: rebuilds only the part where paint changed, so brushes can follow the pointer at 8 km. It still needs a test that the result is identical to a full build.
-- Layer kinds `Sculpt` and `Heightmap`, and a `Painted` mask rule.
-- `Terrain::heights`: the terrain now owns its copy of the heights.
+1. Compare the timings below with the limit of 33 ms, and look at the jungle from close up, from the shore, from above and from far away (`--screenshot`, with `--eye` and `--target`).
+2. Connect what is written but not used yet: `python3 unfinished/integrate_1.py`, then `_2` and `_3`, from the root of the repository. They change files in place and stop if something does not fit. They have never been applied or compiled. They bring in `crates/assets/src/import.rs`, `crates/app/src/models.rs`, `crates/app/src/ui/plants.rs`, `crates/app/src/ui/handles.rs` and `crates/mcp/src/plants.rs`. After the first one, bake again, because the pack gets portraits: `cargo run --release --bin prepare-assets -- plants`. Then delete `unfinished/`.
+3. Check in the window: the list of plants, placing, the handles, importing a model, and the AI tools `list_assets`, `scatter`, `place_object` and `import_asset`.
+4. Run all tests and lint. Known to need a change: the test for broken projects expects format 1, which is 2 now, and the tools' schemas will outgrow their limit of 33,000 characters.
+5. Measure in the real window on a warm machine, add pictures to `docs/`, and bring PLAN.md up to date. Then stop for the go-ahead.
 
-Next, in this order:
+`crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
 
-1. A `Paint` command, maps fitted to the scene's resolution, and one undo step for each stroke.
-2. Brushes: raise, lower, smooth, flatten, stamp. A ring on the ground shows where they work.
-3. Painted masks and heightmap import (16-bit PNG and RAW).
-4. Save and load: a project folder with `scene.json` and binary maps, and a question before unsaved changes are lost.
-5. The MCP server in the app, its tools, `capture_view`, the stdio bridge, and the setup for Claude Code.
-6. Measurements in the real window at 8 km, pictures, then stop for the go-ahead.
+### Timings of the jungle on this branch
+
+`frame_timing island`, then with only the plantings named. `-` is the bare island, measured first and last to show how much the machine drifts.
+
+```
+== -
+low   1600x1248  14.37 ms in the middle, 16.66 ms for the slowest tenth
+high  1600x1248   7.26 ms in the middle,  7.86 ms for the slowest tenth
+== everything
+low   1600x1248  22.54 ms in the middle, 28.15 ms for the slowest tenth
+high  1600x1248   7.44 ms in the middle,  7.95 ms for the slowest tenth
+== Grass
+low   1600x1248  14.85 ms in the middle, 17.15 ms for the slowest tenth
+high  1600x1248   7.40 ms in the middle,  7.95 ms for the slowest tenth
+== Undergrowth
+low   1600x1248  16.16 ms in the middle, 19.73 ms for the slowest tenth
+high  1600x1248   7.30 ms in the middle,  7.86 ms for the slowest tenth
+== forest Groves
+low   1600x1248  18.85 ms in the middle, 23.18 ms for the slowest tenth
+high  1600x1248   7.52 ms in the middle,  8.04 ms for the slowest tenth
+== -
+low   1600x1248  14.56 ms in the middle, 17.53 ms for the slowest tenth
+high  1600x1248   7.29 ms in the middle,  7.84 ms for the slowest tenth
+```
 
 ## Commands
 
@@ -33,6 +52,8 @@ Next, in this order:
 | GPU time per frame, without a window | `cargo run --release -p studio-render --example frame_timing` |
 | Time to rebuild the terrain | `cargo run --release -p studio-core --example build_timing` |
 | Every kind of layer on one sheet | `cargo run --release -p studio-render --example gallery -- sheet.png` |
+| Download textures and models | `scripts/fetch-assets.py` |
+| Prepare them for the app | `cargo run --release --bin prepare-assets` (`-- plants` or `-- ground` for one part) |
 | All checks | `cargo test --workspace` and `cargo clippy --workspace --all-targets` |
 
 ## Done
@@ -57,6 +78,14 @@ Workspace, window, orbit and fly cameras, interface shell, performance readout, 
 - Physically based sky with haze over distance, light from the sky and from sunlit ground, four shadow cascades, filmic output.
 - `--screenshot` takes `--sun`, and heights above ground such as `--eye 10,+2,30`.
 
+### Milestone 5: so far (2026-12-20)
+
+- Nine ground materials from CC0 scans, without visible repeats, at no cost per frame: the ground mesh was four times denser than the heights could show.
+- The narrow neck of the island flows into both coasts, with a new setting for islands, the waist.
+- Fly works like a city builder: W A S D, Q E, R F, Z X, faster high up.
+- Palms, banana plants, three kinds of broad-leaved trees, taro and grass made by the app; ferns, undergrowth, rocks and logs from scans. Distant trees are pictures taken from all sides.
+- Plants grow on the GPU from rules around the camera, so they take no memory. They are part of the scene, can be undone and are saved.
+
 ## Measurements
 
 Release build, default window (2560×1600 pixels), camera moving throughout.
@@ -74,9 +103,8 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 
 ## Known problems
 
-- Nothing can be saved yet. Closing the app loses the changes without asking.
 - The frame rate of the 8 km island has not been measured in the real window yet. Without a window, a frame takes 6.9 ms low over the ground, and 9.7 ms for the slowest tenth.
-- The ground only has plain colours by slope and height, so it looks smooth up close. Textures come in milestone 3.
+- Plants can't be added or changed in the interface yet. That code waits in `unfinished/`.
 - No sustained measurement on a warm machine yet for milestone 1.
 - Below 100% resolution the picture is scaled up with plain filtering, which looks soft. Temporal upscaling comes in milestone 8.
 - Pinching and two-finger gestures are tested with simulated input only, not yet on the trackpad itself.

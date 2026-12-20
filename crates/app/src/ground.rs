@@ -64,6 +64,11 @@ impl Ground {
         }
     }
 
+    /// Goes up whenever the heights change.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The water in the lakes.
     pub fn pools(&self) -> &[Pool] {
         &self.lakes.pools

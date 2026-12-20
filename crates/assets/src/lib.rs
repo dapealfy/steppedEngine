@@ -2,9 +2,17 @@
 //! fast. It knows nothing about scenes, windows or the GPU.
 
 mod compress;
+mod foliage;
 pub mod ground;
 mod image;
+pub mod library;
+pub mod mesh;
+pub mod model;
 mod pack;
+mod paint;
+pub mod plants;
+pub mod sheet;
+pub mod simplify;
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +22,7 @@ pub use pack::{Pack, PackWriter};
 
 /// Where prepared textures and models lie: inside the app, or in this
 /// repository while the app runs from there.
-pub fn library() -> PathBuf {
+pub fn library_folder() -> PathBuf {
     let program = std::env::current_exe().unwrap_or_default();
     let bundled = program
         .parent()

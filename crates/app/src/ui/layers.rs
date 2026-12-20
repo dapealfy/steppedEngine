@@ -282,7 +282,7 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
     ui.add_space(16.0);
 }
 
-fn mask(ui: &mut Ui, rules: &mut Vec<MaskRule>, tool: &mut Option<Tool>) {
+pub fn mask(ui: &mut Ui, rules: &mut Vec<MaskRule>, tool: &mut Option<Tool>) {
     ui.horizontal(|ui| {
         title(ui, "Mask");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -355,7 +355,7 @@ fn mask(ui: &mut Ui, rules: &mut Vec<MaskRule>, tool: &mut Option<Tool>) {
 }
 
 /// A slider that suits a setting's unit and range.
-fn setting_slider(ui: &mut Ui, setting: Setting<'_>) {
+pub fn setting_slider(ui: &mut Ui, setting: Setting<'_>) {
     let Setting {
         name,
         unit,
@@ -372,6 +372,11 @@ fn setting_slider(ui: &mut Ui, setting: Setting<'_>) {
             Slider::new(value, limits).fixed_decimals(0).suffix("°"),
         ),
         Unit::None => slider(ui, name, Slider::new(value, limits).fixed_decimals(2)),
+        Unit::PerHectare => {
+            let decimals = if *value < 10.0 { 1 } else { 0 };
+            let count = Slider::new(value, limits).logarithmic(true);
+            slider(ui, name, count.fixed_decimals(decimals).suffix("/ha"))
+        }
         Unit::Metres => {
             let decimals = if high > 100.0 && *value >= 10.0 { 0 } else { 1 };
             let metres = Slider::new(value, limits)

@@ -4,8 +4,8 @@ use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Blend, Canyon, Crater, Id, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Mountain, Noise,
-    NoiseStyle, Plateau, Ridge, Tile,
+    Blend, Canvas, Canyon, Crater, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule,
+    Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, Share, Tile,
 };
 
 /// Everything a project contains, as plain data.
@@ -22,6 +22,15 @@ pub struct Scene {
     pub layers: Vec<Layer>,
     #[serde(default)]
     pub lakes: Vec<Lake>,
+    /// What grows and lies on the ground by rules.
+    #[serde(default)]
+    pub plantings: Vec<Planting>,
+    /// What was placed by hand.
+    #[serde(default)]
+    pub objects: Vec<Object>,
+    /// Models that were brought into the project.
+    #[serde(default)]
+    pub imports: Vec<Import>,
     /// The highest ID given out so far. Layers and everything else share them.
     pub(crate) last_id: u32,
 }
@@ -37,6 +46,9 @@ impl Scene {
     pub const SIZES: [f32; 4] = [1024.0, 2048.0, 4096.0, 8192.0];
     pub const MAX_LAYERS: usize = 64;
     pub const MAX_LAKES: usize = 64;
+    pub const MAX_PLANTINGS: usize = 24;
+    pub const MAX_OBJECTS: usize = 10_000;
+    pub const MAX_IMPORTS: usize = 32;
     /// How many tiles may be painted, all maps together. They take up half a
     /// gigabyte, and as much again on the GPU.
     pub const MAX_TILES: usize = 8192;
@@ -54,6 +66,9 @@ impl Scene {
             sea: None,
             layers: Vec::new(),
             lakes: Vec::new(),
+            plantings: Vec::new(),
+            objects: Vec::new(),
+            imports: Vec::new(),
             last_id: 0,
         }
     }
@@ -66,7 +81,9 @@ impl Scene {
 
     /// Every painted tile in it.
     pub(crate) fn tiles(&self) -> impl Iterator<Item = &Arc<Tile>> {
-        let maps = self.layers.iter().flat_map(Layer::maps);
+        let layers = self.layers.iter().flat_map(Layer::maps);
+        let plantings = self.plantings.iter().filter_map(Planting::map);
+        let maps = layers.chain(plantings);
         maps.flat_map(|map| map.tiles().iter().flatten())
     }
 
@@ -76,6 +93,28 @@ impl Scene {
 
     pub fn lake(&self, id: Id) -> Option<&Lake> {
         self.lakes.iter().find(|lake| lake.id == id)
+    }
+
+    pub fn planting(&self, id: Id) -> Option<&Planting> {
+        self.plantings.iter().find(|planting| planting.id == id)
+    }
+
+    pub fn object(&self, id: Id) -> Option<&Object> {
+        self.objects.iter().find(|object| object.id == id)
+    }
+
+    /// Whether there is an asset with this key.
+    pub fn has_asset(&self, key: &str) -> bool {
+        crate::find_built_in(key).is_some() || self.imports.iter().any(|it| it.key == key)
+    }
+
+    /// What is painted on a layer or a planting, if it has such a canvas.
+    pub fn map(&self, id: Id, canvas: Canvas) -> Option<&Arc<crate::Raster>> {
+        match self.layer(id) {
+            Some(layer) => layer.map(canvas),
+            None if canvas == Canvas::Mask => self.planting(id)?.map(),
+            None => None,
+        }
     }
 
     /// An ID that nothing had before.
@@ -88,6 +127,11 @@ impl Scene {
     pub(crate) fn push(&mut self, layer: Layer) {
         let id = self.next_id();
         self.layers.push(Layer { id, ..layer });
+    }
+
+    fn plant(&mut self, planting: Planting) {
+        let id = self.next_id();
+        self.plantings.push(Planting { id, ..planting });
     }
 
     /// A mountain range with a valley through it, two kilometres wide.
@@ -149,6 +193,29 @@ impl Scene {
                     ..Noise::new(NoiseStyle::Hills)
                 }),
             )
+        });
+        let rule = range_rule;
+        scene.plant(Planting {
+            density: 70_000.0,
+            mask: vec![
+                rule(MaskBy::Slope, 0.0, 30.0, 6.0),
+                rule(MaskBy::Height, -500.0, 330.0, 60.0),
+            ],
+            ..mixed("Meadow", 1, &[("grass", 0.85), ("tall_grass", 0.15)])
+        });
+        scene.plant(Planting {
+            density: 16.0,
+            smallest: 0.5,
+            largest: 1.6,
+            mask: vec![rule(MaskBy::Slope, 0.0, 48.0, 8.0)],
+            ..mixed("Boulders", 2, &[("boulder", 0.5), ("mossy_boulder", 0.5)])
+        });
+        scene.plant(Planting {
+            density: 110.0,
+            smallest: 0.2,
+            largest: 0.8,
+            mask: vec![rule(MaskBy::Slope, 0.0, 50.0, 8.0)],
+            ..mixed("Stones", 3, &[("mossy_rock", 1.0)])
         });
         scene
     }
@@ -382,7 +449,165 @@ impl Scene {
             place: vec2(130.0, -1060.0),
             level: 231.0,
         });
+        scene.plant_jungle();
         scene
+    }
+
+    /// What grows on the island: rainforest on the mountains, groves and
+    /// meadows in the lowland, palms along the shore.
+    fn plant_jungle(&mut self) {
+        let rule = range_rule;
+        // Plantings with the same seed, size and range share their patches.
+        let groves = |from, size| MaskRule {
+            size,
+            ..rule(MaskBy::Noise, from, 1.0, 0.05)
+        };
+        let trees = [
+            ("canopy_tree", 0.2),
+            ("round_tree", 0.42),
+            ("slim_tree", 0.38),
+        ];
+        let below = [
+            ("fern", 0.34),
+            ("calathea", 0.14),
+            ("anthurium", 0.14),
+            ("taro", 0.12),
+            ("sapling", 0.14),
+            ("weed", 0.12),
+        ];
+        self.plant(Planting {
+            density: 260.0,
+            smallest: 0.7,
+            mask: vec![
+                rule(MaskBy::Height, 85.0, 470.0, 60.0),
+                rule(MaskBy::Slope, 0.0, 41.0, 5.0),
+            ],
+            ..mixed("Mountain forest", 4, &trees)
+        });
+        self.plant(Planting {
+            density: 230.0,
+            smallest: 0.7,
+            mask: vec![
+                groves(0.53, 300.0),
+                rule(MaskBy::Height, 9.0, 110.0, 4.0),
+                rule(MaskBy::Slope, 0.0, 36.0, 5.0),
+            ],
+            ..mixed("Groves", 5, &trees)
+        });
+        self.plant(Planting {
+            density: 75.0,
+            smallest: 0.75,
+            largest: 1.15,
+            mask: vec![
+                groves(0.42, 130.0),
+                rule(MaskBy::Height, 2.6, 15.0, 1.5),
+                rule(MaskBy::Slope, 0.0, 22.0, 5.0),
+            ],
+            ..mixed("Palms along the shore", 6, &[("coconut_palm", 1.0)])
+        });
+        self.plant(Planting {
+            density: 110.0,
+            smallest: 0.8,
+            largest: 1.3,
+            mask: vec![
+                groves(0.58, 90.0),
+                rule(MaskBy::Height, 6.0, 190.0, 5.0),
+                rule(MaskBy::Slope, 0.0, 26.0, 5.0),
+            ],
+            ..mixed("Banana plants", 7, &[("banana", 1.0)])
+        });
+        self.plant(Planting {
+            density: 4200.0,
+            smallest: 0.7,
+            largest: 1.6,
+            mask: vec![
+                rule(MaskBy::Height, 80.0, 480.0, 50.0),
+                rule(MaskBy::Slope, 0.0, 46.0, 5.0),
+            ],
+            ..mixed("Undergrowth in the mountains", 8, &below)
+        });
+        self.plant(Planting {
+            density: 3600.0,
+            smallest: 0.7,
+            largest: 1.6,
+            mask: vec![
+                groves(0.51, 300.0),
+                rule(MaskBy::Height, 7.0, 110.0, 4.0),
+                rule(MaskBy::Slope, 0.0, 42.0, 5.0),
+            ],
+            ..mixed("Undergrowth in the groves", 5, &below)
+        });
+        self.plant(Planting {
+            density: 90_000.0,
+            smallest: 0.7,
+            largest: 1.4,
+            mask: vec![
+                rule(MaskBy::Height, 3.4, 420.0, 1.5),
+                rule(MaskBy::Slope, 0.0, 40.0, 5.0),
+            ],
+            ..mixed("Grass", 9, &[("grass", 0.86), ("tall_grass", 0.14)])
+        });
+        self.plant(Planting {
+            density: 14.0,
+            smallest: 0.5,
+            largest: 2.2,
+            sink: 0.2,
+            mask: vec![
+                rule(MaskBy::Slope, 14.0, 62.0, 8.0),
+                rule(MaskBy::Height, 2.0, 900.0, 2.0),
+            ],
+            ..mixed("Boulders on slopes", 10, &[("mossy_boulder", 1.0)])
+        });
+        self.plant(Planting {
+            density: 40.0,
+            smallest: 0.25,
+            largest: 1.0,
+            mask: vec![rule(MaskBy::Height, 1.0, 900.0, 1.0)],
+            ..mixed("Stones", 11, &[("mossy_rock", 1.0)])
+        });
+        self.plant(Planting {
+            density: 45.0,
+            smallest: 0.4,
+            largest: 1.7,
+            sink: 0.25,
+            mask: vec![groves(0.6, 80.0), rule(MaskBy::Height, -1.6, 2.4, 0.5)],
+            ..mixed(
+                "Rocks on the shore",
+                12,
+                &[("mossy_boulder", 0.6), ("mossy_rock", 0.4)],
+            )
+        });
+        self.plant(Planting {
+            density: 12.0,
+            mask: vec![
+                rule(MaskBy::Height, 85.0, 450.0, 50.0),
+                rule(MaskBy::Slope, 0.0, 28.0, 5.0),
+            ],
+            ..mixed("Fallen logs", 13, &[("fallen_log", 1.0)])
+        });
+    }
+}
+
+/// A rule that accepts a range of heights, slopes and so on.
+fn range_rule(by: MaskBy, from: f32, to: f32, fade: f32) -> MaskRule {
+    MaskRule {
+        from,
+        to,
+        fade,
+        ..MaskRule::new(by)
+    }
+}
+
+/// A planting of several assets with how much there is of each.
+fn mixed(name: &str, seed: u32, assets: &[(&str, f32)]) -> Planting {
+    let shares = assets.iter().map(|&(asset, share)| Share {
+        asset: asset.into(),
+        share,
+    });
+    Planting {
+        seed,
+        mix: shares.collect(),
+        ..Planting::new(assets[0].0, name)
     }
 }
 

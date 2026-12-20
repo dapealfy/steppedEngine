@@ -9,6 +9,7 @@ mod gpu;
 mod lake;
 mod layer;
 mod picture;
+mod planting;
 pub mod project;
 mod raster;
 mod readback;
@@ -21,7 +22,10 @@ pub use command::{Command, CommandError, Document, Outcome};
 pub use gpu::Gpu;
 pub use lake::{Lake, Pool};
 pub use layer::*;
+pub use planting::{
+    BUILT_IN, BuiltIn, Group, Import, Object, Planting, Share, find_built_in, key_for,
+};
 pub use raster::{Area, Raster, Tile};
 pub use readback::read_texture;
 pub use scene::{Scene, Sun};
-pub use terrain::{HeightField, Terrain};
+pub use terrain::{Atlas, HeightField, Terrain};

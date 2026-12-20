@@ -17,9 +17,11 @@ impl Gpu {
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
         // Run without those that are missing: the performance readout needs timestamps,
-        // and the textures of the ground are compressed.
-        let required_features = adapter.features()
-            & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TEXTURE_COMPRESSION_BC);
+        // scans are compressed, and the GPU itself decides which plants to draw.
+        let wanted = wgpu::Features::TIMESTAMP_QUERY
+            | wgpu::Features::TEXTURE_COMPRESSION_BC
+            | wgpu::Features::INDIRECT_FIRST_INSTANCE;
+        let required_features = adapter.features() & wanted;
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("Terrain Studio"),
