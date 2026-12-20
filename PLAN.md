@@ -2,6 +2,30 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md). This file records how it gets built; [PROGRESS.md](PROGRESS.md) records how far it has got.
 
+## What it is for
+
+The first world it has to make is an island for a game: Bali in small, **8 km** across, with mountains, jungle, rivers and waterfalls. It goes to Unity, where players walk and drive through it. This was decided on 2026-12-20, after the brief was written. The brief's 2 km stays the default for a new project; 8 km is the size to design and measure for.
+
+What 8 km changes:
+
+| | 2 km | 8 km |
+| --- | --- | --- |
+| Height samples a side | 2049, 1 m apart | 4097, 2 m apart |
+| Terrain in memory, with its draft | 140 MB | about 475 MB (calculated) |
+| Full rebuild of four layers | 67 ms | 265 ms (measured) |
+| Nearest quads | 0.25 m | 1 m, unless two levels of detail are added |
+
+So a project gets a size, the tiles of `HeightField` go from 128 to 512 a side to keep the nearest quads at 0.25 m, drafts drop to 1025 samples a side, and the limits of the layers (a mountain's radius ends at 2 km today) grow with the world. This is the first step of milestone 2: once projects can be saved, the same change would also have to convert files.
+
+**Proposed, not decided yet:**
+
+- Milestone 2: a sea level, drawn as a plain surface at first, and an island shape for the layers. Waves and shore foam come with the other water in milestone 7.
+- Milestone 4: export in tiles that Unity loads around the player. Exporting again replaces only what the studio made and leaves the game's own objects alone. Trees, rocks and walls get collision.
+- After milestone 4: drive a simple car over the bare island in Unity, to find out whether the size feels right.
+- Milestone 5: jungle before pines, so palms, banana plants, broad-leaved trees and ferns.
+- Milestone 6: junctions, bridges, flat sites for towns, road centre lines for traffic and navigation, and a top-down picture for a mini-map.
+- The final test builds a Bali-like island instead of an alpine valley.
+
 ## Versions
 
 egui-wgpu 0.38.1 and egui-winit 0.38.1 decide the rest:
@@ -38,25 +62,25 @@ The packages are prefixed because a crate called `core` would shadow Rust's own.
 
 ## Memory budget (2.5 GB normal, 3.5 GB limit)
 
-A first allocation, to be corrected by measurement:
+Corrected after milestone 1, which used 380 MB in all for a 2 km world, and planned for 8 km:
 
 | Part | MB |
 | --- | --- |
-| App, interface, code, driver | 300 |
-| Terrain maps, working copies, erosion | 350 |
-| Frame targets, shadows, sky | 400 |
+| App, interface, code, driver | 200 |
+| Terrain maps, working copies, erosion | 750 |
+| Frame targets, shadows, sky | 250 |
 | Eight compressed 2K material sets | 200 |
-| Trees, plants, rocks, imports | 900 |
+| Trees, plants, rocks, imports | 750 |
 | Scattered instances, water, undo | 350 |
 
 ## Milestones
 
 0. **Skeleton.** Workspace, window, orbit and fly cameras, interface shell, performance readout, `--screenshot`.
 1. **Terrain.** Layer stack, noise and shapes on the GPU, CDLOD, cascaded shadows, physically based sky.
-2. **Commands and MCP.** Undo, save and load, server inside the app, stdio bridge, `capture_view`. Also sculpt brushes, painted masks and imported heightmaps: their painted data needs undo and saving to be useful.
+2. **Commands and MCP.** In this order: worlds up to 8 km; undo; sculpt brushes, the first thing to see; painted masks and imported heightmaps; save and load; the server inside the app, stdio bridge and `capture_view`.
 3. **Erosion and materials.** Hydraulic and thermal erosion, flow and wear maps, rule-based PBR materials, painting.
-4. **Unity export.** Terrain, materials, importer script, orientation test. Needs a Unity Editor, which you install.
-5. **Rocks, trees, grass, scattering, import.** Models come from [Poly Haven's nature collection](https://polyhaven.com/models/nature) first (CC0, fetched through its API, asking before anything over 500 MB). What it lacks, or what stays too heavy for 8 GB after making lower levels of detail, we build ourselves. Checked on 2026-12-20: 110 models. Rocks, cliffs, ferns and stumps are mostly under 350,000 polygons and usable. The full-grown pine (17.4 million) and fir (7.9 million) are not, so those trees will be our own, with bark and needles from scans.
+4. **Unity export.** Terrain, materials, importer script, orientation test. Unity 6000.7.1f1 is installed.
+5. **Rocks, trees, grass, scattering, import.** Models come from [Poly Haven's nature collection](https://polyhaven.com/models/nature) first (CC0, fetched through its API, asking before anything over 500 MB). What it lacks, or what stays too heavy for 8 GB after making lower levels of detail, we build ourselves. Checked on 2026-12-20: 110 models. Rocks, sea cliffs, ferns and stumps are mostly under 350,000 polygons and usable. The full-grown pine (17.4 million) and fir (7.9 million) are not, and there are no palms or banana plants, so trees will mostly be our own, with bark and leaves from scans.
 6. **Roads.**
 7. **Rivers, lakes, waterfalls.**
 8. **Finish.** Atmosphere, upscaling, photo mode, other formats, presets, performance.
@@ -64,7 +88,8 @@ A first allocation, to be corrected by measurement:
 ## Main risks
 
 - **Foliage overdraw on an 8-core GPU.** The likeliest way to miss 30 fps. Milestone 5 starts with a measured test forest, before any species work.
+- **Too many plants to store.** An 8 km island has close to 40 km² of land. One tree for every 25 m² would be 1.5 million trees, before any undergrowth. Plants have to be grown from rules around the camera, in the studio and in Unity alike.
 - **A fanless machine.** Only measurements taken warm count. `--bench 600` runs for ten minutes and records the thermal state.
-- **8 GB shared with everything else.** This Mac was already about 2.4 GB into swap before the first build, so builds use four jobs, and measurements run with nothing else going.
+- **8 GB shared with everything else.** This Mac swaps heavily, so builds use two jobs, and measurements run with nothing else going.
 - **Believable waterfalls.** Several effects have to work together, so they get their own stage after rivers work.
 - **Unity parity.** Shaders don't carry over. The target is "close", checked by comparing screenshots side by side.
