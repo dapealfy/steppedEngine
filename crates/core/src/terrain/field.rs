@@ -110,9 +110,8 @@ impl HeightField {
             let at = from + direction * distance;
             at.y - self.height(at.x, at.z)
         };
-        let mut before = start;
-        let mut distance = start;
-        while distance < end {
+        let (mut before, mut distance) = (start, start);
+        loop {
             let gap = above(distance);
             if gap <= 0.0 {
                 // It went under somewhere since the last step: close in on where.
@@ -127,11 +126,13 @@ impl HeightField {
                 }
                 return Some(from + direction * under);
             }
+            if distance >= end {
+                return None;
+            }
             before = distance;
             // High above the ground it is safe to take longer steps.
-            distance += (gap * 0.3).max(spacing * 0.5);
+            distance = (distance + (gap * 0.3).max(spacing * 0.5)).min(end);
         }
-        None
     }
 
     /// The stretch of a ray that is over the world and low enough to meet the ground.
@@ -200,6 +201,17 @@ mod tests {
         assert_eq!(field.bounds(0, 0, 0), (0.0, 6.0));
         // The north-east quarter.
         assert_eq!(field.bounds(6, 1, 0), (128.0, 512.0));
+    }
+
+    #[test]
+    fn rays_meet_level_ground_between_distant_samples() {
+        let side = HeightField::TILES + 1;
+        let level = HeightField::new(2048.0, side, vec![0.0; side * side]);
+        for target in [-20.0, -300.0, 0.0] {
+            let from = vec3(900.0, 1500.0, 2300.0);
+            let hit = level.raycast(from, vec3(0.0, target, 0.0) - from, 9000.0);
+            assert!(hit.unwrap().y.abs() < 0.01);
+        }
     }
 
     #[test]

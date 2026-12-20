@@ -278,17 +278,28 @@ fn noise(@builtin(global_invocation_id) id: vec3u) {
     join(at, metres, metres, 1.0);
 }
 
-// Distance from a line between two points, and how far along it the nearest spot is.
-fn from_line(p: vec2f, start: vec2f, end: vec2f) -> vec2f {
-    let line = end - start;
-    let along = clamp(dot(p - start, line) / max(dot(line, line), 1e-6), 0.0, 1.0);
-    return vec2f(length(p - start - line * along), along);
+struct Nearest {
+    distance: f32,
+    // How far along the line, from 0 to 1.
+    along: f32,
+    // Metres to the side, negative on the left.
+    side: f32,
 }
 
-// Crests and gullies `size` wide, cut `depth` metres into a slope.
+fn from_line(p: vec2f, start: vec2f, end: vec2f) -> Nearest {
+    let line = end - start;
+    let offset = p - start;
+    let long = max(length(line), 1e-3);
+    let along = clamp(dot(offset, line) / (long * long), 0.0, 1.0);
+    let side = (line.x * offset.y - line.y * offset.x) / long;
+    return Nearest(length(offset - line * along), along, side);
+}
+
+// Crests and gullies cut `depth` metres into a slope. `p` should change fast
+// across the slope and slowly down it, so that they run downhill.
 fn gullies(p: vec2f, size: f32, depth: f32, seed: u32) -> f32 {
-    let q = bend(p / size, 0.5, seed + 7u);
-    return ridges(q, Form(octaves_between(size, 3.0), 0.42, 0.6, depth / size), seed + 50u);
+    let form = Form(octaves_between(size, 3.0), 0.45, 0.5, depth / size);
+    return ridges(bend(p, 0.6, seed + 7u), form, seed + 50u);
 }
 
 // A slope falling from 1 in the middle (0) to 0 at the foot (1).
@@ -314,20 +325,25 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
             let q = (p - start) / size;
             let uneven = bumps(q * 1.6, 5.0, seed) - 0.5;
             let distance = length(q) * (1.0 + rugged * 1.1 * uneven);
-            let cut = rugged * 0.6 * smoothstep(0.0, 0.4, length(q));
-            let claim = flank(distance, layer.b.z)
-                * (1.0 - cut * (1.0 - gullies(p, size * 0.45, tall * 0.5, seed)));
+            // Around the summit the direction changes fast and the distance slowly,
+            // so the gullies spread out like rays.
+            let out = q / max(length(q), 1e-4);
+            let rays = gullies(out * 1.9 + q * 0.8, size * 0.4, tall * 0.4, seed);
+            let cut = rugged * 0.6 * smoothstep(0.0, 0.45, length(q));
+            let claim = flank(distance, layer.b.z) * (1.0 - cut * (1.0 - rays));
             join(at, tall * claim, tall * claim, smoothstep(0.0, 0.1, claim));
         }
         // Ridge
         case 1u: {
             let rugged = layer.b.z;
             let uneven = bumps(p / size * 0.8, 5.0, seed) - 0.5;
-            let distance = from_line(p, start, end).x / size * (1.0 + rugged * 1.2 * uneven);
+            let near = from_line(p, start, end);
+            let distance = near.distance / size * (1.0 + rugged * 1.2 * uneven);
             let crest = 1.0 + rugged * (bumps(p / size * 0.45, 3.0, seed + 9u) - 0.5);
+            let down = vec2f(near.along * length(end - start), near.side * 0.35) / (size * 0.55);
             let cut = rugged * 0.6 * smoothstep(0.0, 0.5, distance);
             let claim = flank(distance, 0.6) * crest
-                * (1.0 - cut * (1.0 - gullies(p, size * 0.8, tall * 0.5, seed)));
+                * (1.0 - cut * (1.0 - gullies(down, size * 0.55, tall * 0.4, seed)));
             join(at, tall * claim, tall * claim, smoothstep(0.0, 0.1, claim));
         }
         // Canyon
@@ -337,8 +353,8 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
             let wander = vec2f(bumps(q, 2.0, seed), bumps(q, 2.0, seed + 77u)) - 0.5;
             let near = from_line(p + wander * winding * size * 2.6, start, end);
             let rough = bumps(p / (size * 0.4), 6.0, seed + 31u) - 0.5;
-            let distance = near.x / (size * 0.5) * (1.0 + 0.35 * rough);
-            let ends = smoothstep(0.0, 0.12, near.y) * (1.0 - smoothstep(0.88, 1.0, near.y));
+            let distance = near.distance / (size * 0.5) * (1.0 + 0.35 * rough);
+            let ends = smoothstep(0.0, 0.12, near.along) * (1.0 - smoothstep(0.88, 1.0, near.along));
             let claim = ends * (1.0 - smoothstep(layer.b.z, 1.0, distance));
             join(at, -tall * claim, height(at) - tall * claim, 1.0);
         }

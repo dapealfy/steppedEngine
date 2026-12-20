@@ -110,7 +110,7 @@ pub struct Noise {
 
 impl Noise {
     pub fn new(style: NoiseStyle) -> Self {
-        Self {
+        let hills = Self {
             style,
             height: 300.0,
             size: 900.0,
@@ -118,6 +118,16 @@ impl Noise {
             roughness: 0.5,
             weathering: 0.4,
             warp: 0.2,
+        };
+        match style {
+            NoiseStyle::Hills => hills,
+            // Crests need more of everything that breaks up their long curves.
+            NoiseStyle::Ridges => Self {
+                size: 700.0,
+                roughness: 0.65,
+                warp: 0.6,
+                ..hills
+            },
         }
     }
 }

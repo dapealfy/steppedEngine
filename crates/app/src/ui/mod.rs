@@ -507,6 +507,13 @@ mod tests {
         }
     }
 
+    /// The ground in the middle of the view, which is what a camera orbits.
+    fn in_the_middle(camera: &Camera) -> Vec3 {
+        LEVEL
+            .raycast(camera.eye, camera.forward(), Camera::MAX_DISTANCE)
+            .unwrap()
+    }
+
     #[test]
     fn long_numbers_do_not_push_the_panels_wider() {
         let mut rig = Rig::new();
@@ -524,10 +531,11 @@ mod tests {
     fn dragging_the_viewport_orbits() {
         let mut rig = Rig::new();
         let before = rig.view.camera;
+        let held = in_the_middle(&before);
         rig.drag(rig.viewport.center(), vec2(100.0, 0.0));
         let after = rig.view.camera;
         assert!((after.heading - before.heading).abs() > 0.4);
-        assert!(after.pivot().abs_diff_eq(before.pivot(), 0.1));
+        assert!(after.pivot().abs_diff_eq(held, 0.1));
     }
 
     #[test]
@@ -552,10 +560,7 @@ mod tests {
     #[test]
     fn the_camera_never_goes_underground() {
         let mut rig = Rig::new();
-        let before = rig.view.camera;
-        let held = LEVEL
-            .raycast(before.eye, before.forward(), Camera::MAX_DISTANCE)
-            .unwrap();
+        let held = in_the_middle(&rig.view.camera);
         rig.drag(rig.viewport.center(), vec2(0.0, -380.0));
         assert!(rig.view.camera.eye.y >= 1.0);
         // It still faces the ground that was in the middle of the view.
