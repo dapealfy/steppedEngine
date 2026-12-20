@@ -17,14 +17,14 @@ What 8 km changes:
 
 So a project gets a size, the tiles of `HeightField` go from 128 to 512 a side to keep the nearest quads at 0.25 m, drafts drop to 1025 samples a side, and the limits of the layers (a mountain's radius ends at 2 km today) grow with the world. This is the first step of milestone 2: once projects can be saved, the same change would also have to convert files.
 
-**Proposed, not decided yet:**
+The user also decided on 2026-12-20:
 
 - Milestone 2: a sea level, drawn as a plain surface at first, and an island shape for the layers. Waves and shore foam come with the other water in milestone 7.
-- Milestone 4: export in tiles that Unity loads around the player. Exporting again replaces only what the studio made and leaves the game's own objects alone. Trees, rocks and walls get collision.
-- After milestone 4: drive a simple car over the bare island in Unity, to find out whether the size feels right.
+- Milestone 4: export in tiles that Unity loads around the player. Exporting again replaces only what the studio made and leaves the game's own objects alone. Trees, rocks and walls get collision. A top-down picture of the island serves as the game's mini-map.
 - Milestone 5: jungle before pines, so palms, banana plants, broad-leaved trees and ferns.
-- Milestone 6: junctions, bridges, flat sites for towns, road centre lines for traffic and navigation, and a top-down picture for a mini-map.
-- The final test builds a Bali-like island instead of an alpine valley.
+- Milestone 6: roads made for driving, with junctions, bridges, flat sites for towns, and centre lines for traffic and navigation.
+
+Still open: driving a simple car over the bare island in Unity after milestone 4, to find out whether the size feels right, and building a Bali-like island as the final test instead of the brief's alpine valley.
 
 ## Versions
 
