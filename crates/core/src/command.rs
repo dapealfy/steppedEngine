@@ -185,6 +185,9 @@ pub enum CommandError {
         layer: String,
     },
     TooMuchPaint,
+    /// A world must have one of [`Scene::SIZES`].
+    WrongSize(f32),
+    SameId(Id),
 }
 
 impl fmt::Display for CommandError {
@@ -221,6 +224,12 @@ impl fmt::Display for CommandError {
                 write!(f, "{layer}: painted for a world of another size")
             }
             Self::TooMuchPaint => write!(f, "there is no room left for more painted ground"),
+            Self::WrongSize(size) => write!(
+                f,
+                "a world can't be {size} metres wide, only one of {:?}",
+                Scene::SIZES
+            ),
+            Self::SameId(Id(id)) => write!(f, "two things have the ID {id}"),
         }
     }
 }
@@ -233,6 +242,36 @@ fn find(scene: &Scene, id: Id) -> Result<usize, CommandError> {
         .iter()
         .position(|layer| layer.id == id)
         .ok_or(CommandError::NoSuchLayer(id))
+}
+
+/// Checks everything in a scene that comes from outside, like [`Document::apply`]
+/// checks every change.
+pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
+    if !Scene::SIZES.contains(&scene.size) {
+        return Err(CommandError::WrongSize(scene.size));
+    }
+    Command::SetSun(scene.sun).run(scene)?;
+    Command::SetSea(scene.sea).run(scene)?;
+    if scene.layers.len() > Scene::MAX_LAYERS {
+        return Err(CommandError::TooManyLayers);
+    }
+    if scene.lakes.len() > Scene::MAX_LAKES {
+        return Err(CommandError::TooManyLakes);
+    }
+    let resolution = scene.resolution() as usize;
+    for layer in &mut scene.layers {
+        check_layer(layer, resolution)?;
+    }
+    scene.lakes.iter().try_for_each(check_lake)?;
+    let layers = scene.layers.iter().map(|layer| layer.id);
+    let mut seen = HashSet::new();
+    for id in layers.chain(scene.lakes.iter().map(|lake| lake.id)) {
+        if !seen.insert(id) {
+            return Err(CommandError::SameId(id));
+        }
+        scene.last_id = scene.last_id.max(id.0);
+    }
+    Ok(())
 }
 
 fn find_lake(scene: &Scene, id: Id) -> Result<usize, CommandError> {

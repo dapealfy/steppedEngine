@@ -18,6 +18,7 @@ use studio_core::{Command, Document, HeightField, Id, Pool, Scene};
 use studio_render::Camera;
 
 use crate::brush::{Brush, Pointer};
+use crate::files::FileAction;
 use crate::navigate::{self, Mode, ViewState};
 use crate::perf::{FPS_FLOOR, MEMORY_LIMIT, MEMORY_NORMAL, Reading};
 
@@ -119,9 +120,13 @@ pub trait Land {
 pub enum Action {
     Undo,
     Redo,
-    New(Scene),
+    File(FileAction),
 }
 
+const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const SAVE_AS: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -206,7 +211,17 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
         ..
     } = bench;
     ui.horizontal_centered(|ui| {
-        ui.menu_button("New", |ui| new_menu(ui, actions));
+        ui.menu_button("File", |ui| file_menu(ui, actions));
+        // The longer shortcut first, because egui takes it for the shorter one too.
+        for (keys, action) in [
+            (SAVE_AS, FileAction::SaveAs),
+            (SAVE, FileAction::Save),
+            (OPEN, FileAction::Open),
+        ] {
+            if ui.input_mut(|input| input.consume_shortcut(&keys)) {
+                actions.push(Action::File(action));
+            }
+        }
         divider(ui);
         // Text fields have an undo of their own. Redo comes first, because egui
         // takes its keys for those of undo with a shift too many.
@@ -255,26 +270,38 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
     });
 }
 
-/// Worlds to start from.
-fn new_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
-    let mut choose = |ui: &mut Ui, label: &str, scene: fn() -> Scene| {
-        if ui.button(label).clicked() {
-            actions.push(Action::New(scene()));
+fn file_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
+    let mut choose = |ui: &mut Ui, label: &str, keys: Option<KeyboardShortcut>, action| {
+        let mut button = Button::new(label);
+        if let Some(keys) = keys {
+            button = button.shortcut_text(ui.ctx().format_shortcut(&keys));
+        }
+        if ui.add(button).clicked() {
+            actions.push(Action::File(action));
             ui.close();
         }
     };
-    choose(ui, "Volcanic island, 8 km", Scene::island);
-    choose(ui, "Alpine valley, 2 km", Scene::valley);
-    ui.separator();
-    for size in Scene::SIZES {
-        if ui
-            .button(format!("Level ground, {} km", size / 1024.0))
-            .clicked()
-        {
-            actions.push(Action::New(Scene::new(size)));
-            ui.close();
+    ui.menu_button("New", |ui| {
+        let new = |scene| FileAction::New(Box::new(scene));
+        for (label, scene) in [
+            ("Island like Bali, 8 km", Scene::island as fn() -> Scene),
+            ("Alpine valley, 2 km", Scene::valley),
+        ] {
+            choose(ui, label, None, new(scene()));
         }
-    }
+        ui.separator();
+        for size in Scene::SIZES {
+            let label = format!("Level ground, {} km", size / 1024.0);
+            choose(ui, &label, None, new(Scene::new(size)));
+        }
+    });
+    choose(ui, "Open…", Some(OPEN), FileAction::Open);
+    ui.separator();
+    choose(ui, "Save", Some(SAVE), FileAction::Save);
+    choose(ui, "Save as…", Some(SAVE_AS), FileAction::SaveAs);
+    ui.separator();
+    let import = FileAction::ImportHeightmap;
+    choose(ui, "Import heightmap…", None, import);
 }
 
 fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut Vec<Command>) {
@@ -656,10 +683,14 @@ mod tests {
             these.map(|(.., rect)| *rect).collect()
         }
 
-        fn click(&mut self, label: &str) {
+        fn find(&self, label: &str) -> Pos2 {
             let found = self.widgets.iter().find(|(_, text, _)| text == label);
             let (.., rect) = found.unwrap_or_else(|| panic!("nothing is called {label}"));
-            self.drag(rect.center(), Vec2::ZERO);
+            rect.center()
+        }
+
+        fn click(&mut self, label: &str) {
+            self.drag(self.find(label), Vec2::ZERO);
         }
 
         /// The names of the layers from top to bottom, once everything asked for is done.
@@ -950,13 +981,43 @@ mod tests {
     #[test]
     fn new_worlds_come_from_the_menu() {
         let mut rig = Rig::new();
-        rig.click("New");
+        rig.click("File");
         rig.frame(vec![]);
+        // A menu within a menu opens by itself.
+        rig.frame(vec![Event::PointerMoved(rig.find("New"))]);
+        (0..30).for_each(|_| rig.frame(vec![]));
         rig.click("Level ground, 4 km");
-        let Some(Action::New(scene)) = rig.actions.pop() else {
+        let Some(Action::File(action)) = rig.actions.pop() else {
             panic!("the menu asked for nothing");
         };
-        assert_eq!(scene, Scene::new(4096.0));
+        assert_eq!(action, FileAction::New(Box::new(Scene::new(4096.0))));
+    }
+
+    #[test]
+    fn shortcuts_save_and_open() {
+        let mut rig = Rig::new();
+        let shifted = Modifiers::COMMAND | Modifiers::SHIFT;
+        for (key, modifiers, expected) in [
+            (Key::S, Modifiers::COMMAND, FileAction::Save),
+            (Key::S, shifted, FileAction::SaveAs),
+            (Key::O, Modifiers::COMMAND, FileAction::Open),
+        ] {
+            rig.frame(vec![
+                Event::ModifiersChanged(modifiers),
+                Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ]);
+            let asked: Vec<_> = rig.actions.drain(..).collect();
+            let [Action::File(action)] = asked.as_slice() else {
+                panic!("{expected:?} was not asked for once");
+            };
+            assert_eq!(*action, expected);
+        }
     }
 
     #[test]

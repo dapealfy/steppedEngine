@@ -2,8 +2,10 @@
 
 mod brush;
 mod cli;
+mod files;
 mod ground;
 mod headless;
+mod macos;
 mod navigate;
 mod perf;
 mod studio;
@@ -27,7 +29,7 @@ fn main() -> ExitCode {
             print!("{}", cli::HELP);
             Ok(())
         }
-        Request::Window { bench } => window::run(bench),
+        Request::Window { project, bench } => window::run(project, bench),
         Request::Screenshot(shot) => headless::screenshot(&shot),
     };
     match result {

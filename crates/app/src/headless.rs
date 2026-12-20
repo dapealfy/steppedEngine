@@ -20,7 +20,7 @@ const PIXELS_PER_POINT: f32 = 2.0;
 
 pub fn screenshot(shot: &Shot) -> Result<(), Box<dyn Error>> {
     let gpu = Gpu::open()?;
-    let mut studio = Studio::new(&gpu, FORMAT, shot.world.scene());
+    let mut studio = Studio::new(&gpu, FORMAT, shot.world.scene()?);
     if let Some(sun) = shot.sun {
         studio.apply(Command::SetSun(sun))?;
     }

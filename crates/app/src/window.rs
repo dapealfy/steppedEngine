@@ -1,19 +1,24 @@
 //! The window: events, the surface, and deciding when to draw.
 
 use std::error::Error;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::ViewportId;
 use glam::uvec2;
-use studio_core::Gpu;
+use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+use studio_core::{Gpu, Scene};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::platform::macos::WindowExtMacOS;
 use winit::window::{Theme, Window, WindowId};
 
-use crate::cli::{Flight, World};
+use crate::cli::Flight;
+use crate::files::{self, Answer, FileAction, Files, Next, Question};
+use crate::macos;
 use crate::perf::{Bench, Frame};
 use crate::studio::Studio;
 
@@ -24,12 +29,32 @@ const IDLE: Duration = Duration::from_secs(1);
 /// Not an sRGB format: egui blends in gamma space, and the renderer encodes its own output.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-pub fn run(flight: Option<Flight>) -> Result<(), Box<dyn Error>> {
-    let event_loop = EventLoop::new()?;
+/// What reaches the window from elsewhere.
+enum Message {
+    /// The user has answered a question.
+    Answer(Answer),
+    /// macOS wants the app to quit, but there are unsaved changes.
+    Quit,
+}
+
+pub fn run(project: Option<PathBuf>, flight: Option<Flight>) -> Result<(), Box<dyn Error>> {
+    let event_loop = EventLoop::with_user_event().build()?;
+    let (files, scene, message) = match &flight {
+        // A measurement shows what it is told to, and leaves no traces.
+        Some(flight) => {
+            let scene = flight.world.scene()?;
+            (Files::new(&scene), scene, None)
+        }
+        None => Files::start(files::support_folder(), project, Scene::island()),
+    };
     let mut shell = Shell {
         gpu: Gpu::open()?,
+        proxy: event_loop.create_proxy(),
+        files,
+        start: Some((scene, message)),
         main: None,
-        bench: flight.map(|flight| Bench::new(flight.length)),
+        asking: false,
+        bench: flight.as_ref().map(|flight| Bench::new(flight.length)),
         flight,
         failure: None,
     };
@@ -39,7 +64,13 @@ pub fn run(flight: Option<Flight>) -> Result<(), Box<dyn Error>> {
 
 struct Shell {
     gpu: Gpu,
+    proxy: EventLoopProxy<Message>,
+    files: Files,
+    /// What the window shows first, and tells the user.
+    start: Option<(Scene, Option<String>)>,
     main: Option<MainWindow>,
+    /// Whether the user has a question to answer.
+    asking: bool,
     bench: Option<Bench>,
     flight: Option<Flight>,
     failure: Option<Box<dyn Error>>,
@@ -51,6 +82,8 @@ struct MainWindow {
     config: wgpu::SurfaceConfiguration,
     input: egui_winit::State,
     studio: Studio,
+    /// What the title bar says, and whether it marks the project as changed.
+    title: (String, bool),
     /// `None` after a pause, so that the pause does not count as a slow frame.
     last_frame: Option<Instant>,
     last_resize: Option<Instant>,
@@ -58,14 +91,45 @@ struct MainWindow {
     next_tick: Instant,
 }
 
-impl ApplicationHandler for Shell {
+/// What a frame cost, and what the user wants done with files.
+type Drawn = (Frame, Vec<FileAction>);
+
+impl ApplicationHandler<Message> for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.main.is_none() {
-            match MainWindow::open(&self.gpu, event_loop, self.flight) {
-                Ok(main) => self.main = Some(main),
-                Err(error) => self.fail(event_loop, error),
+        let Some((scene, message)) = self.start.take() else {
+            return;
+        };
+        match MainWindow::open(&self.gpu, event_loop, scene, self.flight.as_ref()) {
+            Ok(mut main) => {
+                if let Some(message) = message {
+                    main.studio.tell(message);
+                }
+                self.main = Some(main);
             }
+            Err(error) => return self.fail(event_loop, error),
         }
+        let proxy = self.proxy.clone();
+        macos::guard_quitting(move || {
+            // Without the event loop there is nothing left to quit.
+            let _ = proxy.send_event(Message::Quit);
+        });
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, message: Message) {
+        match message {
+            Message::Answer(answer) => {
+                self.asking = false;
+                let Some(main) = &mut self.main else { return };
+                main.wake();
+                let next = self.files.answer(&self.gpu, &mut main.studio, answer);
+                self.go_on(event_loop, next);
+            }
+            Message::Quit => self.act(event_loop, FileAction::Quit),
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.files.finish();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -75,7 +139,7 @@ impl ApplicationHandler for Shell {
             main.wake();
         }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => self.act(event_loop, FileAction::Quit),
             WindowEvent::Occluded(false) => main.wake(),
             WindowEvent::Resized(size) => {
                 main.resize(&self.gpu, size);
@@ -106,11 +170,131 @@ fn is_activity(event: &WindowEvent, wants_repaint: bool) -> bool {
 }
 
 impl Shell {
+    fn act(&mut self, event_loop: &ActiveEventLoop, action: FileAction) {
+        // One question at a time.
+        if self.asking {
+            return;
+        }
+        let Some(main) = &mut self.main else { return };
+        let next = self.files.act(&self.gpu, &mut main.studio, action);
+        self.go_on(event_loop, next);
+    }
+
+    fn go_on(&mut self, event_loop: &ActiveEventLoop, next: Next) {
+        match next {
+            Next::Nothing => {}
+            Next::Quit => event_loop.exit(),
+            Next::Ask(question) => self.ask(question),
+        }
+    }
+
+    /// Shows a question as a sheet on the window. The app goes on meanwhile, and
+    /// the answer comes back as a message.
+    fn ask(&mut self, question: Question) {
+        let Some(main) = &self.main else { return };
+        self.asking = true;
+        let window = &main.window;
+        let files = || {
+            let mut dialog = AsyncFileDialog::new().set_parent(window);
+            if let Some(folder) = files::projects_folder().filter(|it| it.is_dir()) {
+                dialog = dialog.set_directory(folder);
+            }
+            dialog
+        };
+        let proxy = self.proxy.clone();
+        let reply = move |answer: std::pin::Pin<Box<dyn Future<Output = Answer> + Send>>| {
+            std::thread::spawn(move || {
+                let answer = pollster::block_on(answer);
+                // Nobody needs the answer once the app has quit.
+                let _ = proxy.send_event(Message::Answer(answer));
+            });
+        };
+        match question {
+            Question::Unsaved(action) => {
+                const SAVE: &str = "Save";
+                const DISCARD: &str = "Don't Save";
+                let buttons = [SAVE, DISCARD, "Cancel"].map(String::from);
+                let [save, discard, cancel] = buttons;
+                let choice = AsyncMessageDialog::new()
+                    .set_parent(window)
+                    .set_level(MessageLevel::Warning)
+                    .set_title(format!("Save the changes to “{}”?", self.files.name()))
+                    .set_description("Your changes will be lost if you don't save them.")
+                    .set_buttons(MessageButtons::YesNoCancelCustom(save, discard, cancel))
+                    .show();
+                reply(Box::pin(async move {
+                    match choice.await {
+                        MessageDialogResult::Custom(label) if label == SAVE => Answer::Save(action),
+                        MessageDialogResult::Custom(label) if label == DISCARD => {
+                            Answer::Discard(action)
+                        }
+                        _ => Answer::NeverMind,
+                    }
+                }));
+            }
+            Question::SaveWhere(then) => {
+                if let Some(folder) = files::projects_folder() {
+                    // If it can't be made, the dialog starts somewhere else.
+                    let _ = std::fs::create_dir_all(folder);
+                }
+                let name = match self.files.folder() {
+                    Some(_) => self.files.name(),
+                    None => "My world".into(),
+                };
+                let place = files().set_file_name(name).save_file();
+                reply(Box::pin(async move {
+                    let place = place.await;
+                    place.map_or(Answer::NeverMind, |place| {
+                        Answer::SaveTo(place.path().into(), then)
+                    })
+                }));
+            }
+            Question::OpenWhich => {
+                let folder = files().set_title("Choose a project folder").pick_folder();
+                reply(Box::pin(async move {
+                    let folder = folder.await;
+                    folder.map_or(Answer::NeverMind, |it| Answer::Open(it.path().into()))
+                }));
+            }
+            Question::ImportWhich => {
+                let file = AsyncFileDialog::new()
+                    .set_parent(window)
+                    .add_filter("Heightmaps", &["png", "raw", "r16"])
+                    .pick_file();
+                reply(Box::pin(async move {
+                    let file = file.await;
+                    file.map_or(Answer::NeverMind, |it| Answer::Import(it.path().into()))
+                }));
+            }
+        }
+    }
+
+    /// Keeps the title bar, the safety copy and the question before quitting up to date.
+    fn follow_files(&mut self) {
+        let Some(main) = &mut self.main else { return };
+        let scene = main.studio.scene();
+        self.files.keep_safe(scene);
+        let title = (self.files.name(), self.files.is_modified(scene));
+        if title != main.title {
+            main.window.set_title(&title.0);
+            main.window.set_document_edited(title.1);
+            macos::set_unsaved(title.1);
+            main.title = title;
+        }
+    }
+
     fn draw(&mut self, event_loop: &ActiveEventLoop) {
         let Some(main) = &mut self.main else { return };
-        match main.draw(&self.gpu) {
-            Ok(Some(frame)) => {
-                if let Some(bench) = &mut self.bench {
+        let drawn = main.draw(&self.gpu);
+        if self.bench.is_none() {
+            self.follow_files();
+        }
+        match drawn {
+            Ok(Some((frame, actions))) => {
+                for action in actions {
+                    self.act(event_loop, action);
+                }
+                if let (Some(bench), Some(main)) = (&mut self.bench, &mut self.main) {
                     main.studio.tour(bench.seconds());
                     main.wake();
                     let (window, scene) = (&main.config, main.studio.view.drawn);
@@ -140,7 +324,8 @@ impl MainWindow {
     fn open(
         gpu: &Gpu,
         event_loop: &ActiveEventLoop,
-        flight: Option<Flight>,
+        scene: Scene,
+        flight: Option<&Flight>,
     ) -> Result<Self, Box<dyn Error>> {
         let attributes = Window::default_attributes()
             .with_title("Terrain Studio")
@@ -157,8 +342,7 @@ impl MainWindow {
         config.color_space = wgpu::SurfaceColorSpace::Srgb;
         surface.configure(&gpu.device, &config);
 
-        let world = flight.map_or(World::Island, |flight| flight.world);
-        let mut studio = Studio::new(gpu, FORMAT, world.scene());
+        let mut studio = Studio::new(gpu, FORMAT, scene);
         if let Some(flight) = flight {
             studio.view.resolution = flight.resolution;
         }
@@ -177,6 +361,7 @@ impl MainWindow {
             config,
             input,
             studio,
+            title: Default::default(),
             last_frame: None,
             last_resize: None,
             awake_until: now + LINGER,
@@ -210,7 +395,7 @@ impl MainWindow {
     }
 
     /// Draws a frame, unless the window can't show one right now.
-    fn draw(&mut self, gpu: &Gpu) -> Result<Option<Frame>, Box<dyn Error>> {
+    fn draw(&mut self, gpu: &Gpu) -> Result<Option<Drawn>, Box<dyn Error>> {
         use wgpu::CurrentSurfaceTexture as Current;
 
         self.next_tick = Instant::now() + IDLE;
@@ -261,7 +446,7 @@ impl MainWindow {
         if Instant::now() >= self.awake_until {
             self.last_frame = None;
         }
-        Ok(Some(output.cost))
+        Ok(Some((output.cost, output.files)))
     }
 }
 

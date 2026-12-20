@@ -2442,6 +2442,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -2595,6 +2597,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glam",
+ "png",
  "pollster",
  "serde",
  "serde_json",
@@ -2673,6 +2676,8 @@ dependencies = [
  "egui-winit",
  "glam",
  "libc",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "png",
  "pollster",

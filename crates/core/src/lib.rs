@@ -8,6 +8,8 @@ mod command;
 mod gpu;
 mod lake;
 mod layer;
+mod picture;
+pub mod project;
 mod raster;
 mod readback;
 mod scene;

@@ -23,7 +23,7 @@ egui-winit = { version = "0.38.1", default-features = false, features = ["clipbo
 
 glam = { version = "0.34.3", features = ["bytemuck", "serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 # Only the server side: no OAuth, no HTTP client.
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 schemars = "1.2.3"
@@ -36,6 +36,8 @@ bytemuck = { version = "1.25", features = ["derive"] }
 png = "0.18.1"
 pollster = "1.0"
 libc = "0.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo"] }
 
 [profile.dev]

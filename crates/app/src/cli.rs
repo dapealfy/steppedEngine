@@ -2,14 +2,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use glam::{UVec2, uvec2};
+use studio_core::project::{self, ProjectError};
 use studio_core::{Scene, Sun};
 
 pub const HELP: &str = "\
 Terrain Studio
 
-  terrain-studio                      open the app
+  terrain-studio [PROJECT]            open the app, with a project folder if there is one
   terrain-studio --screenshot FILE    draw a PNG without opening a window
-      --world valley|island           which example to draw
+      --world valley|island|PROJECT   which example or project folder to draw
       --ui                            include the interface
       --size WIDTHxHEIGHT             in pixels (1600x1000, or 2560x1600 with --ui)
       --eye X,Y,Z                     where the camera stands, in metres
@@ -17,7 +18,7 @@ Terrain Studio
       --sun DIRECTION,HEIGHT          in degrees, clockwise from north and above the horizon
   terrain-studio --bench SECONDS      open the app, fly over the scene, print measurements
       --resolution PERCENT            draw the scene smaller, from 25 to 100
-      --world valley|island           which example to fly over
+      --world valley|island|PROJECT   which example or project folder to fly over
 
 X points east, Y up and Z south. A height like +20 is measured from the ground.
 ";
@@ -25,29 +26,34 @@ X points east, Y up and Z south. A height like +20 is measured from the ground.
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Help,
-    Window { bench: Option<Flight> },
+    Window {
+        project: Option<PathBuf>,
+        bench: Option<Flight>,
+    },
     Screenshot(Shot),
 }
 
-/// An example to start with.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// What there is to see.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum World {
     #[default]
     Valley,
     Island,
+    Project(PathBuf),
 }
 
 impl World {
-    pub fn scene(self) -> Scene {
+    pub fn scene(&self) -> Result<Scene, ProjectError> {
         match self {
-            Self::Valley => Scene::valley(),
-            Self::Island => Scene::island(),
+            Self::Valley => Ok(Scene::valley()),
+            Self::Island => Ok(Scene::island()),
+            Self::Project(folder) => project::load(folder),
         }
     }
 }
 
 /// A measured flight over the scene.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Flight {
     pub world: World,
     pub length: Duration,
@@ -79,7 +85,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
     let mut arguments = arguments.into_iter();
     let (mut file, mut bench, mut size) = (None, None, None);
     let (mut eye, mut target, mut sun) = (None, None, None);
-    let (mut resolution, mut world) = (None, None);
+    let (mut resolution, mut world, mut project) = (None, None, None);
     let mut ui = false;
     while let Some(name) = arguments.next() {
         let mut value = || {
@@ -93,13 +99,19 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             "--screenshot" => file = Some(PathBuf::from(value()?)),
             "--bench" => bench = Some(seconds(&value()?)?),
             "--resolution" => resolution = Some(percentage(&value()?)?),
-            "--world" => world = Some(example(&value()?)?),
+            "--world" => world = Some(example(value()?)),
             "--size" => size = Some(dimensions(&value()?)?),
             "--eye" => eye = Some(spot(&value()?)?),
             "--target" => target = Some(spot(&value()?)?),
             "--sun" => sun = Some(sun_position(&value()?)?),
-            _ => return Err(format!("unknown option {name}")),
+            _ if name.starts_with('-') || project.is_some() => {
+                return Err(format!("unknown option {name}"));
+            }
+            _ => project = Some(PathBuf::from(name)),
         }
+    }
+    if project.is_some() && (file.is_some() || bench.is_some()) {
+        return Err("--world chooses the project for --screenshot and --bench".into());
     }
     let Some(file) = file else {
         if ui || size.is_some() || eye.is_some() || target.is_some() || sun.is_some() {
@@ -113,7 +125,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             length,
             resolution: resolution.unwrap_or(1.0),
         });
-        return Ok(Request::Window { bench });
+        return Ok(Request::Window { project, bench });
     };
     if bench.is_some() || resolution.is_some() {
         return Err("--bench and --resolution can't go with --screenshot".into());
@@ -142,13 +154,11 @@ fn seconds(text: &str) -> Result<Duration, String> {
         .ok_or_else(|| format!("{text} is not a number of seconds"))
 }
 
-fn example(text: &str) -> Result<World, String> {
-    match text {
-        "valley" => Ok(World::Valley),
-        "island" => Ok(World::Island),
-        _ => Err(format!(
-            "{text} is not an example: there are valley and island"
-        )),
+fn example(text: String) -> World {
+    match text.as_str() {
+        "valley" => World::Valley,
+        "island" => World::Island,
+        _ => World::Project(text.into()),
     }
 }
 
@@ -204,7 +214,14 @@ mod tests {
 
     #[test]
     fn opens_a_window_by_default() {
-        assert_eq!(parse(""), Ok(Request::Window { bench: None }));
+        let window = |project| {
+            Ok(Request::Window {
+                project,
+                bench: None,
+            })
+        };
+        assert_eq!(parse(""), window(None));
+        assert_eq!(parse("Bali"), window(Some("Bali".into())));
         let flight = |resolution| {
             let length = Duration::from_secs(600);
             let bench = Some(Flight {
@@ -212,7 +229,10 @@ mod tests {
                 length,
                 resolution,
             });
-            Ok(Request::Window { bench })
+            Ok(Request::Window {
+                project: None,
+                bench,
+            })
         };
         assert_eq!(parse("--bench 600 --world island"), flight(1.0));
         assert_eq!(
@@ -262,7 +282,8 @@ mod tests {
             "--bench 5 --resolution 10",
             "--resolution 50",
             "--world island",
-            "--screenshot a.png --world moon",
+            "Bali Java",
+            "Bali --bench 5",
             "--ui",
             "--nonsense",
         ] {

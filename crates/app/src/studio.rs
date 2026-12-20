@@ -6,6 +6,7 @@ use studio_core::{Command, CommandError, Document, Gpu, HeightField, Id, Lake, P
 use studio_render::{GpuTimer, Renderer, View, World};
 
 use crate::brush::{self, Brush, Hand, Pointer, Tool};
+use crate::files::FileAction;
 use crate::ground::Ground;
 use crate::navigate::{self, ViewState};
 use crate::perf::{Frame, Meter};
@@ -47,6 +48,8 @@ pub struct FrameOutput {
     /// How long the picture stays right if nothing happens.
     pub repaint_after: Duration,
     pub cost: Frame,
+    /// What the user wants done with files.
+    pub files: Vec<FileAction>,
 }
 
 impl Studio {
@@ -140,7 +143,7 @@ impl Studio {
     }
 
     /// Shows a message for some seconds.
-    fn tell(&mut self, message: String) {
+    pub fn tell(&mut self, message: String) {
         const SECONDS: f64 = 6.0;
         let now = self.ctx.input(|input| input.time);
         self.message = Some((message, now + SECONDS));
@@ -203,11 +206,11 @@ impl Studio {
         }
     }
 
-    fn act(&mut self, gpu: &Gpu, action: Action) {
-        match action {
-            Action::Undo => drop(self.document.undo()),
-            Action::Redo => drop(self.document.redo()),
-            Action::New(scene) => self.open(gpu, scene),
+    fn step(&mut self, back: bool) {
+        if back {
+            self.document.undo();
+        } else {
+            self.document.redo();
         }
         self.last_change = None;
         // What was selected may be gone.
@@ -274,8 +277,13 @@ impl Studio {
         for command in commands {
             self.change(command);
         }
+        let mut files = Vec::new();
         for action in actions {
-            self.act(gpu, action);
+            match action {
+                Action::Undo => self.step(true),
+                Action::Redo => self.step(false),
+                Action::File(action) => files.push(action),
+            }
         }
         self.sculpt(gpu, pointer);
         let dragging = self.ctx.input(|input| input.pointer.any_down());
@@ -368,6 +376,7 @@ impl Studio {
                 .get(&egui::ViewportId::ROOT)
                 .map_or(Duration::MAX, |viewport| viewport.repaint_delay),
             cost,
+            files,
         }
     }
 }
@@ -624,7 +633,7 @@ mod tests {
     fn another_world_replaces_everything() {
         let mut rig = Rig::new(Scene::valley());
         rig.studio.selected = Some(rig.studio.document.scene().layers[0].id);
-        rig.studio.act(&rig.gpu, Action::New(Scene::new(4096.0)));
+        rig.studio.open(&rig.gpu, Scene::new(4096.0));
         rig.frame(vec![]);
         assert_eq!(rig.studio.heights().size(), 4096.0);
         assert_eq!(rig.studio.heights().range(), (0.0, 0.0));

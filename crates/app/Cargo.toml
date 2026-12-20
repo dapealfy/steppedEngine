@@ -17,5 +17,7 @@ glam.workspace = true
 png.workspace = true
 pollster.workspace = true
 libc.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
 rfd.workspace = true
