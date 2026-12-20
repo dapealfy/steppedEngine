@@ -336,10 +336,18 @@ fn file_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
             ui.close();
         }
     };
+    ui.menu_button("Export", |ui| {
+        for kind in crate::export::Kind::ALL {
+            choose(ui, kind.label(), None, FileAction::Export(kind));
+        }
+    });
+    choose(ui, "Take a photo", None, FileAction::Photo);
+    ui.separator();
     ui.menu_button("New", |ui| {
         let new = |scene| FileAction::New(Box::new(scene));
         for (label, scene) in [
             ("Island like Bali, 8 km", Scene::island as fn() -> Scene),
+            ("Tropical coast, 4 km", Scene::coast),
             ("Alpine valley, 2 km", Scene::valley),
         ] {
             choose(ui, label, None, new(scene()));
@@ -404,6 +412,13 @@ fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut V
     .on_hover_text("Angle above the horizon");
     if turned.changed() || raised.changed() {
         commands.push(Command::SetSun(sun));
+    }
+    let mut clouds = scene.clouds;
+    if percent_slider(ui, "Clouds", &mut clouds, 0.0..=1.0)
+        .on_hover_text("How much of the sky they cover. Their shadows drift over the land.")
+        .changed()
+    {
+        commands.push(Command::SetClouds(clouds));
     }
 
     ui.add_space(14.0);

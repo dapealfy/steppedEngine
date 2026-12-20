@@ -98,8 +98,13 @@ fn shade_water(in: Varyings) -> @location(0) vec4f {
     let metres = length(offset);
     let view = offset / metres;
 
-    // The sea floor at the edge of the world continues outside it.
-    let depth = in.level - ground_below(clamp(world.xz, vec2f(-frame.half_size), vec2f(frame.half_size)));
+    // The sea floor at the edge of the world continues outside it. Where land
+    // reaches the edge, the sea beyond it still has some depth.
+    let inside = all(abs(world.xz) <= vec2f(frame.half_size));
+    var depth = in.level - ground_below(clamp(world.xz, vec2f(-frame.half_size), vec2f(frame.half_size)));
+    if !inside {
+        depth = max(depth, 6.0);
+    }
 
     let lean = ripples(world.xz, metres);
     let normal = normalize(vec3f(-lean.x, 1.0, -lean.y));

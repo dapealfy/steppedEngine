@@ -180,6 +180,12 @@ pub fn tools() -> Vec<Tool> {
             "Returns the names of the saved projects.",
             Looks,
         ),
+        tool::<Export>(
+            "export",
+            "Export files",
+            "Writes heightmaps (16-bit PNG, RAW or EXR), splat maps, or the ground, roads and water as GLB into the user's folder for exports of this project, and returns where.",
+            Looks,
+        ),
         tool::<NewProject>(
             "new_project",
             "Start a new project",

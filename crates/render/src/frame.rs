@@ -36,6 +36,8 @@ pub struct FrameUniforms {
     /// Where a brush points: its place, its radius, and where it begins to fade.
     pub brush: Vec4,
     pub cascades: [Cascade; CASCADES],
+    /// How much of the sky clouds cover, from 0 to 1. The others are unused.
+    pub clouds: Vec4,
 }
 
 /// One shadow map and the stretch of the view it covers.

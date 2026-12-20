@@ -14,7 +14,7 @@ mod water;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use glam::{UVec2, Vec2, Vec4, vec4};
+use glam::{Mat4, UVec2, Vec2, Vec4, vec3, vec4};
 use studio_core::{Gpu, HeightField, Id, Network, Pool, Scene, Terrain, read_texture};
 
 use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
@@ -51,6 +51,11 @@ pub struct View {
     /// Draw everything as it is now, even if that takes longer. Pictures need it,
     /// a window would rather keep moving.
     pub settled: bool,
+    /// How large the finished picture is shown, which may be larger than it is
+    /// drawn. Frames are blended at this size. Zero for the size it is drawn at.
+    pub shown: UVec2,
+    /// Blend frames over time. Without it every frame stands on its own.
+    pub blended: bool,
 }
 
 /// The outline of a brush on the ground.
@@ -97,6 +102,11 @@ pub struct Renderer {
     output_pipeline: wgpu::RenderPipeline,
     smooth: wgpu::Sampler,
     image: Option<Image>,
+    history: Option<History>,
+    history_pipeline: wgpu::RenderPipeline,
+    blend: wgpu::Buffer,
+    /// Counts frames, for the shake of the camera.
+    frame_count: u32,
 }
 
 /// The scene at its own resolution, before it is scaled into place.
@@ -105,7 +115,24 @@ struct Image {
     light: wgpu::TextureView,
     edges: wgpu::TextureView,
     depth: wgpu::TextureView,
-    group: wgpu::BindGroup,
+}
+
+/// What the frames before showed, at the size of the window. Two take turns:
+/// one is read while the other is written.
+struct History {
+    size: UVec2,
+    frames: [wgpu::TextureView; 2],
+    /// Which of them holds the latest frame.
+    latest: usize,
+    /// How the camera looked then, unshaken.
+    seen_from: Option<Mat4>,
+    /// How many frames in a row the camera has stood still.
+    still: u32,
+    /// One for writing each of the two, and one for showing each.
+    blends: [wgpu::BindGroup; 2],
+    shows: [wgpu::BindGroup; 2],
+    /// The image that these groups read.
+    of_image: UVec2,
 }
 
 impl Renderer {
@@ -219,6 +246,20 @@ impl Renderer {
             output_format,
             None,
         );
+        let history_pipeline = full_image_pipeline(
+            device,
+            include_str!("shaders/history.wgsl"),
+            "remember",
+            None,
+            LIGHT_FORMAT,
+            None,
+        );
+        let blend = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("blend of frames"),
+            size: size_of::<BlendUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let plants = Plants::new(
             gpu,
             &frame,
@@ -265,6 +306,10 @@ impl Renderer {
             output_pipeline,
             smooth,
             image: None,
+            history: None,
+            history_pipeline,
+            blend,
+            frame_count: 0,
         }
     }
 
@@ -324,7 +369,17 @@ impl Renderer {
         let heights = world.heights;
         let aspect = size.x as f32 / size.y as f32;
         let sun = world.scene.sun.direction();
-        let view_projection = frame::view_projection(camera, aspect);
+        let steady = frame::view_projection(camera, aspect);
+        // The camera shakes by less than a pixel, differently in every frame, so
+        // that frames blended together see between the pixels.
+        self.frame_count = self.frame_count.wrapping_add(1);
+        let shake = if view.blended {
+            let index = self.frame_count % 16 + 1;
+            (Vec2::new(halton(index, 2), halton(index, 3)) - 0.5) * 2.0 / size.as_vec2()
+        } else {
+            Vec2::ZERO
+        };
+        let view_projection = Mat4::from_translation(vec3(shake.x, shake.y, 0.0)) * steady;
         let half_height = (camera.fov * 0.5).tan();
         let reach = ground::finest_reach(half_height);
         let visible = Volume::new(view_projection);
@@ -363,6 +418,7 @@ impl Renderer {
                 vec4(ring.at.x, ring.at.y, ring.radius, ring.inner)
             }),
             cascades,
+            clouds: vec4(world.scene.clouds, 0.0, 0.0, 0.0),
         };
         gpu.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
@@ -426,7 +482,8 @@ impl Renderer {
                 view: &image.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Discard,
+                    // Blending frames finds out where each pixel was before.
+                    store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
             }),
@@ -442,19 +499,193 @@ impl Renderer {
         self.built.draw_water(&mut pass);
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
+        drop(pass);
+        let shown = if view.shown == UVec2::ZERO {
+            size
+        } else {
+            view.shown
+        };
+        self.remember(gpu, encoder, (steady, shake), shown, view.blended);
+    }
+
+    /// Blends the frame that was just drawn into the history.
+    fn remember(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        (steady, shake): (Mat4, Vec2),
+        shown: UVec2,
+        blended: bool,
+    ) {
+        let image = self.image.as_ref().expect("the frame was just drawn");
+        let fits = |history: &History| history.size == shown && history.of_image == image.size;
+        if !self.history.as_ref().is_some_and(fits) {
+            self.history = Some(self.new_history(gpu, shown));
+        }
+        let history = self.history.as_mut().expect("it was just made");
+        let first = !blended || history.seen_from.is_none();
+        // Standing still, frames gather until the picture is as good as it gets.
+        let still = history
+            .seen_from
+            .is_some_and(|before| before.abs_diff_eq(steady, 1e-6));
+        history.still = if still {
+            history.still.saturating_add(1)
+        } else {
+            0
+        };
+        let fresh = if history.still > 0 {
+            (1.0 / (history.still as f32 + 1.0)).max(1.0 / 64.0)
+        } else {
+            0.1
+        };
+        let uniforms = BlendUniforms {
+            before: history.seen_from.unwrap_or(steady),
+            back: steady.inverse(),
+            shake,
+            fresh,
+            first: f32::from(first),
+            still: f32::from(still),
+            _pad: [0.0; 3],
+        };
+        gpu.queue
+            .write_buffer(&self.blend, 0, bytemuck::bytes_of(&uniforms));
+        history.seen_from = Some(steady);
+        let next = 1 - history.latest;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("history"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &history.frames[next],
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.history_pipeline);
+        pass.set_bind_group(0, &history.blends[next], &[]);
+        pass.draw(0..3, 0..1);
+        history.latest = next;
+    }
+
+    /// How many frames in a row have been blended without the camera moving.
+    pub fn still_frames(&self) -> u32 {
+        self.history.as_ref().map_or(0, |history| history.still)
+    }
+
+    fn new_history(&self, gpu: &Gpu, size: UVec2) -> History {
+        let device = &gpu.device;
+        let image = self.image.as_ref().expect("the frame was just drawn");
+        let frame = |label| {
+            image_texture(
+                device,
+                label,
+                size,
+                LIGHT_FORMAT,
+                1,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            )
+            .create_view(&Default::default())
+        };
+        let frames = [frame("history"), frame("history, other")];
+        let blend = |written: usize| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("blend of frames"),
+                layout: &self.history_pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&image.light),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&image.depth),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&frames[1 - written]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.smooth),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: self.blend.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let show = |shown: usize| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("output"),
+                layout: &self.output_pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&frames[shown]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.smooth),
+                    },
+                ],
+            })
+        };
+        History {
+            size,
+            blends: [blend(0), blend(1)],
+            shows: [show(0), show(1)],
+            frames,
+            latest: 0,
+            seen_from: None,
+            still: 0,
+            of_image: image.size,
+        }
     }
 
     /// Scales the image drawn last into the viewport set on `pass`.
     pub fn show(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(image) = &self.image {
+        if let Some(history) = &self.history {
             pass.set_pipeline(&self.output_pipeline);
-            pass.set_bind_group(0, &image.group, &[]);
+            pass.set_bind_group(0, &history.shows[history.latest], &[]);
             pass.draw(0..3, 0..1);
         }
     }
 
     /// Draws a picture on its own and returns its pixels in the output format, from the top.
     pub fn picture(&mut self, gpu: &Gpu, world: World<'_>, view: &View, size: UVec2) -> Vec<u8> {
+        self.photo(gpu, world, view, size, 1)
+    }
+
+    /// Like [`Renderer::picture`], but with `frames` frames from a camera that
+    /// shakes by less than a pixel, gathered into one. Edges and leaves get
+    /// smooth, as if the picture were drawn many times larger.
+    pub fn photo(
+        &mut self,
+        gpu: &Gpu,
+        world: World<'_>,
+        view: &View,
+        size: UVec2,
+        frames: u32,
+    ) -> Vec<u8> {
+        let view = View {
+            shown: size,
+            blended: frames > 1,
+            ..*view
+        };
+        // The history begins anew with these frames.
+        self.history = None;
+        for _ in 1..frames {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            self.draw(gpu, &mut encoder, world, &view, size, None);
+            gpu.queue.submit([encoder.finish()]);
+            // Hundreds of frames would otherwise pile up.
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        let view = &view;
         let texture = image_texture(
             &gpu.device,
             "picture",
@@ -499,26 +730,17 @@ impl Renderer {
             1,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("output"),
-            layout: &self.output_pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&light),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.smooth),
-                },
-            ],
-        });
         Image {
             size,
             light,
             edges: view("edges", LIGHT_FORMAT, SAMPLES, on_chip),
-            depth: view("depth", DEPTH_FORMAT, SAMPLES, on_chip),
-            group,
+            // Kept, because blending frames needs it.
+            depth: view(
+                "depth",
+                DEPTH_FORMAT,
+                SAMPLES,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            ),
         }
     }
 }
@@ -681,4 +903,28 @@ fn full_image_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+/// Matches `Blend` in history.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct BlendUniforms {
+    before: Mat4,
+    back: Mat4,
+    shake: Vec2,
+    fresh: f32,
+    first: f32,
+    still: f32,
+    _pad: [f32; 3],
+}
+
+/// Points spread evenly over a square, one after the other (Halton, 1964).
+fn halton(index: u32, base: u32) -> f32 {
+    let (mut index, mut fraction, mut result) = (index, 1.0, 0.0);
+    while index > 0 {
+        fraction /= base as f32;
+        result += fraction * (index % base) as f32;
+        index /= base;
+    }
+    result
 }

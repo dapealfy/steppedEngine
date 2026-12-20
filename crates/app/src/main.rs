@@ -2,6 +2,7 @@
 
 mod brush;
 mod cli;
+mod export;
 mod files;
 mod ground;
 mod headless;

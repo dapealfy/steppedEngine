@@ -10,7 +10,7 @@ Terrain Studio
 
   terrain-studio [PROJECT]            open the app, with a project folder if there is one
   terrain-studio --screenshot FILE    draw a PNG without opening a window
-      --world valley|island|PROJECT   which example or project folder to draw
+      --world valley|island|coast|PROJECT   which example or project folder to draw
       --ui                            include the interface
       --size WIDTHxHEIGHT             in pixels (1600x1000, or 2560x1600 with --ui)
       --eye X,Y,Z                     where the camera stands, in metres
@@ -18,7 +18,8 @@ Terrain Studio
       --sun DIRECTION,HEIGHT          in degrees, clockwise from north and above the horizon
   terrain-studio --bench SECONDS      open the app, fly over the scene, print measurements
       --resolution PERCENT            draw the scene smaller, from 25 to 100
-      --world valley|island|PROJECT   which example or project folder to fly over
+      --frames COUNT                  gather this many frames into a screenshot, for smooth edges
+      --world valley|island|coast|PROJECT   which example or project folder to fly over
 
 X points east, Y up and Z south. A height like +20 is measured from the ground.
 ";
@@ -39,6 +40,7 @@ pub enum World {
     #[default]
     Valley,
     Island,
+    Coast,
     Project(PathBuf),
 }
 
@@ -47,6 +49,7 @@ impl World {
         match self {
             Self::Valley => Ok(Scene::valley()),
             Self::Island => Ok(Scene::island()),
+            Self::Coast => Ok(Scene::coast()),
             Self::Project(folder) => project::load(folder),
         }
     }
@@ -70,6 +73,9 @@ pub struct Shot {
     pub eye: Option<Spot>,
     pub target: Option<Spot>,
     pub sun: Option<Sun>,
+    /// Frames gathered into the picture, from a camera that shakes by less
+    /// than a pixel.
+    pub frames: u32,
 }
 
 /// A place in the world, whose height may count from the ground there.
@@ -87,6 +93,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
     let (mut eye, mut target, mut sun) = (None, None, None);
     let (mut resolution, mut world, mut project) = (None, None, None);
     let mut ui = false;
+    let mut frames = None;
     while let Some(name) = arguments.next() {
         let mut value = || {
             arguments
@@ -104,6 +111,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             "--eye" => eye = Some(spot(&value()?)?),
             "--target" => target = Some(spot(&value()?)?),
             "--sun" => sun = Some(sun_position(&value()?)?),
+            "--frames" => {
+                let count: u32 = value()?
+                    .parse()
+                    .map_err(|_| "--frames needs a whole number")?;
+                if !(1..=256).contains(&count) {
+                    return Err("--frames goes from 1 to 256".into());
+                }
+                frames = Some(count);
+            }
             _ if name.starts_with('-') || project.is_some() => {
                 return Err(format!("unknown option {name}"));
             }
@@ -114,8 +130,17 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
         return Err("--world chooses the project for --screenshot and --bench".into());
     }
     let Some(file) = file else {
-        if ui || size.is_some() || eye.is_some() || target.is_some() || sun.is_some() {
-            return Err("--ui, --size, --eye, --target and --sun only go with --screenshot".into());
+        if ui
+            || size.is_some()
+            || eye.is_some()
+            || target.is_some()
+            || sun.is_some()
+            || frames.is_some()
+        {
+            return Err(
+                "--ui, --size, --eye, --target, --sun and --frames only go with --screenshot"
+                    .into(),
+            );
         }
         if bench.is_none() && (resolution.is_some() || world.is_some()) {
             return Err("--resolution and --world only go with --bench or --screenshot".into());
@@ -143,6 +168,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
         eye,
         target,
         sun,
+        frames: frames.unwrap_or(1),
     }))
 }
 
@@ -158,6 +184,7 @@ fn example(text: String) -> World {
     match text.as_str() {
         "valley" => World::Valley,
         "island" => World::Island,
+        "coast" => World::Coast,
         _ => World::Project(text.into()),
     }
 }
@@ -259,6 +286,7 @@ mod tests {
                 azimuth: 120.0,
                 elevation: 5.5,
             }),
+            frames: 1,
         };
         assert_eq!(
             parse("--screenshot a.png --size 800x600 --eye -1.5,+20,3 --sun 120,5.5"),

@@ -37,6 +37,9 @@ pub struct ViewState {
     pub resolution: f32,
     /// Size of the scene's image in the latest frame, in pixels.
     pub drawn: UVec2,
+    /// Size of the viewport in the latest frame, in pixels. Frames are blended
+    /// at this size, which is how a smaller image gets sharp again.
+    pub shown: UVec2,
 }
 
 impl ViewState {
@@ -48,9 +51,11 @@ impl ViewState {
             motion: [0.0; 5],
             rise: 0.0,
             grid: false,
-            resolution: 1.0,
+            // Blended frames make up for the pixels that are not drawn.
+            resolution: 0.7,
             // About right for a new window; the first frame sets the real size.
             drawn: uvec2(1640, 1328),
+            shown: uvec2(1640, 1328),
         };
         view.show_world(heights, sea, SOUTH_EAST);
         view

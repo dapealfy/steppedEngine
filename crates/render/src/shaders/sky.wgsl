@@ -25,6 +25,24 @@ fn draw_sky(in: Varyings) -> @location(0) vec4f {
         let area = PI * SUN_RADIUS * SUN_RADIUS;
         colour += sunlight(transmittance_map, smooth_sampler, camera_altitude(), direction.y) * limb / area;
     }
+    // Clouds, lit from above and from the side of the sun, thinning into the
+    // haze towards the horizon.
+    if direction.y > 0.002 && frame.clouds.x > 0.0 {
+        let ahead = (CLOUD_BASE - frame.eye.y) / direction.y;
+        if ahead > 0.0 {
+            let p = frame.eye.xz + direction.xz * ahead;
+            let thick = cloud_cover(p);
+            if thick > 0.0 {
+                let toward_sun = cloud_cover(p + frame.sun.xz * 420.0);
+                let glow = 0.55 + 1.6 * pow(max(dot(direction, frame.sun), 0.0), 12.0);
+                let sunlit = light.sun * max(frame.sun.y, 0.05) * glow * (1.0 - 0.7 * toward_sun);
+                let cloud = (sunlit * 0.9 + skylight(vec3f(0.0, 1.0, 0.0)) * 0.8) / PI;
+                let far = 1.0 - exp(-ahead / 26000.0);
+                let shown = thick * (1.0 - smoothstep(30000.0, 80000.0, ahead));
+                colour = mix(colour, mix(cloud, colour, far), shown);
+            }
+        }
+    }
     // Half-precision colours end at 65504.
     return vec4f(min(colour * light.exposure, vec3f(6.0e4)), 1.0);
 }

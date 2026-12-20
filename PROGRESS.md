@@ -2,11 +2,11 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach is in [PLAN.md](PLAN.md).
 
-**Now:** milestone 8, the finish, on the branch `milestone-8`. The order is 5, 6, 7, 8, then 3 and 4, without waiting for a go-ahead in between (the user, 2026-12-21). Nothing is merged into `main` yet: it stands at milestone 2.
+**Now:** milestones 5 to 8 are done, each on its own branch, `milestone-8` holding all of them. Next come milestones 3 (erosion and materials) and 4 (Unity export), as the user ordered on 2026-12-21. Nothing is merged into `main` yet: it stands at milestone 2.
 
 ## Where to continue
 
-1. Milestone 8: atmosphere, upscaling, photo mode, other export formats, presets, performance. Then milestones 3 and 4.
+1. Milestone 3, then 4. The Unity export has to carry roads, rivers and waterfalls as meshes, and `export.rs` already writes heightmaps, splat maps and GLB.
 2. Run all tests and lint once when a milestone is finished, not after each step (the user's wish). In between, build and look at pictures.
 3. `crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
 4. Set `CARGO_INCREMENTAL=0` for tests. Without it `target/` grows by some 3 GB, and the project folder has to stay below 10 GB.
@@ -17,7 +17,8 @@ The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach 
 | --- | --- |
 | Open the app | `cargo run --release` |
 | Build `target/Terrain Studio.app` | `./scripts/bundle.sh` |
-| Draw a picture without a window | `cargo run --release -- --screenshot shot.png` (`--ui` adds the interface, `--help` lists the rest) |
+| Draw a picture without a window | `cargo run --release -- --screenshot shot.png` (`--ui` adds the interface, `--frames 16` gathers frames for smooth edges, `--world coast` another preset, `--help` lists the rest) |
+| Draft the island's rivers and roads again | `cargo run --release -p studio-core --example draft_roads` |
 | Ten-minute benchmark | `caffeinate -di target/release/terrain-studio --bench 600` |
 | GPU time per frame, without a window | `cargo run --release -p studio-render --example frame_timing` |
 | Time to rebuild the terrain | `cargo run --release -p studio-core --example build_timing` |
@@ -108,6 +109,18 @@ Sculpting brushes, painted masks, lakes, heightmaps, undo, saving with recovery 
 - The island: Tukad Ayung from the highland past Ubud and through Denpasar to the sea, with Air Terjun Tegenungan, 32 m high, at the edge of the highland; Tukad Unda to the east coast; Tukad Buleleng to the north coast.
 - In the window: River and Waterfall tools, which take one click each, a list, and sliders for the selected one. Over MCP: `create_river`, `create_waterfall`, and rivers and waterfalls in `get_scene`, `update_object` and `delete_object`.
 
+### Milestone 8: the finish (2026-12-21)
+
+![The coast](docs/milestone-8-coast.jpg)
+
+![Clouds over the island](docs/milestone-8-clouds.jpg)
+
+- Temporal anti-aliasing and upscaling: the camera shakes by less than a pixel from frame to frame, and each frame is blended into a history as large as the viewport. Pixels are found again in the world through the depth, which is kept for that, and what they showed before has to fit the colours around them now, so that nothing smears. The window now draws at 70% and gets sharp again this way, as the brief asks. A light unsharp mask gives back the contrast that blending takes away.
+- Photo mode: when the camera stands still, frames keep gathering, up to 64, into a still that looks as if it were drawn many times larger. File → Take a photo saves one from 48 frames; `--frames` does the same for screenshots, and `capture_view` takes `frames` over MCP.
+- Clouds: a layer 1.5 km up that drifts with the wind, lit from above and from the side of the sun, fading into the haze. Their shadows drift over the ground, plants, roads and water alike. A slider beside the sun, `clouds` in `set_environment`, and saved with the scene.
+- Exports into `~/Documents/Terrain Studio/Exports/<project>/`: heightmaps as 16-bit PNG, RAW and EXR, splat maps of eight materials, and the ground, kerbs, bridges and water as GLB. File → Export, and the MCP tool `export`.
+- A third starter scene: a tropical coast, 4 km wide, with two hills, a headland and a small island, and the island's jungle.
+
 ## Measurements
 
 Release build, default window (2560×1600 pixels), camera moving throughout.
@@ -116,6 +129,9 @@ Release build, default window (2560×1600 pixels), camera moving throughout.
 | --- | --- | --- | --- | --- | --- | --- |
 | 0 | 1649×1248 | 60.0 (display limit) | 1.5 | 1.6 | 115 MB, 128 MB | 2.1 GB |
 | 1 | 1600×1248 | 60.0 after 1 min; the long run was stopped early, as good enough | 10.3 | 2.9 | 355 MB, 381 MB | 3.0 GB |
+| 8 | 1120×818 (70%), blended up to 2560×1600 | 46.6 in the tenth minute, 45 to 50 throughout; the slowest 1% of frames at 26 to 30 | 21.5 | 1.3 | 1709 MB, 1807 MB | see below |
+
+The flight of milestone 8 went over the whole island with its jungle, roads, rivers, waterfall and clouds, `--bench 600 --world island --resolution 70`, on 2026-12-21 at night. macOS reported a nominal thermal state throughout.
 
 ### The jungle of milestone 5, and its roads
 
@@ -138,7 +154,9 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 - Kerbs and pavements are drawn up to 420 m away. Further away the ground shows them flat.
 - Looked at along a steep stretch, from low down, a river is too bright: it mirrors the sky more than rough white water would.
 - Mist is a cloud of faint discs without depth: up close one can see that it is flat.
-- Below 100% resolution the picture is scaled up with plain filtering, which looks soft. Temporal upscaling comes in milestone 8.
+- Islands have a faint straight shallow band in the sea along their long axis. Its cause is the first octave of the noise that shapes their bays, which is not turned. On Bali it lies under land; on the coast preset it shows a little to the west. Fixing it changes every island, and the drafted roads would have to follow.
+- Clouds are a flat layer: from above 1.5 km they are not drawn, and they cast no light of their own colour.
+- Blending frames is tested in pictures, not yet in the window while the camera moves fast, where ghosts could show.
 - Pinching and two-finger gestures are tested with simulated input only, not yet on the trackpad itself.
 - No app icon yet.
 

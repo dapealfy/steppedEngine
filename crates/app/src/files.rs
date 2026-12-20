@@ -19,6 +19,10 @@ pub enum FileAction {
     SaveAs,
     ImportHeightmap,
     ImportModel,
+    /// Writes files for other programs into the folder for exports.
+    Export(crate::export::Kind),
+    /// Gathers frames from the camera as it is into a still, and saves it.
+    Photo,
     Quit,
 }
 
@@ -134,6 +138,25 @@ impl Files {
             FileAction::SaveAs => Next::Ask(Question::SaveWhere(None)),
             FileAction::ImportHeightmap => Next::Ask(Question::ImportWhich),
             FileAction::ImportModel => Next::Ask(Question::ImportModelWhich),
+            FileAction::Export(kind) => {
+                let done = studio.export(gpu, kind, &self.name());
+                match done {
+                    Ok((files, about)) => {
+                        let place = files.first().and_then(|file| file.parent());
+                        let place = place.map(|it| it.display().to_string()).unwrap_or_default();
+                        studio.mention(&format!("Exported to {place}. {about}"));
+                    }
+                    Err(problem) => studio.tell(format!("Could not export: {problem}")),
+                }
+                Next::Nothing
+            }
+            FileAction::Photo => {
+                match studio.photo(gpu, &self.name()) {
+                    Ok(path) => studio.mention(&format!("The photo is in {}.", path.display())),
+                    Err(problem) => studio.tell(format!("Could not take a photo: {problem}")),
+                }
+                Next::Nothing
+            }
             // These replace the scene.
             FileAction::New(_) | FileAction::Open | FileAction::Quit => {
                 if self.is_modified(studio.scene()) {

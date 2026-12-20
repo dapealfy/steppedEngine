@@ -29,7 +29,7 @@ pub fn screenshot(shot: &Shot) -> Result<(), Box<dyn Error>> {
         interface(&gpu, &mut studio, shot)
     } else {
         studio.view.camera = camera(shot, &studio, shot.size);
-        studio.picture(&gpu, shot.size)
+        studio.picture(&gpu, shot.size, shot.frames)
     };
     write_png(&shot.file, shot.size, &pixels)
         .map_err(|error| format!("can't write {}: {error}", shot.file.display()))?;

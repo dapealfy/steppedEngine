@@ -14,6 +14,8 @@ pub enum Command {
     SetSun(Sun),
     /// Sets the height of the sea, or takes it away.
     SetSea(Option<f32>),
+    /// How much of the sky clouds cover, from 0 to 1.
+    SetClouds(f32),
     /// Inserts a layer, counting positions from the bottom. Without a position
     /// it goes on top. The scene chooses the ID.
     AddLayer {
@@ -81,6 +83,7 @@ impl Command {
         match self {
             Self::SetSun(_) => "Move the sun",
             Self::SetSea(_) => "Change the sea",
+            Self::SetClouds(_) => "Change the clouds",
             Self::AddLayer { layer, .. } => match layer.kind {
                 // It comes with its first stroke.
                 LayerKind::Sculpt(_) => "Sculpt",
@@ -120,7 +123,9 @@ impl Command {
     /// does while it is dragged.
     pub fn continues(&self, earlier: &Self) -> bool {
         match (self, earlier) {
-            (Self::SetSun(_), Self::SetSun(_)) | (Self::SetSea(_), Self::SetSea(_)) => true,
+            (Self::SetSun(_), Self::SetSun(_))
+            | (Self::SetSea(_), Self::SetSea(_))
+            | (Self::SetClouds(_), Self::SetClouds(_)) => true,
             (Self::SetLayer(a), Self::SetLayer(b)) => a.id == b.id,
             (Self::SetLake(a), Self::SetLake(b)) => a.id == b.id,
             (Self::SetRoad(a), Self::SetRoad(b)) => a.id == b.id,
@@ -139,6 +144,11 @@ impl Command {
                 check("sun azimuth", sun.azimuth, 0.0..=360.0)?;
                 check("sun elevation", sun.elevation, 0.0..=90.0)?;
                 scene.sun = sun;
+                None
+            }
+            Self::SetClouds(share) => {
+                check("clouds", share, 0.0..=1.0)?;
+                scene.clouds = share;
                 None
             }
             Self::SetSea(height) => {
@@ -482,6 +492,7 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
     }
     Command::SetSun(scene.sun).run(scene)?;
     Command::SetSea(scene.sea).run(scene)?;
+    Command::SetClouds(scene.clouds).run(scene)?;
     if scene.layers.len() > Scene::MAX_LAYERS {
         return Err(CommandError::TooManyLayers);
     }

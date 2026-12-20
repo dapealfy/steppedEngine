@@ -123,6 +123,32 @@ pub struct CaptureView {
     /// In pixels. 600 if left out, or what suits the area for a map.
     #[schemars(range(min = 200, max = 2048))]
     pub height: Option<u32>,
+    /// Frames gathered into the picture, for smooth edges and leaves. 1 if left out; 16 looks like a photo.
+    #[schemars(range(min = 1, max = 64))]
+    pub frames: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Export {
+    /// What to write, into the user's folder for exports of this project.
+    #[schemars(length(min = 1, max = 5))]
+    pub what: Vec<ExportKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportKind {
+    /// 16-bit grey, from the lowest to the highest ground.
+    HeightmapPng,
+    /// The same as 16-bit little-endian numbers, as Unity reads them.
+    HeightmapRaw,
+    /// Metres as 32-bit floats.
+    HeightmapExr,
+    /// How much of each of eight materials lies where.
+    SplatMaps,
+    /// The ground, kerbs, bridges and water as one binary glTF.
+    Meshes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
@@ -459,6 +485,9 @@ pub struct SetEnvironment {
     /// Takes the sea away.
     #[serde(default)]
     pub no_sea: bool,
+    /// How much of the sky clouds cover, from 0 for none to 1. Their shadows drift over the land.
+    #[schemars(range(min = 0, max = 1))]
+    pub clouds: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
@@ -497,6 +526,8 @@ pub enum WorldName {
     Island,
     /// An alpine valley, 2 km wide.
     Valley,
+    /// A tropical coast, 4 km wide, with hills, a headland and a small island.
+    Coast,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -581,6 +612,7 @@ pub enum Call {
     ListAssets,
     ImportAsset(ImportAsset),
     ListProjects,
+    Export(Export),
     NewProject(NewProject),
     OpenProject(OpenProject),
     SaveProject(SaveProject),
@@ -628,6 +660,7 @@ impl Call {
             "undo" => read(arguments).map(|it: Steps| Self::Undo(it.steps.unwrap_or(1)))?,
             "redo" => read(arguments).map(|it: Steps| Self::Redo(it.steps.unwrap_or(1)))?,
             "list_projects" => read(arguments).map(|Nothing {}| Self::ListProjects)?,
+            "export" => Self::Export(read(arguments)?),
             "new_project" => Self::NewProject(read(arguments)?),
             "open_project" => Self::OpenProject(read(arguments)?),
             "save_project" => Self::SaveProject(read(arguments)?),

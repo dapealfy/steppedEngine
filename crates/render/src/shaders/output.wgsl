@@ -41,7 +41,23 @@ fn srgb(linear: vec3f) -> vec3f {
 
 @fragment
 fn develop(in: Varyings) -> @location(0) vec4f {
-    let light = textureSampleLevel(scene, smooth_sampler, in.uv, 0.0).rgb;
+    var light = textureSampleLevel(scene, smooth_sampler, in.uv, 0.0).rgb;
+    // Blending frames softens a little, so the details get back some contrast:
+    // a light unsharp mask, which never makes a pixel darker than its darkest
+    // neighbour or brighter than its brightest.
+    let texel = 1.0 / vec2f(textureDimensions(scene));
+    var low = light;
+    var high = light;
+    var around = vec3f(0.0);
+    for (var i = 0; i < 4; i++) {
+        let way = vec2f(f32(i & 1) * 2.0 - 1.0, 0.0);
+        let offset = select(way, way.yx, i >= 2) * texel;
+        let near = textureSampleLevel(scene, smooth_sampler, in.uv + offset, 0.0).rgb;
+        around += near;
+        low = min(low, near);
+        high = max(high, near);
+    }
+    light = clamp(light + 0.3 * (light - 0.25 * around), low, high);
     // Half a step of noise hides the bands that 8 bits leave in a smooth sky.
     let noise = fract(52.9829189 * fract(dot(in.position.xy, vec2f(0.06711056, 0.00583715))));
     return vec4f(srgb(film(light)) + (noise - 0.5) / 255.0, 1.0);

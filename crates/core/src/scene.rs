@@ -18,6 +18,9 @@ pub struct Scene {
     pub sun: Sun,
     /// Height of the sea, if there is one.
     pub sea: Option<f32>,
+    /// How much of the sky clouds cover, from 0 to 1.
+    #[serde(default = "some_clouds")]
+    pub clouds: f32,
     /// What the terrain is made of, from the bottom up. Without layers it is
     /// flat ground at height zero.
     pub layers: Vec<Layer>,
@@ -76,6 +79,7 @@ impl Scene {
                 elevation: 40.0,
             },
             sea: None,
+            clouds: some_clouds(),
             layers: Vec::new(),
             lakes: Vec::new(),
             roads: Vec::new(),
@@ -597,6 +601,104 @@ impl Scene {
         }
     }
 
+    /// A tropical coast four kilometres wide: hills behind a long beach, a
+    /// headland, and a small island offshore. The jungle of the island grows on it.
+    pub fn coast() -> Self {
+        let mut scene = Self::new(4096.0);
+        scene.sea = Some(0.0);
+        scene.sun = Sun {
+            azimuth: 130.0,
+            elevation: 30.0,
+        };
+        scene.clouds = 0.45;
+        let coast = Island {
+            depth: 45.0,
+            ..Default::default()
+        };
+        scene.push(named(
+            "Land",
+            12,
+            LayerKind::Island(Island {
+                centre: vec2(-250.0, -600.0),
+                radius: 1250.0,
+                stretch: 1.5,
+                direction: 80.0,
+                height: 40.0,
+                ruggedness: 0.5,
+                ..coast.clone()
+            }),
+        ));
+        scene.push(Layer {
+            blend: Blend::Highest,
+            ..named(
+                "Headland",
+                6,
+                LayerKind::Island(Island {
+                    centre: vec2(1250.0, 650.0),
+                    radius: 520.0,
+                    stretch: 1.7,
+                    direction: 150.0,
+                    height: 55.0,
+                    ruggedness: 0.7,
+                    ..coast.clone()
+                }),
+            )
+        });
+        scene.push(Layer {
+            blend: Blend::Highest,
+            ..named(
+                "Little island",
+                9,
+                LayerKind::Island(Island {
+                    centre: vec2(-1150.0, 1250.0),
+                    radius: 260.0,
+                    stretch: 1.4,
+                    direction: 40.0,
+                    height: 35.0,
+                    ruggedness: 0.6,
+                    ..coast
+                }),
+            )
+        });
+        for (name, seed, x, z, radius, height) in [
+            // Well inland: the feet of mountains reach far, and would run on
+            // under the sea as shallow ridges.
+            ("Western hill", 3, -850.0, -800.0, 560.0, 230.0),
+            ("Eastern hill", 8, 450.0, -880.0, 620.0, 290.0),
+        ] {
+            scene.push(named(
+                name,
+                seed,
+                LayerKind::Mountain(Mountain {
+                    centre: vec2(x, z),
+                    radius,
+                    height,
+                    steepness: 0.55,
+                    ruggedness: 0.8,
+                }),
+            ));
+        }
+        scene.push(Layer {
+            mask: vec![MaskRule {
+                from: 4.0,
+                fade: 3.0,
+                ..MaskRule::new(MaskBy::Height)
+            }],
+            ..named(
+                "Rolling ground",
+                5,
+                LayerKind::Noise(Noise {
+                    height: 9.0,
+                    size: 380.0,
+                    detail: 5.0,
+                    ..Noise::new(NoiseStyle::Hills)
+                }),
+            )
+        });
+        scene.plant_jungle();
+        scene
+    }
+
     /// What grows on the island: rainforest on the mountains, groves and
     /// meadows in the lowland, palms along the shore.
     fn plant_jungle(&mut self) {
@@ -732,6 +834,10 @@ impl Scene {
     }
 }
 
+fn some_clouds() -> f32 {
+    0.35
+}
+
 /// A rule that accepts a range of heights, slopes and so on.
 fn range_rule(by: MaskBy, from: f32, to: f32, fade: f32) -> MaskRule {
     MaskRule {
@@ -787,7 +893,12 @@ mod tests {
 
     #[test]
     fn scenes_survive_being_written_as_text() {
-        for scene in [Scene::new(1024.0), Scene::valley(), Scene::island()] {
+        for scene in [
+            Scene::new(1024.0),
+            Scene::valley(),
+            Scene::island(),
+            Scene::coast(),
+        ] {
             let text = serde_json::to_string_pretty(&scene).unwrap();
             assert_eq!(serde_json::from_str::<Scene>(&text).unwrap(), scene);
         }

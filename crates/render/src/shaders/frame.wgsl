@@ -37,6 +37,8 @@ struct Frame {
     // Where a brush points: its place, its radius, and where it begins to fade.
     brush: vec4f,
     cascades: array<Cascade, 4>,
+    // How much of the sky clouds cover, from 0 to 1. The others are unused.
+    clouds: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

@@ -671,8 +671,38 @@ impl Studio {
         self.view.tour(self.ground.heights(), seconds);
     }
 
-    /// Draws the scene alone, without the interface.
-    pub fn picture(&mut self, gpu: &Gpu, size: UVec2) -> Vec<u8> {
+    /// Writes files for other programs into the folder for this project's exports.
+    pub fn export(
+        &mut self,
+        gpu: &Gpu,
+        kind: crate::export::Kind,
+        project: &str,
+    ) -> Result<(Vec<PathBuf>, String), String> {
+        let folder = crate::export::folder(project).ok_or("there is no folder for projects")?;
+        let scene = self.document.scene();
+        self.ground.finish(gpu, scene);
+        let network = self.ground.network().clone();
+        crate::export::write(kind, &folder, scene, self.ground.heights(), &network)
+    }
+
+    /// Gathers frames from the camera as it is now into a still as large as
+    /// the viewport, and saves it with the exports.
+    pub fn photo(&mut self, gpu: &Gpu, project: &str) -> Result<PathBuf, String> {
+        const FRAMES: u32 = 48;
+        let size = self.view.shown.max(UVec2::splat(64));
+        let folder = crate::export::folder(project).ok_or("there is no folder for projects")?;
+        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |it| it.as_secs());
+        let path = folder.join(format!("Photo {stamp}.png"));
+        let pixels = self.picture(gpu, size, FRAMES);
+        crate::export::photo(&path, size, &pixels)?;
+        Ok(path)
+    }
+
+    /// Draws the scene alone, without the interface, from `frames` frames.
+    pub fn picture(&mut self, gpu: &Gpu, size: UVec2, frames: u32) -> Vec<u8> {
         self.follow_models(gpu);
         let world = World {
             scene: self.document.scene(),
@@ -687,7 +717,7 @@ impl Studio {
             grid: self.view.grid,
             ..Default::default()
         };
-        self.renderer.picture(gpu, world, &view, size)
+        self.renderer.photo(gpu, world, &view, size, frames)
     }
 
     /// Runs the interface, applies what it asks for and draws everything onto
@@ -765,6 +795,7 @@ impl Studio {
         let shown = to.saturating_sub(from).max(UVec2::ONE);
         let drawn = (shown.as_vec2() * self.view.resolution).round().as_uvec2();
         self.view.drawn = drawn.max(UVec2::ONE);
+        self.view.shown = shown;
 
         let mut encoder = device.create_command_encoder(&Default::default());
         let view = View {
@@ -775,6 +806,10 @@ impl Studio {
             time: self.wind,
             // The window keeps moving while kerbs and bridges are made anew.
             settled: false,
+            // Frames are blended at the size of the viewport, however small
+            // they are drawn.
+            shown,
+            blended: true,
         };
         let world = World {
             scene: self.document.scene(),

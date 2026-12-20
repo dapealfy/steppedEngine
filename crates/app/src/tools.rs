@@ -14,8 +14,8 @@ use studio_core::{
     Stamp, Stroke, Sun, Touch, Waterfall,
 };
 use studio_mcp::{
-    Bounds, Call, CaptureView, CreateRiver, CreateRoad, CreateWaterfall, Edit, FindSites,
-    ImportAsset, LayerChange, PaintMask, Point, QueryTerrain, Reply, RouteName, Scatter,
+    Bounds, Call, CaptureView, CreateRiver, CreateRoad, CreateWaterfall, Edit, ExportKind,
+    FindSites, ImportAsset, LayerChange, PaintMask, Point, QueryTerrain, Reply, RouteName, Scatter,
     SculptTool, SiteKind, Spot, StampName, UpdateObject, ViewKind, WorldName, layer_to_json,
     oneshot, replace_assets,
 };
@@ -26,7 +26,7 @@ use crate::files::{Files, projects_folder};
 use crate::ground::Ground;
 use crate::studio::Studio;
 use crate::ui::name_of as asset_name;
-use crate::{map, navigate};
+use crate::{export, map, navigate};
 
 /// How far below its rim a lake ends if nobody says otherwise, in metres.
 const FREE: f32 = 0.5;
@@ -94,6 +94,7 @@ impl Desk<'_> {
                     (_, Some(_)) => return Err("only level ground comes in several sizes".into()),
                     (WorldName::Island, None) => Scene::island(),
                     (WorldName::Valley, None) => Scene::valley(),
+                    (WorldName::Coast, None) => Scene::coast(),
                 };
                 self.before_replacing()?;
                 self.files.start_new(self.gpu, self.studio, scene);
@@ -113,6 +114,22 @@ impl Desk<'_> {
                 let folder = folder.join(wanted.name);
                 self.files.open(self.gpu, self.studio, &folder)?;
                 self.describe()
+            }
+            Call::Export(export) => {
+                let project = self.files.name();
+                let mut written = Vec::new();
+                for kind in export.what {
+                    let kind = match kind {
+                        ExportKind::HeightmapPng => export::Kind::HeightmapPng,
+                        ExportKind::HeightmapRaw => export::Kind::HeightmapRaw,
+                        ExportKind::HeightmapExr => export::Kind::HeightmapExr,
+                        ExportKind::SplatMaps => export::Kind::SplatMaps,
+                        ExportKind::Meshes => export::Kind::Meshes,
+                    };
+                    let (files, about) = self.studio.export(self.gpu, kind, &project)?;
+                    written.push(json!({ "files": files, "about": about }));
+                }
+                json!({ "written": written })
             }
             Call::SaveProject(save) => {
                 let folder = self.folder_to_save(save.name)?;
@@ -478,8 +495,10 @@ impl Desk<'_> {
             clear_air: is_map,
             time: 0.0,
             settled: true,
+            ..Default::default()
         };
-        let mut pixels = studio.renderer.picture(self.gpu, world, &view, size);
+        let frames = wanted.frames.unwrap_or(1).clamp(1, 64);
+        let mut pixels = studio.renderer.photo(self.gpu, world, &view, size, frames);
         if is_map {
             map::draw_grid(&mut pixels, size, &area);
         }
@@ -798,8 +817,11 @@ impl Maker<'_> {
                 if set.sea_level.is_some() || set.no_sea {
                     self.apply(Command::SetSea(set.sea_level))?;
                 }
+                if let Some(clouds) = set.clouds {
+                    self.apply(Command::SetClouds(clouds))?;
+                }
                 let scene = self.document.scene();
-                Ok(json!({ "sun": scene.sun, "sea_level": scene.sea }))
+                Ok(json!({ "sun": scene.sun, "sea_level": scene.sea, "clouds": scene.clouds }))
             }
         }
     }
@@ -1357,6 +1379,7 @@ pub fn news(call: &Call) -> &'static str {
         | Call::FindSites(_)
         | Call::ListAssets
         | Call::ListProjects => "AI: looking around",
+        Call::Export(_) => "AI: exporting",
         Call::ImportAsset(_) => "AI: importing a model",
         Call::Edit(Edit::Scatter(_)) => "AI: planting",
         Call::Edit(Edit::PlaceObject(_)) => "AI: placing objects",

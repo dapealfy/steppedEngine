@@ -33,6 +33,8 @@ fn picture(scene: &Scene, camera: Camera) -> Vec<[u8; 4]> {
 fn scene(azimuth: f32, elevation: f32) -> Scene {
     let mut scene = Scene::default();
     scene.sun = Sun { azimuth, elevation };
+    // These tests look at the sky itself, which a cloud would hide.
+    scene.clouds = 0.0;
     scene
 }
 
