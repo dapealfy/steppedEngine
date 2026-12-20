@@ -2,18 +2,15 @@ use std::time::{Duration, Instant};
 
 use egui_wgpu::ScreenDescriptor;
 use glam::{UVec2, uvec2};
-use studio_core::{Command, CommandError, Document, Gpu, HeightField, LayerId, Scene, Terrain};
+use studio_core::{Command, CommandError, Document, Gpu, HeightField, LayerId, Scene};
 use studio_render::{GpuTimer, Renderer, View, World};
 
+use crate::brush::{self, Brush, Hand, Pointer};
+use crate::ground::Ground;
 use crate::navigate::{self, ViewState};
 use crate::perf::{Frame, Meter};
 use crate::ui::{self, Action, Workbench};
 
-/// Height samples along each side of a draft. Few enough to follow a slider.
-const DRAFT_RESOLUTION: u32 = 1025;
-/// How many layers of a full terrain are built in one frame. More would finish
-/// sooner, but the window would stutter meanwhile.
-const STEPS_PER_FRAME: usize = 1;
 /// Typing the same value again within this many seconds continues the last change.
 const PAUSE: f64 = 0.8;
 
@@ -21,21 +18,26 @@ const PAUSE: f64 = 0.8;
 /// draw with [`Studio::frame`], so a checked screenshot is what the window shows.
 pub struct Studio {
     document: Document,
-    terrain: Terrain,
-    /// Stands in for the terrain while something is dragged, and until the full
-    /// terrain is built.
-    draft: Terrain,
-    /// Follows the terrain a frame or two behind while it changes.
-    heights: HeightField,
+    ground: Ground,
     pub view: ViewState,
     selected: Option<LayerId>,
-    /// The latest change made in the interface, and when.
-    last_change: Option<(Command, f64)>,
+    brush: Brush,
+    hand: Hand,
+    /// The latest change made in the interface.
+    last_change: Option<LastChange>,
     meter: Meter,
     renderer: Renderer,
     timer: Option<GpuTimer>,
     ctx: egui::Context,
     painter: egui_wgpu::Renderer,
+}
+
+struct LastChange {
+    command: Command,
+    /// When it was made, in seconds.
+    at: f64,
+    /// Of the document right after it.
+    revision: u64,
 }
 
 pub struct FrameOutput {
@@ -49,18 +51,16 @@ impl Studio {
     pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat, scene: Scene) -> Self {
         let ctx = egui::Context::default();
         ui::set_style(&ctx);
-        let mut terrain = Terrain::new(gpu, scene.size, scene.resolution());
-        terrain.build(gpu, &scene.layers);
-        let heights = terrain.heights_now(gpu);
+        let ground = Ground::new(gpu, &scene);
         Self {
-            view: ViewState::new(&heights, scene.sea),
+            view: ViewState::new(ground.heights(), scene.sea),
             selected: None,
+            brush: Brush::default(),
+            hand: Hand::default(),
             last_change: None,
             meter: Meter::default(),
             renderer: Renderer::new(gpu, output_format),
-            draft: Terrain::new(gpu, scene.size, DRAFT_RESOLUTION),
-            terrain,
-            heights,
+            ground,
             document: Document::new(scene),
             timer: GpuTimer::new(gpu),
             ctx,
@@ -70,16 +70,17 @@ impl Studio {
 
     /// Leaves the current scene for another one.
     pub fn open(&mut self, gpu: &Gpu, scene: Scene) {
-        if scene.size != self.terrain.size() {
-            self.terrain = Terrain::new(gpu, scene.size, scene.resolution());
-            self.draft = Terrain::new(gpu, scene.size, DRAFT_RESOLUTION);
+        if scene.size == self.ground.heights().size() {
+            self.ground.finish(gpu, &scene.layers);
+        } else {
+            self.ground = Ground::new(gpu, &scene);
         }
-        self.terrain.build(gpu, &scene.layers);
-        self.heights = self.terrain.heights_now(gpu);
+        let heights = self.ground.heights();
         self.view
-            .show_world(&self.heights, scene.sea, navigate::SOUTH_EAST);
+            .show_world(heights, scene.sea, navigate::SOUTH_EAST);
         self.document = Document::new(scene);
         self.selected = None;
+        self.hand = Hand::default();
         self.last_change = None;
     }
 
@@ -92,7 +93,7 @@ impl Studio {
     }
 
     pub fn heights(&self) -> &HeightField {
-        &self.heights
+        self.ground.heights()
     }
 
     /// Changes the scene. A layer that this adds is selected.
@@ -111,21 +112,49 @@ impl Studio {
         let (now, held_since) = self
             .ctx
             .input(|input| (input.time, input.pointer.press_start_time()));
-        let goes_on = self.last_change.as_ref().is_some_and(|(last, at)| {
+        let goes_on = self.last_change.as_ref().is_some_and(|last| {
             let same_gesture = match held_since {
-                Some(since) => *at >= since,
-                None => now - at < PAUSE,
+                Some(since) => last.at >= since,
+                None => now - last.at < PAUSE,
             };
-            same_gesture && command.continues(last)
+            // Nobody else has changed anything since.
+            let latest = last.revision == self.document.revision();
+            same_gesture && latest && command.continues(&last.command)
         });
-        self.last_change = Some((command.clone(), now));
         let result = if goes_on {
-            self.document.amend(command).map(drop)
+            self.document.amend(command.clone()).map(drop)
         } else {
-            self.apply(command)
+            self.apply(command.clone())
         };
         if let Err(error) = result {
             eprintln!("refused: {error}");
+        }
+        self.last_change = Some(LastChange {
+            command,
+            at: now,
+            revision: self.document.revision(),
+        });
+    }
+
+    /// Lets the brush do what the pointer asks for.
+    fn sculpt(&mut self, gpu: &Gpu, pointer: Option<Pointer>) {
+        let seconds = self.ctx.input(|input| input.stable_dt.min(0.1));
+        let made = self.hand.work(
+            gpu,
+            &mut self.document,
+            &self.ground,
+            self.selected,
+            (&self.brush, pointer),
+            seconds,
+        );
+        match made {
+            Ok(None) => {}
+            Ok(layer) => self.selected = layer,
+            Err(error) => eprintln!("refused: {error}"),
+        }
+        if pointer.is_some_and(|pointer| pointer.pressed) {
+            // A brush goes on working while it is held still.
+            self.ctx.request_repaint();
         }
     }
 
@@ -142,52 +171,22 @@ impl Studio {
             .filter(|&id| self.document.scene().layer(id).is_some());
     }
 
-    /// Brings the ground up to date with the layers. Returns whether a draft
-    /// stands in for it.
-    fn update_terrain(&mut self, gpu: &Gpu) -> bool {
-        let layers = &self.document.scene().layers;
-        // While something is dragged the full terrain would be out of date
-        // before it is finished.
-        if !self.ctx.input(|input| input.pointer.any_down()) {
-            self.terrain.build_some(gpu, layers, STEPS_PER_FRAME);
-        }
-        let drafting = !self.terrain.shows(layers);
-        if drafting {
-            self.draft.build(gpu, layers);
-        }
-        let (shown, other) = if drafting {
-            (&mut self.draft, &mut self.terrain)
-        } else {
-            (&mut self.terrain, &mut self.draft)
-        };
-        // Heights still on their way from the other one would turn up much later.
-        if other.heights_pending() {
-            other.take_heights(gpu);
-        }
-        if drafting || shown.heights_pending() {
-            self.ctx.request_repaint();
-        }
-        if let Some(heights) = shown.take_heights(gpu) {
-            self.heights = heights;
-        }
-        drafting
-    }
-
     /// Moves the camera along the path that measurements use.
     pub fn tour(&mut self, seconds: f32) {
-        self.view.tour(&self.heights, seconds);
+        self.view.tour(self.ground.heights(), seconds);
     }
 
     /// Draws the scene alone, without the interface.
     pub fn picture(&mut self, gpu: &Gpu, size: UVec2) -> Vec<u8> {
         let world = World {
             scene: self.document.scene(),
-            terrain: &self.terrain,
-            heights: &self.heights,
+            terrain: self.ground.shown(),
+            heights: self.ground.heights(),
         };
         let view = View {
             camera: self.view.camera,
             grid: self.view.grid,
+            brush: None,
         };
         self.renderer.picture(gpu, world, &view, size)
     }
@@ -206,14 +205,17 @@ impl Studio {
         let gpu_ms = self.timer.as_mut().and_then(|timer| timer.take(gpu));
 
         let (mut commands, mut actions) = (Vec::new(), Vec::new());
+        let mut pointer = None;
         let mut viewport = egui::Rect::NOTHING;
         let mut output = self.ctx.run_ui(input, |ui| {
             let mut bench = Workbench {
                 document: &self.document,
                 scene: self.document.scene(),
-                heights: &self.heights,
+                heights: self.ground.heights(),
                 view: &mut self.view,
                 selected: &mut self.selected,
+                brush: &mut self.brush,
+                pointer: &mut pointer,
                 reading: self.meter.reading(),
                 commands: &mut commands,
                 actions: &mut actions,
@@ -226,7 +228,12 @@ impl Studio {
         for action in actions {
             self.act(gpu, action);
         }
-        let drafting = self.update_terrain(gpu);
+        self.sculpt(gpu, pointer);
+        let dragging = self.ctx.input(|input| input.pointer.any_down());
+        let layers = &self.document.scene().layers;
+        if self.ground.follow(gpu, layers, dragging) {
+            self.ctx.request_repaint();
+        }
 
         let device = &gpu.device;
         let scale = output.pixels_per_point;
@@ -242,11 +249,12 @@ impl Studio {
         let view = View {
             camera: self.view.camera,
             grid: self.view.grid,
+            brush: brush::ring(&self.brush, pointer),
         };
         let world = World {
             scene: self.document.scene(),
-            terrain: if drafting { &self.draft } else { &self.terrain },
-            heights: &self.heights,
+            terrain: self.ground.shown(),
+            heights: self.ground.heights(),
         };
         self.renderer.draw(
             gpu,
@@ -437,24 +445,95 @@ mod tests {
     #[test]
     fn the_ground_catches_up_after_a_change() {
         let mut rig = Rig::new(Scene::valley());
-        let before = rig.studio.heights.range();
+        let before = rig.studio.heights().range();
         let layer = rig.studio.document.scene().layers[1].id;
         rig.studio.apply(Command::RemoveLayer(layer)).unwrap();
+        settle(&mut rig);
+        let after = rig.studio.heights().range();
+        assert!(after.1 < before.1 - 50.0, "the summit is gone: {after:?}");
+        assert_eq!(rig.studio.heights().heights().len(), 2049 * 2049);
+    }
+
+    /// The middle of the view.
+    const MIDDLE: Pos2 = pos2(610.0, 352.0);
+
+    /// Holds the main button down in the middle of the view for some frames.
+    fn press_in_the_middle(rig: &mut Rig, frames: usize) {
+        rig.frame(vec![Event::PointerMoved(MIDDLE)]);
+        rig.frame(vec![rig.button(MIDDLE, true)]);
+        (0..frames).for_each(|_| rig.frame(vec![]));
+        rig.frame(vec![rig.button(MIDDLE, false)]);
+        settle(rig);
+    }
+
+    /// Draws frames until the ground is up to date.
+    fn settle(rig: &mut Rig) {
+        for _ in 0..2000 {
+            let layers = &rig.studio.document.scene().layers;
+            if rig.studio.ground.finished(layers).is_some() {
+                return rig.frame(vec![]);
+            }
+            rig.frame(vec![]);
+        }
+        panic!("the terrain is never finished");
+    }
+
+    #[test]
+    fn a_stroke_shapes_the_ground_and_is_one_step() {
+        let mut rig = Rig::new(Scene::valley());
+        let before = rig.studio.document.scene().clone();
+        let camera = rig.studio.view.camera;
+        let heights = rig.studio.heights();
+        let middle = heights.raycast(camera.eye, camera.forward(), 9000.0);
+        let middle = middle.expect("the camera faces the ground");
+        let height = |rig: &Rig| rig.studio.heights().height(middle.x, middle.z);
+        let level = height(&rig);
+
+        rig.studio.brush.tool = Some(crate::brush::Tool::Raise);
+        press_in_the_middle(&mut rig, 30);
+        let raised = height(&rig);
+        assert!(raised > level + 3.0, "{level} became {raised}");
+        let layers = &rig.studio.document.scene().layers;
+        assert_eq!(layers.len(), before.layers.len() + 1);
+        let sculpting = layers[before.layers.len()].id;
+        assert_eq!(rig.studio.selected, Some(sculpting));
+
+        // Another stroke goes onto the same layer, but is a step of its own.
+        rig.studio.selected = Some(before.layers[0].id);
+        press_in_the_middle(&mut rig, 10);
+        assert!(height(&rig) > raised + 1.0);
+        assert_eq!(
+            rig.studio.document.scene().layers.len(),
+            before.layers.len() + 1
+        );
+        rig.press(Key::Z, Modifiers::COMMAND);
+        settle(&mut rig);
+        assert!((height(&rig) - raised).abs() < 1e-3);
+        assert_eq!(rig.studio.document.can_undo(), Some("Sculpt"));
+        rig.press(Key::Z, Modifiers::COMMAND);
+        assert_eq!(*rig.studio.document.scene(), before);
+        assert_eq!(rig.studio.document.can_undo(), None);
+    }
+
+    #[test]
+    fn a_change_from_elsewhere_ends_a_stroke_without_harm() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        rig.studio.brush.tool = Some(crate::brush::Tool::Raise);
+        rig.frame(vec![Event::PointerMoved(MIDDLE)]);
+        rig.frame(vec![rig.button(MIDDLE, true)]);
+        (0..10).for_each(|_| rig.frame(vec![]));
+        // What an AI does while someone paints.
+        rig.studio.apply(Command::SetSea(Some(-20.0))).unwrap();
         let mut frames = 0;
-        while !(rig
-            .studio
-            .terrain
-            .shows(&rig.studio.document.scene().layers)
-            && !rig.studio.terrain.heights_pending())
-        {
+        while rig.studio.document.can_undo() != Some("Sculpt") {
             rig.frame(vec![]);
             frames += 1;
-            assert!(frames < 2000, "the terrain is never finished");
+            assert!(frames < 2000, "the brush never goes on");
         }
-        rig.frame(vec![]);
-        let after = rig.studio.heights.range();
-        assert!(after.1 < before.1 - 50.0, "the summit is gone: {after:?}");
-        assert_eq!(rig.studio.heights.heights().len(), 2049 * 2049);
+        rig.frame(vec![rig.button(MIDDLE, false)]);
+        let names = std::iter::from_fn(|| rig.studio.document.undo());
+        let names: Vec<_> = names.collect();
+        assert_eq!(names, ["Sculpt", "Change the sea", "Sculpt"]);
     }
 
     #[test]
@@ -463,8 +542,8 @@ mod tests {
         rig.studio.selected = Some(rig.studio.document.scene().layers[0].id);
         rig.studio.act(&rig.gpu, Action::New(Scene::new(4096.0)));
         rig.frame(vec![]);
-        assert_eq!(rig.studio.heights.size(), 4096.0);
-        assert_eq!(rig.studio.heights.range(), (0.0, 0.0));
+        assert_eq!(rig.studio.heights().size(), 4096.0);
+        assert_eq!(rig.studio.heights().range(), (0.0, 0.0));
         assert_eq!(rig.studio.selected, None);
         assert_eq!(rig.studio.document.can_undo(), None);
     }

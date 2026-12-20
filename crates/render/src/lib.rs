@@ -7,7 +7,7 @@ mod sea;
 mod sky;
 mod timer;
 
-use glam::UVec2;
+use glam::{UVec2, Vec2, Vec4, vec4};
 use studio_core::{Gpu, HeightField, Scene, Terrain, read_texture};
 
 use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
@@ -26,10 +26,22 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 
 /// How to look at a scene.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct View {
     pub camera: Camera,
     pub grid: bool,
+    /// Marks the ground where a brush points.
+    pub brush: Option<Ring>,
+}
+
+/// The outline of a brush on the ground.
+#[derive(Clone, Copy, Debug)]
+pub struct Ring {
+    /// East and south.
+    pub at: Vec2,
+    pub radius: f32,
+    /// Where it begins to fade, counted from the middle.
+    pub inner: f32,
 }
 
 /// What there is to see.
@@ -227,6 +239,9 @@ impl Renderer {
             sea: world.scene.sea.unwrap_or(-1.0e6),
             snow: f32::from(world.scene.sea.is_none()),
             _pad: [0.0; 2],
+            brush: view.brush.map_or(Vec4::ZERO, |ring| {
+                vec4(ring.at.x, ring.at.y, ring.radius, ring.inner)
+            }),
             cascades,
         };
         gpu.queue

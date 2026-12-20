@@ -11,14 +11,18 @@ fn picture(scene: &Scene, camera: Camera) -> Vec<[u8; 4]> {
     let gpu = Gpu::open().expect("these tests need a GPU");
     let mut terrain = Terrain::new(&gpu, scene.size, 1025);
     terrain.build(&gpu, &scene.layers);
-    let heights = terrain.heights_now(&gpu);
+    terrain.heights_now(&gpu);
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
     let world = World {
         scene,
         terrain: &terrain,
-        heights: &heights,
+        heights: terrain.heights(),
     };
-    let view = View { camera, grid: true };
+    let view = View {
+        camera,
+        grid: true,
+        ..Default::default()
+    };
     let pixels = renderer.picture(&gpu, world, &view, SIZE);
     bytemuck::cast_slice(&pixels).to_vec()
 }

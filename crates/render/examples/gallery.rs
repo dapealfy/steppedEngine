@@ -37,7 +37,8 @@ fn main() {
         }
         scene.layers.push(layer);
         terrain.build(&gpu, &scene.layers);
-        let heights = terrain.heights_now(&gpu);
+        terrain.heights_now(&gpu);
+        let heights = terrain.heights();
         println!(
             "{}: {:?}",
             scene.layers[scene.layers.len() - 1].name,
@@ -47,11 +48,11 @@ fn main() {
         let world = World {
             scene: &scene,
             terrain: &terrain,
-            heights: &heights,
+            heights,
         };
         let view = View {
             camera,
-            grid: false,
+            ..Default::default()
         };
         let tile = renderer.picture(&gpu, world, &view, TILE);
         let corner = uvec2(index % COLUMNS, index / COLUMNS) * TILE;

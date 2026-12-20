@@ -1,9 +1,11 @@
+use std::sync::Arc;
+
 use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Canyon, Crater, Island, Layer, LayerId, LayerKind, MaskBy, MaskRule, Mountain, Noise,
-    NoiseStyle, Ridge,
+    NoiseStyle, Ridge, Tile,
 };
 
 /// Everything a project contains, as plain data.
@@ -32,6 +34,9 @@ impl Scene {
     /// How wide a world can be, in metres.
     pub const SIZES: [f32; 4] = [1024.0, 2048.0, 4096.0, 8192.0];
     pub const MAX_LAYERS: usize = 64;
+    /// How many tiles may be painted, all maps together. They take up half a
+    /// gigabyte, and as much again on the GPU.
+    pub const MAX_TILES: usize = 8192;
     /// How far from the origin a layer may be placed, in metres.
     pub const REACH: f32 = 8192.0;
 
@@ -53,6 +58,12 @@ impl Scene {
     /// 4097, which puts them two metres apart in the largest world.
     pub fn resolution(&self) -> u32 {
         (self.size as u32).min(4096) + 1
+    }
+
+    /// Every painted tile in it.
+    pub(crate) fn tiles(&self) -> impl Iterator<Item = &Arc<Tile>> {
+        let maps = self.layers.iter().flat_map(Layer::maps);
+        maps.flat_map(|map| map.tiles().iter().flatten())
     }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {

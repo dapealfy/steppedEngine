@@ -1,14 +1,17 @@
 //! The list of layers on the left, and the properties of the selected one.
 
 use egui::{
-    Align, Align2, ComboBox, CursorIcon, DragValue, FontId, Frame, Layout, Margin, Pos2, Rect,
-    Response, RichText, Sense, Shape, Slider, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
+    Align, Align2, Button, ComboBox, CursorIcon, DragValue, FontId, Frame, Layout, Margin, Pos2,
+    Rect, Response, RichText, Sense, Shape, Slider, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
 };
 use studio_core::{
     Blend, Command, Layer, LayerId, LayerKind, MaskBy, MaskRule, Scene, Setting, Unit,
 };
 
-use super::{ACCENT, CONTROL, QUIET, TEXT, Workbench, empty, numbers, row, slider, title};
+use super::{
+    ACCENT, CONTROL, QUIET, TEXT, Workbench, empty, numbers, percent_slider, row, slider, title,
+};
+use crate::brush::Tool;
 
 const ROW_HEIGHT: f32 = 26.0;
 
@@ -205,7 +208,7 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
 
     percent_slider(ui, "Strength", &mut changed.strength, 0.0..=1.0)
         .on_hover_text("How much of this layer is used");
-    if !changed.kind.is_filter() {
+    if changed.kind.blends() {
         row(ui, "Blend", |ui| {
             ComboBox::from_id_salt("blend")
                 .selected_text(changed.blend.label())
@@ -223,7 +226,8 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
                 });
         });
     }
-    if !matches!(changed.kind, LayerKind::Smoothing(_)) {
+    let noisy = changed.mask.iter().any(|rule| rule.by == MaskBy::Noise);
+    if changed.kind.is_random() || noisy {
         row(ui, "Seed", |ui| {
             ui.add(DragValue::new(&mut changed.seed).speed(0.1));
             if ui
@@ -250,7 +254,12 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
     }
 
     ui.add_space(10.0);
-    mask(ui, &mut changed.mask);
+    let before = changed.mask.len();
+    mask(ui, &mut changed.mask, &mut bench.brush.tool);
+    if changed.mask.len() > before && changed.mask[before].by == MaskBy::Painted {
+        // Nothing is painted yet, so that comes next.
+        bench.brush.tool = Some(Tool::Mask);
+    }
 
     ui.add_space(10.0);
     ui.horizontal(|ui| bench.commands.extend(manage_buttons(ui, layer)));
@@ -260,15 +269,18 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
     ui.add_space(16.0);
 }
 
-fn mask(ui: &mut Ui, rules: &mut Vec<MaskRule>) {
+fn mask(ui: &mut Ui, rules: &mut Vec<MaskRule>, tool: &mut Option<Tool>) {
     ui.horizontal(|ui| {
         title(ui, "Mask");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let room = rules.len() < Layer::MAX_RULES;
             ui.add_enabled_ui(room, |ui| {
                 ui.menu_button("Add rule", |ui| {
+                    let painted = rules.iter().any(|rule| rule.by == MaskBy::Painted);
                     for by in MaskBy::ALL {
-                        if ui.button(by.label()).clicked() {
+                        // A layer has room for one painting.
+                        let free = by != MaskBy::Painted || !painted;
+                        if ui.add_enabled(free, Button::new(by.label())).clicked() {
                             rules.push(MaskRule::new(by));
                             ui.close();
                         }
@@ -301,11 +313,31 @@ fn mask(ui: &mut Ui, rules: &mut Vec<MaskRule>) {
                     for setting in rule.settings() {
                         setting_slider(ui, setting);
                     }
+                    if rule.by == MaskBy::Painted {
+                        ui.horizontal(|ui| {
+                            let held = *tool == Some(Tool::Mask);
+                            let paint = ui
+                                .selectable_label(held, "Paint")
+                                .on_hover_text("Paint in the view where the layer applies");
+                            if paint.clicked() {
+                                *tool = (!held).then_some(Tool::Mask);
+                            }
+                            let blank = rule.map.painted().is_none();
+                            if ui.add_enabled(!blank, Button::new("Clear")).clicked() {
+                                rule.map = Default::default();
+                            }
+                            if blank {
+                                empty(ui, "Nothing yet.");
+                            }
+                        });
+                    }
                 });
         });
     }
-    if let Some(index) = removed {
-        rules.remove(index);
+    if let Some(index) = removed
+        && rules.remove(index).by == MaskBy::Painted
+    {
+        tool.take_if(|tool| *tool == Tool::Mask);
     }
 }
 
@@ -338,25 +370,4 @@ fn setting_slider(ui: &mut Ui, setting: Setting<'_>) {
         }
     };
     response.on_hover_text(help);
-}
-
-fn percent_slider(
-    ui: &mut Ui,
-    name: &str,
-    value: &mut f32,
-    limits: std::ops::RangeInclusive<f32>,
-) -> Response {
-    let mut percent = *value * 100.0;
-    let range = limits.start() * 100.0..=limits.end() * 100.0;
-    let response = slider(
-        ui,
-        name,
-        Slider::new(&mut percent, range)
-            .fixed_decimals(0)
-            .suffix("%"),
-    );
-    if response.changed() {
-        *value = (percent / 100.0).clamp(*limits.start(), *limits.end());
-    }
-    response
 }

@@ -1,6 +1,8 @@
 //! Terrain Studio: the window, the interface and the command line.
 
+mod brush;
 mod cli;
+mod ground;
 mod headless;
 mod navigate;
 mod perf;

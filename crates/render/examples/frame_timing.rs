@@ -17,11 +17,12 @@ fn main() {
     };
     let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
     terrain.build(&gpu, &scene.layers);
-    let heights = terrain.heights_now(&gpu);
+    terrain.heights_now(&gpu);
+    let heights = terrain.heights();
     let world = World {
         scene: &scene,
         terrain: &terrain,
-        heights: &heights,
+        heights,
     };
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
 
@@ -39,7 +40,7 @@ fn main() {
                     let ahead = vec3(-angle.sin() - angle.cos(), pitch, angle.cos() - angle.sin());
                     let view = View {
                         camera: Camera::looking_at(eye, eye + ahead * 300.0),
-                        grid: false,
+                        ..Default::default()
                     };
                     time(&gpu, &mut renderer, world, &view, size)
                 })

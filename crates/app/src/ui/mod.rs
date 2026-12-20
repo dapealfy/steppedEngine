@@ -1,6 +1,7 @@
 //! The interface around the viewport. It only reads the scene: to change
 //! something it hands back a command.
 
+mod brush;
 mod layers;
 
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use glam::Vec3;
 use studio_core::{Command, Document, HeightField, LayerId, Scene};
 use studio_render::Camera;
 
+use crate::brush::{Brush, Pointer};
 use crate::navigate::{self, Mode, ViewState};
 use crate::perf::{FPS_FLOOR, MEMORY_LIMIT, MEMORY_NORMAL, Reading};
 
@@ -93,6 +95,9 @@ pub struct Workbench<'a> {
     pub heights: &'a HeightField,
     pub view: &'a mut ViewState,
     pub selected: &'a mut Option<LayerId>,
+    pub brush: &'a mut Brush,
+    /// What the brush is told to do.
+    pub pointer: &'a mut Option<Pointer>,
     pub reading: Reading,
     /// Changes to the scene that the user asked for.
     pub commands: &'a mut Vec<Command>,
@@ -125,7 +130,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
     Panel::bottom("status")
         .exact_size(26.0)
         .frame(bar)
-        .show(ui, |ui| status(ui, bench.view, &bench.reading));
+        .show(ui, |ui| status(ui, bench));
     Panel::left("layers")
         .default_size(210.0)
         .size_range(170.0..=400.0)
@@ -141,6 +146,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
         .frame(panel)
         .show(ui, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                brush::properties(ui, bench.brush);
                 layers::properties(ui, bench);
                 properties(ui, bench.scene, bench.view, bench.commands);
             });
@@ -160,7 +166,12 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
     CentralPanel::no_frame()
         .show(ui, |ui| {
             let viewport = ui.allocate_rect(ui.max_rect(), Sense::drag());
-            bench.view.navigate(ui, &viewport, bench.heights);
+            brush::shortcuts(ui, bench.brush);
+            let brush_in_hand = bench.brush.tool.is_some();
+            bench
+                .view
+                .navigate(ui, &viewport, bench.heights, brush_in_hand);
+            *bench.pointer = brush::point(ui, &viewport, bench);
             axes(
                 &ui.painter_at(viewport.rect),
                 viewport.rect,
@@ -177,6 +188,7 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
         scene,
         heights,
         view,
+        brush,
         actions,
         ..
     } = bench;
@@ -208,6 +220,7 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
         ui.selectable_value(&mut view.mode, Mode::Fly, "Fly")
             .on_hover_text("Move freely through the scene");
         divider(ui);
+        brush::tools(ui, brush);
         if ui
             .button("Whole world")
             .on_hover_text("See everything from the south-east")
@@ -352,7 +365,8 @@ fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut V
     });
 }
 
-fn status(ui: &mut Ui, view: &ViewState, reading: &Reading) {
+fn status(ui: &mut Ui, bench: &Workbench<'_>) {
+    let reading = &bench.reading;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let megabytes = reading.memory as f32 / 1e6;
         let memory = if megabytes < 1000.0 {
@@ -385,9 +399,10 @@ fn status(ui: &mut Ui, view: &ViewState, reading: &Reading) {
         metric(ui, 48.0, rate, color)
             .on_hover_text("Frames each second. Drawing pauses when nothing changes.");
 
-        let hint = match view.mode {
-            Mode::Orbit => "Drag or use two fingers to orbit, add Shift to pan, pinch to zoom",
-            Mode::Fly => "W A S D to move, Q and E for down and up, Shift to hurry, drag to look",
+        let hint = match (bench.brush.tool, bench.view.mode) {
+            (Some(_), _) => "Drag to paint, two fingers or the right button to look around, [ and ] for the size, Esc to stop",
+            (None, Mode::Orbit) => "Drag or use two fingers to orbit, add Shift to pan, pinch to zoom",
+            (None, Mode::Fly) => "W A S D to move, Q and E for down and up, Shift to hurry, drag to look",
         };
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.add(Label::new(RichText::new(hint).small().color(QUIET)).truncate());
@@ -457,6 +472,27 @@ fn slider(ui: &mut Ui, label: &str, slider: Slider<'_>) -> Response {
     })
 }
 
+fn percent_slider(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut f32,
+    limits: std::ops::RangeInclusive<f32>,
+) -> Response {
+    let mut percent = *value * 100.0;
+    let range = limits.start() * 100.0..=limits.end() * 100.0;
+    let response = slider(
+        ui,
+        name,
+        Slider::new(&mut percent, range)
+            .fixed_decimals(0)
+            .suffix("%"),
+    );
+    if response.changed() {
+        *value = (percent / 100.0).clamp(*limits.start(), *limits.end());
+    }
+    response
+}
+
 /// Shows which way the axes point, with north marked.
 fn axes(painter: &Painter, viewport: Rect, camera: &Camera) {
     let centre = viewport.right_top() + vec2(-48.0, 48.0);
@@ -487,6 +523,7 @@ fn axes(painter: &Painter, viewport: Rect, camera: &Camera) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brush::Tool;
     use egui::accesskit::Role;
     use egui::{
         Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput,
@@ -504,6 +541,8 @@ mod tests {
         scene: Scene,
         view: ViewState,
         selected: Option<LayerId>,
+        brush: Brush,
+        pointer: Option<Pointer>,
         time: f64,
         viewport: Rect,
         commands: Vec<Command>,
@@ -525,6 +564,8 @@ mod tests {
                 ctx,
                 view: ViewState::new(&LEVEL, None),
                 selected: None,
+                brush: Brush::default(),
+                pointer: None,
                 scene,
                 time: 0.0,
                 viewport: Rect::NOTHING,
@@ -554,6 +595,8 @@ mod tests {
                     heights: &LEVEL,
                     view: &mut self.view,
                     selected: &mut self.selected,
+                    brush: &mut self.brush,
+                    pointer: &mut self.pointer,
                     reading: Reading::default(),
                     commands: &mut self.commands,
                     actions: &mut self.actions,
@@ -733,6 +776,74 @@ mod tests {
         let stopped = rig.view.camera;
         rig.frame(vec![]);
         assert_eq!(rig.view.camera, stopped);
+    }
+
+    #[test]
+    fn a_brush_paints_instead_of_turning_the_view() {
+        let mut rig = Rig::new();
+        rig.click("Raise");
+        assert_eq!(rig.brush.tool, Some(Tool::Raise));
+        let camera = rig.view.camera;
+        let middle = rig.viewport.center();
+        rig.frame(vec![Event::PointerMoved(middle)]);
+        let pointer = rig.pointer.unwrap();
+        let held = in_the_middle(&camera);
+        assert!(!pointer.pressed && pointer.at.unwrap().distance(held) < 0.1);
+
+        let button = |button, pressed| Event::PointerButton {
+            pos: middle,
+            button,
+            pressed,
+            modifiers: Modifiers::ALT,
+        };
+        rig.frame(vec![
+            Event::ModifiersChanged(Modifiers::ALT),
+            button(PointerButton::Primary, true),
+        ]);
+        rig.frame(vec![Event::PointerMoved(middle + vec2(80.0, 0.0))]);
+        let pointer = rig.pointer.unwrap();
+        assert!(pointer.pressed && pointer.reversed);
+        assert!(pointer.at.unwrap().distance(held) > 50.0);
+        assert_eq!(rig.view.camera, camera, "the view holds still");
+        rig.frame(vec![
+            button(PointerButton::Primary, false),
+            Event::ModifiersChanged(Modifiers::NONE),
+        ]);
+        assert!(!rig.pointer.unwrap().pressed);
+
+        // The other button still turns the view.
+        rig.frame(vec![button(PointerButton::Secondary, true)]);
+        rig.frame(vec![Event::PointerMoved(middle)]);
+        assert!(!rig.pointer.unwrap().pressed);
+        rig.frame(vec![button(PointerButton::Secondary, false)]);
+        assert_ne!(rig.view.camera, camera);
+
+        let escape = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        rig.frame(vec![escape]);
+        assert_eq!(rig.brush.tool, None);
+        rig.frame(vec![]);
+        assert!(rig.pointer.is_none());
+    }
+
+    #[test]
+    fn a_painted_rule_puts_the_brush_in_hand() {
+        let mut rig = Rig::with(Scene::valley());
+        rig.click("Summit");
+        rig.frame(vec![]);
+        rig.click("Add rule");
+        rig.frame(vec![]);
+        rig.click("Painted");
+        let Some(Command::SetLayer(layer)) = rig.commands.pop() else {
+            panic!("the menu asked for nothing");
+        };
+        assert_eq!(layer.mask.len(), 1);
+        assert_eq!(rig.brush.tool, Some(Tool::Mask));
     }
 
     #[test]

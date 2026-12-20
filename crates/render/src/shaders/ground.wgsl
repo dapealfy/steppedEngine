@@ -220,5 +220,5 @@ fn shade(in: Varyings) -> @location(0) vec4f {
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
     let seen = through_air(colour / PI * arriving, screen, distance);
-    return vec4f(seen * light.exposure, 1.0);
+    return vec4f(with_brush(seen * light.exposure, in.world.xz), 1.0);
 }

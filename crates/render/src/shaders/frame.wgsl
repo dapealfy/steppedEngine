@@ -31,9 +31,21 @@ struct Frame {
     // 1 where snow can lie, 0 where it is too warm.
     snow: f32,
     pad: vec2f,
+    // Where a brush points: its place, its radius, and where it begins to fade.
+    brush: vec4f,
     cascades: array<Cascade, 4>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
 const PI = 3.14159265359;
+
+// Draws the rim of the brush over a finished colour, and a fainter line where
+// it begins to fade.
+fn with_brush(colour: vec3f, p: vec2f) -> vec3f {
+    let distance = length(p - frame.brush.xy);
+    let pixel = fwidth(distance);
+    let lines = 1.0 - smoothstep(vec2f(pixel), vec2f(2.0 * pixel), abs(distance - frame.brush.zw));
+    let shown = max(lines.x, 0.45 * lines.y) * step(0.001, frame.brush.z);
+    return mix(colour, vec3f(1.6, 1.7, 1.5), shown);
+}

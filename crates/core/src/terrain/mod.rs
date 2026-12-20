@@ -99,10 +99,7 @@ impl Terrain {
                 mapped_at_creation: false,
             })
         };
-        let parts = uniforms(
-            "parts of the surface",
-            surface.mip_level_count() as usize,
-        );
+        let parts = uniforms("parts of the surface", surface.mip_level_count() as usize);
         let heights_view = heights.create_view(&Default::default());
         Self {
             size,

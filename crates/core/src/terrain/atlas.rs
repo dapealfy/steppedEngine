@@ -20,10 +20,6 @@ pub struct Atlas {
     free: Vec<u32>,
 }
 
-fn address(tile: &Arc<Tile>) -> usize {
-    Arc::as_ptr(tile).addr()
-}
-
 impl Atlas {
     pub fn new(gpu: &Gpu) -> Self {
         Self::with_pages(gpu, 1)
@@ -46,7 +42,9 @@ impl Atlas {
             view_formats: &[],
         });
         Self {
-            free: (1..pages.depth_or_array_layers() * PER_PAGE).rev().collect(),
+            free: (1..pages.depth_or_array_layers() * PER_PAGE)
+                .rev()
+                .collect(),
             places: HashMap::new(),
             pages,
         }
@@ -62,10 +60,10 @@ impl Atlas {
     /// Uploads whatever is missing of these maps.
     pub fn hold(&mut self, gpu: &Gpu, maps: &[&Raster]) {
         let tiles = || maps.iter().flat_map(|map| map.tiles().iter().flatten());
-        let missing = tiles().filter(|tile| !self.places.contains_key(&address(tile)));
+        let missing = tiles().filter(|tile| !self.places.contains_key(&tile.address()));
         if missing.count() > self.free.len() {
             // Tiles that only old versions have make room.
-            let wanted: HashSet<usize> = tiles().map(address).collect();
+            let wanted: HashSet<usize> = tiles().map(Tile::address).collect();
             let free = &mut self.free;
             self.places.retain(|tile, (place, _)| {
                 let keep = wanted.contains(tile);
@@ -80,10 +78,10 @@ impl Atlas {
             }
         }
         for tile in tiles() {
-            if !self.places.contains_key(&address(tile)) {
+            if !self.places.contains_key(&tile.address()) {
                 let place = self.free.pop().expect("there is room for all of them");
                 self.upload(gpu, place, tile);
-                self.places.insert(address(tile), (place, tile.clone()));
+                self.places.insert(tile.address(), (place, tile.clone()));
             }
         }
     }
@@ -118,7 +116,7 @@ impl Atlas {
     pub fn index(&self, gpu: &Gpu, map: Option<&Raster>) -> wgpu::TextureView {
         let across = map.map_or(1, Raster::tiles_across) as u32;
         let places: Vec<u32> = map.map_or(vec![0], |map| {
-            let place = |tile: &Arc<Tile>| self.places[&address(tile)].0;
+            let place = |tile: &Arc<Tile>| self.places[&tile.address()].0;
             map.tiles()
                 .iter()
                 .map(|tile| tile.as_ref().map_or(0, place))

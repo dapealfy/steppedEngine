@@ -3,6 +3,7 @@
 //!
 //! Axes: X east, Y up, Z south, right-handed. Lengths are metres.
 
+mod brush;
 mod command;
 mod gpu;
 mod layer;
@@ -11,6 +12,7 @@ mod readback;
 mod scene;
 mod terrain;
 
+pub use brush::{Stamp, Stroke, Touch};
 pub use command::{Command, CommandError, Document, Outcome};
 pub use gpu::Gpu;
 pub use layer::*;

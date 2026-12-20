@@ -12,7 +12,7 @@ const SIZE: f32 = 2048.0;
 fn build_at(resolution: u32, layers: &[Layer]) -> HeightField {
     let mut terrain = Terrain::new(&GPU, SIZE, resolution);
     terrain.build(&GPU, layers);
-    terrain.heights_now(&GPU)
+    terrain.heights_now(&GPU).clone()
 }
 
 /// Samples 8 m apart, which is plenty for shapes hundreds of metres wide.
@@ -268,7 +268,7 @@ fn only_changes_that_matter_rebuild_the_terrain() {
     layers[1].visible = false;
     assert!(terrain.build(&GPU, &layers));
     let hidden = terrain.heights_now(&GPU);
-    assert_eq!(hidden.heights(), build(&[hills()]).heights());
+    assert!(hidden.heights() == build(&[hills()]).heights());
 }
 
 #[test]
@@ -318,18 +318,215 @@ fn an_island_rises_from_the_sea_where_it_is_put() {
 fn heights_arrive_without_waiting() {
     let mut terrain = Terrain::new(&GPU, SIZE, 257);
     terrain.build(&GPU, &[mountain(Vec2::ZERO)]);
-    assert!(
-        terrain.take_heights(&GPU).is_none(),
-        "the copy has only started"
-    );
+    assert!(!terrain.take_heights(&GPU), "the copy has only started");
     // A change while the copy is under way must not be lost.
     terrain.build(&GPU, &[mountain(vec2(304.0, 0.0))]);
-    let mut latest = None;
-    for _ in 0..2000 {
-        if let Some(field) = terrain.take_heights(&GPU) {
-            latest = Some(field);
-        }
-        std::thread::sleep(std::time::Duration::from_micros(100));
+    let start = std::time::Instant::now();
+    while terrain.heights_pending() {
+        terrain.take_heights(&GPU);
+        assert!(start.elapsed().as_secs() < 20, "the heights never arrive");
     }
-    assert_near(latest.unwrap().height(304.0, 0.0), 200.0, 2.0);
+    assert_near(terrain.heights().height(304.0, 0.0), 200.0, 2.0);
+    assert!(!terrain.take_heights(&GPU), "nothing new");
+}
+
+// Painted ground
+
+/// Lifts or lowers a round spot that follows from `seed`.
+fn dab(map: &mut Raster, seed: usize, metres: f32) {
+    let side = map.side();
+    let [x, z] = [seed * 7919 % side, seed * 104_729 % side];
+    let area = Area {
+        low: [x.saturating_sub(20), z.saturating_sub(20)],
+        high: [(x + 20).min(side), (z + 20).min(side)],
+    };
+    map.edit(area, |at_x, at_z, old| {
+        let distance = (at_x as f32 - x as f32).hypot(at_z as f32 - z as f32);
+        old + metres * (1.0 - distance / 20.0).max(0.0)
+    });
+}
+
+fn sculpting(map: &Raster) -> Layer {
+    let map = map.clone().into();
+    Layer::new(LayerKind::Sculpt(Sculpt { map }))
+}
+
+/// Everything the GPU holds about a terrain: heights, and some mip levels of its surface.
+fn contents(terrain: &Terrain) -> Vec<Vec<u8>> {
+    let surface = terrain.surface_map();
+    let mut maps = vec![read_texture(&GPU, terrain.height_map())];
+    for level in [0, 1, 5] {
+        let side = surface.width() >> level;
+        let copy = GPU.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: surface.format(),
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut encoder = GPU.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                mip_level: level,
+                ..surface.as_image_copy()
+            },
+            copy.as_image_copy(),
+            copy.size(),
+        );
+        GPU.queue.submit([encoder.finish()]);
+        maps.push(read_texture(&GPU, &copy));
+    }
+    maps
+}
+
+/// What makes brushes fast must not change what they do: rebuilding only the
+/// painted part has to give exactly what building everything gives.
+#[test]
+fn a_rebuilt_part_is_identical_to_a_full_build() {
+    const SIDE: u32 = 2049;
+    let stack = |map: &Raster, painted: &Raster| {
+        let masked = Layer {
+            mask: vec![
+                MaskRule::new(MaskBy::Slope),
+                MaskRule {
+                    map: painted.clone().into(),
+                    ..MaskRule::new(MaskBy::Painted)
+                },
+            ],
+            ..Layer::new(LayerKind::Noise(Noise {
+                height: 40.0,
+                size: 90.0,
+                ..Noise::new(NoiseStyle::Hills)
+            }))
+        };
+        let smoothing = Layer::new(LayerKind::Smoothing(Smoothing { radius: 9.0 }));
+        let terraces = Layer::new(LayerKind::Terraces(Terraces::default()));
+        vec![hills(), sculpting(map), masked, smoothing, terraces]
+    };
+    let (mut map, mut painted) = (Raster::new(2049), Raster::new(2049));
+    (1..4).for_each(|seed| dab(&mut map, seed, 12.0));
+    (4..6).for_each(|seed| dab(&mut painted, seed, 1.0));
+
+    let mut patched = Terrain::new(&GPU, SIZE, SIDE);
+    patched.build(&GPU, &stack(&map, &painted));
+    patched.heights_now(&GPU);
+    let mut whole = Terrain::new(&GPU, SIZE, SIDE);
+    let mut more = Raster::new(2049);
+    dab(&mut more, 9, 30.0);
+    // In open ground, in a corner, on the mask, and then another layer comes and goes.
+    for round in 0..5 {
+        match round {
+            0 => dab(&mut map, 12, -8.0),
+            1 => {
+                let corner = Area {
+                    low: [2030, 0],
+                    high: [2049, 30],
+                };
+                map.edit(corner, |_, _, old| old + 5.0);
+            }
+            2 => dab(&mut painted, 5, 1.0),
+            _ => {}
+        }
+        let mut layers = stack(&map, &painted);
+        if round == 3 {
+            layers.push(sculpting(&more));
+        }
+        assert!(patched.touch_up(&GPU, &layers), "round {round}");
+        assert!(patched.shows(&layers));
+
+        whole.build(&GPU, &[]);
+        whole.build(&GPU, &layers);
+        assert!(contents(&patched) == contents(&whole), "round {round}");
+
+        let (field, expected) = (patched.heights_now(&GPU), whole.heights_now(&GPU));
+        assert!(field.heights() == expected.heights(), "round {round}");
+        assert_eq!(field.range(), expected.range());
+        for tile in 0..128 * 128 {
+            let (x, z) = (tile % 128, tile / 128);
+            assert_eq!(field.bounds(0, x, z), expected.bounds(0, x, z));
+        }
+    }
+    // A change to anything else needs a full build.
+    assert!(!patched.touch_up(&GPU, &[hills()]));
+}
+
+#[test]
+fn drafts_show_painted_ground_where_it_is() {
+    let mut map = Raster::new(2049);
+    let area = Area {
+        low: [1480, 360],
+        high: [1561, 441],
+    };
+    map.edit(area, |_, _, _| 30.0);
+    let layers = [sculpting(&map)];
+    for resolution in [2049, 1025, 257] {
+        let field = build_at(resolution, &layers);
+        assert_eq!(field.height(496.0, -624.0), 30.0);
+        assert_eq!(field.height(-496.0, -624.0), 0.0);
+    }
+}
+
+#[test]
+fn more_paint_than_fits_on_one_page_is_still_shown() {
+    // 289 tiles, when a page holds 64, and then a version with other tiles.
+    let mut terrain = Terrain::new(&GPU, SIZE, 2049);
+    for metres in [3.0, 4.0] {
+        let mut map = Raster::new(2049);
+        let everything = Area {
+            low: [0, 0],
+            high: [2049, 2049],
+        };
+        map.edit(everything, |x, z, _| metres + (x / 128 + z / 128) as f32);
+        terrain.build(&GPU, &[sculpting(&map)]);
+        let field = terrain.heights_now(&GPU);
+        for (x, z) in [(-1000.0, -1000.0), (1000.0, -1000.0), (200.0, 900.0)] {
+            let tile = |at: f32| ((at + 1024.0) / 128.0).floor();
+            assert_eq!(field.height(x, z), metres + tile(x) + tile(z));
+        }
+    }
+}
+
+#[test]
+fn a_picture_becomes_ground() {
+    // Twice as wide as high, black in the west and white in the east, with a
+    // white north-west corner.
+    let (width, height) = (200, 100);
+    let values = (0..width * height)
+        .map(|i| match (i % width, i / width) {
+            (x, y) if x < 20 && y < 20 => u16::MAX,
+            (x, _) => (x as f32 / 199.0 * 65535.0) as u16,
+        })
+        .collect();
+    let picture = Picture {
+        width,
+        height,
+        values,
+    };
+    let layer = Layer::new(LayerKind::Heightmap(Heightmap {
+        centre: vec2(-200.0, 104.0),
+        width: 800.0,
+        lowest: -50.0,
+        highest: 150.0,
+        picture: picture.into(),
+    }));
+    let field = build(&[layer]);
+    assert_near(field.height(-200.0, 104.0), 50.0, 1.0);
+    assert_near(field.height(184.0, 104.0), 146.0, 1.0);
+    assert_near(field.height(-584.0, -80.0), 150.0, 1.0);
+    assert_near(field.height(-584.0, 264.0), -46.0, 1.0);
+    for (x, z) in [
+        (-640.0, 104.0),
+        (240.0, 104.0),
+        (-200.0, -136.0),
+        (-200.0, 344.0),
+    ] {
+        assert_eq!(field.height(x, z), 0.0, "outside, at {x}, {z}");
+    }
 }

@@ -70,10 +70,7 @@ pub fn repainted(old: &[Step], new: &[Step]) -> Option<Vec<Area>> {
         match (old.peek(), new.peek()) {
             (None, None) => return Some(areas),
             (Some(a), Some(b)) if a.matches(b) => {
-                for maps in [
-                    (&a.own_map, &b.own_map),
-                    (&a.painted_mask, &b.painted_mask),
-                ] {
+                for maps in [(&a.own_map, &b.own_map), (&a.painted_mask, &b.painted_mask)] {
                     match maps {
                         (None, None) => {}
                         (Some(old), Some(new)) if old.side() == new.side() => {
@@ -138,7 +135,7 @@ impl Step {
                 MaskBy::Height | MaskBy::Noise | MaskBy::Painted => 0.0,
             });
             if rule.by == MaskBy::Painted {
-                painted_mask = Some(rule.map.clone());
+                painted_mask = Some(rule.map.clone()).filter(|map| map.side() > 0);
             }
         }
         let (mut own_map, mut picture) = (None, None);
@@ -211,7 +208,7 @@ impl Step {
                 (0, Pass::SmoothDown, [it.radius, 0.0, 0.0, 0.0], [0.0; 4])
             }
             LayerKind::Sculpt(it) => {
-                own_map = Some(it.map.clone());
+                own_map = Some(it.map.clone()).filter(|map| map.side() > 0);
                 (0, Pass::Sculpt, [0.0; 4], [0.0; 4])
             }
             LayerKind::Heightmap(it) => {

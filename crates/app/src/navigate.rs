@@ -76,12 +76,22 @@ impl ViewState {
         };
     }
 
-    pub fn navigate(&mut self, ui: &Ui, viewport: &Response, heights: &HeightField) {
+    /// With a brush in hand the main button paints, so only the other ones move
+    /// the camera then.
+    pub fn navigate(
+        &mut self,
+        ui: &Ui,
+        viewport: &Response,
+        heights: &HeightField,
+        brush_in_hand: bool,
+    ) {
         // egui sometimes lays a frame out twice, but the camera must move only once.
         if ui.ctx().current_pass_index() > 0 {
             return;
         }
-        self.follow_drag(ui, viewport, heights);
+        if !(brush_in_hand && viewport.dragged_by(PointerButton::Primary)) {
+            self.follow_drag(ui, viewport, heights);
+        }
         self.follow_trackpad(ui, viewport, heights);
         self.follow_keys(ui);
 
@@ -185,11 +195,42 @@ impl ViewState {
         }
     }
 
-    fn zoom(&mut self, factor: f32, pointer: Pos2, viewport: Rect, heights: &HeightField) {
-        self.aim_at_ground(heights);
+    /// Direction through a point of the viewport. It is one metre long ahead.
+    fn ray(&self, pointer: Pos2, viewport: Rect) -> Vec3 {
         let offset = pointer - viewport.center();
         let screen = vec2(offset.x, -offset.y) * 2.0 / vec2(viewport.width(), viewport.height());
-        let ray = self.camera.ray(screen, viewport.aspect_ratio());
+        self.camera.ray(screen, viewport.aspect_ratio())
+    }
+
+    /// The place in the world that a point of the viewport shows: on the
+    /// ground, or on the sea above it.
+    pub fn place_under(
+        &self,
+        pointer: Pos2,
+        viewport: Rect,
+        heights: &HeightField,
+        sea: Option<f32>,
+    ) -> Option<Vec3> {
+        let eye = self.camera.eye;
+        let ray = self.ray(pointer, viewport);
+        let ground = heights.raycast(eye, ray, Camera::MAX_DISTANCE);
+        let water = sea.and_then(|sea| {
+            let ahead = (sea - eye.y) / ray.y;
+            let at = eye + ray * ahead;
+            let seen = ahead > 0.0 && eye.y > sea && heights.contains(at.x, at.z);
+            seen.then_some(at)
+        });
+        match (ground, water) {
+            (Some(ground), Some(water)) if water.distance(eye) < ground.distance(eye) => {
+                Some(water)
+            }
+            (ground, water) => ground.or(water),
+        }
+    }
+
+    fn zoom(&mut self, factor: f32, pointer: Pos2, viewport: Rect, heights: &HeightField) {
+        self.aim_at_ground(heights);
+        let ray = self.ray(pointer, viewport);
         let about = heights
             .raycast(self.camera.eye, ray, Camera::MAX_DISTANCE)
             .unwrap_or_else(|| self.camera.pivot());

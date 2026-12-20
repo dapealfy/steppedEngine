@@ -109,5 +109,6 @@ fn shade_sea(in: Varyings) -> @location(0) vec4f {
 
     // Thins out where it meets the land.
     let solid = smoothstep(0.0, 0.5, depth);
-    return vec4f(min(colour * light.exposure, vec3f(6.0e4)), solid);
+    colour = with_brush(min(colour * light.exposure, vec3f(6.0e4)), world.xz);
+    return vec4f(colour, solid);
 }

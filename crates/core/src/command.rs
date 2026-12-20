@@ -1,7 +1,9 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
-use crate::{Layer, LayerId, Scene, Setting, Sun};
+use crate::{Canvas, Layer, LayerId, LayerKind, MaskBy, Raster, Scene, Setting, Sun, Tile};
 
 /// One change to a scene. Buttons, brush strokes and AI requests all become commands.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +19,12 @@ pub enum Command {
     },
     /// Replaces the layer that has the same ID.
     SetLayer(Layer),
+    /// Replaces what is painted on a layer.
+    Paint {
+        id: LayerId,
+        on: Canvas,
+        map: Arc<Raster>,
+    },
     /// Moves a layer to a position, counted from the bottom.
     MoveLayer {
         id: LayerId,
@@ -38,8 +46,16 @@ impl Command {
         match self {
             Self::SetSun(_) => "Move the sun",
             Self::SetSea(_) => "Change the sea",
-            Self::AddLayer { .. } => "Add a layer",
+            Self::AddLayer { layer, .. } => match layer.kind {
+                // It comes with its first stroke.
+                LayerKind::Sculpt(_) => "Sculpt",
+                _ => "Add a layer",
+            },
             Self::SetLayer(_) => "Change a layer",
+            Self::Paint { on, .. } => match on {
+                Canvas::Ground => "Sculpt",
+                Canvas::Mask => "Paint a mask",
+            },
             Self::MoveLayer { .. } => "Reorder layers",
             Self::RemoveLayer(_) => "Delete a layer",
         }
@@ -56,6 +72,7 @@ impl Command {
     }
 
     fn run(self, scene: &mut Scene) -> Result<Outcome, CommandError> {
+        let resolution = scene.resolution() as usize;
         let layer = match self {
             Self::SetSun(sun) => {
                 check("sun azimuth", sun.azimuth, 0.0..=360.0)?;
@@ -74,7 +91,7 @@ impl Command {
                 mut layer,
                 position,
             } => {
-                check_layer(&mut layer)?;
+                check_layer(&mut layer, resolution)?;
                 if scene.layers.len() >= Scene::MAX_LAYERS {
                     return Err(CommandError::TooManyLayers);
                 }
@@ -86,10 +103,18 @@ impl Command {
                 Some(id)
             }
             Self::SetLayer(mut layer) => {
-                check_layer(&mut layer)?;
+                check_layer(&mut layer, resolution)?;
                 let index = find(scene, layer.id)?;
                 let id = layer.id;
                 scene.layers[index] = layer;
+                Some(id)
+            }
+            Self::Paint { id, on, map } => {
+                let index = find(scene, id)?;
+                let layer = &mut scene.layers[index];
+                let canvas = layer.map_mut(on).ok_or(CommandError::NoCanvas(id, on))?;
+                *canvas = map;
+                check_layer(layer, resolution)?;
                 Some(id)
             }
             Self::MoveLayer { id, position } => {
@@ -102,6 +127,9 @@ impl Command {
                 None
             }
         };
+        if scene.tiles().count() > Scene::MAX_TILES {
+            return Err(CommandError::TooMuchPaint);
+        }
         Ok(Outcome { layer })
     }
 }
@@ -119,6 +147,13 @@ pub enum CommandError {
     TooManyRules {
         layer: String,
     },
+    /// The layer has nothing of this kind to paint on.
+    NoCanvas(LayerId, Canvas),
+    /// A painted map was made for a world of another size.
+    WrongMap {
+        layer: String,
+    },
+    TooMuchPaint,
 }
 
 impl fmt::Display for CommandError {
@@ -137,8 +172,22 @@ impl fmt::Display for CommandError {
             Self::NoSuchLayer(LayerId(id)) => write!(f, "there is no layer {id}"),
             Self::TooManyLayers => write!(f, "a scene holds {} layers", Scene::MAX_LAYERS),
             Self::TooManyRules { layer } => {
-                write!(f, "{layer}: a mask holds {} rules", Layer::MAX_RULES)
+                write!(
+                    f,
+                    "{layer}: a mask holds {} rules, and only one painted rule",
+                    Layer::MAX_RULES
+                )
             }
+            Self::NoCanvas(LayerId(id), Canvas::Ground) => {
+                write!(f, "layer {id} is not a sculpting layer")
+            }
+            Self::NoCanvas(LayerId(id), Canvas::Mask) => {
+                write!(f, "the mask of layer {id} has no painted rule")
+            }
+            Self::WrongMap { layer } => {
+                write!(f, "{layer}: painted for a world of another size")
+            }
+            Self::TooMuchPaint => write!(f, "there is no room left for more painted ground"),
         }
     }
 }
@@ -170,7 +219,20 @@ fn check(
     }
 }
 
-fn check_layer(layer: &mut Layer) -> Result<(), CommandError> {
+/// Checks a layer, and gives it empty maps where it has none yet.
+fn check_layer(layer: &mut Layer, resolution: usize) -> Result<(), CommandError> {
+    for canvas in [Canvas::Ground, Canvas::Mask] {
+        let Some(map) = layer.map_mut(canvas) else {
+            continue;
+        };
+        if map.side() == 0 {
+            *map = Arc::new(Raster::new(resolution));
+        } else if map.side() != resolution {
+            return Err(CommandError::WrongMap {
+                layer: layer.name.clone(),
+            });
+        }
+    }
     let Layer {
         name,
         strength,
@@ -178,7 +240,8 @@ fn check_layer(layer: &mut Layer) -> Result<(), CommandError> {
         mask,
         ..
     } = layer;
-    if mask.len() > Layer::MAX_RULES {
+    let painted = mask.iter().filter(|rule| rule.by == MaskBy::Painted);
+    if mask.len() > Layer::MAX_RULES || painted.count() > 1 {
         return Err(CommandError::TooManyRules {
             layer: name.clone(),
         });
@@ -228,6 +291,8 @@ struct Step {
 impl Document {
     /// How many changes can be taken back.
     pub const HISTORY: usize = 200;
+    /// How many painted tiles may be kept only for that, about 190 MB.
+    const OLD_TILES: usize = 3072;
 
     pub fn new(scene: Scene) -> Self {
         Self {
@@ -254,20 +319,18 @@ impl Document {
         Ok(outcome)
     }
 
-    /// Runs several commands as one step. If one of them is refused, none of
-    /// them has happened, and the error comes with its position.
-    pub fn apply_all(
+    /// Runs several changes as one step. If it fails, none of them has happened.
+    pub fn group<T, E>(
         &mut self,
-        commands: Vec<Command>,
-    ) -> Result<Vec<Outcome>, (usize, CommandError)> {
-        let mut next = self.scene.clone();
-        let outcomes = commands
-            .into_iter()
-            .enumerate()
-            .map(|(index, command)| command.run(&mut next).map_err(|error| (index, error)))
-            .collect::<Result<_, _>>()?;
-        self.advance("Make several changes", next);
-        Ok(outcomes)
+        name: &'static str,
+        change: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut trial = Self::new(self.scene.clone());
+        let result = change(&mut trial)?;
+        if trial.scene != self.scene {
+            self.advance(name, trial.scene);
+        }
+        Ok(result)
     }
 
     /// Like [`Document::apply`], but as part of the latest step. Dragging a
@@ -283,11 +346,23 @@ impl Document {
     fn advance(&mut self, name: &'static str, next: Scene) {
         let scene = std::mem::replace(&mut self.scene, next);
         self.past.push(Step { name, scene });
-        if self.past.len() > Self::HISTORY {
-            self.past.remove(0);
-        }
         self.future.clear();
         self.revision += 1;
+        self.forget();
+    }
+
+    /// Drops the oldest steps once they are too many, or hold on to too much paint.
+    fn forget(&mut self) {
+        let mut held: HashSet<usize> = self.scene.tiles().map(Tile::address).collect();
+        let most = held.len() + Self::OLD_TILES;
+        let recent = self.past.iter().rev().take(Self::HISTORY);
+        let kept = recent.take_while(|step| {
+            held.extend(step.scene.tiles().map(Tile::address));
+            held.len() <= most
+        });
+        // The latest change can always be taken back.
+        let kept = kept.count().max(1);
+        self.past.drain(..self.past.len() - kept);
     }
 
     /// What [`Document::undo`] would take back.
@@ -461,20 +536,27 @@ mod tests {
             layer: mountain(),
             position: None,
         };
-        let refused = document.apply_all(vec![
+        let all = |document: &mut Document, commands: Vec<Command>| {
+            document.group("Make changes", |document| {
+                let run = |command| document.apply(command);
+                commands.into_iter().map(run).collect::<Result<Vec<_>, _>>()
+            })
+        };
+        let commands = vec![
             add.clone(),
             Command::SetSea(Some(5.0)),
             Command::RemoveLayer(LayerId(99)),
-        ]);
-        assert_eq!(refused, Err((2, CommandError::NoSuchLayer(LayerId(99)))));
+        ];
+        let refused = all(&mut document, commands);
+        assert_eq!(refused, Err(CommandError::NoSuchLayer(LayerId(99))));
         assert_eq!((document.scene(), document.can_undo()), (&before, None));
 
-        let outcomes = document
-            .apply_all(vec![add.clone(), Command::SetSea(Some(5.0)), add])
-            .unwrap();
+        let commands = vec![add.clone(), Command::SetSea(Some(5.0)), add];
+        let outcomes = all(&mut document, commands).unwrap();
         assert!(outcomes[0].layer.is_some() && outcomes[0].layer != outcomes[2].layer);
-        document.undo();
+        assert_eq!(document.undo(), Some("Make changes"));
         assert_eq!(*document.scene(), before);
+        assert_eq!(document.can_undo(), None);
     }
 
     #[test]
@@ -551,8 +633,70 @@ mod tests {
     fn new_layers_start_within_their_limits() {
         for kind in LayerKind::examples() {
             let mut layer = Layer::new(kind);
-            layer.mask = MaskBy::ALL.map(MaskRule::new).to_vec();
-            check_layer(&mut layer).unwrap();
+            for rules in MaskBy::ALL.chunks(Layer::MAX_RULES) {
+                layer.mask = rules.iter().map(|&by| MaskRule::new(by)).collect();
+                check_layer(&mut layer, 1025).unwrap();
+            }
         }
+    }
+
+    /// A map with one tile painted in a world of 1 km.
+    fn dab(index: usize, value: f32) -> Arc<Raster> {
+        let mut map = Raster::new(1025);
+        map.set_tile(index, Tile(vec![value; 128 * 128].into()));
+        map.into()
+    }
+
+    #[test]
+    fn painting_needs_something_to_paint_on() {
+        let mut document = Document::new(Scene::new(1024.0));
+        let hill = add(&mut document, mountain().kind, None);
+        let sculpting = add(&mut document, LayerKind::Sculpt(Default::default()), None);
+        let paint = |id, on, map| Command::Paint { id, on, map };
+        document
+            .apply(paint(sculpting, Canvas::Ground, dab(3, 2.0)))
+            .unwrap();
+        for refused in [
+            paint(sculpting, Canvas::Mask, dab(3, 1.0)),
+            paint(hill, Canvas::Ground, dab(3, 1.0)),
+            paint(hill, Canvas::Mask, dab(3, 1.0)),
+            paint(sculpting, Canvas::Ground, Arc::new(Raster::new(2049))),
+        ] {
+            assert!(document.apply(refused).is_err());
+        }
+
+        let mut masked = document.scene().layer(hill).unwrap().clone();
+        masked.mask = vec![MaskRule::new(MaskBy::Painted)];
+        document.apply(Command::SetLayer(masked.clone())).unwrap();
+        document
+            .apply(paint(hill, Canvas::Mask, dab(5, 1.0)))
+            .unwrap();
+        let painted = document.scene().layer(hill).unwrap();
+        assert_eq!(painted.map(Canvas::Mask), Some(&dab(5, 1.0)));
+        assert_eq!(document.can_undo(), Some("Paint a mask"));
+
+        masked.mask.push(MaskRule::new(MaskBy::Painted));
+        assert!(document.apply(Command::SetLayer(masked)).is_err());
+    }
+
+    #[test]
+    fn old_paint_is_forgotten_before_it_fills_the_memory() {
+        let mut document = Document::new(Scene::new(1024.0));
+        let id = add(&mut document, LayerKind::Sculpt(Default::default()), None);
+        let mut map = Raster::new(1025);
+        // Every stroke replaces all 64 full tiles and leaves the old ones to the history.
+        for stroke in 1..=70 {
+            for index in (0..81).filter(|index| index % 9 < 8 && index / 9 < 8) {
+                map.set_tile(index, Tile(vec![stroke as f32; 128 * 128].into()));
+            }
+            let map = Arc::new(map.clone());
+            let on = Canvas::Ground;
+            document.apply(Command::Paint { id, on, map }).unwrap();
+        }
+        let mut steps = 0;
+        while document.undo().is_some() {
+            steps += 1;
+        }
+        assert_eq!(steps, Document::OLD_TILES / 64);
     }
 }

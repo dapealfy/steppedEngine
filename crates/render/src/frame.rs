@@ -31,6 +31,8 @@ pub struct FrameUniforms {
     pub sea: f32,
     pub snow: f32,
     pub _pad: [f32; 2],
+    /// Where a brush points: its place, its radius, and where it begins to fade.
+    pub brush: Vec4,
     pub cascades: [Cascade; CASCADES],
 }
 

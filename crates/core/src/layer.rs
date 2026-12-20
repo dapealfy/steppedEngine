@@ -52,6 +52,51 @@ impl Layer {
     }
 }
 
+/// Something on a layer that can be painted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Canvas {
+    /// The ground of a sculpting layer.
+    Ground,
+    /// The painted rule of any layer's mask.
+    Mask,
+}
+
+impl Layer {
+    /// What is painted on it, if it has such a canvas.
+    pub fn map(&self, canvas: Canvas) -> Option<&Arc<Raster>> {
+        match canvas {
+            Canvas::Ground => match &self.kind {
+                LayerKind::Sculpt(sculpt) => Some(&sculpt.map),
+                _ => None,
+            },
+            Canvas::Mask => {
+                let mut painted = self.mask.iter().filter(|rule| rule.by == MaskBy::Painted);
+                painted.next().map(|rule| &rule.map)
+            }
+        }
+    }
+
+    pub(crate) fn map_mut(&mut self, canvas: Canvas) -> Option<&mut Arc<Raster>> {
+        match canvas {
+            Canvas::Ground => match &mut self.kind {
+                LayerKind::Sculpt(sculpt) => Some(&mut sculpt.map),
+                _ => None,
+            },
+            Canvas::Mask => {
+                let mut rules = self.mask.iter_mut();
+                let painted = rules.find(|rule| rule.by == MaskBy::Painted);
+                painted.map(|rule| &mut rule.map)
+            }
+        }
+    }
+
+    /// Everything that is painted on it.
+    pub(crate) fn maps(&self) -> impl Iterator<Item = &Arc<Raster>> {
+        let canvases = [Canvas::Ground, Canvas::Mask].into_iter();
+        canvases.filter_map(|canvas| self.map(canvas))
+    }
+}
+
 /// How a layer's heights join the terrain below it. See [`LayerKind::blends`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -20,6 +20,13 @@ pub struct Tile(pub Box<[f32]>);
 impl Eq for Tile {}
 impl Eq for Raster {}
 
+impl Tile {
+    /// Tells tiles apart that are in use at the same time.
+    pub(crate) fn address(self: &Arc<Self>) -> usize {
+        Arc::as_ptr(self).addr()
+    }
+}
+
 impl fmt::Debug for Tile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Sixteen thousand numbers help nobody.
@@ -64,10 +71,7 @@ impl Area {
         starts(1).flat_map(move |z| {
             starts(0).map(move |x| Self {
                 low: [x.max(self.low[0]), z.max(self.low[1])],
-                high: [
-                    (x + TILE).min(self.high[0]),
-                    (z + TILE).min(self.high[1]),
-                ],
+                high: [(x + TILE).min(self.high[0]), (z + TILE).min(self.high[1])],
             })
         })
     }
