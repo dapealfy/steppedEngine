@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use glam::{Vec2, Vec3, vec2};
 use studio_core::{
-    Canvas, Command, CommandError, Document, Gpu, HeightField, Layer, LayerId, LayerKind, Raster,
+    Canvas, Command, CommandError, Document, Gpu, HeightField, Id, Layer, LayerKind, Raster,
     Sculpt, Stamp, Stroke, Terrain, Touch,
 };
 use studio_render::Ring;
@@ -20,6 +20,8 @@ pub enum Tool {
     Stamp,
     /// Paints where the selected layer applies.
     Mask,
+    /// Fills a hollow with water, with a single click.
+    Lake,
 }
 
 impl Tool {
@@ -40,6 +42,7 @@ impl Tool {
             Self::Flatten => "Flatten",
             Self::Stamp => "Stamp",
             Self::Mask => "Mask",
+            Self::Lake => "Lake",
         }
     }
 }
@@ -108,7 +111,7 @@ pub struct Hand {
 struct Current {
     work: Work,
     /// `None` until the first change makes the layer.
-    layer: Option<LayerId>,
+    layer: Option<Id>,
     /// Where the brush was in the frame before.
     last: Option<Vec2>,
     /// Height of the ground where the stroke began.
@@ -130,12 +133,13 @@ impl Hand {
         gpu: &Gpu,
         document: &mut Document,
         ground: &Ground,
-        selected: Option<LayerId>,
+        selected: Option<Id>,
         (brush, pointer): (&Brush, Option<Pointer>),
         seconds: f32,
-    ) -> Result<Option<LayerId>, CommandError> {
+    ) -> Result<Option<Id>, CommandError> {
         let pressed = pointer.filter(|pointer| pointer.pressed);
-        let (Some(tool), Some(pointer)) = (brush.tool, pressed) else {
+        let painting = brush.tool.filter(|&tool| tool != Tool::Lake);
+        let (Some(tool), Some(pointer)) = (painting, pressed) else {
             self.stroke = None;
             return Ok(None);
         };
@@ -184,7 +188,7 @@ impl Hand {
                     Tool::Lower => sculpting.lift(ground, &touch, -sign * lift),
                     Tool::Smooth => sculpting.smooth(ground, &touch, share),
                     Tool::Flatten => sculpting.flatten(ground, &touch, stroke.level, share),
-                    Tool::Stamp | Tool::Mask => {
+                    Tool::Stamp | Tool::Mask | Tool::Lake => {
                         let here = Touch {
                             path: &path[1..],
                             ..touch
@@ -217,8 +221,8 @@ impl Hand {
         } else {
             document.apply(command)?
         };
-        let made = outcome.layer.filter(|_| stroke.layer.is_none());
-        stroke.layer = outcome.layer;
+        let made = outcome.id.filter(|_| stroke.layer.is_none());
+        stroke.layer = outcome.id;
         stroke.changed = true;
         stroke.revision = document.revision();
         Ok(made)
@@ -229,7 +233,7 @@ fn begin(
     tool: Tool,
     document: &Document,
     terrain: &Terrain,
-    selected: Option<LayerId>,
+    selected: Option<Id>,
     here: Vec2,
 ) -> Option<Current> {
     let scene = document.scene();
@@ -256,7 +260,7 @@ fn begin(
 
 /// The layer that brushes shape: the selected one if it is for sculpting, or
 /// else the topmost. `None` if a stroke has to make one first.
-fn sculpting_layer(document: &Document, selected: Option<LayerId>) -> Option<&Layer> {
+fn sculpting_layer(document: &Document, selected: Option<Id>) -> Option<&Layer> {
     let fits = |layer: &&Layer| layer.visible && layer.map(Canvas::Ground).is_some();
     let scene = document.scene();
     selected
@@ -268,9 +272,13 @@ fn sculpting_layer(document: &Document, selected: Option<LayerId>) -> Option<&La
 /// The outline to draw where the brush points.
 pub fn ring(brush: &Brush, pointer: Option<Pointer>) -> Option<Ring> {
     let at = pointer?.at?;
-    brush.tool.map(|_| Ring {
+    let (radius, inner) = match brush.tool? {
+        Tool::Lake => (12.0, 0.0),
+        _ => (brush.radius, brush.radius * (1.0 - brush.softness)),
+    };
+    Some(Ring {
         at: vec2(at.x, at.z),
-        radius: brush.radius,
-        inner: brush.radius * (1.0 - brush.softness),
+        radius,
+        inner,
     })
 }

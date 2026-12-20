@@ -2,6 +2,7 @@
 //! something it hands back a command.
 
 mod brush;
+mod lakes;
 mod layers;
 
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use egui::{
     Theme, Ui, vec2,
 };
 use glam::Vec3;
-use studio_core::{Command, Document, HeightField, LayerId, Scene};
+use studio_core::{Command, Document, HeightField, Id, Pool, Scene};
 use studio_render::Camera;
 
 use crate::brush::{Brush, Pointer};
@@ -92,17 +93,26 @@ pub fn set_style(ctx: &Context) {
 pub struct Workbench<'a> {
     pub document: &'a Document,
     pub scene: &'a Scene,
-    pub heights: &'a HeightField,
+    pub ground: &'a dyn Land,
     pub view: &'a mut ViewState,
-    pub selected: &'a mut Option<LayerId>,
+    pub selected: &'a mut Option<Id>,
     pub brush: &'a mut Brush,
     /// What the brush is told to do.
     pub pointer: &'a mut Option<Pointer>,
     pub reading: Reading,
+    /// Something the user should know right now.
+    pub message: Option<&'a str>,
     /// Changes to the scene that the user asked for.
     pub commands: &'a mut Vec<Command>,
     /// What else the user asked for.
     pub actions: &'a mut Vec<Action>,
+}
+
+/// What the interface needs to know about the ground.
+pub trait Land {
+    fn heights(&self) -> &HeightField;
+    /// The water of a lake, unless it is dry.
+    fn pool(&self, lake: Id) -> Option<&Pool>;
 }
 
 /// Something that is not a change within the scene.
@@ -136,9 +146,11 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
         .size_range(170.0..=400.0)
         .frame(panel)
         .show(ui, |ui| {
-            ScrollArea::vertical()
-                .auto_shrink(false)
-                .show(ui, |ui| layers::list(ui, bench));
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                layers::list(ui, bench);
+                ui.add_space(14.0);
+                lakes::list(ui, bench);
+            });
         });
     Panel::right("properties")
         .default_size(270.0)
@@ -148,6 +160,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 brush::properties(ui, bench.brush);
                 layers::properties(ui, bench);
+                lakes::properties(ui, bench);
                 properties(ui, bench.scene, bench.view, bench.commands);
             });
         });
@@ -170,7 +183,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
             let brush_in_hand = bench.brush.tool.is_some();
             bench
                 .view
-                .navigate(ui, &viewport, bench.heights, brush_in_hand);
+                .navigate(ui, &viewport, bench.ground.heights(), brush_in_hand);
             *bench.pointer = brush::point(ui, &viewport, bench);
             axes(
                 &ui.painter_at(viewport.rect),
@@ -186,7 +199,7 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
     let Workbench {
         document,
         scene,
-        heights,
+        ground,
         view,
         brush,
         actions,
@@ -226,14 +239,14 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
             .on_hover_text("See everything from the south-east")
             .clicked()
         {
-            view.show_world(heights, scene.sea, navigate::SOUTH_EAST);
+            view.show_world(ground.heights(), scene.sea, navigate::SOUTH_EAST);
         }
         if ui
             .button("From above")
             .on_hover_text("Look straight down, north at the top")
             .clicked()
         {
-            view.show_world(heights, scene.sea, navigate::ABOVE);
+            view.show_world(ground.heights(), scene.sea, navigate::ABOVE);
         }
         divider(ui);
         ui.toggle_value(&mut view.grid, "Grid").on_hover_text(
@@ -405,7 +418,10 @@ fn status(ui: &mut Ui, bench: &Workbench<'_>) {
             (None, Mode::Fly) => "W A S D to move, Q and E for down and up, Shift to hurry, drag to look",
         };
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.add(Label::new(RichText::new(hint).small().color(QUIET)).truncate());
+            let (text, color) = bench
+                .message
+                .map_or((hint, QUIET), |message| (message, CAUTION));
+            ui.add(Label::new(RichText::new(text).small().color(color)).truncate());
         });
     });
 }
@@ -532,6 +548,16 @@ mod tests {
     use std::sync::LazyLock;
     use studio_core::Sun;
 
+    impl Land for HeightField {
+        fn heights(&self) -> &HeightField {
+            self
+        }
+
+        fn pool(&self, _: Id) -> Option<&Pool> {
+            None
+        }
+    }
+
     static LEVEL: LazyLock<HeightField> =
         LazyLock::new(|| HeightField::new(2048.0, 129, vec![0.0; 129 * 129]));
 
@@ -540,7 +566,7 @@ mod tests {
         ctx: Context,
         scene: Scene,
         view: ViewState,
-        selected: Option<LayerId>,
+        selected: Option<Id>,
         brush: Brush,
         pointer: Option<Pointer>,
         time: f64,
@@ -592,12 +618,13 @@ mod tests {
                 let mut bench = Workbench {
                     document: &Document::default(),
                     scene: &self.scene,
-                    heights: &LEVEL,
+                    ground: &*LEVEL,
                     view: &mut self.view,
                     selected: &mut self.selected,
                     brush: &mut self.brush,
                     pointer: &mut self.pointer,
                     reading: Reading::default(),
+                    message: None,
                     commands: &mut self.commands,
                     actions: &mut self.actions,
                 };

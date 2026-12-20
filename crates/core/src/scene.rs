@@ -4,8 +4,8 @@ use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Canyon, Crater, Island, Layer, LayerId, LayerKind, MaskBy, MaskRule, Mountain, Noise,
-    NoiseStyle, Ridge, Tile,
+    Blend, Canyon, Crater, Id, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Mountain, Noise,
+    NoiseStyle, Plateau, Ridge, Tile,
 };
 
 /// Everything a project contains, as plain data.
@@ -20,8 +20,10 @@ pub struct Scene {
     /// What the terrain is made of, from the bottom up. Without layers it is
     /// flat ground at height zero.
     pub layers: Vec<Layer>,
-    /// The highest layer ID given out so far.
-    pub(crate) last_layer: u32,
+    #[serde(default)]
+    pub lakes: Vec<Lake>,
+    /// The highest ID given out so far. Layers and everything else share them.
+    pub(crate) last_id: u32,
 }
 
 impl Default for Scene {
@@ -34,6 +36,7 @@ impl Scene {
     /// How wide a world can be, in metres.
     pub const SIZES: [f32; 4] = [1024.0, 2048.0, 4096.0, 8192.0];
     pub const MAX_LAYERS: usize = 64;
+    pub const MAX_LAKES: usize = 64;
     /// How many tiles may be painted, all maps together. They take up half a
     /// gigabyte, and as much again on the GPU.
     pub const MAX_TILES: usize = 8192;
@@ -50,7 +53,8 @@ impl Scene {
             },
             sea: None,
             layers: Vec::new(),
-            last_layer: 0,
+            lakes: Vec::new(),
+            last_id: 0,
         }
     }
 
@@ -66,14 +70,23 @@ impl Scene {
         maps.flat_map(|map| map.tiles().iter().flatten())
     }
 
-    pub fn layer(&self, id: LayerId) -> Option<&Layer> {
+    pub fn layer(&self, id: Id) -> Option<&Layer> {
         self.layers.iter().find(|layer| layer.id == id)
+    }
+
+    pub fn lake(&self, id: Id) -> Option<&Lake> {
+        self.lakes.iter().find(|lake| lake.id == id)
+    }
+
+    /// An ID that nothing had before.
+    pub(crate) fn next_id(&mut self) -> Id {
+        self.last_id += 1;
+        Id(self.last_id)
     }
 
     /// Adds a layer on top and gives it its ID.
     pub(crate) fn push(&mut self, layer: Layer) {
-        self.last_layer += 1;
-        let id = LayerId(self.last_layer);
+        let id = self.next_id();
         self.layers.push(Layer { id, ..layer });
     }
 
@@ -140,7 +153,10 @@ impl Scene {
         scene
     }
 
-    /// A volcanic island in the sea, eight kilometres across with its waters.
+    /// An island like Bali in small, eight kilometres across with its waters:
+    /// mountains in the north, lowland for towns in the south, a peninsula
+    /// behind a narrow neck, and small islands around it. The user drew the
+    /// map for it, docs/target-map.png.
     pub fn island() -> Self {
         let mut scene = Self::new(8192.0);
         scene.sea = Some(0.0);
@@ -148,47 +164,104 @@ impl Scene {
             azimuth: 118.0,
             elevation: 34.0,
         };
-        let on_land = |from: f32, fade: f32| MaskRule {
-            from,
-            fade,
-            ..MaskRule::new(MaskBy::Height)
+        let coast = Island {
+            depth: 60.0,
+            ..Default::default()
         };
         scene.push(named(
-            "Coast",
-            4,
+            "Main island",
+            3,
             LayerKind::Island(Island {
-                radius: 2750.0,
-                stretch: 1.35,
-                direction: 96.0,
-                height: 110.0,
-                depth: 120.0,
+                centre: vec2(0.0, -520.0),
+                radius: 2380.0,
+                stretch: 1.22,
+                direction: 90.0,
+                height: 45.0,
                 ruggedness: 0.55,
-                ..Default::default()
+                ..coast.clone()
             }),
         ));
-        scene.push(Layer {
-            mask: vec![on_land(35.0, 30.0)],
-            ..named(
-                "Highlands",
-                8,
-                LayerKind::Noise(Noise {
-                    height: 420.0,
-                    size: 2600.0,
-                    detail: 8.0,
-                    roughness: 0.55,
-                    weathering: 0.5,
-                    warp: 0.5,
-                    ..Noise::new(NoiseStyle::Ridges)
+        // Other land joins wherever it is higher than the sea floor.
+        let land = [
+            ("Narrow neck", 2, -330.0, 1900.0, 430.0, 2.4, 174.0, 14.0),
+            ("Peninsula", 7, -430.0, 2850.0, 660.0, 1.5, 98.0, 45.0),
+            (
+                "North-western isle",
+                3,
+                -3290.0,
+                -2050.0,
+                400.0,
+                1.8,
+                82.0,
+                45.0,
+            ),
+            (
+                "North-eastern isle",
+                5,
+                2730.0,
+                -2330.0,
+                280.0,
+                2.0,
+                96.0,
+                30.0,
+            ),
+            ("Eastern island", 6, 2730.0, 1650.0, 560.0, 1.5, 108.0, 90.0),
+            ("Little isle", 8, 1930.0, 2550.0, 220.0, 1.9, 100.0, 18.0),
+            ("Far isle", 9, 3180.0, 2640.0, 220.0, 1.7, 80.0, 22.0),
+        ];
+        for (name, seed, x, z, radius, stretch, direction, height) in land {
+            scene.push(Layer {
+                blend: Blend::Highest,
+                ..named(
+                    name,
+                    seed,
+                    LayerKind::Island(Island {
+                        centre: vec2(x, z),
+                        radius,
+                        stretch,
+                        direction,
+                        height,
+                        ruggedness: 0.6,
+                        ..coast.clone()
+                    }),
+                )
+            });
+        }
+        scene.push(named(
+            "Sea cliffs",
+            4,
+            LayerKind::Ridge(Ridge {
+                start: vec2(-1010.0, 2960.0),
+                end: vec2(60.0, 3130.0),
+                width: 330.0,
+                height: 75.0,
+                ruggedness: 0.6,
+            }),
+        ));
+        for (name, seed, x, z, radius, height) in [
+            ("Western peak", 5, -1650.0, -900.0, 950.0, 420.0),
+            ("Middle peak", 12, -850.0, -1230.0, 900.0, 380.0),
+            ("Northern peak", 7, -60.0, -1560.0, 820.0, 300.0),
+        ] {
+            scene.push(named(
+                name,
+                seed,
+                LayerKind::Mountain(Mountain {
+                    centre: vec2(x, z),
+                    radius,
+                    height,
+                    steepness: 0.65,
+                    ruggedness: 0.9,
                 }),
-            )
-        });
+            ));
+        }
         scene.push(named(
             "Volcano",
             3,
             LayerKind::Mountain(Mountain {
-                centre: vec2(950.0, -450.0),
-                radius: 2100.0,
-                height: 760.0,
+                centre: vec2(1100.0, -900.0),
+                radius: 1500.0,
+                height: 850.0,
                 steepness: 0.85,
                 ruggedness: 0.7,
             }),
@@ -197,36 +270,100 @@ impl Scene {
             "Volcano's mouth",
             9,
             LayerKind::Crater(Crater {
-                centre: vec2(950.0, -450.0),
-                radius: 170.0,
-                depth: 130.0,
+                centre: vec2(1100.0, -900.0),
+                radius: 140.0,
+                depth: 110.0,
                 rim: 10.0,
                 ruggedness: 0.5,
             }),
         ));
-        scene.push(named(
-            "Western ridge",
-            6,
-            LayerKind::Ridge(Ridge {
-                start: vec2(-2300.0, -150.0),
-                end: vec2(-350.0, -700.0),
-                width: 800.0,
-                height: 330.0,
-                ruggedness: 0.8,
-            }),
-        ));
+        // High ground between the peaks and the volcano. It slopes gently to the
+        // lowland, so that a road can climb it.
         scene.push(Layer {
-            mask: vec![on_land(3.0, 2.0)],
+            blend: Blend::Highest,
+            ..named(
+                "Highland",
+                2,
+                LayerKind::Plateau(Plateau {
+                    centre: vec2(-20.0, -880.0),
+                    radius: 1500.0,
+                    height: 225.0,
+                    edge: 0.75,
+                    ruggedness: 0.5,
+                }),
+            )
+        });
+        scene.push(Layer {
+            mask: vec![MaskRule {
+                from: 190.0,
+                fade: 130.0,
+                ..MaskRule::new(MaskBy::Height)
+            }],
+            ..named(
+                "Mountain ground",
+                8,
+                LayerKind::Noise(Noise {
+                    height: 150.0,
+                    size: 850.0,
+                    detail: 6.0,
+                    roughness: 0.55,
+                    weathering: 0.5,
+                    warp: 0.5,
+                    ..Noise::new(NoiseStyle::Ridges)
+                }),
+            )
+        });
+        scene.push(Layer {
+            mask: vec![MaskRule {
+                from: 4.0,
+                fade: 3.0,
+                ..MaskRule::new(MaskBy::Height)
+            }],
             ..named(
                 "Rolling ground",
                 11,
                 LayerKind::Noise(Noise {
-                    height: 22.0,
-                    size: 260.0,
-                    detail: 5.0,
+                    height: 7.0,
+                    size: 420.0,
+                    detail: 6.0,
                     ..Noise::new(NoiseStyle::Hills)
                 }),
             )
+        });
+        // An old crater at the foot of the volcano, with a lake in it.
+        scene.push(named(
+            "Old crater",
+            2,
+            LayerKind::Plateau(Plateau {
+                centre: vec2(30.0, -880.0),
+                radius: 720.0,
+                height: 235.0,
+                edge: 0.3,
+                ruggedness: 0.5,
+            }),
+        ));
+        for (name, seed, x, z, radius) in [
+            ("Lake bed, north", 6, 130.0, -1060.0, 340.0),
+            ("Lake bed, south", 3, -70.0, -740.0, 300.0),
+        ] {
+            scene.push(named(
+                name,
+                seed,
+                LayerKind::Crater(Crater {
+                    centre: vec2(x, z),
+                    radius,
+                    depth: 45.0,
+                    rim: 4.0,
+                    ruggedness: 0.9,
+                }),
+            ));
+        }
+        let id = scene.next_id();
+        scene.lakes.push(Lake {
+            id,
+            name: "Crater lake".into(),
+            place: vec2(130.0, -1060.0),
+            level: 231.0,
         });
         scene
     }

@@ -49,6 +49,7 @@ fn main() {
             scene: &scene,
             terrain: &terrain,
             heights,
+            pools: &[],
         };
         let view = View {
             camera,

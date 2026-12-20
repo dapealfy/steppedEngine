@@ -18,7 +18,7 @@ pub fn tools(ui: &mut Ui, brush: &mut Brush) {
                 Tool::Smooth => "Even out bumps",
                 Tool::Flatten => "Make the ground as high as where you begin",
                 Tool::Stamp => "Press a peak, a crater or another shape into the ground",
-                Tool::Mask => "",
+                Tool::Mask | Tool::Lake => "",
             });
         if button.clicked() {
             brush.tool = (!held).then_some(tool);
@@ -47,6 +47,15 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush) {
     let Some(tool) = brush.tool else {
         return;
     };
+    if tool == Tool::Lake {
+        title(ui, "Lake");
+        empty(
+            ui,
+            "Click into a hollow. It fills up to just below its rim.",
+        );
+        ui.add_space(14.0);
+        return;
+    }
     title(ui, "Brush");
     slider(
         ui,
@@ -97,7 +106,7 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush) {
             Tool::Smooth => "Press longer to smooth more.",
             Tool::Flatten => "Hold Shift to smooth.",
             Tool::Stamp => "Press, and drag it into place. Hold Option to press it in upside down.",
-            Tool::Mask => "Paints where the layer applies. Hold Option to erase.",
+            Tool::Mask | Tool::Lake => "Paints where the layer applies. Hold Option to erase.",
         },
     );
     ui.add_space(14.0);
@@ -116,7 +125,7 @@ pub fn point(ui: &Ui, viewport: &Response, bench: &Workbench<'_>) -> Option<Poin
     ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
     let place = bench
         .view
-        .place_under(at, viewport.rect, bench.heights, bench.scene.sea);
+        .place_under(at, viewport.rect, bench.ground.heights(), bench.scene.sea);
     let modifiers = ui.input(|input| input.modifiers);
     Some(Pointer {
         at: place.filter(|_| viewport.rect.contains(at)),

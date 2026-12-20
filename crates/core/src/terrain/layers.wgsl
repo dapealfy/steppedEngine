@@ -277,17 +277,18 @@ fn mask(at: vec2i) -> f32 {
     return weight;
 }
 
-// `value` is the layer's own height. The level blend pulls the terrain to
-// `level` instead, as far as the layer claims the spot.
+// `value` is what the layer adds. The other blends pull the ground to `level`,
+// as far as the layer claims the spot: nowhere beyond the outline of a shape.
 fn join(at: vec2i, value: f32, level: f32, claim: f32) {
     let ground = height(at);
     let amount = layer.strength * mask(at);
+    let pulled = mix(ground, level, claim);
     var joined = 0.0;
     switch layer.blend {
         case 0u: { joined = ground + amount * value; }
-        case 1u: { joined = mix(ground, max(ground, value), amount); }
-        case 2u: { joined = mix(ground, min(ground, value), amount); }
-        default: { joined = mix(ground, level, amount * claim); }
+        case 1u: { joined = mix(ground, max(ground, pulled), amount); }
+        case 2u: { joined = mix(ground, min(ground, pulled), amount); }
+        default: { joined = mix(ground, pulled, amount); }
     }
     textureStore(result, at, vec4f(joined, 0.0, 0.0, 0.0));
 }
@@ -358,6 +359,12 @@ fn flank(distance: f32, sharpness: f32) -> f32 {
     return mix(f * f * (3.0 - 2.0 * f), f * f, sharpness);
 }
 
+// Whether a shape can't reach a place, however uneven its outline is. Noise
+// is slow, so shapes only work it out where it matters.
+fn out_of_reach(distance: f32, unevenness: f32, reach: f32) -> bool {
+    return distance * (1.0 - 0.5 * unevenness) >= reach;
+}
+
 @compute @workgroup_size(8, 8)
 fn shape(@builtin(global_invocation_id) id: vec3u) {
     let at = vec2i(id.xy);
@@ -372,11 +379,17 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
         case 0u: {
             let rugged = layer.b.w;
             let q = (p - start) / size;
+            if out_of_reach(length(q), rugged * 1.1, 1.0) {
+                join(at, 0.0, 0.0, 0.0);
+                return;
+            }
             let uneven = bumps(q * 1.6, 5.0, seed) - 0.5;
             let distance = length(q) * (1.0 + rugged * 1.1 * uneven);
             // Around the summit the direction changes fast and the distance slowly,
-            // so the gullies spread out like rays.
-            let out = q / max(length(q), 1e-4);
+            // so the gullies spread out like rays. They bend on their way down.
+            let bent = (bumps(q * 1.1, 3.0, seed + 40u) - 0.5) * rugged * 3.0 * length(q);
+            let turned = vec2f(cos(bent) * q.x - sin(bent) * q.y, sin(bent) * q.x + cos(bent) * q.y);
+            let out = turned / max(length(q), 1e-4);
             let rays = gullies(out * 1.9 + q * 0.8, size * 0.4, tall * 0.4, seed);
             let cut = rugged * 0.45 * smoothstep(0.0, 0.45, length(q));
             let claim = flank(distance, layer.b.z) * (1.0 - cut * (1.0 - rays));
@@ -385,8 +398,17 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
         // Ridge
         case 1u: {
             let rugged = layer.b.z;
+            // Its crest wanders at most this far from the straight line.
+            let wander = rugged * size * 1.5;
+            let nearest = from_line(p, start, end).distance - 0.71 * wander;
+            if out_of_reach(nearest / size, rugged * 1.2, 1.0) {
+                join(at, 0.0, 0.0, 0.0);
+                return;
+            }
+            let bow = p / (size * 1.7);
+            let astray = vec2f(bumps(bow, 3.0, seed + 5u), bumps(bow, 3.0, seed + 77u)) - 0.5;
+            let near = from_line(p + astray * wander, start, end);
             let uneven = bumps(p / size * 0.8, 5.0, seed) - 0.5;
-            let near = from_line(p, start, end);
             let distance = near.distance / size * (1.0 + rugged * 1.2 * uneven);
             let crest = 1.0 + rugged * (bumps(p / size * 0.45, 3.0, seed + 9u) - 0.5);
             let down = vec2f(near.along * length(end - start), near.side * 0.35) / (size * 0.55);
@@ -398,6 +420,13 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
         // Canyon
         case 2u: {
             let winding = layer.b.w;
+            // It wanders at most this far from the straight line.
+            let astray = winding * size * 2.6 * 0.71;
+            let nearest = (from_line(p, start, end).distance - astray) / (size * 0.5);
+            if out_of_reach(nearest, 0.35, 1.0) {
+                join(at, 0.0, height(at), 1.0);
+                return;
+            }
             let q = p / (size * 3.2);
             let wander = vec2f(bumps(q, 2.0, seed), bumps(q, 2.0, seed + 77u)) - 0.5;
             let near = from_line(p + wander * winding * size * 2.6, start, end);
@@ -410,6 +439,10 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
         // Plateau
         case 3u: {
             let q = (p - start) / size;
+            if out_of_reach(length(q), layer.b.w * 0.8, 1.0) {
+                join(at, 0.0, tall, 0.0);
+                return;
+            }
             let uneven = bumps(q * 2.2, 6.0, seed) - 0.5;
             let distance = length(q) * (1.0 + layer.b.w * 0.8 * uneven);
             let claim = 1.0 - smoothstep(1.0 - layer.b.z, 1.0, distance);
@@ -424,6 +457,10 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
                 dot(offset, long_side) / sqrt(layer.a.z),
                 dot(offset, vec2f(-long_side.y, long_side.x)) * sqrt(layer.a.z),
             ) / size;
+            if out_of_reach(length(q), layer.b.w * 1.1, 1.4) {
+                join(at, -layer.b.z, -layer.b.z, 1.0);
+                return;
+            }
             let form = Form(octaves_between(size * 0.6, 12.0), 0.5, 0.0, 0.0, 0.0);
             let bays = hills(q * 1.6, form, seed) - 0.5;
             // 1 along the coast.
@@ -431,7 +468,10 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
             let inland = clamp(1.0 - distance, 0.0, 1.0);
             let offshore = clamp((distance - 1.0) / 0.4, 0.0, 1.0);
             // Flat beaches and shallows first, then steeper ground on both sides.
-            let land = tall * (0.3 * inland + 0.7 * inland * inland * (3.0 - 2.0 * inland));
+            let rise = 0.3 * inland + 0.7 * inland * inland * (3.0 - 2.0 * inland);
+            // However low the island is, its beaches end after some fifty metres.
+            let bank = min(5.0, tall) * (1.0 - exp(-inland * size / 55.0));
+            let land = mix(bank, tall, rise);
             let floor_depth = layer.b.z
                 * (0.25 * offshore + 0.75 * offshore * offshore * (3.0 - 2.0 * offshore));
             join(at, land - floor_depth, land - floor_depth, 1.0);
@@ -440,6 +480,10 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
         default: {
             let rim = layer.b.z;
             let q = (p - start) / size;
+            if out_of_reach(length(q), layer.b.w * 0.5, 2.0) {
+                join(at, 0.0, height(at), 1.0);
+                return;
+            }
             let uneven = bumps(q * 1.8, 6.0, seed) - 0.5;
             let distance = length(q) * (1.0 + layer.b.w * 0.5 * uneven);
             let bowl = mix(-tall, rim, smoothstep(0.12, 1.0, distance));

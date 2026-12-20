@@ -157,6 +157,43 @@ fn blends_join_layers_as_named() {
 }
 
 #[test]
+fn a_shape_leaves_the_ground_beyond_its_outline_alone() {
+    // A sea floor 50 m down, with shapes whose own heights start at zero.
+    let floor = Layer {
+        blend: Blend::Level,
+        ..Layer::new(LayerKind::Plateau(Plateau {
+            radius: 6000.0,
+            height: -50.0,
+            ruggedness: 0.0,
+            ..Default::default()
+        }))
+    };
+    let mesa = LayerKind::Plateau(Plateau {
+        radius: 300.0,
+        height: 80.0,
+        ..Default::default()
+    });
+    let volcano = mountain(Vec2::ZERO).kind;
+    let ridge = LayerKind::Ridge(Ridge {
+        start: vec2(-200.0, 0.0),
+        end: vec2(200.0, 0.0),
+        width: 150.0,
+        ..Default::default()
+    });
+    for kind in [mesa, volcano, ridge] {
+        let shape = Layer {
+            blend: Blend::Highest,
+            ..Layer::new(kind)
+        };
+        let field = build(&[floor.clone(), shape]);
+        assert!(field.height(0.0, 0.0) > 70.0);
+        for (x, z) in [(900.0, 0.0), (-900.0, 900.0), (0.0, -700.0)] {
+            assert_eq!(field.height(x, z), -50.0, "at {x}, {z}");
+        }
+    }
+}
+
+#[test]
 fn masks_limit_where_a_layer_applies() {
     // Raises the ground by 50 m wherever the rule accepts it.
     let raised = |rule: MaskRule| {

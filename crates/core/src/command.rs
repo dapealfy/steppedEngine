@@ -3,7 +3,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use crate::{Canvas, Layer, LayerId, LayerKind, MaskBy, Raster, Scene, Setting, Sun, Tile};
+use crate::{Canvas, Id, Lake, Layer, LayerKind, MaskBy, Raster, Scene, Setting, Sun, Tile};
 
 /// One change to a scene. Buttons, brush strokes and AI requests all become commands.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,23 +21,28 @@ pub enum Command {
     SetLayer(Layer),
     /// Replaces what is painted on a layer.
     Paint {
-        id: LayerId,
+        id: Id,
         on: Canvas,
         map: Arc<Raster>,
     },
     /// Moves a layer to a position, counted from the bottom.
     MoveLayer {
-        id: LayerId,
+        id: Id,
         position: usize,
     },
-    RemoveLayer(LayerId),
+    RemoveLayer(Id),
+    /// Puts water into a hollow. The scene chooses the ID.
+    AddLake(Lake),
+    /// Replaces the lake that has the same ID.
+    SetLake(Lake),
+    RemoveLake(Id),
 }
 
 /// What a command did.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Outcome {
-    /// The layer that was added or changed.
-    pub layer: Option<LayerId>,
+    /// The layer or lake that was added or changed.
+    pub id: Option<Id>,
 }
 
 impl Command {
@@ -58,6 +63,9 @@ impl Command {
             },
             Self::MoveLayer { .. } => "Reorder layers",
             Self::RemoveLayer(_) => "Delete a layer",
+            Self::AddLake(_) => "Add a lake",
+            Self::SetLake(_) => "Change a lake",
+            Self::RemoveLake(_) => "Delete a lake",
         }
     }
 
@@ -67,13 +75,14 @@ impl Command {
         match (self, earlier) {
             (Self::SetSun(_), Self::SetSun(_)) | (Self::SetSea(_), Self::SetSea(_)) => true,
             (Self::SetLayer(a), Self::SetLayer(b)) => a.id == b.id,
+            (Self::SetLake(a), Self::SetLake(b)) => a.id == b.id,
             _ => false,
         }
     }
 
     fn run(self, scene: &mut Scene) -> Result<Outcome, CommandError> {
         let resolution = scene.resolution() as usize;
-        let layer = match self {
+        let id = match self {
             Self::SetSun(sun) => {
                 check("sun azimuth", sun.azimuth, 0.0..=360.0)?;
                 check("sun elevation", sun.elevation, 0.0..=90.0)?;
@@ -95,8 +104,7 @@ impl Command {
                 if scene.layers.len() >= Scene::MAX_LAYERS {
                     return Err(CommandError::TooManyLayers);
                 }
-                scene.last_layer += 1;
-                layer.id = LayerId(scene.last_layer);
+                layer.id = scene.next_id();
                 let top = scene.layers.len();
                 let id = layer.id;
                 scene.layers.insert(position.unwrap_or(top).min(top), layer);
@@ -126,11 +134,32 @@ impl Command {
                 scene.layers.remove(find(scene, id)?);
                 None
             }
+            Self::AddLake(mut lake) => {
+                check_lake(&lake)?;
+                if scene.lakes.len() >= Scene::MAX_LAKES {
+                    return Err(CommandError::TooManyLakes);
+                }
+                lake.id = scene.next_id();
+                let id = lake.id;
+                scene.lakes.push(lake);
+                Some(id)
+            }
+            Self::SetLake(lake) => {
+                check_lake(&lake)?;
+                let index = find_lake(scene, lake.id)?;
+                let id = lake.id;
+                scene.lakes[index] = lake;
+                Some(id)
+            }
+            Self::RemoveLake(id) => {
+                scene.lakes.remove(find_lake(scene, id)?);
+                None
+            }
         };
         if scene.tiles().count() > Scene::MAX_TILES {
             return Err(CommandError::TooMuchPaint);
         }
-        Ok(Outcome { layer })
+        Ok(Outcome { id })
     }
 }
 
@@ -142,13 +171,15 @@ pub enum CommandError {
         value: f32,
         limits: RangeInclusive<f32>,
     },
-    NoSuchLayer(LayerId),
+    NoSuchLayer(Id),
+    NoSuchLake(Id),
     TooManyLayers,
+    TooManyLakes,
     TooManyRules {
         layer: String,
     },
     /// The layer has nothing of this kind to paint on.
-    NoCanvas(LayerId, Canvas),
+    NoCanvas(Id, Canvas),
     /// A painted map was made for a world of another size.
     WrongMap {
         layer: String,
@@ -169,8 +200,10 @@ impl fmt::Display for CommandError {
                 limits.start(),
                 limits.end()
             ),
-            Self::NoSuchLayer(LayerId(id)) => write!(f, "there is no layer {id}"),
+            Self::NoSuchLayer(Id(id)) => write!(f, "there is no layer {id}"),
+            Self::NoSuchLake(Id(id)) => write!(f, "there is no lake {id}"),
             Self::TooManyLayers => write!(f, "a scene holds {} layers", Scene::MAX_LAYERS),
+            Self::TooManyLakes => write!(f, "a scene holds {} lakes", Scene::MAX_LAKES),
             Self::TooManyRules { layer } => {
                 write!(
                     f,
@@ -178,10 +211,10 @@ impl fmt::Display for CommandError {
                     Layer::MAX_RULES
                 )
             }
-            Self::NoCanvas(LayerId(id), Canvas::Ground) => {
+            Self::NoCanvas(Id(id), Canvas::Ground) => {
                 write!(f, "layer {id} is not a sculpting layer")
             }
-            Self::NoCanvas(LayerId(id), Canvas::Mask) => {
+            Self::NoCanvas(Id(id), Canvas::Mask) => {
                 write!(f, "the mask of layer {id} has no painted rule")
             }
             Self::WrongMap { layer } => {
@@ -194,12 +227,30 @@ impl fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
-fn find(scene: &Scene, id: LayerId) -> Result<usize, CommandError> {
+fn find(scene: &Scene, id: Id) -> Result<usize, CommandError> {
     scene
         .layers
         .iter()
         .position(|layer| layer.id == id)
         .ok_or(CommandError::NoSuchLayer(id))
+}
+
+fn find_lake(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut lakes = scene.lakes.iter();
+    let found = lakes.position(|lake| lake.id == id);
+    found.ok_or(CommandError::NoSuchLake(id))
+}
+
+fn check_lake(lake: &Lake) -> Result<(), CommandError> {
+    for at in lake.place.to_array() {
+        let reach = -Scene::REACH..=Scene::REACH;
+        check(format!("{}: place", lake.name), at, reach)?;
+    }
+    check(
+        format!("{}: level", lake.name),
+        lake.level,
+        -1000.0..=4000.0,
+    )
 }
 
 fn check(
@@ -403,13 +454,22 @@ mod tests {
         Layer::new(LayerKind::Mountain(Mountain::default()))
     }
 
-    fn add(document: &mut Document, kind: LayerKind, position: Option<usize>) -> LayerId {
+    fn add(document: &mut Document, kind: LayerKind, position: Option<usize>) -> Id {
         let layer = Layer::new(kind);
         let outcome = document.apply(Command::AddLayer { layer, position });
-        outcome.unwrap().layer.unwrap()
+        outcome.unwrap().id.unwrap()
     }
 
-    fn order(document: &Document) -> Vec<LayerId> {
+    fn lake(level: f32) -> Lake {
+        Lake {
+            id: Id::default(),
+            name: "Lake".into(),
+            place: glam::Vec2::ZERO,
+            level,
+        }
+    }
+
+    fn order(document: &Document) -> Vec<Id> {
         document.scene().layers.iter().map(|l| l.id).collect()
     }
 
@@ -485,6 +545,12 @@ mod tests {
                 azimuth: 10.0,
                 elevation: 20.0,
             }),
+            Command::AddLake(lake(1.0)),
+            Command::SetLake(Lake {
+                id: Id(first.id.0 + 5),
+                ..lake(2.0)
+            }),
+            Command::RemoveLake(Id(first.id.0 + 5)),
         ] {
             document.apply(command).unwrap();
             assert_ne!(Some(document.scene()), scenes.last());
@@ -545,15 +611,15 @@ mod tests {
         let commands = vec![
             add.clone(),
             Command::SetSea(Some(5.0)),
-            Command::RemoveLayer(LayerId(99)),
+            Command::RemoveLayer(Id(99)),
         ];
         let refused = all(&mut document, commands);
-        assert_eq!(refused, Err(CommandError::NoSuchLayer(LayerId(99))));
+        assert_eq!(refused, Err(CommandError::NoSuchLayer(Id(99))));
         assert_eq!((document.scene(), document.can_undo()), (&before, None));
 
         let commands = vec![add.clone(), Command::SetSea(Some(5.0)), add];
         let outcomes = all(&mut document, commands).unwrap();
-        assert!(outcomes[0].layer.is_some() && outcomes[0].layer != outcomes[2].layer);
+        assert!(outcomes[0].id.is_some() && outcomes[0].id != outcomes[2].id);
         assert_eq!(document.undo(), Some("Make changes"));
         assert_eq!(*document.scene(), before);
         assert_eq!(document.can_undo(), None);
@@ -584,7 +650,7 @@ mod tests {
         let mut fussy = mountain();
         fussy.mask = vec![MaskRule::new(MaskBy::Height); Layer::MAX_RULES + 1];
         let mut stranger = mountain();
-        stranger.id = LayerId(99);
+        stranger.id = Id(99);
         let add = |layer| Command::AddLayer {
             layer,
             position: None,
@@ -596,11 +662,15 @@ mod tests {
             }),
             Command::SetLayer(too_high),
             Command::SetLayer(stranger),
-            Command::RemoveLayer(LayerId(99)),
+            Command::RemoveLayer(Id(99)),
             Command::MoveLayer {
-                id: LayerId(99),
+                id: Id(99),
                 position: 0,
             },
+            Command::AddLake(lake(f32::NAN)),
+            Command::SetLake(lake(5.0)),
+            // This is the mountain.
+            Command::RemoveLake(before.layers[0].id),
             add(nowhere),
             add(steep),
             add(fussy),

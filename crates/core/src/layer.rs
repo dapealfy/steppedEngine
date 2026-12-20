@@ -9,15 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::Raster;
 
-/// Names a layer for as long as its project exists.
+/// Names a part of a scene for as long as its project exists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct LayerId(pub u32);
+pub struct Id(pub u32);
 
 /// One step in building a terrain. It changes what the layers below it made.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
-    pub id: LayerId,
+    pub id: Id,
     pub name: String,
     pub visible: bool,
     /// How much of the layer's effect is used, from 0 to 1.
@@ -37,7 +37,7 @@ impl Layer {
     /// A layer that is not part of a scene yet. Adding it gives it an ID.
     pub fn new(kind: LayerKind) -> Self {
         Self {
-            id: LayerId::default(),
+            id: Id::default(),
             name: kind.label().into(),
             visible: true,
             strength: 1.0,
@@ -103,9 +103,9 @@ impl Layer {
 pub enum Blend {
     /// Adds its height to the terrain.
     Add,
-    /// Shows only where it is higher than the terrain.
+    /// Pulls the terrain up to its own height, but never down.
     Highest,
-    /// Shows only where it is lower than the terrain.
+    /// Pulls the terrain down to its own height, but never up.
     Lowest,
     /// Pulls the terrain towards its own height.
     Level,

@@ -1,4 +1,4 @@
-// Draws the sea as a plain, slightly rippled surface. Waves come later.
+// Draws the sea and the lakes as plain, slightly rippled surfaces. Waves come later.
 
 @group(1) @binding(0) var heights: texture_2d<f32>;
 
@@ -10,6 +10,28 @@ const EARTH = 6.36e6;
 struct Varyings {
     @builtin(position) position: vec4f,
     @location(0) world: vec3f,
+    // Height of the surface, which the sea keeps even where it bends with the Earth.
+    @location(1) @interpolate(flat) level: f32,
+    // 1 for lakes, 0 for the sea.
+    @location(2) @interpolate(flat) fresh: f32,
+}
+
+// A piece of a lake, from its north-western to its south-eastern corner.
+struct Strip {
+    @location(0) low: vec2f,
+    @location(1) high: vec2f,
+    @location(2) level: f32,
+}
+
+@vertex
+fn lake(@builtin(vertex_index) index: u32, strip: Strip) -> Varyings {
+    var corners = array<vec2f, 6>(
+        vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
+        vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
+    );
+    let p = mix(strip.low, strip.high, corners[index]);
+    let world = vec3f(p.x, strip.level, p.y);
+    return Varyings(frame.view_projection * vec4f(world, 1.0), world, strip.level, 1.0);
 }
 
 // Rings around the camera, from under it to beyond the horizon. Around the
@@ -29,10 +51,10 @@ fn sea(@builtin(vertex_index) index: u32) -> Varyings {
     let flat_until = length(frame.eye.xz) + 1.5 * frame.half_size;
     let beyond = max(radius - flat_until, 0.0);
     let world = vec3f(p.x, frame.sea - beyond * beyond / (2.0 * EARTH), p.y);
-    return Varyings(frame.view_projection * vec4f(world, 1.0), world);
+    return Varyings(frame.view_projection * vec4f(world, 1.0), world, frame.sea, 0.0);
 }
 
-fn sea_floor(p: vec2f) -> f32 {
+fn ground_below(p: vec2f) -> f32 {
     let last = vec2i(textureDimensions(heights)) - 1;
     let at = (p + frame.half_size) / frame.spacing;
     let cell = clamp(vec2i(floor(at)), vec2i(0), last - 1);
@@ -63,11 +85,13 @@ fn ripples(p: vec2f, metres: f32) -> vec2f {
 }
 
 @fragment
-fn shade_sea(in: Varyings) -> @location(0) vec4f {
-    // Red light is gone after a few metres of water, blue light much later.
-    const ABSORBED = vec3f(0.30, 0.055, 0.032);
-    const SAND = vec3f(0.42, 0.37, 0.27);
-    const DEEP = vec3f(0.005, 0.034, 0.058);
+fn shade_water(in: Varyings) -> @location(0) vec4f {
+    // Red light is gone after a few metres of water, blue light much later. In
+    // lakes the plants take most of the blue.
+    let absorbed = mix(vec3f(0.30, 0.055, 0.032), vec3f(0.42, 0.16, 0.22), in.fresh);
+    // Sand under the sea, and mud under lakes.
+    let bottom = mix(vec3f(0.42, 0.37, 0.27), vec3f(0.17, 0.15, 0.10), in.fresh);
+    let deep = mix(vec3f(0.005, 0.034, 0.058), vec3f(0.006, 0.026, 0.030), in.fresh);
 
     let world = in.world;
     let offset = frame.eye - world;
@@ -75,7 +99,7 @@ fn shade_sea(in: Varyings) -> @location(0) vec4f {
     let view = offset / metres;
 
     // The sea floor at the edge of the world continues outside it.
-    let depth = frame.sea - sea_floor(clamp(world.xz, vec2f(-frame.half_size), vec2f(frame.half_size)));
+    let depth = in.level - ground_below(clamp(world.xz, vec2f(-frame.half_size), vec2f(frame.half_size)));
 
     let lean = ripples(world.xz, metres);
     let normal = normalize(vec3f(-lean.x, 1.0, -lean.y));
@@ -86,8 +110,8 @@ fn shade_sea(in: Varyings) -> @location(0) vec4f {
     let arriving = light.sun * max(frame.sun.y, 0.0) * lit + skylight(vec3f(0.0, 1.0, 0.0));
     // Light goes down to the sand and comes back up at a slant.
     let path = max(depth, 0.0) * (1.0 + 1.0 / sqrt(1.0 - 0.56 * (1.0 - view.y * view.y)));
-    let left = exp(-ABSORBED * path);
-    let under = arriving / PI * (SAND * left + DEEP * (1.0 - left));
+    let left = exp(-absorbed * path);
+    let under = arriving / PI * (bottom * left + deep * (1.0 - left));
 
     var away = reflect(-view, normal);
     away.y = max(away.y, 0.02);

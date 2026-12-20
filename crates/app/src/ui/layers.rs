@@ -4,9 +4,7 @@ use egui::{
     Align, Align2, Button, ComboBox, CursorIcon, DragValue, FontId, Frame, Layout, Margin, Pos2,
     Rect, Response, RichText, Sense, Shape, Slider, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
 };
-use studio_core::{
-    Blend, Command, Layer, LayerId, LayerKind, MaskBy, MaskRule, Scene, Setting, Unit,
-};
+use studio_core::{Blend, Command, Id, Layer, LayerKind, MaskBy, MaskRule, Scene, Setting, Unit};
 
 use super::{
     ACCENT, CONTROL, QUIET, TEXT, Workbench, empty, numbers, percent_slider, row, slider, title,
@@ -32,7 +30,11 @@ pub fn list(ui: &mut Ui, bench: &mut Workbench<'_>) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let mut rows = Vec::new();
     for layer in layers.iter().rev() {
-        let response = layer_row(ui, layer, *bench.selected == Some(layer.id));
+        let kind = layer.kind.label();
+        // The kind is only worth showing when the name doesn't say it.
+        let note = if layer.name == kind { "" } else { kind };
+        let selected = *bench.selected == Some(layer.id);
+        let response = list_row(ui, &layer.name, note, Some(layer.visible), selected);
         if let Some(command) = act_on_row(&response, layer, bench.selected) {
             bench.commands.push(command);
         }
@@ -63,15 +65,22 @@ fn add_menu(ui: &mut Ui, bench: &mut Workbench<'_>) {
     }
 }
 
-fn position(scene: &Scene, id: LayerId) -> Option<usize> {
+fn position(scene: &Scene, id: Id) -> Option<usize> {
     scene.layers.iter().position(|layer| layer.id == id)
 }
 
-fn layer_row(ui: &mut Ui, layer: &Layer, selected: bool) -> Response {
+/// A row with a name, and a quiet note on the right. `visible` gives it an eye.
+pub fn list_row(
+    ui: &mut Ui,
+    name: &str,
+    note: &str,
+    visible: Option<bool>,
+    selected: bool,
+) -> Response {
     let size = vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response.widget_info(|| {
-        WidgetInfo::selected(egui::accesskit::Role::ListItem, true, selected, &layer.name)
+        WidgetInfo::selected(egui::accesskit::Role::ListItem, true, selected, name)
     });
     let painter = ui.painter_at(rect);
     let fill = if selected {
@@ -82,30 +91,30 @@ fn layer_row(ui: &mut Ui, layer: &Layer, selected: bool) -> Response {
     if let Some(fill) = fill {
         painter.rect_filled(rect, 5.0, fill);
     }
-    let ink = match (selected, layer.visible) {
+    let ink = match (selected, visible) {
         (true, _) => egui::Color32::WHITE,
-        (false, true) => TEXT,
-        (false, false) => QUIET,
+        (false, Some(false)) => QUIET,
+        (false, _) => TEXT,
     };
-    eye(&painter, eye_area(rect).center(), layer.visible, ink);
-    let left = eye_area(rect).right();
-    let kind = painter.text(
+    let left = match visible {
+        Some(visible) => {
+            eye(&painter, eye_area(rect).center(), visible, ink);
+            eye_area(rect).right()
+        }
+        None => rect.left() + 8.0,
+    };
+    let note = painter.text(
         rect.right_center() - vec2(8.0, 0.0),
         Align2::RIGHT_CENTER,
-        // The kind is only worth showing when the name doesn't say it.
-        if layer.name == layer.kind.label() {
-            ""
-        } else {
-            layer.kind.label()
-        },
+        note,
         FontId::proportional(11.0),
         if selected { ink } else { QUIET },
     );
-    let name_area = Rect::from_min_max(pos2(left, rect.top()), pos2(kind.left(), rect.bottom()));
+    let name_area = Rect::from_min_max(pos2(left, rect.top()), pos2(note.left(), rect.bottom()));
     painter.with_clip_rect(name_area).text(
         name_area.left_center(),
         Align2::LEFT_CENTER,
-        &layer.name,
+        name,
         FontId::proportional(13.0),
         ink,
     );
@@ -127,7 +136,7 @@ fn eye(painter: &egui::Painter, centre: Pos2, open: bool, ink: egui::Color32) {
     }
 }
 
-fn act_on_row(row: &Response, layer: &Layer, selected: &mut Option<LayerId>) -> Option<Command> {
+fn act_on_row(row: &Response, layer: &Layer, selected: &mut Option<Id>) -> Option<Command> {
     let mut command = None;
     if row.clicked() {
         let on_eye = row
@@ -163,7 +172,7 @@ fn manage_buttons(ui: &mut Ui, layer: &Layer) -> Option<Command> {
 }
 
 /// Lets a row be dragged to another place, and shows where it would land.
-fn reorder(ui: &Ui, rows: &[(LayerId, Response)]) -> Option<Command> {
+fn reorder(ui: &Ui, rows: &[(Id, Response)]) -> Option<Command> {
     let (from, (id, row)) = rows
         .iter()
         .enumerate()
@@ -218,8 +227,12 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
                         ui.selectable_value(&mut changed.blend, blend, blend.label())
                             .on_hover_text(match blend {
                                 Blend::Add => "Adds its height to the ground below",
-                                Blend::Highest => "Shows only where it is higher",
-                                Blend::Lowest => "Shows only where it is lower",
+                                Blend::Highest => {
+                                    "Pulls the ground up to its own height, never down"
+                                }
+                                Blend::Lowest => {
+                                    "Pulls the ground down to its own height, never up"
+                                }
                                 Blend::Level => "Pulls the ground to its own height",
                             });
                     }

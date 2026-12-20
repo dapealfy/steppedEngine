@@ -17,6 +17,7 @@ fn picture(scene: &Scene, camera: Camera) -> Vec<[u8; 4]> {
         scene,
         terrain: &terrain,
         heights: terrain.heights(),
+        pools: &[],
     };
     let view = View {
         camera,

@@ -3,7 +3,7 @@
 //! `cargo run --release -p studio-render --example frame_timing`
 
 use glam::{UVec2, uvec2, vec3};
-use studio_core::{Gpu, Scene, Terrain};
+use studio_core::{Gpu, Lake, Scene, Terrain};
 use studio_render::{Camera, GpuTimer, Renderer, View, World};
 
 const FRAMES: usize = 240;
@@ -19,10 +19,13 @@ fn main() {
     terrain.build(&gpu, &scene.layers);
     terrain.heights_now(&gpu);
     let heights = terrain.heights();
+    let fill = |lake: &Lake| lake.fill(heights, scene.sea);
+    let pools: Vec<_> = scene.lakes.iter().filter_map(fill).collect();
     let world = World {
         scene: &scene,
         terrain: &terrain,
         heights,
+        pools: &pools,
     };
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
 

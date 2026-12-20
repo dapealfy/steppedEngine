@@ -3,17 +3,17 @@
 mod camera;
 mod frame;
 mod ground;
-mod sea;
 mod sky;
 mod timer;
+mod water;
 
 use glam::{UVec2, Vec2, Vec4, vec4};
-use studio_core::{Gpu, HeightField, Scene, Terrain, read_texture};
+use studio_core::{Gpu, HeightField, Pool, Scene, Terrain, read_texture};
 
 use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
 use ground::{Ground, Selection, texture_entry};
-use sea::Sea;
 use sky::Sky;
+use water::Water;
 
 pub use camera::Camera;
 pub use timer::GpuTimer;
@@ -51,6 +51,8 @@ pub struct World<'a> {
     pub terrain: &'a Terrain,
     /// A copy of the terrain's heights, which may be a frame or two old.
     pub heights: &'a HeightField,
+    /// The water of the scene's lakes on this ground.
+    pub pools: &'a [Pool],
 }
 
 pub struct Renderer {
@@ -60,7 +62,7 @@ pub struct Renderer {
     light_group: wgpu::BindGroup,
     sky: Sky,
     ground: Ground,
-    sea: Sea,
+    water: Water,
     /// One view of the shadow texture for each cascade.
     shadow_maps: [wgpu::TextureView; CASCADES],
     sky_pipeline: wgpu::RenderPipeline,
@@ -182,7 +184,7 @@ impl Renderer {
             light_group,
             sky,
             ground,
-            sea: Sea::new(gpu, &scene_layout, LIGHT_FORMAT, DEPTH_FORMAT, SAMPLES),
+            water: Water::new(gpu, &scene_layout, LIGHT_FORMAT, DEPTH_FORMAT, SAMPLES),
             shadow_maps: std::array::from_fn(|layer| {
                 shadows.create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2),
@@ -222,6 +224,7 @@ impl Renderer {
         views.extend(&casting);
         let batches = self.ground.upload(gpu, &views);
         self.ground.show(gpu, world.terrain);
+        self.water.upload(gpu, world.pools);
 
         let half_height = (camera.fov * 0.5).tan();
         let uniforms = FrameUniforms {
@@ -299,9 +302,7 @@ impl Renderer {
         pass.set_bind_group(0, &self.frame_group, &[]);
         pass.set_bind_group(2, &self.light_group, &[]);
         self.ground.draw(&mut pass, &batches[0]);
-        if world.scene.sea.is_some() {
-            self.sea.draw(&mut pass);
-        }
+        self.water.draw(&mut pass, world.scene.sea.is_some());
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
     }

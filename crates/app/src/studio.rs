@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
 use egui_wgpu::ScreenDescriptor;
-use glam::{UVec2, uvec2};
-use studio_core::{Command, CommandError, Document, Gpu, HeightField, LayerId, Scene};
+use glam::{UVec2, uvec2, vec2};
+use studio_core::{Command, CommandError, Document, Gpu, HeightField, Id, Lake, Pool, Scene};
 use studio_render::{GpuTimer, Renderer, View, World};
 
-use crate::brush::{self, Brush, Hand, Pointer};
+use crate::brush::{self, Brush, Hand, Pointer, Tool};
 use crate::ground::Ground;
 use crate::navigate::{self, ViewState};
 use crate::perf::{Frame, Meter};
@@ -20,11 +20,13 @@ pub struct Studio {
     document: Document,
     ground: Ground,
     pub view: ViewState,
-    selected: Option<LayerId>,
+    selected: Option<Id>,
     brush: Brush,
     hand: Hand,
     /// The latest change made in the interface.
     last_change: Option<LastChange>,
+    /// What the user should know, and until when.
+    message: Option<(String, f64)>,
     meter: Meter,
     renderer: Renderer,
     timer: Option<GpuTimer>,
@@ -58,6 +60,7 @@ impl Studio {
             brush: Brush::default(),
             hand: Hand::default(),
             last_change: None,
+            message: None,
             meter: Meter::default(),
             renderer: Renderer::new(gpu, output_format),
             ground,
@@ -71,7 +74,7 @@ impl Studio {
     /// Leaves the current scene for another one.
     pub fn open(&mut self, gpu: &Gpu, scene: Scene) {
         if scene.size == self.ground.heights().size() {
-            self.ground.finish(gpu, &scene.layers);
+            self.ground.finish(gpu, &scene);
         } else {
             self.ground = Ground::new(gpu, &scene);
         }
@@ -98,10 +101,10 @@ impl Studio {
 
     /// Changes the scene. A layer that this adds is selected.
     pub fn apply(&mut self, command: Command) -> Result<(), CommandError> {
-        let adds = matches!(command, Command::AddLayer { .. });
+        let adds = matches!(command, Command::AddLayer { .. } | Command::AddLake(_));
         let outcome = self.document.apply(command)?;
         if adds {
-            self.selected = outcome.layer;
+            self.selected = outcome.id;
         }
         Ok(())
     }
@@ -127,7 +130,7 @@ impl Studio {
             self.apply(command.clone())
         };
         if let Err(error) = result {
-            eprintln!("refused: {error}");
+            self.tell(error.to_string());
         }
         self.last_change = Some(LastChange {
             command,
@@ -136,8 +139,50 @@ impl Studio {
         });
     }
 
+    /// Shows a message for some seconds.
+    fn tell(&mut self, message: String) {
+        const SECONDS: f64 = 6.0;
+        let now = self.ctx.input(|input| input.time);
+        self.message = Some((message, now + SECONDS));
+        self.ctx
+            .request_repaint_after(Duration::from_secs_f64(SECONDS));
+    }
+
+    /// Fills the hollow under the pointer, if it can hold a lake.
+    fn fill_hollow(&mut self, pointer: Option<Pointer>) {
+        /// How far below its rim a new lake ends, in metres.
+        const FREE: f32 = 0.5;
+        let pressed = pointer.filter(|pointer| pointer.pressed);
+        let Some(at) = pressed.and_then(|pointer| pointer.at) else {
+            return;
+        };
+        self.brush.tool = None;
+        let count = self.scene().lakes.len();
+        let mut lake = Lake {
+            id: Id::default(),
+            name: match count {
+                0 => "Lake".into(),
+                _ => format!("Lake {}", count + 1),
+            },
+            place: vec2(at.x, at.z),
+            level: Lake::BRIM,
+        };
+        let pool = lake.fill(self.heights(), self.scene().sea);
+        let Some(pool) = pool.filter(|pool| pool.depth > 2.0 * FREE) else {
+            self.tell("There is no hollow here to hold water. Lower the ground first.".into());
+            return;
+        };
+        lake.level = pool.brim - FREE;
+        if let Err(error) = self.apply(Command::AddLake(lake)) {
+            self.tell(error.to_string());
+        }
+    }
+
     /// Lets the brush do what the pointer asks for.
     fn sculpt(&mut self, gpu: &Gpu, pointer: Option<Pointer>) {
+        if self.brush.tool == Some(Tool::Lake) {
+            return self.fill_hollow(pointer);
+        }
         let seconds = self.ctx.input(|input| input.stable_dt.min(0.1));
         let made = self.hand.work(
             gpu,
@@ -150,7 +195,7 @@ impl Studio {
         match made {
             Ok(None) => {}
             Ok(layer) => self.selected = layer,
-            Err(error) => eprintln!("refused: {error}"),
+            Err(error) => self.tell(error.to_string()),
         }
         if pointer.is_some_and(|pointer| pointer.pressed) {
             // A brush goes on working while it is held still.
@@ -165,10 +210,10 @@ impl Studio {
             Action::New(scene) => self.open(gpu, scene),
         }
         self.last_change = None;
-        // The selected layer may be gone.
-        self.selected = self
-            .selected
-            .filter(|&id| self.document.scene().layer(id).is_some());
+        // What was selected may be gone.
+        let scene = self.document.scene();
+        self.selected
+            .take_if(|id| scene.layer(*id).is_none() && scene.lake(*id).is_none());
     }
 
     /// Moves the camera along the path that measurements use.
@@ -182,6 +227,7 @@ impl Studio {
             scene: self.document.scene(),
             terrain: self.ground.shown(),
             heights: self.ground.heights(),
+            pools: self.ground.pools(),
         };
         let view = View {
             camera: self.view.camera,
@@ -204,6 +250,8 @@ impl Studio {
         let started = Instant::now();
         let gpu_ms = self.timer.as_mut().and_then(|timer| timer.take(gpu));
 
+        let time = input.time.unwrap_or_default();
+        self.message.take_if(|(_, until)| *until <= time);
         let (mut commands, mut actions) = (Vec::new(), Vec::new());
         let mut pointer = None;
         let mut viewport = egui::Rect::NOTHING;
@@ -211,12 +259,13 @@ impl Studio {
             let mut bench = Workbench {
                 document: &self.document,
                 scene: self.document.scene(),
-                heights: self.ground.heights(),
+                ground: &self.ground,
                 view: &mut self.view,
                 selected: &mut self.selected,
                 brush: &mut self.brush,
                 pointer: &mut pointer,
                 reading: self.meter.reading(),
+                message: self.message.as_ref().map(|(text, _)| text.as_str()),
                 commands: &mut commands,
                 actions: &mut actions,
             };
@@ -230,8 +279,7 @@ impl Studio {
         }
         self.sculpt(gpu, pointer);
         let dragging = self.ctx.input(|input| input.pointer.any_down());
-        let layers = &self.document.scene().layers;
-        if self.ground.follow(gpu, layers, dragging) {
+        if self.ground.follow(gpu, self.document.scene(), dragging) {
             self.ctx.request_repaint();
         }
 
@@ -255,6 +303,7 @@ impl Studio {
             scene: self.document.scene(),
             terrain: self.ground.shown(),
             heights: self.ground.heights(),
+            pools: self.ground.pools(),
         };
         self.renderer.draw(
             gpu,
@@ -323,10 +372,20 @@ impl Studio {
     }
 }
 
+impl ui::Land for Ground {
+    fn heights(&self) -> &HeightField {
+        self.heights()
+    }
+
+    fn pool(&self, lake: Id) -> Option<&Pool> {
+        self.pool(lake)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2};
     use studio_core::Sun;
 
     /// The whole app without a window, driven by made-up input.
@@ -373,7 +432,7 @@ mod tests {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(
                     Pos2::ZERO,
-                    vec2(SIZE.x as f32, SIZE.y as f32),
+                    egui::vec2(SIZE.x as f32, SIZE.y as f32),
                 )),
                 time: Some(self.time),
                 events,
@@ -489,7 +548,7 @@ mod tests {
         let height = |rig: &Rig| rig.studio.heights().height(middle.x, middle.z);
         let level = height(&rig);
 
-        rig.studio.brush.tool = Some(crate::brush::Tool::Raise);
+        rig.studio.brush.tool = Some(Tool::Raise);
         press_in_the_middle(&mut rig, 30);
         let raised = height(&rig);
         assert!(raised > level + 3.0, "{level} became {raised}");
@@ -516,9 +575,34 @@ mod tests {
     }
 
     #[test]
+    fn a_click_fills_a_hollow_but_not_a_plain() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        rig.studio.brush.tool = Some(Tool::Lake);
+        press_in_the_middle(&mut rig, 1);
+        assert!(rig.studio.scene().lakes.is_empty());
+        let message = rig.studio.message.as_ref().unwrap();
+        assert!(message.0.contains("no hollow"), "{}", message.0);
+        assert_eq!(rig.studio.brush.tool, None);
+
+        rig.studio.brush.tool = Some(Tool::Lower);
+        press_in_the_middle(&mut rig, 60);
+        rig.studio.brush.tool = Some(Tool::Lake);
+        press_in_the_middle(&mut rig, 1);
+        let lake = rig.studio.scene().lakes[0].clone();
+        assert_eq!(rig.studio.selected, Some(lake.id));
+        let pool = rig.studio.ground.pool(lake.id).unwrap();
+        assert!((pool.surface - -0.5).abs() < 0.1, "{}", pool.surface);
+        assert!(pool.depth > 3.0 && pool.extent > 10_000.0, "{pool:?}");
+
+        rig.press(Key::Z, Modifiers::COMMAND);
+        assert!(rig.studio.ground.pools().is_empty());
+        assert_eq!(rig.studio.selected, None);
+    }
+
+    #[test]
     fn a_change_from_elsewhere_ends_a_stroke_without_harm() {
         let mut rig = Rig::new(Scene::new(1024.0));
-        rig.studio.brush.tool = Some(crate::brush::Tool::Raise);
+        rig.studio.brush.tool = Some(Tool::Raise);
         rig.frame(vec![Event::PointerMoved(MIDDLE)]);
         rig.frame(vec![rig.button(MIDDLE, true)]);
         (0..10).for_each(|_| rig.frame(vec![]));

@@ -1,6 +1,7 @@
-//! The terrain on screen, and the draft that stands in for it while it changes.
+//! The terrain on screen with its lakes, and the draft that stands in for it
+//! while it changes.
 
-use studio_core::{Gpu, HeightField, Layer, Scene, Terrain};
+use studio_core::{Gpu, HeightField, Id, Lake, Layer, Pool, Scene, Terrain};
 
 /// Height samples along each side of a draft. Few enough to follow a slider.
 const DRAFT_RESOLUTION: u32 = 1025;
@@ -15,6 +16,20 @@ pub struct Ground {
     drafting: bool,
     /// Whether the newest heights are those of the draft.
     drafted: bool,
+    /// Goes up whenever other heights become the newest.
+    revision: u64,
+    lakes: Lakes,
+}
+
+/// The water in the lakes, and what it was worked out from.
+#[derive(Default)]
+struct Lakes {
+    lakes: Vec<Lake>,
+    sea: Option<f32>,
+    revision: u64,
+    /// One for each lake that isn't dry.
+    ids: Vec<Id>,
+    pools: Vec<Pool>,
 }
 
 impl Ground {
@@ -24,8 +39,10 @@ impl Ground {
             draft: Terrain::new(gpu, scene.size, DRAFT_RESOLUTION),
             drafting: false,
             drafted: false,
+            revision: 0,
+            lakes: Lakes::default(),
         };
-        ground.finish(gpu, &scene.layers);
+        ground.finish(gpu, scene);
         ground
     }
 
@@ -47,17 +64,48 @@ impl Ground {
         }
     }
 
+    /// The water in the lakes.
+    pub fn pools(&self) -> &[Pool] {
+        &self.lakes.pools
+    }
+
+    /// The water of one lake, unless it is dry.
+    pub fn pool(&self, lake: Id) -> Option<&Pool> {
+        let mut ids = self.lakes.ids.iter();
+        let index = ids.position(|&id| id == lake)?;
+        Some(&self.lakes.pools[index])
+    }
+
+    /// Fills the lakes again if they or the ground have changed.
+    fn fill_lakes(&mut self, scene: &Scene) {
+        let known = &self.lakes;
+        let current = (&known.lakes, known.sea, known.revision);
+        if current == (&scene.lakes, scene.sea, self.revision) {
+            return;
+        }
+        let fill = |lake: &Lake| Some((lake.id, lake.fill(self.heights(), scene.sea)?));
+        let (ids, pools) = scene.lakes.iter().filter_map(fill).unzip();
+        self.lakes = Lakes {
+            lakes: scene.lakes.clone(),
+            sea: scene.sea,
+            revision: self.revision,
+            ids,
+            pools,
+        };
+    }
+
     /// The full terrain, if it is up to date in every way.
     pub fn finished(&self, layers: &[Layer]) -> Option<&Terrain> {
         let current = self.terrain.shows(layers) && !self.terrain.heights_pending();
         current.then_some(&self.terrain)
     }
 
-    /// Follows the layers a little further. Painted ground keeps up with the
+    /// Follows the scene a little further. Painted ground keeps up with the
     /// brush. Anything else shows as a draft while it is dragged, because the
     /// full terrain would be out of date before it is done. Returns whether
     /// there is more to come.
-    pub fn follow(&mut self, gpu: &Gpu, layers: &[Layer], dragging: bool) -> bool {
+    pub fn follow(&mut self, gpu: &Gpu, scene: &Scene, dragging: bool) -> bool {
+        let layers = &scene.layers;
         if !self.terrain.touch_up(gpu, layers) && !dragging {
             self.terrain.build_some(gpu, layers, STEPS_PER_FRAME);
         }
@@ -71,17 +119,23 @@ impl Ground {
             &mut self.terrain
         };
         // Until the heights of one have arrived, those of the other are closer.
-        if shown.take_heights(gpu) || !shown.heights_pending() {
+        let came = shown.take_heights(gpu);
+        let pending = shown.heights_pending();
+        if came || (!pending && self.drafted != self.drafting) {
             self.drafted = self.drafting;
+            self.revision += 1;
         }
-        self.drafting || shown.heights_pending()
+        self.fill_lakes(scene);
+        self.drafting || pending
     }
 
     /// Builds the full terrain at once and waits for its heights.
-    pub fn finish(&mut self, gpu: &Gpu, layers: &[Layer]) -> &Terrain {
-        self.terrain.build(gpu, layers);
+    pub fn finish(&mut self, gpu: &Gpu, scene: &Scene) -> &Terrain {
+        self.terrain.build(gpu, &scene.layers);
         self.terrain.heights_now(gpu);
         (self.drafting, self.drafted) = (false, false);
+        self.revision += 1;
+        self.fill_lakes(scene);
         &self.terrain
     }
 }

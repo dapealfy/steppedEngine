@@ -6,6 +6,7 @@
 mod brush;
 mod command;
 mod gpu;
+mod lake;
 mod layer;
 mod raster;
 mod readback;
@@ -15,6 +16,7 @@ mod terrain;
 pub use brush::{Stamp, Stroke, Touch};
 pub use command::{Command, CommandError, Document, Outcome};
 pub use gpu::Gpu;
+pub use lake::{Lake, Pool};
 pub use layer::*;
 pub use raster::{Area, Raster, Tile};
 pub use readback::read_texture;
