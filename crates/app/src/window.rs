@@ -397,6 +397,7 @@ impl MainWindow {
         surface.configure(&gpu.device, &config);
 
         let mut studio = Studio::new(gpu, FORMAT, scene);
+        studio.load_library(gpu);
         if let Some(flight) = flight {
             studio.view.resolution = flight.resolution;
         }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/render", "crates/mcp", "crates/app"]
+members = ["crates/core", "crates/assets", "crates/render", "crates/mcp", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 studio-core = { path = "crates/core" }
+studio-assets = { path = "crates/assets" }
 studio-render = { path = "crates/render" }
 studio-mcp = { path = "crates/mcp" }
 
@@ -34,6 +35,9 @@ rfd = { version = "0.18.0", default-features = false }
 
 bytemuck = { version = "1.25", features = ["derive"] }
 png = "0.18.1"
+zune-jpeg = "0.5.17"
+# Compresses textures on the processor; its GPU half would bring a second wgpu.
+block_compression = { version = "0.11.0", default-features = false, features = ["bc15", "bc7"] }
 jpeg-encoder = "0.7.1"
 pollster = "1.0"
 libc = "0.2"

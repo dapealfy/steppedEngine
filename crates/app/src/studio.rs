@@ -107,6 +107,16 @@ impl Studio {
         }
     }
 
+    /// Loads textures and models. Without them the app works, but looks plain.
+    pub fn load_library(&mut self, gpu: &Gpu) {
+        if let Err(problem) = self.renderer.load(gpu, &studio_assets::library()) {
+            eprintln!("{problem}");
+            self.tell(
+                "Textures are missing. Run scripts/fetch-assets.py, then cargo run --release --bin prepare-assets.".into(),
+            );
+        }
+    }
+
     /// Leaves the current scene for another one.
     pub fn open(&mut self, gpu: &Gpu, scene: Scene) {
         if scene.size == self.ground.heights().size() {

@@ -1,3 +1,5 @@
 /target/
 /shots/
 .DS_Store
+/assets/downloads/
+/assets/library/

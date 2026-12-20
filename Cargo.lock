@@ -206,6 +206,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "block_compression"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5ca8c67a97492f3c8263ce18d307053f8aa657e8ecbf191484676bb25ae5f4a"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2598,6 +2607,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "studio-assets"
+version = "0.1.0"
+dependencies = [
+ "block_compression",
+ "bytemuck",
+ "png",
+ "serde",
+ "serde_json",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "studio-core"
 version = "0.1.0"
 dependencies = [
@@ -2631,6 +2652,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "png",
+ "studio-assets",
  "studio-core",
  "wgpu",
 ]
@@ -2691,6 +2713,7 @@ dependencies = [
  "pollster",
  "rfd",
  "serde_json",
+ "studio-assets",
  "studio-core",
  "studio-mcp",
  "studio-render",

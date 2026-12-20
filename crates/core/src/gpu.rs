@@ -16,8 +16,10 @@ impl Gpu {
         });
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-        // Only the performance readout needs timestamps, so run without them if they are missing.
-        let required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        // Run without those that are missing: the performance readout needs timestamps,
+        // and the textures of the ground are compressed.
+        let required_features = adapter.features()
+            & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TEXTURE_COMPRESSION_BC);
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("Terrain Studio"),

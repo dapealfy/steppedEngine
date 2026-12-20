@@ -7,7 +7,7 @@
 @group(1) @binding(1) var surface: texture_2d<f32>;
 @group(1) @binding(2) var surface_sampler: sampler;
 
-const QUADS = 64u;
+const QUADS = 32u;
 
 struct Patch {
     // World position of the north-west corner.
@@ -131,28 +131,138 @@ fn wall(@builtin(vertex_index) index: u32, tile: Patch) -> Varyings {
     return Varyings(frame.view_projection * vec4f(world, 1.0), world, 1u);
 }
 
-// Colours. These are plain stand-ins until there are materials.
+// Materials
 
-fn ground_colour(world: vec3f, normal: vec3f, curvature: f32) -> vec3f {
+struct Place {
+    world: vec3f,
+    // From here to the next pixel of the screen on the right and below.
+    dx: vec3f,
+    dy: vec3f,
+    normal: vec3f,
+    // Metres to the camera.
+    away: f32,
+}
+
+struct Covering {
+    colour: vec3f,
+    height: f32,
+    // How its relief leans, as an offset to the normal.
+    bump: vec3f,
+    roughness: f32,
+}
+
+// Lays a material onto the ground. On steep slopes a picture seen from above
+// would be drawn out, so there it is seen from the sides instead.
+fn lay(kind: u32, at: Place) -> Covering {
+    let roughness = materials[kind].roughness;
+    let above = Spot(at.world.xz, at.dx.xz, at.dy.xz);
+    let craggy = kind == ROCK || kind == MOSSY || kind == SCREE;
+    if !craggy || at.normal.y > 0.92 {
+        let it = grain(kind, above, at.away);
+        return Covering(it.colour, it.height, vec3f(it.lean.x, 0.0, -it.lean.y), roughness);
+    }
+    var weights = pow(abs(at.normal), vec3f(4.0));
+    weights = max(weights / (weights.x + weights.y + weights.z) - 0.1, vec3f(0.0));
+    weights /= weights.x + weights.y + weights.z;
+    var sum = Covering(vec3f(0.0), 0.0, vec3f(0.0), roughness);
+    if weights.y > 0.0 {
+        let it = grain(kind, above, at.away);
+        sum.colour += weights.y * it.colour;
+        sum.height += weights.y * it.height;
+        sum.bump += weights.y * vec3f(it.lean.x, 0.0, -it.lean.y);
+    }
+    // Pictures of the sides stand upright: their top is up.
+    let down = vec2f(1.0, -1.0);
+    if weights.x > 0.0 {
+        let side = Spot(at.world.zy * down, at.dx.zy * down, at.dy.zy * down);
+        let it = grain(kind, side, at.away);
+        sum.colour += weights.x * it.colour;
+        sum.height += weights.x * it.height;
+        sum.bump += weights.x * vec3f(0.0, it.lean.y, it.lean.x);
+    }
+    if weights.z > 0.0 {
+        let side = Spot(at.world.xy * down, at.dx.xy * down, at.dy.xy * down);
+        let it = grain(kind, side, at.away);
+        sum.colour += weights.z * it.colour;
+        sum.height += weights.z * it.height;
+        sum.bump += weights.z * vec3f(it.lean.x, it.lean.y, 0.0);
+    }
+    return sum;
+}
+
+// How much there is of each material.
+fn shares(world: vec3f, normal: vec3f, curvature: f32) -> array<f32, KINDS> {
     let p = world.xz;
     let broad = patches(p / 90.0) * 0.6 + patches(p / 23.0 + 7.3) * 0.4;
     let fine = patches(p / 3.1) * 0.6 + patches(p / 0.7 + 3.1) * 0.4;
-    let rock = mix(vec3f(0.150, 0.138, 0.125), vec3f(0.245, 0.228, 0.205), broad * 0.6 + fine * 0.4);
-    let grass = mix(vec3f(0.060, 0.078, 0.026), vec3f(0.120, 0.118, 0.048), broad);
-    let soil = mix(vec3f(0.135, 0.108, 0.075), vec3f(0.190, 0.160, 0.115), fine);
-    let snow = vec3f(0.78, 0.81, 0.85);
+    let flat_enough = normal.y + (broad - 0.5) * 0.10 + (fine - 0.5) * 0.06 - curvature * 0.05;
+    let uneven = world.y + (broad - 0.5) * 160.0;
 
-    let rough = (broad - 0.5) * 0.10 + (fine - 0.5) * 0.05 - curvature * 0.05;
-    let flat_enough = normal.y + rough;
-    var colour = mix(rock, soil, smoothstep(0.74, 0.82, flat_enough));
-    let alpine = smoothstep(250.0, 400.0, world.y + (broad - 0.5) * 160.0);
-    colour = mix(colour, mix(grass, soil, alpine * 0.8), smoothstep(0.82, 0.90, flat_enough));
-    // Above the sea the climate is warm, so snow only lies where there is none.
-    let cold = frame.snow * smoothstep(400.0, 470.0, world.y + (broad - 0.5) * 140.0 + (fine - 0.5) * 30.0);
-    colour = mix(colour, snow, cold * smoothstep(0.66, 0.78, flat_enough));
-    let sand = mix(vec3f(0.40, 0.35, 0.25), vec3f(0.50, 0.45, 0.34), fine);
-    let beach = 1.0 - smoothstep(2.0, 4.5, world.y - frame.sea + (broad - 0.5) * 3.0);
-    return mix(colour, sand, beach * smoothstep(0.80, 0.93, flat_enough));
+    // Where it is warm, plants hold on to much steeper ground and grow higher up.
+    let bare = mix(0.66, 0.79, frame.snow);
+    let rocky = 1.0 - smoothstep(bare - 0.04, bare + 0.03, flat_enough);
+    let loose = (1.0 - rocky) * (1.0 - smoothstep(bare + 0.03, bare + 0.11, flat_enough));
+    let green = 1.0 - rocky - loose;
+    let high = mix(smoothstep(430.0, 640.0, uneven), smoothstep(250.0, 400.0, uneven), frame.snow);
+    let damp = (1.0 - high) * smoothstep(0.3, 0.6, broad) * (1.0 - 0.7 * frame.snow);
+
+    var result = array<f32, KINDS>();
+    result[MOSSY] = rocky * damp;
+    result[ROCK] = rocky * (1.0 - damp);
+    result[SCREE] = loose * mix(0.35, 0.9, high) + green * high * 0.75;
+    result[SOIL] = loose * mix(0.65, 0.1, high) + green * 0.45 * smoothstep(0.58, 0.8, fine);
+    let leafy = smoothstep(0.62, 0.85, patches(p / 31.0 + 3.7)) * (1.0 - 0.8 * frame.snow);
+    result[LITTER] = green * (1.0 - high) * leafy * 0.45;
+    result[GRASS] = green * (1.0 - high) * (1.0 - 0.45 * leafy);
+
+    // Snow lies where it is cold and not too steep.
+    let cold = frame.snow * smoothstep(400.0, 470.0, uneven + (fine - 0.5) * 30.0)
+        * smoothstep(0.62, 0.76, flat_enough);
+    // Beaches, with pebbles where they get steeper and here and there in between.
+    let above = world.y - frame.sea;
+    let shore = 1.0 - smoothstep(2.0, 7.0, above + (broad - 0.5) * 4.0 + (fine - 0.5) * 2.0);
+    let gentle = smoothstep(0.80, 0.93, flat_enough);
+    let stony = max(1.0 - gentle, 0.8 * smoothstep(0.66, 0.78, patches(p / 37.0 + 11.9)));
+    for (var i = 0u; i < KINDS; i++) {
+        result[i] *= (1.0 - cold) * (1.0 - shore * mix(0.4, 1.0, gentle));
+    }
+    result[SNOW] += cold;
+    result[SAND] += shore * gentle * (1.0 - stony);
+    result[PEBBLES] += shore * stony * mix(0.4, 1.0, gentle);
+    return result;
+}
+
+// The two materials that there is most of. Where they meet, the higher one
+// shows, the way stones stick out of sand.
+fn covering(at: Place, curvature: f32) -> Covering {
+    var all = shares(at.world, at.normal, curvature);
+    var first = 0u;
+    var second = 1u;
+    if all[1] > all[0] {
+        first = 1u;
+        second = 0u;
+    }
+    for (var i = 2u; i < KINDS; i++) {
+        if all[i] > all[first] {
+            second = first;
+            first = i;
+        } else if all[i] > all[second] {
+            second = i;
+        }
+    }
+    let top = lay(first, at);
+    let share = all[second] / max(all[first] + all[second], 1e-4);
+    if share < 0.14 {
+        return top;
+    }
+    let other = lay(second, at);
+    let t = smoothstep(-0.15, 0.15, (share - 0.5) * 1.8 + (other.height - top.height) * 0.6);
+    return Covering(
+        mix(top.colour, other.colour, t),
+        mix(top.height, other.height, t),
+        mix(top.bump, other.bump, t),
+        mix(top.roughness, other.roughness, t),
+    );
 }
 
 // The measuring grid
@@ -191,34 +301,49 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         / (2.0 * frame.half_size + frame.spacing);
     let measured = textureSample(surface, surface_sampler, uv);
     let footprint = fwidth(in.world.xz);
-    let facing = cross(dpdy(in.world), dpdx(in.world));
+    let dx = dpdx(in.world);
+    let dy = dpdy(in.world);
+    let away = length(in.world - frame.eye);
+    let view = (frame.eye - in.world) / away;
 
     var normal = normalize(vec3f(-measured.x, 1.0, -measured.y));
     var open = measured.w;
-    var colour = ground_colour(in.world, normal, measured.z);
-    if frame.grid > 0.0 {
-        colour = measuring_grid(colour, in.world.xz, footprint);
-    }
+    var colour = vec3f(0.0);
+    var roughness = 0.95;
+    var bump = vec3f(0.0);
     if in.wall == 1u {
-        normal = normalize(facing);
+        normal = normalize(cross(dy, dx));
         open = 0.8;
         let bands = patches(vec2f(in.world.y / 6.0, 0.5)) * 0.6 + patches(vec2f(in.world.y / 1.7, 9.5)) * 0.4;
         colour = mix(vec3f(0.080, 0.066, 0.052), vec3f(0.135, 0.112, 0.088), bands);
+    } else {
+        let it = covering(Place(in.world, dx, dy, normal, away), measured.z);
+        let slow = patches(in.world.xz / 210.0 + 5.1) * 0.6 + patches(in.world.xz / 61.0) * 0.4;
+        colour = it.colour * (0.82 + 0.36 * slow);
+        bump = it.bump;
+        // Gaps between stones and leaves see less of the sky.
+        open *= 0.65 + 0.35 * smoothstep(0.05, 0.5, it.height);
+        // The waves keep the lowest part of the beach wet.
+        let wet = 1.0 - smoothstep(0.15, 0.9, in.world.y - frame.sea + 0.4 * it.height);
+        colour *= 1.0 - 0.45 * wet;
+        roughness = mix(it.roughness, 0.4, wet);
+    }
+    if frame.grid > 0.0 {
+        colour = measuring_grid(colour, in.world.xz, footprint);
     }
 
     // Far away the mesh is coarser than these normals, so some would face away from
     // the camera and draw dark outlines along crests. Turn those back to its side.
-    let view = normalize(frame.eye - in.world);
     normal = normalize(normal + view * max(0.05 - dot(normal, view), 0.0));
+    let detailed = normalize(normal + bump);
 
-    let toward_sun = max(dot(normal, frame.sun), 0.0);
-    var arriving = surroundings(normal, open);
-    if toward_sun > 0.0 {
-        arriving += light.sun * toward_sun * sun_reaches(in.world, normal);
+    var lit = 0.0;
+    if dot(detailed, frame.sun) > 0.0 {
+        lit = sun_reaches(in.world, normal);
     }
-    let distance = length(in.world - frame.eye);
+    let seen = reflected(colour, roughness, detailed, view, open, lit);
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
-    let seen = through_air(colour / PI * arriving, screen, distance);
-    return vec4f(with_brush(seen * light.exposure, in.world.xz), 1.0);
+    let finished = through_air(seen, screen, away) * light.exposure;
+    return vec4f(with_brush(finished, in.world.xz), 1.0);
 }

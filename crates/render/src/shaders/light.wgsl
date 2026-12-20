@@ -36,6 +36,26 @@ fn surroundings(n: vec3f, open: f32) -> vec3f {
     return skylight(n) * open + light.ground.rgb * (1.0 - open * (0.5 + 0.5 * n.y));
 }
 
+// What a surface throws back towards the camera. `open` is how much of the sky
+// it can see, and `lit` how much of the sun reaches it.
+fn reflected(colour: vec3f, roughness: f32, n: vec3f, view: vec3f, open: f32, lit: f32) -> vec3f {
+    let toward_sun = max(dot(n, frame.sun), 0.0);
+    let toward_eye = max(dot(n, view), 0.05);
+    let middle = normalize(view + frame.sun);
+    // Gloss of the sun (GGX, with Hammon's approximation for its shadowing).
+    let a = roughness * roughness;
+    let facing = max(dot(n, middle), 0.0);
+    let spread = facing * facing * (a * a - 1.0) + 1.0;
+    let mirrored = 0.04 + 0.96 * pow(1.0 - max(dot(view, middle), 0.0), 5.0);
+    let hidden = mix(2.0 * toward_sun * toward_eye, toward_sun + toward_eye, a);
+    let gloss = a * a / (PI * spread * spread) * mirrored * 0.5 / max(hidden, 0.01);
+    let sun = light.sun * toward_sun * lit * (colour / PI + gloss);
+    // Gloss of the sky, as if all of it were as bright as that part of it.
+    let grazing = 0.04 + max(0.96 - roughness, 0.0) * pow(1.0 - toward_eye, 5.0);
+    let sky = skylight(reflect(-view, n)) * grazing * open / PI;
+    return sun + sky + colour / PI * surroundings(n, open);
+}
+
 fn cascade_shadow(index: u32, world: vec3f, normal: vec3f) -> f32 {
     let cascade = frame.cascades[index];
     // Looking up a little off the surface keeps it from shading itself.

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 studio-core.workspace = true
+studio-assets.workspace = true
 studio-render.workspace = true
 studio-mcp.workspace = true
 wgpu.workspace = true

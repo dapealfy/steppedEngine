@@ -181,9 +181,26 @@ impl Scene {
                 ..coast.clone()
             }),
         ));
+        // A narrow neck flows into the coasts on both sides, between two bays.
+        scene.push(Layer {
+            blend: Blend::Highest,
+            ..named(
+                "Narrow neck",
+                2,
+                LayerKind::Island(Island {
+                    centre: vec2(-330.0, 1900.0),
+                    radius: 1100.0,
+                    stretch: 1.0,
+                    direction: 174.0,
+                    height: 14.0,
+                    ruggedness: 0.85,
+                    waist: 0.76,
+                    ..coast.clone()
+                }),
+            )
+        });
         // Other land joins wherever it is higher than the sea floor.
         let land = [
-            ("Narrow neck", 2, -330.0, 1900.0, 430.0, 2.4, 174.0, 14.0),
             ("Peninsula", 7, -430.0, 2850.0, 660.0, 1.5, 98.0, 45.0),
             (
                 "North-western isle",

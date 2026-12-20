@@ -63,6 +63,31 @@ fn small_islands_lie_around_the_main_one() {
     assert!(large[0].0 > 14.0 && large[1].0 < 2.0, "{large:?}");
 }
 
+/// How wide the land around a place is, from its western to its eastern coast.
+fn width_at(ground: &HeightField, x: f32, z: f32) -> f32 {
+    let coast = |direction: f32| {
+        let steps = (0..).map(|step| step as f32 * 4.0);
+        let mut dry = steps.take_while(|step| ground.height(x + direction * step, z) > 0.0);
+        dry.by_ref().last().unwrap_or(0.0)
+    };
+    coast(-1.0) + coast(1.0)
+}
+
+/// Land laid straight across two coasts meets them in square corners.
+#[test]
+fn the_neck_widens_into_the_land_on_both_sides() {
+    let (_, ground) = &*ISLAND;
+    let width = |z: i32| width_at(ground, -330.0, z as f32);
+    let narrowest = (1720..=2200)
+        .step_by(20)
+        .map(width)
+        .fold(f32::MAX, f32::min);
+    let (north, south) = (width(1720), width(2200));
+    println!("{north} m in the north, {narrowest} m at least, {south} m in the south");
+    assert!((350.0..650.0).contains(&narrowest));
+    assert!(north > 1.2 * narrowest && south > 1.5 * narrowest);
+}
+
 #[test]
 fn there_is_flat_land_for_towns() {
     let (_, ground) = &*ISLAND;

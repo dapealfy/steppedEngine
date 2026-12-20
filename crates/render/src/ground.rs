@@ -1,6 +1,7 @@
 //! Draws the terrain as patches that get finer towards the camera. See ground.wgsl.
 
 use std::ops::Range;
+use std::path::Path;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec3};
@@ -8,9 +9,12 @@ use studio_core::{Gpu, HeightField, Terrain};
 use wgpu::util::DeviceExt;
 
 use crate::frame::Volume;
+use crate::surfaces::Surfaces;
 
-/// Quads a side of a patch. Matches ground.wgsl.
-const QUADS: u32 = 64;
+/// Quads a side of a patch. Matches ground.wgsl. The nearest are half a metre
+/// wide, four to each height sample of a large world. Finer ones show nothing
+/// more, but become smaller than a pixel, and then pixels are shaded repeatedly.
+const QUADS: u32 = 32;
 /// How far from the camera the finest level of detail is used through a normal
 /// lens, in metres. Each level reaches four times the width of its patches.
 const FINEST_REACH: f32 = 4.0 * HeightField::TILE;
@@ -165,6 +169,7 @@ pub struct Ground {
     /// The maps of the terrain drawn last, and the height map they belong to.
     maps: Option<(wgpu::Texture, wgpu::BindGroup)>,
     surface_sampler: wgpu::Sampler,
+    surfaces: Surfaces,
     ground: wgpu::RenderPipeline,
     wall: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
@@ -192,6 +197,20 @@ impl Ground {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                scans(3),
+                scans(4),
+                for_shading(
+                    5,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+                for_shading(
+                    6,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let source = concat!(
@@ -199,6 +218,7 @@ impl Ground {
             include_str!("shaders/atmosphere.wgsl"),
             include_str!("shaders/light.wgsl"),
             include_str!("shaders/noise.wgsl"),
+            include_str!("shaders/surfaces.wgsl"),
             include_str!("shaders/ground.wgsl"),
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -276,6 +296,7 @@ impl Ground {
             }),
             patches: patch_buffer(device, 1024),
             maps: None,
+            surfaces: Surfaces::plain(gpu),
             surface_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("surface"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -286,6 +307,14 @@ impl Ground {
             }),
             layout,
         }
+    }
+
+    /// Takes the textures of the ground from the library.
+    pub fn load(&mut self, gpu: &Gpu, library: &Path) -> Result<(), String> {
+        let path = library.join(studio_assets::ground::FILE);
+        self.surfaces = Surfaces::load(gpu, &path)?;
+        self.maps = None;
+        Ok(())
     }
 
     /// Chooses the terrain that the next draws show.
@@ -314,6 +343,22 @@ impl Ground {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.surface_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.surfaces.colours),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&self.surfaces.normals),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&self.surfaces.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: self.surfaces.materials.as_entire_binding(),
                 },
             ],
         });
@@ -403,6 +448,27 @@ fn patch_indices() -> Vec<u16> {
             [nw, sw, ne, ne, sw, se]
         })
         .collect()
+}
+
+fn for_shading(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty,
+        count: None,
+    }
+}
+
+/// A stack of textures with one layer for every scan.
+fn scans(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    for_shading(
+        binding,
+        wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+    )
 }
 
 pub fn texture_entry(
@@ -540,7 +606,7 @@ mod tests {
             let offset = Vec2::new(eye.x, eye.z) - patch.origin;
             offset.min_element() >= 0.0 && offset.max_element() < patch.quad * QUADS as f32
         });
-        assert_eq!(under.unwrap().quad, 0.25);
+        assert_eq!(under.unwrap().quad, 0.5);
     }
 
     #[test]

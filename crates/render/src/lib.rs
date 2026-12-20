@@ -4,8 +4,11 @@ mod camera;
 mod frame;
 mod ground;
 mod sky;
+mod surfaces;
 mod timer;
 mod water;
+
+use std::path::Path;
 
 use glam::{UVec2, Vec2, Vec4, vec4};
 use studio_core::{Gpu, HeightField, Pool, Scene, Terrain, read_texture};
@@ -200,6 +203,12 @@ impl Renderer {
             smooth,
             image: None,
         }
+    }
+
+    /// Takes the prepared textures from a folder. Until then, and if that fails,
+    /// everything has plain colours.
+    pub fn load(&mut self, gpu: &Gpu, library: &Path) -> Result<(), String> {
+        self.ground.load(gpu, library)
     }
 
     /// What [`Renderer::picture`] returns and [`Renderer::show`] draws onto.

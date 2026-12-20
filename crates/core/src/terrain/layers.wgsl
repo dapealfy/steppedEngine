@@ -31,6 +31,7 @@ struct Layer {
     // Their meaning depends on the pass.
     a: vec4f,
     b: vec4f,
+    c: vec4f,
     mask: array<Rule, 4>,
 }
 
@@ -457,20 +458,24 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
                 dot(offset, long_side) / sqrt(layer.a.z),
                 dot(offset, vec2f(-long_side.y, long_side.x)) * sqrt(layer.a.z),
             ) / size;
-            if out_of_reach(length(q), layer.b.w * 1.1, 1.4) {
+            // A waist pulls both coasts in, most of all in the middle.
+            let pinch = 1.0 - layer.c.x * (1.0 - smoothstep(0.0, 0.8, abs(q.x)));
+            let outward = length(vec2f(q.x, q.y / pinch));
+            if out_of_reach(outward, layer.b.w * 1.1, 1.0 + 0.4 / pinch) {
                 join(at, -layer.b.z, -layer.b.z, 1.0);
                 return;
             }
             let form = Form(octaves_between(size * 0.6, 12.0), 0.5, 0.0, 0.0, 0.0);
             let bays = hills(q * 1.6, form, seed) - 0.5;
             // 1 along the coast.
-            let distance = length(q) * (1.0 + layer.b.w * 1.1 * bays);
+            let distance = outward * (1.0 + layer.b.w * 1.1 * bays);
             let inland = clamp(1.0 - distance, 0.0, 1.0);
-            let offshore = clamp((distance - 1.0) / 0.4, 0.0, 1.0);
+            // The waist leaves slopes as they are, so the bays beside it stay shallow.
+            let offshore = clamp((distance - 1.0) * pinch / 0.4, 0.0, 1.0);
             // Flat beaches and shallows first, then steeper ground on both sides.
             let rise = 0.3 * inland + 0.7 * inland * inland * (3.0 - 2.0 * inland);
             // However low the island is, its beaches end after some fifty metres.
-            let bank = min(5.0, tall) * (1.0 - exp(-inland * size / 55.0));
+            let bank = min(5.0, tall) * (1.0 - exp(-inland * pinch * size / 55.0));
             let land = mix(bank, tall, rise);
             let floor_depth = layer.b.z
                 * (0.25 * offshore + 0.75 * offshore * offshore * (3.0 - 2.0 * offshore));

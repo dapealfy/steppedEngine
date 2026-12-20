@@ -32,6 +32,7 @@ pub struct Parameters {
     pub extent: [u32; 2],
     pub a: [f32; 4],
     pub b: [f32; 4],
+    pub c: [f32; 4],
     pub mask: [Rule; Layer::MAX_RULES],
 }
 

@@ -139,18 +139,23 @@ impl Step {
             }
         }
         let (mut own_map, mut picture) = (None, None);
+        // Only islands have more numbers than fit into the other two.
+        let mut c = [0.0; 4];
         let (style, pass, a, b) = match &layer.kind {
-            LayerKind::Island(it) => (
-                5,
-                Pass::Shape,
-                [
-                    it.centre.x,
-                    it.centre.y,
-                    it.stretch,
-                    it.direction.to_radians(),
-                ],
-                [it.radius, it.height, it.depth, it.ruggedness],
-            ),
+            LayerKind::Island(it) => {
+                c[0] = it.waist;
+                (
+                    5,
+                    Pass::Shape,
+                    [
+                        it.centre.x,
+                        it.centre.y,
+                        it.stretch,
+                        it.direction.to_radians(),
+                    ],
+                    [it.radius, it.height, it.depth, it.ruggedness],
+                )
+            }
             LayerKind::Noise(noise) => (
                 match noise.style {
                     NoiseStyle::Hills => 0,
@@ -222,6 +227,7 @@ impl Step {
             }
         };
         (parameters.style, parameters.a, parameters.b) = (style, a, b);
+        parameters.c = c;
         Self {
             pass,
             parameters,

@@ -28,6 +28,9 @@ fn main() {
         pools: &pools,
     };
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
+    if let Err(problem) = renderer.load(&gpu, &studio_assets::library()) {
+        println!("without textures: {problem}");
+    }
 
     // Once around the world: close to the ground, and from high above it.
     for (name, height, radius, pitch) in [

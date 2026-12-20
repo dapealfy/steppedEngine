@@ -188,9 +188,13 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
             let viewport = ui.allocate_rect(ui.max_rect(), Sense::drag());
             brush::shortcuts(ui, bench.brush);
             let brush_in_hand = bench.brush.tool.is_some();
-            bench
-                .view
-                .navigate(ui, &viewport, bench.ground.heights(), brush_in_hand);
+            bench.view.navigate(
+                ui,
+                &viewport,
+                bench.ground.heights(),
+                bench.scene.sea,
+                brush_in_hand,
+            );
             *bench.pointer = brush::point(ui, &viewport, bench);
             axes(
                 &ui.painter_at(viewport.rect),
@@ -250,7 +254,7 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
         ui.selectable_value(&mut view.mode, Mode::Orbit, "Orbit")
             .on_hover_text("Circle the spot in the middle of the view");
         ui.selectable_value(&mut view.mode, Mode::Fly, "Fly")
-            .on_hover_text("Move freely through the scene");
+            .on_hover_text("Glide over the ground with W A S D, like in a city builder");
         divider(ui);
         brush::tools(ui, brush);
         if ui
@@ -403,14 +407,8 @@ fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut V
     {
         view.camera.fov = degrees.to_radians();
     }
-    slider(
-        ui,
-        "Fly speed",
-        Slider::new(&mut view.fly_speed, 1.0..=500.0)
-            .logarithmic(true)
-            .fixed_decimals(0)
-            .suffix(" m/s"),
-    );
+    percent_slider(ui, "Fly speed", &mut view.fly_speed, 0.25..=4.0)
+        .on_hover_text("How fast W A S D move the view. High up it always moves faster.");
 
     ui.add_space(14.0);
     title(ui, "Viewport");
@@ -469,7 +467,7 @@ fn status(ui: &mut Ui, bench: &Workbench<'_>) {
         let hint = match (bench.brush.tool, bench.view.mode) {
             (Some(_), _) => "Drag to paint, two fingers or the right button to look around, [ and ] for the size, Esc to stop",
             (None, Mode::Orbit) => "Drag or use two fingers to orbit, add Shift to pan, pinch to zoom",
-            (None, Mode::Fly) => "W A S D to move, Q and E for down and up, Shift to hurry, drag to look",
+            (None, Mode::Fly) => "W A S D to move, Q E to turn, R F to tilt, two fingers or Z X to zoom, drag to look around, Shift to hurry",
         };
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let (text, color) = match bench.message {
@@ -771,7 +769,7 @@ mod tests {
         let mut rig = Rig::new();
         let before = rig.viewport;
         rig.view.camera.eye = glam::vec3(-20000.0, 20000.0, -20000.0);
-        rig.view.fly_speed = 500.0;
+        rig.view.fly_speed = 4.0;
         rig.scene.sun.azimuth = 360.0;
         for _ in 0..100 {
             rig.frame(vec![]);
@@ -831,39 +829,116 @@ mod tests {
         assert!(rig.view.camera.distance < 0.8 * before.distance);
     }
 
-    #[test]
-    fn keys_fly_only_in_fly_mode() {
-        let mut rig = Rig::new();
-        let press = |pressed| Event::Key {
-            key: Key::W,
+    fn key(key: Key, pressed: bool) -> Event {
+        Event::Key {
+            key,
             physical_key: None,
             pressed,
             repeat: false,
             modifiers: Modifiers::NONE,
-        };
+        }
+    }
+
+    /// A rig that flies 100 m above level ground and looks north, half way down.
+    fn flying() -> Rig {
+        let mut rig = Rig::new();
+        rig.view.mode = Mode::Fly;
+        rig.view.camera =
+            Camera::looking_at(glam::vec3(0.0, 100.0, 100.0), glam::vec3(0.0, 0.0, 0.0));
+        rig
+    }
+
+    /// Holds a key down for a second, lets go of it and waits until all is still.
+    fn hold(rig: &mut Rig, held: Key) {
+        rig.frame(vec![key(held, true)]);
+        (0..60).for_each(|_| rig.frame(vec![]));
+        rig.frame(vec![key(held, false)]);
+        (0..60).for_each(|_| rig.frame(vec![]));
+    }
+
+    #[test]
+    fn keys_fly_only_in_fly_mode() {
+        let mut rig = flying();
+        rig.view.mode = Mode::Orbit;
         let before = rig.view.camera;
-        rig.frame(vec![press(true)]);
-        rig.frame(vec![]);
+        hold(&mut rig, Key::W);
         assert_eq!(rig.view.camera, before);
 
         rig.view.mode = Mode::Fly;
-        for _ in 0..60 {
-            rig.frame(vec![]);
-        }
-        let moved = rig.view.camera.eye - before.eye;
-        // A second at 60 m/s, less the moment it takes to get going.
-        assert!(
-            (48.0..60.0).contains(&moved.dot(before.forward())),
-            "{moved}"
-        );
-
-        rig.frame(vec![press(false)]);
-        for _ in 0..60 {
-            rig.frame(vec![]);
+        for (held, right, ahead) in [
+            (Key::W, 0.0, 1.0),
+            (Key::D, 1.0, 0.0),
+            (Key::ArrowDown, 0.0, -1.0),
+            (Key::ArrowLeft, -1.0, 0.0),
+        ] {
+            let before = rig.view.camera;
+            hold(&mut rig, held);
+            let moved = rig.view.camera.eye - before.eye;
+            // Level, and as fast as the height of 100 m makes it.
+            assert!(moved.y.abs() < 0.1, "{held:?}: {moved}");
+            let expected = glam::vec3(right, 0.0, -ahead) * 75.0;
+            assert!(moved.distance(expected) < 8.0, "{held:?}: {moved}");
+            assert_eq!(rig.view.camera.heading, before.heading);
         }
         let stopped = rig.view.camera;
         rig.frame(vec![]);
         assert_eq!(rig.view.camera, stopped);
+    }
+
+    #[test]
+    fn flying_is_faster_high_up() {
+        let mut distances = [10.0, 400.0].map(|height| {
+            let mut rig = flying();
+            let camera = &mut rig.view.camera;
+            *camera =
+                Camera::looking_at(glam::vec3(0.0, height, height), glam::vec3(0.0, 0.0, 0.0));
+            let before = camera.eye;
+            hold(&mut rig, Key::W);
+            rig.view.camera.eye.distance(before)
+        });
+        distances.sort_by(f32::total_cmp);
+        assert!(distances[1] > 10.0 * distances[0], "{distances:?}");
+    }
+
+    #[test]
+    fn flying_turns_tilts_and_zooms_around_the_middle_of_the_view() {
+        for (held, turns, tilts, nearer) in [
+            (Key::E, 1.0, 0.0, 0.0),
+            (Key::Q, -1.0, 0.0, 0.0),
+            (Key::F, 0.0, -1.0, 0.0),
+            (Key::Z, 0.0, 0.0, 1.0),
+            (Key::X, 0.0, 0.0, -1.0),
+        ] {
+            let mut rig = flying();
+            let before = rig.view.camera;
+            let held_place = in_the_middle(&before);
+            hold(&mut rig, held);
+            let after = rig.view.camera;
+            let turned = (after.heading - before.heading + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            let sign = |value: f32| {
+                if value.abs() < 0.05 {
+                    0.0
+                } else {
+                    value.signum()
+                }
+            };
+            let zoomed = before.eye.distance(held_place) - after.eye.distance(held_place);
+            let done = [turned, after.pitch - before.pitch, zoomed * 0.01].map(sign);
+            assert_eq!(done, [turns, tilts, nearer], "{held:?}");
+            assert!(in_the_middle(&after).distance(held_place) < 1.0, "{held:?}");
+        }
+    }
+
+    #[test]
+    fn two_fingers_zoom_while_flying() {
+        let mut rig = flying();
+        let before = rig.view.camera;
+        rig.scroll(MouseWheelUnit::Point, vec2(0.0, 60.0));
+        let after = rig.view.camera;
+        assert!(after.eye.y < 0.8 * before.eye.y, "{}", after.eye);
+        assert_eq!(after.heading, before.heading);
     }
 
     #[test]

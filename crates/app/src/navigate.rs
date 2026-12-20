@@ -16,6 +16,7 @@ pub const ABOVE: (f32, f32) = (0.0, -90.0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Orbit,
+    /// Glides over the ground with the keys of city builders.
     Fly,
 }
 
@@ -24,9 +25,13 @@ pub enum Mode {
 pub struct ViewState {
     pub camera: Camera,
     pub mode: Mode,
-    /// Metres per second.
+    /// How fast the keys move the view, as a multiple of the usual speed.
     pub fly_speed: f32,
-    velocity: Vec3,
+    /// What the keys do right now, from -1 to 1: right, ahead, turn, tilt and
+    /// zoom. It follows them softly.
+    motion: [f32; 5],
+    /// Metres that the view still has to rise to follow the ground.
+    rise: f32,
     pub grid: bool,
     /// Scene pixels per window pixel, along each side.
     pub resolution: f32,
@@ -39,8 +44,9 @@ impl ViewState {
         let mut view = Self {
             camera: Camera::default(),
             mode: Mode::Orbit,
-            fly_speed: 60.0,
-            velocity: Vec3::ZERO,
+            fly_speed: 1.0,
+            motion: [0.0; 5],
+            rise: 0.0,
             grid: false,
             resolution: 1.0,
             // About right for a new window; the first frame sets the real size.
@@ -54,6 +60,7 @@ impl ViewState {
     pub fn show_world(&mut self, heights: &HeightField, sea: Option<f32>, from: (f32, f32)) {
         let aspect = self.drawn.x as f32 / self.drawn.y as f32;
         self.camera = overview(heights, sea, from, self.camera.fov, aspect);
+        self.rise = 0.0;
     }
 
     /// A steady flight in a circle, low over the ground, for measurements.
@@ -83,6 +90,7 @@ impl ViewState {
         ui: &Ui,
         viewport: &Response,
         heights: &HeightField,
+        sea: Option<f32>,
         brush_in_hand: bool,
     ) {
         // egui sometimes lays a frame out twice, but the camera must move only once.
@@ -93,9 +101,12 @@ impl ViewState {
             self.follow_drag(ui, viewport, heights);
         }
         self.follow_trackpad(ui, viewport, heights);
-        self.follow_keys(ui);
+        self.follow_keys(ui, heights, sea);
 
-        let lowest = lowest_eye(self.camera.eye, heights);
+        let mut lowest = lowest_eye(self.camera.eye, heights);
+        if let (Mode::Fly, Some(sea)) = (self.mode, sea) {
+            lowest = lowest.max(sea + CLEARANCE);
+        }
         if self.camera.eye.y < lowest {
             let pivot = self.camera.pivot();
             self.camera.eye.y = lowest;
@@ -122,7 +133,8 @@ impl ViewState {
         }
     }
 
-    /// Two fingers turn the view, pinching zooms. A mouse wheel zooms.
+    /// Two fingers turn the view, or zoom while flying. Pinching and a mouse
+    /// wheel always zoom.
     fn follow_trackpad(&mut self, ui: &Ui, viewport: &Response, heights: &HeightField) {
         let Some(pointer) = viewport.hover_pos() else {
             return;
@@ -151,8 +163,10 @@ impl ViewState {
                 match self.mode {
                     _ if modifiers.shift => self.camera.pan(delta / viewport.rect.height()),
                     Mode::Orbit => self.swing(delta),
-                    // The view follows the fingers, the way a page scrolls.
-                    Mode::Fly => self.swing(-delta),
+                    Mode::Fly => {
+                        let factor = (-0.006 * delta.y).exp();
+                        self.zoom(factor, pointer, viewport.rect, heights);
+                    }
                 }
             }
         }
@@ -161,38 +175,99 @@ impl ViewState {
         }
     }
 
-    fn follow_keys(&mut self, ui: &Ui) {
+    /// W A S D and the arrows glide over the ground, Q and E turn, R and F tilt,
+    /// Z and X zoom.
+    fn follow_keys(&mut self, ui: &Ui, heights: &HeightField, sea: Option<f32>) {
+        /// Radians in a second.
+        const TURN: f32 = 1.4;
         let listening = self.mode == Mode::Fly && !ui.ctx().egui_wants_keyboard_input();
         let (wish, dt) = ui.input(|input| {
-            let axis =
-                |plus, minus| f32::from(input.key_down(plus)) - f32::from(input.key_down(minus));
-            let direction = vec3(
-                axis(Key::D, Key::A),
-                axis(Key::E, Key::Q),
-                axis(Key::W, Key::S),
+            let held = |keys: &[Key]| f32::from(keys.iter().any(|&key| input.key_down(key)));
+            let axis = |plus: &[Key], minus: &[Key]| held(plus) - held(minus);
+            let hurry = if input.modifiers.shift { 3.0 } else { 1.0 };
+            let glide = vec2(
+                axis(&[Key::D, Key::ArrowRight], &[Key::A, Key::ArrowLeft]),
+                axis(&[Key::W, Key::ArrowUp], &[Key::S, Key::ArrowDown]),
             );
-            let hurry = if input.modifiers.shift { 4.0 } else { 1.0 };
+            let glide = glide.normalize_or_zero() * hurry;
+            let wish = [
+                glide.x,
+                glide.y,
+                axis(&[Key::E], &[Key::Q]),
+                axis(&[Key::R], &[Key::F]),
+                axis(&[Key::Z], &[Key::X]),
+            ];
             let moving = listening && !input.modifiers.command;
-            let wish = direction.normalize_or_zero() * hurry * f32::from(moving);
-            (wish * self.fly_speed, input.stable_dt.min(0.1))
+            (
+                if moving { wish } else { [0.0; 5] },
+                input.stable_dt.min(0.1),
+            )
         });
+        let still = [0.0; 5];
+        if wish != still && self.motion == still {
+            self.aim_at_ground(heights);
+        }
         // Ease in and out of motion over about a tenth of a second.
-        self.velocity = self.velocity.lerp(wish, 1.0 - (-10.0 * dt).exp());
-        if self.velocity.length() < 0.01 * self.fly_speed {
-            self.velocity = Vec3::ZERO;
-        } else {
-            self.camera.fly(self.velocity * dt);
+        for (now, wish) in self.motion.iter_mut().zip(wish) {
+            *now += (wish - *now) * (1.0 - (-10.0 * dt).exp());
+            if wish == 0.0 && now.abs() < 0.01 {
+                *now = 0.0;
+            }
+        }
+        let moves = self.motion != still;
+        if moves {
+            let [right, ahead, turn, tilt, nearer] = self.motion;
+            let eye = self.camera.eye;
+            let ground = lowest_eye(eye, heights).max(sea.unwrap_or(f32::MIN));
+            // What is further away has to pass faster to look as fast.
+            let speed = self.fly_speed * (5.0 + 0.7 * (eye.y - ground).max(0.0));
+            self.glide(vec2(right, ahead) * speed * dt, heights, sea);
+            self.camera.orbit(vec2(turn, tilt) * TURN * dt);
+            self.camera
+                .zoom((-1.5 * nearer * dt).exp(), self.camera.pivot());
+        }
+        self.follow_ground(dt);
+        if moves || self.rise != 0.0 {
             ui.ctx().request_repaint();
         }
     }
 
+    /// Moves level over the ground, by metres to the right and ahead. The middle
+    /// of the view never leaves the world.
+    fn glide(&mut self, metres: Vec2, heights: &HeightField, sea: Option<f32>) {
+        let (sin, cos) = self.camera.heading.sin_cos();
+        let pivot = self.camera.pivot();
+        let from = vec2(pivot.x, pivot.z);
+        let to = from + vec2(cos, sin) * metres.x + vec2(sin, -cos) * metres.y;
+        let edge = (0.5 * heights.size()).max(from.abs().max_element());
+        let to = to.clamp(Vec2::splat(-edge), Vec2::splat(edge));
+        let level = |at: Vec2| heights.height(at.x, at.y).max(sea.unwrap_or(f32::MIN));
+        self.camera.eye += vec3(to.x - from.x, 0.0, to.y - from.y);
+        self.rise += level(to) - level(from);
+    }
+
+    /// Lets the view rise and sink with the ground in its middle, softly enough
+    /// to pass over bumps.
+    fn follow_ground(&mut self, dt: f32) {
+        let part = if self.mode == Mode::Orbit {
+            0.0
+        } else if self.rise.abs() < 0.02 {
+            self.rise
+        } else {
+            self.rise * (1.0 - (-6.0 * dt).exp())
+        };
+        self.camera.eye.y += part;
+        self.rise = if self.mode == Mode::Orbit {
+            0.0
+        } else {
+            self.rise - part
+        };
+    }
+
     /// Turns the view with a pointer that moved by `points`, right and down.
     fn swing(&mut self, points: Vec2) {
-        let angles = vec2(points.x, -points.y) * RADIANS_PER_POINT;
-        match self.mode {
-            Mode::Orbit => self.camera.orbit(angles),
-            Mode::Fly => self.camera.turn(angles),
-        }
+        self.camera
+            .orbit(vec2(points.x, -points.y) * RADIANS_PER_POINT);
     }
 
     /// Direction through a point of the viewport. It is one metre long ahead.
@@ -237,11 +312,25 @@ impl ViewState {
         self.camera.zoom(factor, about);
     }
 
-    /// Orbits the spot in the middle of the view from now on, if there is ground there.
+    /// Turns around the spot in the middle of the view from now on, if there is
+    /// ground there.
     fn aim_at_ground(&mut self, heights: &HeightField) {
         let Camera { eye, .. } = self.camera;
-        if let Some(point) = heights.raycast(eye, self.camera.forward(), Camera::MAX_DISTANCE) {
-            self.camera.set_distance(point.distance(eye));
+        let ground = heights.raycast(eye, self.camera.forward(), Camera::MAX_DISTANCE);
+        let ahead = ground.map(|point| point.distance(eye));
+        match self.mode {
+            Mode::Orbit => {
+                if let Some(ahead) = ahead {
+                    self.camera.set_distance(ahead);
+                }
+            }
+            // Low over the ground, the middle of the view may be a mountain far
+            // away, or the sky. Nobody wants to be flung around that.
+            Mode::Fly => {
+                let above = eye.y - lowest_eye(eye, heights);
+                let most = 10.0 + 6.0 * above.max(0.0);
+                self.camera.set_distance(ahead.unwrap_or(most).min(most));
+            }
         }
     }
 }
@@ -309,4 +398,55 @@ fn land(heights: &HeightField, sea: f32) -> Option<(Vec3, Vec3)> {
             (top > sea).then(|| (corner, corner + vec3(width, top - sea, width)))
         })
         .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ground that rises to the east, one metre for every eight.
+    fn incline() -> HeightField {
+        let side = 257;
+        let heights = (0..side * side).map(|index| (index % side) as f32);
+        HeightField::new(2048.0, side, heights.collect())
+    }
+
+    #[test]
+    fn gliding_keeps_the_height_above_the_ground() {
+        let ground = incline();
+        let mut view = ViewState::new(&ground, None);
+        view.mode = Mode::Fly;
+        view.camera = Camera::looking_at(vec3(-400.0, 260.0, 0.0), vec3(-200.0, 103.0, 0.0));
+        view.aim_at_ground(&ground);
+        let before = view.camera;
+        // It looks east, which is uphill.
+        for _ in 0..200 {
+            view.glide(vec2(0.0, 2.0), &ground, None);
+            view.follow_ground(1.0 / 60.0);
+        }
+        (0..300).for_each(|_| view.follow_ground(1.0 / 60.0));
+        let moved = view.camera.eye - before.eye;
+        assert!(moved.abs_diff_eq(vec3(400.0, 50.0, 0.0), 0.5), "{moved}");
+        assert_eq!(view.rise, 0.0);
+        assert_eq!(
+            (view.camera.heading, view.camera.pitch),
+            (before.heading, before.pitch)
+        );
+        // At the edge of the world it goes no further.
+        view.glide(vec2(0.0, 90_000.0), &ground, None);
+        assert!((view.camera.pivot().x - 1024.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn low_over_the_ground_the_view_turns_around_something_near() {
+        let ground = incline();
+        let mut view = ViewState::new(&ground, None);
+        let eye = vec3(-900.0, ground.height(-900.0, 0.0) + 2.0, 0.0);
+        for target in [vec3(900.0, 250.0, 0.0), vec3(-900.0, 900.0, 900.0)] {
+            view.camera = Camera::looking_at(eye, target);
+            view.mode = Mode::Fly;
+            view.aim_at_ground(&ground);
+            assert!(view.camera.distance < 20.0, "{}", view.camera.distance);
+        }
+    }
 }

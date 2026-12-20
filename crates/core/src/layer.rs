@@ -253,6 +253,10 @@ pub struct Island {
     pub height: f32,
     pub depth: f32,
     pub ruggedness: f32,
+    /// How much narrower it is in the middle than its outline would be. Land
+    /// that joins two others needs one, or it meets their coasts at right angles.
+    #[serde(default)]
+    pub waist: f32,
 }
 
 impl Default for Island {
@@ -265,6 +269,7 @@ impl Default for Island {
             height: 60.0,
             depth: 60.0,
             ruggedness: 0.6,
+            waist: 0.0,
         }
     }
 }
@@ -674,9 +679,16 @@ impl LayerKind {
                 Setting::new(
                     "Ruggedness",
                     Share,
-                    share,
+                    share.clone(),
                     &mut island.ruggedness,
                     "How deep its bays are cut",
+                ),
+                Setting::new(
+                    "Waist",
+                    Share,
+                    0.0..=0.9,
+                    &mut island.waist,
+                    "How much it narrows in the middle, for land between two others",
                 ),
             ],
             Self::Noise(noise) => vec![
