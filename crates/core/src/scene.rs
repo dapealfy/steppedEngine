@@ -1,13 +1,20 @@
 use glam::{Vec3, vec2};
+use serde::{Deserialize, Serialize};
 
-use crate::{Canyon, Layer, LayerId, LayerKind, MaskBy, MaskRule, Mountain, Noise, NoiseStyle};
+use crate::{
+    Canyon, Crater, Island, Layer, LayerId, LayerKind, MaskBy, MaskRule, Mountain, Noise,
+    NoiseStyle, Ridge,
+};
 
 /// Everything a project contains, as plain data.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
-    /// Side of the square world, which is centred on the origin.
+    /// Side of the square world, which is centred on the origin. It never
+    /// changes: painted maps are made for it.
     pub size: f32,
     pub sun: Sun,
+    /// Height of the sea, if there is one.
+    pub sea: Option<f32>,
     /// What the terrain is made of, from the bottom up. Without layers it is
     /// flat ground at height zero.
     pub layers: Vec<Layer>,
@@ -17,51 +24,58 @@ pub struct Scene {
 
 impl Default for Scene {
     fn default() -> Self {
-        Self {
-            // 2049 samples a side then sit exactly one metre apart.
-            size: 2048.0,
-            sun: Sun {
-                azimuth: 135.0,
-                elevation: 40.0,
-            },
-            layers: Vec::new(),
-            last_layer: 0,
-        }
+        Self::new(2048.0)
     }
 }
 
 impl Scene {
+    /// How wide a world can be, in metres.
+    pub const SIZES: [f32; 4] = [1024.0, 2048.0, 4096.0, 8192.0];
     pub const MAX_LAYERS: usize = 64;
     /// How far from the origin a layer may be placed, in metres.
     pub const REACH: f32 = 8192.0;
+
+    /// Level ground without a sea.
+    pub fn new(size: f32) -> Self {
+        Self {
+            size,
+            sun: Sun {
+                azimuth: 135.0,
+                elevation: 40.0,
+            },
+            sea: None,
+            layers: Vec::new(),
+            last_layer: 0,
+        }
+    }
+
+    /// Height samples along each side: one for every metre, but never more than
+    /// 4097, which puts them two metres apart in the largest world.
+    pub fn resolution(&self) -> u32 {
+        (self.size as u32).min(4096) + 1
+    }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
         self.layers.iter().find(|layer| layer.id == id)
     }
 
-    /// What a new window shows: a mountain range with a valley through it.
-    pub fn example() -> Self {
-        let mut scene = Self {
-            sun: Sun {
-                azimuth: 118.0,
-                elevation: 28.0,
-            },
-            ..Default::default()
+    /// Adds a layer on top and gives it its ID.
+    pub(crate) fn push(&mut self, layer: Layer) {
+        self.last_layer += 1;
+        let id = LayerId(self.last_layer);
+        self.layers.push(Layer { id, ..layer });
+    }
+
+    /// A mountain range with a valley through it, two kilometres wide.
+    pub fn valley() -> Self {
+        let mut scene = Self::new(2048.0);
+        scene.sun = Sun {
+            azimuth: 118.0,
+            elevation: 28.0,
         };
-        let mut place = |name: &str, seed: u32, mask: Vec<MaskRule>, kind: LayerKind| {
-            scene.last_layer += 1;
-            scene.layers.push(Layer {
-                id: LayerId(scene.last_layer),
-                name: name.into(),
-                seed,
-                mask,
-                ..Layer::new(kind)
-            });
-        };
-        place(
+        scene.push(named(
             "Range",
             12,
-            vec![],
             LayerKind::Noise(Noise {
                 height: 420.0,
                 size: 1300.0,
@@ -71,11 +85,10 @@ impl Scene {
                 warp: 0.35,
                 ..Noise::new(NoiseStyle::Ridges)
             }),
-        );
-        place(
+        ));
+        scene.push(named(
             "Summit",
             3,
-            vec![],
             LayerKind::Mountain(Mountain {
                 centre: vec2(-320.0, -420.0),
                 radius: 620.0,
@@ -83,11 +96,10 @@ impl Scene {
                 steepness: 0.6,
                 ruggedness: 0.8,
             }),
-        );
-        place(
+        ));
+        scene.push(named(
             "Valley",
             5,
-            vec![],
             LayerKind::Canyon(Canyon {
                 start: vec2(-1150.0, 520.0),
                 end: vec2(1150.0, 250.0),
@@ -96,28 +108,129 @@ impl Scene {
                 floor: 0.12,
                 winding: 0.6,
             }),
-        );
-        place(
-            "Foothills",
-            11,
-            vec![MaskRule {
+        ));
+        scene.push(Layer {
+            mask: vec![MaskRule {
                 to: 22.0,
                 fade: 14.0,
                 ..MaskRule::new(MaskBy::Slope)
             }],
-            LayerKind::Noise(Noise {
-                height: 16.0,
-                size: 150.0,
-                detail: 2.0,
-                ..Noise::new(NoiseStyle::Hills)
+            ..named(
+                "Foothills",
+                11,
+                LayerKind::Noise(Noise {
+                    height: 16.0,
+                    size: 150.0,
+                    detail: 2.0,
+                    ..Noise::new(NoiseStyle::Hills)
+                }),
+            )
+        });
+        scene
+    }
+
+    /// A volcanic island in the sea, eight kilometres across with its waters.
+    pub fn island() -> Self {
+        let mut scene = Self::new(8192.0);
+        scene.sea = Some(0.0);
+        scene.sun = Sun {
+            azimuth: 118.0,
+            elevation: 34.0,
+        };
+        let on_land = |from: f32, fade: f32| MaskRule {
+            from,
+            fade,
+            ..MaskRule::new(MaskBy::Height)
+        };
+        scene.push(named(
+            "Coast",
+            4,
+            LayerKind::Island(Island {
+                radius: 2750.0,
+                stretch: 1.35,
+                direction: 96.0,
+                height: 110.0,
+                depth: 120.0,
+                ruggedness: 0.55,
+                ..Default::default()
             }),
-        );
+        ));
+        scene.push(Layer {
+            mask: vec![on_land(35.0, 30.0)],
+            ..named(
+                "Highlands",
+                8,
+                LayerKind::Noise(Noise {
+                    height: 420.0,
+                    size: 2600.0,
+                    detail: 8.0,
+                    roughness: 0.55,
+                    weathering: 0.5,
+                    warp: 0.5,
+                    ..Noise::new(NoiseStyle::Ridges)
+                }),
+            )
+        });
+        scene.push(named(
+            "Volcano",
+            3,
+            LayerKind::Mountain(Mountain {
+                centre: vec2(950.0, -450.0),
+                radius: 2100.0,
+                height: 760.0,
+                steepness: 0.85,
+                ruggedness: 0.7,
+            }),
+        ));
+        scene.push(named(
+            "Volcano's mouth",
+            9,
+            LayerKind::Crater(Crater {
+                centre: vec2(950.0, -450.0),
+                radius: 170.0,
+                depth: 130.0,
+                rim: 10.0,
+                ruggedness: 0.5,
+            }),
+        ));
+        scene.push(named(
+            "Western ridge",
+            6,
+            LayerKind::Ridge(Ridge {
+                start: vec2(-2300.0, -150.0),
+                end: vec2(-350.0, -700.0),
+                width: 800.0,
+                height: 330.0,
+                ruggedness: 0.8,
+            }),
+        ));
+        scene.push(Layer {
+            mask: vec![on_land(3.0, 2.0)],
+            ..named(
+                "Rolling ground",
+                11,
+                LayerKind::Noise(Noise {
+                    height: 22.0,
+                    size: 260.0,
+                    detail: 5.0,
+                    ..Noise::new(NoiseStyle::Hills)
+                }),
+            )
+        });
         scene
     }
 }
 
+fn named(name: &str, seed: u32, kind: LayerKind) -> Layer {
+    Layer {
+        name: name.into(),
+        seed,
+        ..Layer::new(kind)
+    }
+}
+
 /// Where the sun stands, in degrees.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sun {
     /// Compass bearing: 0 is north, 90 is east.
     pub azimuth: f32,
@@ -137,6 +250,16 @@ impl Sun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scenes_survive_being_written_as_text() {
+        for scene in [Scene::new(1024.0), Scene::valley(), Scene::island()] {
+            let text = serde_json::to_string_pretty(&scene).unwrap();
+            assert_eq!(serde_json::from_str::<Scene>(&text).unwrap(), scene);
+        }
+        let text = serde_json::to_string(&Scene::valley()).unwrap();
+        assert!(text.contains(r#""kind":"mountain","centre":[-320.0,-420.0]"#));
+    }
 
     #[test]
     fn sun_follows_the_compass() {

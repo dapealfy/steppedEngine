@@ -2,13 +2,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use glam::{UVec2, uvec2};
-use studio_core::Sun;
+use studio_core::{Scene, Sun};
 
 pub const HELP: &str = "\
 Terrain Studio
 
   terrain-studio                      open the app
   terrain-studio --screenshot FILE    draw a PNG without opening a window
+      --world valley|island           which example to draw
       --ui                            include the interface
       --size WIDTHxHEIGHT             in pixels (1600x1000, or 2560x1600 with --ui)
       --eye X,Y,Z                     where the camera stands, in metres
@@ -16,6 +17,7 @@ Terrain Studio
       --sun DIRECTION,HEIGHT          in degrees, clockwise from north and above the horizon
   terrain-studio --bench SECONDS      open the app, fly over the scene, print measurements
       --resolution PERCENT            draw the scene smaller, from 25 to 100
+      --world valley|island           which example to fly over
 
 X points east, Y up and Z south. A height like +20 is measured from the ground.
 ";
@@ -27,9 +29,27 @@ pub enum Request {
     Screenshot(Shot),
 }
 
+/// An example to start with.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum World {
+    #[default]
+    Valley,
+    Island,
+}
+
+impl World {
+    pub fn scene(self) -> Scene {
+        match self {
+            Self::Valley => Scene::valley(),
+            Self::Island => Scene::island(),
+        }
+    }
+}
+
 /// A measured flight over the scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
+    pub world: World,
     pub length: Duration,
     /// Scene pixels per window pixel, along each side.
     pub resolution: f32,
@@ -38,6 +58,7 @@ pub struct Flight {
 #[derive(Debug, PartialEq)]
 pub struct Shot {
     pub file: PathBuf,
+    pub world: World,
     pub ui: bool,
     pub size: UVec2,
     pub eye: Option<Spot>,
@@ -57,7 +78,8 @@ pub struct Spot {
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, String> {
     let mut arguments = arguments.into_iter();
     let (mut file, mut bench, mut size) = (None, None, None);
-    let (mut eye, mut target, mut sun, mut resolution) = (None, None, None, None);
+    let (mut eye, mut target, mut sun) = (None, None, None);
+    let (mut resolution, mut world) = (None, None);
     let mut ui = false;
     while let Some(name) = arguments.next() {
         let mut value = || {
@@ -71,6 +93,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             "--screenshot" => file = Some(PathBuf::from(value()?)),
             "--bench" => bench = Some(seconds(&value()?)?),
             "--resolution" => resolution = Some(percentage(&value()?)?),
+            "--world" => world = Some(example(&value()?)?),
             "--size" => size = Some(dimensions(&value()?)?),
             "--eye" => eye = Some(spot(&value()?)?),
             "--target" => target = Some(spot(&value()?)?),
@@ -82,10 +105,11 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
         if ui || size.is_some() || eye.is_some() || target.is_some() || sun.is_some() {
             return Err("--ui, --size, --eye, --target and --sun only go with --screenshot".into());
         }
-        if resolution.is_some() && bench.is_none() {
-            return Err("--resolution only goes with --bench".into());
+        if bench.is_none() && (resolution.is_some() || world.is_some()) {
+            return Err("--resolution and --world only go with --bench or --screenshot".into());
         }
         let bench = bench.map(|length| Flight {
+            world: world.unwrap_or_default(),
             length,
             resolution: resolution.unwrap_or(1.0),
         });
@@ -101,6 +125,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
     };
     Ok(Request::Screenshot(Shot {
         file,
+        world: world.unwrap_or_default(),
         ui,
         size: size.unwrap_or(default_size),
         eye,
@@ -115,6 +140,16 @@ fn seconds(text: &str) -> Result<Duration, String> {
         .filter(|&seconds: &u64| seconds > 0)
         .map(Duration::from_secs)
         .ok_or_else(|| format!("{text} is not a number of seconds"))
+}
+
+fn example(text: &str) -> Result<World, String> {
+    match text {
+        "valley" => Ok(World::Valley),
+        "island" => Ok(World::Island),
+        _ => Err(format!(
+            "{text} is not an example: there are valley and island"
+        )),
+    }
 }
 
 fn percentage(text: &str) -> Result<f32, String> {
@@ -172,17 +207,25 @@ mod tests {
         assert_eq!(parse(""), Ok(Request::Window { bench: None }));
         let flight = |resolution| {
             let length = Duration::from_secs(600);
-            let bench = Some(Flight { length, resolution });
+            let bench = Some(Flight {
+                world: World::Island,
+                length,
+                resolution,
+            });
             Ok(Request::Window { bench })
         };
-        assert_eq!(parse("--bench 600"), flight(1.0));
-        assert_eq!(parse("--bench 600 --resolution 50"), flight(0.5));
+        assert_eq!(parse("--bench 600 --world island"), flight(1.0));
+        assert_eq!(
+            parse("--bench 600 --resolution 50 --world island"),
+            flight(0.5)
+        );
     }
 
     #[test]
     fn reads_a_screenshot_request() {
         let expected = Shot {
             file: "a.png".into(),
+            world: World::Valley,
             ui: false,
             size: uvec2(800, 600),
             eye: Some(Spot {
@@ -218,6 +261,8 @@ mod tests {
             "--bench 0",
             "--bench 5 --resolution 10",
             "--resolution 50",
+            "--world island",
+            "--screenshot a.png --world moon",
             "--ui",
             "--nonsense",
         ] {

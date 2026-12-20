@@ -272,6 +272,49 @@ fn only_changes_that_matter_rebuild_the_terrain() {
 }
 
 #[test]
+fn building_in_slices_gives_the_same_terrain() {
+    let smoothing = Layer::new(LayerKind::Smoothing(Smoothing { radius: 40.0 }));
+    for layers in [
+        vec![hills(), smoothing.clone(), mountain(Vec2::ZERO)],
+        vec![hills(), mountain(Vec2::ZERO), smoothing.clone(), smoothing],
+        Scene::island().layers,
+    ] {
+        let mut terrain = Terrain::new(&GPU, SIZE, 257);
+        // Something else is half done when the real work begins.
+        terrain.build_some(&GPU, &[hills(), hills(), hills()], 2);
+        let mut slices = 0;
+        while !terrain.shows(&layers) {
+            assert!(terrain.build_some(&GPU, &layers, 1));
+            slices += 1;
+        }
+        assert!(slices > layers.len());
+        assert_eq!(
+            terrain.heights_now(&GPU).heights(),
+            build(&layers).heights()
+        );
+    }
+}
+
+#[test]
+fn an_island_rises_from_the_sea_where_it_is_put() {
+    let field = build(&[Layer::new(LayerKind::Island(Island {
+        centre: vec2(96.0, -160.0),
+        radius: 500.0,
+        stretch: 2.0,
+        direction: 90.0,
+        ruggedness: 0.0,
+        ..Default::default()
+    }))]);
+    assert_near(field.height(96.0, -160.0), 60.0, 0.5);
+    // Twice as long from west to east as from north to south.
+    let coast = |x: f32, z: f32| field.height(96.0 + x, -160.0 + z);
+    assert_near(coast(500.0 * 2_f32.sqrt(), 0.0), 0.0, 0.5);
+    assert_near(coast(0.0, 500.0 / 2_f32.sqrt()), 0.0, 0.5);
+    assert!(coast(650.0, 0.0) > 0.5 && coast(0.0, 450.0) < -5.0);
+    assert_near(field.range().0, -60.0, 0.5);
+}
+
+#[test]
 fn heights_arrive_without_waiting() {
     let mut terrain = Terrain::new(&GPU, SIZE, 257);
     terrain.build(&GPU, &[mountain(Vec2::ZERO)]);

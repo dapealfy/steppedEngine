@@ -38,7 +38,7 @@ fn main() {
                 milliseconds(&gpu, &mut terrain, &[layer])
             );
         }
-        let example = Scene::example().layers;
+        let example = Scene::valley().layers;
         println!(
             "{:>7.1}  the example scene",
             milliseconds(&gpu, &mut terrain, &example)

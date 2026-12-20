@@ -19,7 +19,10 @@ const MAX_STEPS: u64 = 1 + 2 * Scene::MAX_LAYERS as u64;
 pub struct Terrain {
     size: f32,
     resolution: u32,
+    /// What the maps show, once nothing is left to do.
     built: Vec<Step>,
+    /// Steps of a terrain under construction that have not run yet.
+    to_do: std::ops::Range<usize>,
     passes: Passes,
     parameters: wgpu::Buffer,
     /// Each layer reads one of these and writes the other. The last one always
@@ -121,6 +124,7 @@ impl Terrain {
             size,
             resolution,
             built: Vec::new(),
+            to_do: 0..0,
             parameters: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("layer parameters"),
                 size: MAX_STEPS * STRIDE,
@@ -154,7 +158,7 @@ impl Terrain {
 
     /// Whether the maps are up to date with these layers.
     pub fn shows(&self, layers: &[Layer]) -> bool {
-        self.steps(layers) == self.built
+        self.to_do.is_empty() && self.steps(layers) == self.built
     }
 
     /// Height in metres at every sample.
@@ -170,16 +174,49 @@ impl Terrain {
 
     /// Brings the maps up to date with the layers. Returns false if they already were.
     pub fn build(&mut self, gpu: &Gpu, layers: &[Layer]) -> bool {
-        let steps = self.steps(layers);
-        if steps == self.built {
+        self.build_some(gpu, layers, usize::MAX)
+    }
+
+    /// Does at most `steps` steps of [`Terrain::build`], about one for each
+    /// layer. While [`Terrain::shows`] is false the maps hold nothing useful.
+    /// Returns false if there was nothing to do.
+    pub fn build_some(&mut self, gpu: &Gpu, layers: &[Layer], steps: usize) -> bool {
+        if self.shows(layers) {
             return false;
         }
+        let wanted = self.steps(layers);
+        if wanted != self.built {
+            self.start(gpu, wanted);
+        }
+        let end = self.to_do.start.saturating_add(steps).min(self.to_do.end);
+        let now = self.to_do.start..end;
+        self.to_do.start = end;
+
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("build terrain"),
+                timestamp_writes: None,
+            });
+            for index in now {
+                self.run_step(gpu, &mut pass, index);
+            }
+            if self.to_do.is_empty() {
+                self.measure(&mut pass);
+                self.copy_is_old = true;
+            }
+        }
+        gpu.queue.submit([encoder.finish()]);
+        true
+    }
+
+    /// Prepares to build something new, whatever was under way before.
+    fn start(&mut self, gpu: &Gpu, steps: Vec<Step>) {
         let mut parameters = vec![0; steps.len() * STRIDE as usize];
         for (step, slot) in steps.iter().zip(parameters.chunks_mut(STRIDE as usize)) {
             slot[..size_of::<Parameters>()].copy_from_slice(bytemuck::bytes_of(&step.parameters));
         }
         gpu.queue.write_buffer(&self.parameters, 0, &parameters);
-
         if self.halfway.is_none() && steps.iter().any(|step| step.pass == Pass::SmoothAcross) {
             self.halfway = Some(map(
                 &gpu.device,
@@ -190,50 +227,49 @@ impl Terrain {
                 wgpu::TextureUsages::empty(),
             ));
         }
-
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("build terrain"),
-                timestamp_writes: None,
-            });
-            let groups = self.resolution.div_ceil(8);
-            let writes = steps.iter().filter(|step| step.pass != Pass::SmoothAcross);
-            let mut target = (writes.count() + 1) % 2;
-            for (index, step) in steps.iter().enumerate() {
-                let below = &self.heights[1 - target];
-                let halfway = self.halfway.as_ref().unwrap_or(below);
-                let (halfway, result) = match step.pass {
-                    Pass::SmoothAcross => (below, halfway),
-                    Pass::SmoothDown => (halfway, &self.heights[target]),
-                    _ => (below, &self.heights[target]),
-                };
-                let group =
-                    self.passes
-                        .layer_group(gpu, &self.parameters, [below, halfway, result]);
-                pass.set_pipeline(self.passes.pipeline(step.pass));
-                pass.set_bind_group(0, &group, &[index as u32 * STRIDE as u32]);
-                pass.dispatch_workgroups(groups, groups, 1);
-                if step.pass != Pass::SmoothAcross {
-                    target = 1 - target;
-                }
-            }
-            for (level, group) in self.surface_groups.iter().enumerate() {
-                let pipeline = if level == 0 {
-                    &self.passes.measure
-                } else {
-                    &self.passes.shrink
-                };
-                let groups = (self.resolution >> level).max(1).div_ceil(8);
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, group, &[]);
-                pass.dispatch_workgroups(groups, groups, 1);
-            }
-        }
-        gpu.queue.submit([encoder.finish()]);
+        self.to_do = 0..steps.len();
         self.built = steps;
-        self.copy_is_old = true;
-        true
+    }
+
+    fn run_step(&self, gpu: &Gpu, pass: &mut wgpu::ComputePass<'_>, index: usize) {
+        let step = &self.built[index];
+        // Counted from the end, so that the last step writes the first texture.
+        let writes = |step: &&Step| step.pass != Pass::SmoothAcross;
+        let target = self.built[index + 1..].iter().filter(writes).count() % 2;
+        let below = &self.heights[if step.pass == Pass::SmoothAcross {
+            // The other half of the blur writes next, and reads what this one reads.
+            target
+        } else {
+            1 - target
+        }];
+        let halfway = self.halfway.as_ref().unwrap_or(below);
+        let (halfway, result) = match step.pass {
+            Pass::SmoothAcross => (below, halfway),
+            Pass::SmoothDown => (halfway, &self.heights[target]),
+            _ => (below, &self.heights[target]),
+        };
+        let group = self
+            .passes
+            .layer_group(gpu, &self.parameters, [below, halfway, result]);
+        let groups = self.resolution.div_ceil(8);
+        pass.set_pipeline(self.passes.pipeline(step.pass));
+        pass.set_bind_group(0, &group, &[index as u32 * STRIDE as u32]);
+        pass.dispatch_workgroups(groups, groups, 1);
+    }
+
+    /// Fills the surface map from the finished heights.
+    fn measure(&self, pass: &mut wgpu::ComputePass<'_>) {
+        for (level, group) in self.surface_groups.iter().enumerate() {
+            let pipeline = if level == 0 {
+                &self.passes.measure
+            } else {
+                &self.passes.shrink
+            };
+            let groups = (self.resolution >> level).max(1).div_ceil(8);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.dispatch_workgroups(groups, groups, 1);
+        }
     }
 
     /// The heights of the latest terrain, once, as soon as they have come back
@@ -342,6 +378,17 @@ impl Parameters {
     /// Fills in what is particular to a kind of layer, and says which pass draws it.
     fn describe(&mut self, kind: &LayerKind) -> Pass {
         let (style, pass, a, b) = match kind {
+            LayerKind::Island(it) => (
+                5,
+                Pass::Shape,
+                [
+                    it.centre.x,
+                    it.centre.y,
+                    it.stretch,
+                    it.direction.to_radians(),
+                ],
+                [it.radius, it.height, it.depth, it.ruggedness],
+            ),
             LayerKind::Noise(noise) => (
                 match noise.style {
                     NoiseStyle::Hills => 0,

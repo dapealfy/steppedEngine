@@ -42,8 +42,8 @@ pub fn list(ui: &mut Ui, bench: &mut Workbench<'_>) {
 
 fn add_menu(ui: &mut Ui, bench: &mut Workbench<'_>) {
     for (index, kind) in LayerKind::examples().into_iter().enumerate() {
-        // Noise first, then shapes, then filters.
-        if index == 2 || index == 7 {
+        // The island first, then noise, shapes and filters.
+        if [1, 3, 8].contains(&index) {
             ui.separator();
         }
         if ui.button(kind.label()).clicked() {

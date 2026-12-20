@@ -7,7 +7,7 @@ use std::path::Path;
 
 use egui::{Pos2, Rect, ViewportId};
 use glam::{UVec2, Vec3, vec3};
-use studio_core::{Command, Gpu, HeightField, read_texture};
+use studio_core::{Command, Gpu, read_texture};
 use studio_render::Camera;
 
 use crate::cli::{Shot, Spot};
@@ -20,14 +20,14 @@ const PIXELS_PER_POINT: f32 = 2.0;
 
 pub fn screenshot(shot: &Shot) -> Result<(), Box<dyn Error>> {
     let gpu = Gpu::open()?;
-    let mut studio = Studio::new(&gpu, FORMAT);
+    let mut studio = Studio::new(&gpu, FORMAT, shot.world.scene());
     if let Some(sun) = shot.sun {
         studio.apply(Command::SetSun(sun))?;
     }
     let pixels = if shot.ui {
         interface(&gpu, &mut studio, shot)
     } else {
-        studio.view.camera = camera(shot, studio.heights(), shot.size);
+        studio.view.camera = camera(shot, &studio, shot.size);
         studio.picture(&gpu, shot.size)
     };
     write_png(&shot.file, shot.size, &pixels)
@@ -37,10 +37,11 @@ pub fn screenshot(shot: &Shot) -> Result<(), Box<dyn Error>> {
 }
 
 /// The camera that was asked for, or one that has the whole world in a picture of `size`.
-fn camera(shot: &Shot, heights: &HeightField, size: UVec2) -> Camera {
+fn camera(shot: &Shot, studio: &Studio, size: UVec2) -> Camera {
+    let (heights, sea) = (studio.heights(), studio.scene().sea);
     let aspect = size.x as f32 / size.y as f32;
     let fov = Camera::default().fov;
-    let overview = navigate::overview(heights, navigate::SOUTH_EAST, fov, aspect);
+    let overview = navigate::overview(heights, sea, navigate::SOUTH_EAST, fov, aspect);
     if shot.eye.is_none() && shot.target.is_none() {
         return overview;
     }
@@ -85,7 +86,7 @@ fn interface(gpu: &Gpu, studio: &mut Studio, shot: &Shot) -> Vec<u8> {
     // Panels, and so the viewport, only have their final size after the first layouts.
     for frame in 0..4 {
         if frame == 2 {
-            studio.view.camera = camera(shot, studio.heights(), studio.view.drawn);
+            studio.view.camera = camera(shot, studio, studio.view.drawn);
         }
         let extent = size.as_vec2() / PIXELS_PER_POINT;
         let mut input = egui::RawInput {

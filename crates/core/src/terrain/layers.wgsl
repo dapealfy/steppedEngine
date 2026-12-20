@@ -376,6 +376,27 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
             let claim = 1.0 - smoothstep(1.0 - layer.b.z, 1.0, distance);
             join(at, tall * claim, tall, claim);
         }
+        // Island
+        case 5u: {
+            let long_side = vec2f(sin(layer.a.w), -cos(layer.a.w));
+            let offset = p - start;
+            // Stretching one way and squeezing the other keeps its area.
+            let q = vec2f(
+                dot(offset, long_side) / sqrt(layer.a.z),
+                dot(offset, vec2f(-long_side.y, long_side.x)) * sqrt(layer.a.z),
+            ) / size;
+            let form = Form(octaves_between(size * 0.6, 12.0), 0.5, 0.0, 0.0, 0.0);
+            let bays = hills(q * 1.6, form, seed) - 0.5;
+            // 1 along the coast.
+            let distance = length(q) * (1.0 + layer.b.w * 1.1 * bays);
+            let inland = clamp(1.0 - distance, 0.0, 1.0);
+            let offshore = clamp((distance - 1.0) / 0.4, 0.0, 1.0);
+            // Flat beaches and shallows first, then steeper ground on both sides.
+            let land = tall * (0.3 * inland + 0.7 * inland * inland * (3.0 - 2.0 * inland));
+            let floor_depth = layer.b.z
+                * (0.25 * offshore + 0.75 * offshore * offshore * (3.0 - 2.0 * offshore));
+            join(at, land - floor_depth, land - floor_depth, 1.0);
+        }
         // Crater
         default: {
             let rim = layer.b.z;

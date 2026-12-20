@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/render", "crates/app"]
+members = ["crates/core", "crates/render", "crates/mcp", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 studio-core = { path = "crates/core" }
 studio-render = { path = "crates/render" }
+studio-mcp = { path = "crates/mcp" }
 
 # wgpu and winit are held at the versions egui-wgpu and egui-winit are built
 # against; move all four together or not at all.
@@ -20,7 +21,17 @@ egui = { version = "0.38.1", default-features = false, features = ["default_font
 egui-wgpu = { version = "0.38.1", default-features = false }
 egui-winit = { version = "0.38.1", default-features = false, features = ["clipboard", "links"] }
 
-glam = { version = "0.34.3", features = ["bytemuck"] }
+glam = { version = "0.34.3", features = ["bytemuck", "serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# Only the server side: no OAuth, no HTTP client.
+rmcp = { version = "3.16.0", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+schemars = "1.2.3"
+tokio = { version = "1.54.2", features = ["rt", "net", "sync", "time"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.23.1"
+rfd = { version = "0.18.0", default-features = false }
+
 bytemuck = { version = "1.25", features = ["derive"] }
 png = "0.18.1"
 pollster = "1.0"

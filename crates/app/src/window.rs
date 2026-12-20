@@ -13,7 +13,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Theme, Window, WindowId};
 
-use crate::cli::Flight;
+use crate::cli::{Flight, World};
 use crate::perf::{Bench, Frame};
 use crate::studio::Studio;
 
@@ -157,7 +157,8 @@ impl MainWindow {
         config.color_space = wgpu::SurfaceColorSpace::Srgb;
         surface.configure(&gpu.device, &config);
 
-        let mut studio = Studio::new(gpu, FORMAT);
+        let world = flight.map_or(World::Island, |flight| flight.world);
+        let mut studio = Studio::new(gpu, FORMAT, world.scene());
         if let Some(flight) = flight {
             studio.view.resolution = flight.resolution;
         }

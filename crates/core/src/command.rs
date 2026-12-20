@@ -7,6 +7,8 @@ use crate::{Layer, LayerId, Scene, Setting, Sun};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     SetSun(Sun),
+    /// Sets the height of the sea, or takes it away.
+    SetSea(Option<f32>),
     /// Inserts a layer, counting positions from the bottom. Without a position
     /// it goes on top. The scene chooses the ID.
     AddLayer {
@@ -31,12 +33,41 @@ pub struct Outcome {
 }
 
 impl Command {
+    /// What undoing it would take back.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::SetSun(_) => "Move the sun",
+            Self::SetSea(_) => "Change the sea",
+            Self::AddLayer { .. } => "Add a layer",
+            Self::SetLayer(_) => "Change a layer",
+            Self::MoveLayer { .. } => "Reorder layers",
+            Self::RemoveLayer(_) => "Delete a layer",
+        }
+    }
+
+    /// Whether it changes the same thing as an earlier command, the way a slider
+    /// does while it is dragged.
+    pub fn continues(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            (Self::SetSun(_), Self::SetSun(_)) | (Self::SetSea(_), Self::SetSea(_)) => true,
+            (Self::SetLayer(a), Self::SetLayer(b)) => a.id == b.id,
+            _ => false,
+        }
+    }
+
     fn run(self, scene: &mut Scene) -> Result<Outcome, CommandError> {
         let layer = match self {
             Self::SetSun(sun) => {
                 check("sun azimuth", sun.azimuth, 0.0..=360.0)?;
                 check("sun elevation", sun.elevation, 0.0..=90.0)?;
                 scene.sun = sun;
+                None
+            }
+            Self::SetSea(height) => {
+                if let Some(height) = height {
+                    check("sea level", height, -500.0..=3000.0)?;
+                }
+                scene.sea = height;
                 None
             }
             Self::AddLayer {
@@ -178,27 +209,113 @@ fn check_layer(layer: &mut Layer) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// Owns the scene. Others can read it, but only [`Document::apply`] can change it.
+/// Owns the scene and its history. Others can read it, but only commands can change it.
 #[derive(Default)]
 pub struct Document {
+    scene: Scene,
+    past: Vec<Step>,
+    future: Vec<Step>,
+    revision: u64,
+}
+
+/// A change and the scene on its other side: before it for the past, after it
+/// for the future. Scenes are small, and large maps in them are shared.
+struct Step {
+    name: &'static str,
     scene: Scene,
 }
 
 impl Document {
+    /// How many changes can be taken back.
+    pub const HISTORY: usize = 200;
+
     pub fn new(scene: Scene) -> Self {
-        Self { scene }
+        Self {
+            scene,
+            ..Default::default()
+        }
     }
 
     pub fn scene(&self) -> &Scene {
         &self.scene
     }
 
+    /// Goes up with every change, so that others notice changes.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Runs a command completely or not at all.
     pub fn apply(&mut self, command: Command) -> Result<Outcome, CommandError> {
+        let name = command.name();
+        let mut next = self.scene.clone();
+        let outcome = command.run(&mut next)?;
+        self.advance(name, next);
+        Ok(outcome)
+    }
+
+    /// Runs several commands as one step. If one of them is refused, none of
+    /// them has happened, and the error comes with its position.
+    pub fn apply_all(
+        &mut self,
+        commands: Vec<Command>,
+    ) -> Result<Vec<Outcome>, (usize, CommandError)> {
+        let mut next = self.scene.clone();
+        let outcomes = commands
+            .into_iter()
+            .enumerate()
+            .map(|(index, command)| command.run(&mut next).map_err(|error| (index, error)))
+            .collect::<Result<_, _>>()?;
+        self.advance("Make several changes", next);
+        Ok(outcomes)
+    }
+
+    /// Like [`Document::apply`], but as part of the latest step. Dragging a
+    /// slider sends many commands that should be undone together.
+    pub fn amend(&mut self, command: Command) -> Result<Outcome, CommandError> {
         let mut next = self.scene.clone();
         let outcome = command.run(&mut next)?;
         self.scene = next;
+        self.revision += 1;
         Ok(outcome)
+    }
+
+    fn advance(&mut self, name: &'static str, next: Scene) {
+        let scene = std::mem::replace(&mut self.scene, next);
+        self.past.push(Step { name, scene });
+        if self.past.len() > Self::HISTORY {
+            self.past.remove(0);
+        }
+        self.future.clear();
+        self.revision += 1;
+    }
+
+    /// What [`Document::undo`] would take back.
+    pub fn can_undo(&self) -> Option<&'static str> {
+        self.past.last().map(|step| step.name)
+    }
+
+    /// What [`Document::redo`] would bring back.
+    pub fn can_redo(&self) -> Option<&'static str> {
+        self.future.last().map(|step| step.name)
+    }
+
+    /// Takes the latest change back and returns its name.
+    pub fn undo(&mut self) -> Option<&'static str> {
+        let Step { name, scene } = self.past.pop()?;
+        let scene = std::mem::replace(&mut self.scene, scene);
+        self.future.push(Step { name, scene });
+        self.revision += 1;
+        Some(name)
+    }
+
+    /// Brings back what was undone last and returns its name.
+    pub fn redo(&mut self) -> Option<&'static str> {
+        let Step { name, scene } = self.future.pop()?;
+        let scene = std::mem::replace(&mut self.scene, scene);
+        self.past.push(Step { name, scene });
+        self.revision += 1;
+        Some(name)
     }
 }
 
@@ -270,6 +387,97 @@ mod tests {
     }
 
     #[test]
+    fn every_change_can_be_undone_and_redone() {
+        let mut document = Document::new(Scene::valley());
+        let mut scenes = vec![document.scene().clone()];
+        let first = scenes[0].layers[0].clone();
+        for command in [
+            Command::SetSea(Some(40.0)),
+            Command::AddLayer {
+                layer: mountain(),
+                position: Some(1),
+            },
+            Command::SetLayer(Layer {
+                strength: 0.5,
+                ..first.clone()
+            }),
+            Command::MoveLayer {
+                id: first.id,
+                position: 3,
+            },
+            Command::RemoveLayer(first.id),
+            Command::SetSun(Sun {
+                azimuth: 10.0,
+                elevation: 20.0,
+            }),
+        ] {
+            document.apply(command).unwrap();
+            assert_ne!(Some(document.scene()), scenes.last());
+            scenes.push(document.scene().clone());
+        }
+        for scene in scenes.iter().rev().skip(1) {
+            assert!(document.undo().is_some());
+            assert_eq!(document.scene(), scene);
+        }
+        assert_eq!(document.undo(), None);
+        for scene in scenes.iter().skip(1) {
+            assert!(document.redo().is_some());
+            assert_eq!(document.scene(), scene);
+        }
+        assert_eq!(document.redo(), None);
+
+        // A new change leaves nothing to redo.
+        document.undo();
+        document.apply(Command::SetSea(None)).unwrap();
+        assert_eq!(document.redo(), None);
+    }
+
+    #[test]
+    fn a_dragged_slider_is_one_step() {
+        let mut document = Document::default();
+        let before = document.scene().clone();
+        let sun = |elevation| {
+            Command::SetSun(Sun {
+                azimuth: 90.0,
+                elevation,
+            })
+        };
+        document.apply(sun(10.0)).unwrap();
+        for elevation in [20.0, 30.0] {
+            assert!(sun(elevation).continues(&sun(10.0)));
+            document.amend(sun(elevation)).unwrap();
+        }
+        assert_eq!(document.undo(), Some("Move the sun"));
+        assert_eq!(*document.scene(), before);
+        document.redo();
+        assert_eq!(document.scene().sun.elevation, 30.0);
+    }
+
+    #[test]
+    fn a_batch_happens_completely_or_not_at_all() {
+        let mut document = Document::new(Scene::valley());
+        let before = document.scene().clone();
+        let add = Command::AddLayer {
+            layer: mountain(),
+            position: None,
+        };
+        let refused = document.apply_all(vec![
+            add.clone(),
+            Command::SetSea(Some(5.0)),
+            Command::RemoveLayer(LayerId(99)),
+        ]);
+        assert_eq!(refused, Err((2, CommandError::NoSuchLayer(LayerId(99)))));
+        assert_eq!((document.scene(), document.can_undo()), (&before, None));
+
+        let outcomes = document
+            .apply_all(vec![add.clone(), Command::SetSea(Some(5.0)), add])
+            .unwrap();
+        assert!(outcomes[0].layer.is_some() && outcomes[0].layer != outcomes[2].layer);
+        document.undo();
+        assert_eq!(*document.scene(), before);
+    }
+
+    #[test]
     fn a_refused_command_changes_nothing() {
         let mut document = Document::default();
         add(
@@ -335,7 +543,7 @@ mod tests {
         let error = Document::default().apply(command).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Peak: height is 9000, but must be from 5 to 2000"
+            "Peak: height is 9000, but must be from 5 to 3500"
         );
     }
 

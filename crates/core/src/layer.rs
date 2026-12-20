@@ -3,13 +3,15 @@
 use std::ops::RangeInclusive;
 
 use glam::{Vec2, vec2};
+use serde::{Deserialize, Serialize};
 
 /// Names a layer for as long as its project exists.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct LayerId(pub u32);
 
 /// One step in building a terrain. It changes what the layers below it made.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub id: LayerId,
     pub name: String,
@@ -19,6 +21,7 @@ pub struct Layer {
     pub blend: Blend,
     /// Every random detail of the layer follows from this number.
     pub seed: u32,
+    #[serde(flatten)]
     pub kind: LayerKind,
     /// Where the layer applies. A spot counts as far as every rule accepts it.
     pub mask: Vec<MaskRule>,
@@ -47,7 +50,8 @@ impl Layer {
 
 /// How a layer's heights join the terrain below it. Filters have none, because
 /// they change the terrain itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Blend {
     /// Adds its height to the terrain.
     Add,
@@ -72,8 +76,10 @@ impl Blend {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LayerKind {
+    Island(Island),
     Noise(Noise),
     Mountain(Mountain),
     Ridge(Ridge),
@@ -84,7 +90,8 @@ pub enum LayerKind {
     Smoothing(Smoothing),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NoiseStyle {
     /// Rounded, rolling ground (fractal Brownian motion).
     Hills,
@@ -93,7 +100,7 @@ pub enum NoiseStyle {
 }
 
 /// Random ground without a beginning or an end.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Noise {
     pub style: NoiseStyle,
     pub height: f32,
@@ -134,7 +141,36 @@ impl Noise {
 
 // In every `Vec2` that is a place on the ground, `x` runs east and `y` runs south.
 
-#[derive(Clone, Debug, PartialEq)]
+/// Land that rises out of the sea, and the sea floor around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Island {
+    pub centre: Vec2,
+    /// From the middle to the coast, on average.
+    pub radius: f32,
+    /// How many times longer than wide it is.
+    pub stretch: f32,
+    /// Compass bearing of its long side, in degrees.
+    pub direction: f32,
+    pub height: f32,
+    pub depth: f32,
+    pub ruggedness: f32,
+}
+
+impl Default for Island {
+    fn default() -> Self {
+        Self {
+            centre: Vec2::ZERO,
+            radius: 800.0,
+            stretch: 1.4,
+            direction: 100.0,
+            height: 60.0,
+            depth: 60.0,
+            ruggedness: 0.6,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Mountain {
     pub centre: Vec2,
     pub radius: f32,
@@ -155,7 +191,7 @@ impl Default for Mountain {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ridge {
     pub start: Vec2,
     pub end: Vec2,
@@ -176,7 +212,7 @@ impl Default for Ridge {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Canyon {
     pub start: Vec2,
     pub end: Vec2,
@@ -200,7 +236,7 @@ impl Default for Canyon {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plateau {
     pub centre: Vec2,
     pub radius: f32,
@@ -222,7 +258,7 @@ impl Default for Plateau {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Crater {
     pub centre: Vec2,
     pub radius: f32,
@@ -245,7 +281,7 @@ impl Default for Crater {
 }
 
 /// Turns slopes into steps.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Terraces {
     pub step: f32,
     pub sharpness: f32,
@@ -264,7 +300,7 @@ impl Default for Terraces {
 }
 
 /// Evens out everything smaller than its radius.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Smoothing {
     pub radius: f32,
 }
@@ -276,7 +312,7 @@ impl Default for Smoothing {
 }
 
 /// Accepts the places where one property of the terrain below lies in a range.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaskRule {
     pub by: MaskBy,
     pub from: f32,
@@ -289,7 +325,8 @@ pub struct MaskRule {
     pub size: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MaskBy {
     /// Metres above zero.
     Height,
@@ -317,7 +354,7 @@ impl MaskBy {
 impl MaskRule {
     pub fn new(by: MaskBy) -> Self {
         let (from, to, fade) = match by {
-            MaskBy::Height => (100.0, 3000.0, 50.0),
+            MaskBy::Height => (100.0, 4000.0, 50.0),
             MaskBy::Slope => (0.0, 30.0, 8.0),
             MaskBy::Curvature => (0.0, 1.0, 0.2),
             MaskBy::Noise => (0.5, 1.0, 0.1),
@@ -334,7 +371,7 @@ impl MaskRule {
 
     pub fn settings(&mut self) -> Vec<Setting<'_>> {
         let (unit, limits, widest) = match self.by {
-            MaskBy::Height => (Unit::Metres, -1000.0..=3000.0, 1000.0),
+            MaskBy::Height => (Unit::Metres, -1000.0..=4000.0, 1000.0),
             MaskBy::Slope => (Unit::Degrees, 0.0..=90.0, 45.0),
             MaskBy::Curvature => (Unit::None, -1.0..=1.0, 1.0),
             MaskBy::Noise => (Unit::None, 0.0..=1.0, 1.0),
@@ -410,8 +447,9 @@ const RUGGEDNESS: &str = "How far it departs from a perfect shape";
 
 impl LayerKind {
     /// One of each, with settings to start from.
-    pub fn examples() -> [Self; 9] {
+    pub fn examples() -> [Self; 10] {
         [
+            Self::Island(Island::default()),
             Self::Noise(Noise::new(NoiseStyle::Hills)),
             Self::Noise(Noise::new(NoiseStyle::Ridges)),
             Self::Mountain(Mountain::default()),
@@ -426,6 +464,7 @@ impl LayerKind {
 
     pub fn label(&self) -> &'static str {
         match self {
+            Self::Island(_) => "Island",
             Self::Noise(noise) => match noise.style {
                 NoiseStyle::Hills => "Hills",
                 NoiseStyle::Ridges => "Ridges",
@@ -448,7 +487,8 @@ impl LayerKind {
     /// The places on the ground that position the layer.
     pub fn points(&mut self) -> Vec<(&'static str, &mut Vec2)> {
         match self {
-            Self::Mountain(Mountain { centre, .. })
+            Self::Island(Island { centre, .. })
+            | Self::Mountain(Mountain { centre, .. })
             | Self::Plateau(Plateau { centre, .. })
             | Self::Crater(Crater { centre, .. }) => vec![("Centre", centre)],
             Self::Ridge(Ridge { start, end, .. }) | Self::Canyon(Canyon { start, end, .. }) => {
@@ -463,18 +503,62 @@ impl LayerKind {
         use Unit::{Metres, Share};
         let share = 0.0..=1.0;
         match self {
+            Self::Island(island) => vec![
+                Setting::new(
+                    "Radius",
+                    Metres,
+                    100.0..=8000.0,
+                    &mut island.radius,
+                    "From the middle to the coast, on average",
+                ),
+                Setting::new(
+                    "Stretch",
+                    Unit::None,
+                    1.0..=4.0,
+                    &mut island.stretch,
+                    "How many times longer than wide it is",
+                ),
+                Setting::new(
+                    "Direction",
+                    Unit::Degrees,
+                    0.0..=180.0,
+                    &mut island.direction,
+                    "Compass bearing of its long side",
+                ),
+                Setting::new(
+                    "Height",
+                    Metres,
+                    0.0..=1000.0,
+                    &mut island.height,
+                    "How high the land rises towards the middle",
+                ),
+                Setting::new(
+                    "Depth",
+                    Metres,
+                    1.0..=500.0,
+                    &mut island.depth,
+                    "How deep the sea floor lies around it",
+                ),
+                Setting::new(
+                    "Ruggedness",
+                    Share,
+                    share,
+                    &mut island.ruggedness,
+                    "How deep its bays are cut",
+                ),
+            ],
             Self::Noise(noise) => vec![
                 Setting::new(
                     "Height",
                     Metres,
-                    0.0..=1500.0,
+                    0.0..=3000.0,
                     &mut noise.height,
                     "From the lowest valleys to the highest tops",
                 ),
                 Setting::new(
                     "Size",
                     Metres,
-                    20.0..=4000.0,
+                    20.0..=12000.0,
                     &mut noise.size,
                     "Width of the largest features",
                 ),
@@ -511,14 +595,14 @@ impl LayerKind {
                 Setting::new(
                     "Radius",
                     Metres,
-                    20.0..=2000.0,
+                    20.0..=6000.0,
                     &mut mountain.radius,
                     "From the summit to the foot",
                 ),
                 Setting::new(
                     "Height",
                     Metres,
-                    5.0..=2000.0,
+                    5.0..=3500.0,
                     &mut mountain.height,
                     "Height of the summit",
                 ),
@@ -541,14 +625,14 @@ impl LayerKind {
                 Setting::new(
                     "Width",
                     Metres,
-                    10.0..=1000.0,
+                    10.0..=3000.0,
                     &mut ridge.width,
                     "From the crest to the foot on either side",
                 ),
                 Setting::new(
                     "Height",
                     Metres,
-                    5.0..=1500.0,
+                    5.0..=3000.0,
                     &mut ridge.height,
                     "Height of the crest",
                 ),
@@ -564,14 +648,14 @@ impl LayerKind {
                 Setting::new(
                     "Width",
                     Metres,
-                    10.0..=1000.0,
+                    10.0..=3000.0,
                     &mut canyon.width,
                     "From rim to rim",
                 ),
                 Setting::new(
                     "Depth",
                     Metres,
-                    5.0..=1000.0,
+                    5.0..=2000.0,
                     &mut canyon.depth,
                     "From the rim to the floor",
                 ),
@@ -594,14 +678,14 @@ impl LayerKind {
                 Setting::new(
                     "Radius",
                     Metres,
-                    20.0..=2000.0,
+                    20.0..=6000.0,
                     &mut plateau.radius,
                     "From the middle to the foot",
                 ),
                 Setting::new(
                     "Height",
                     Metres,
-                    -500.0..=1500.0,
+                    -500.0..=3500.0,
                     &mut plateau.height,
                     "Height of the top",
                 ),
@@ -624,21 +708,21 @@ impl LayerKind {
                 Setting::new(
                     "Radius",
                     Metres,
-                    20.0..=1500.0,
+                    20.0..=4000.0,
                     &mut crater.radius,
                     "From the middle to the rim",
                 ),
                 Setting::new(
                     "Depth",
                     Metres,
-                    5.0..=800.0,
+                    5.0..=1500.0,
                     &mut crater.depth,
                     "Below the ground around it",
                 ),
                 Setting::new(
                     "Rim",
                     Metres,
-                    0.0..=400.0,
+                    0.0..=800.0,
                     &mut crater.rim,
                     "Above the ground around it",
                 ),

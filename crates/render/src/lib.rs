@@ -3,6 +3,7 @@
 mod camera;
 mod frame;
 mod ground;
+mod sea;
 mod sky;
 mod timer;
 
@@ -11,6 +12,7 @@ use studio_core::{Gpu, HeightField, Scene, Terrain, read_texture};
 
 use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
 use ground::{Ground, Selection, texture_entry};
+use sea::Sea;
 use sky::Sky;
 
 pub use camera::Camera;
@@ -46,6 +48,7 @@ pub struct Renderer {
     light_group: wgpu::BindGroup,
     sky: Sky,
     ground: Ground,
+    sea: Sea,
     /// One view of the shadow texture for each cascade.
     shadow_maps: [wgpu::TextureView; CASCADES],
     sky_pipeline: wgpu::RenderPipeline,
@@ -128,8 +131,8 @@ impl Renderer {
             DEPTH_FORMAT,
             SAMPLES,
         );
-        let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("sky"),
+        let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scene"),
             // The same groups as the ground, which is drawn in the same pass. With a gap
             // instead of the second one, wgpu 30 mixes up the textures on Metal.
             bind_group_layouts: &[
@@ -148,7 +151,7 @@ impl Renderer {
                 include_str!("shaders/sky.wgsl"),
             ),
             "draw_sky",
-            Some(&sky_layout),
+            Some(&scene_layout),
             LIGHT_FORMAT,
             Some(SAMPLES),
         );
@@ -167,6 +170,7 @@ impl Renderer {
             light_group,
             sky,
             ground,
+            sea: Sea::new(gpu, &scene_layout, LIGHT_FORMAT, DEPTH_FORMAT, SAMPLES),
             shadow_maps: std::array::from_fn(|layer| {
                 shadows.create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2),
@@ -219,7 +223,10 @@ impl Renderer {
             forward: camera.forward(),
             grid: f32::from(view.grid),
             sun,
-            reach: ground::finest_reach(heights.size()),
+            reach: ground::FINEST_REACH,
+            sea: world.scene.sea.unwrap_or(-1.0e6),
+            snow: f32::from(world.scene.sea.is_none()),
+            _pad: [0.0; 2],
             cascades,
         };
         gpu.queue
@@ -277,6 +284,9 @@ impl Renderer {
         pass.set_bind_group(0, &self.frame_group, &[]);
         pass.set_bind_group(2, &self.light_group, &[]);
         self.ground.draw(&mut pass, &batches[0]);
+        if world.scene.sea.is_some() {
+            self.sea.draw(&mut pass);
+        }
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
     }

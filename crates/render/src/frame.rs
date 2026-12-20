@@ -28,6 +28,9 @@ pub struct FrameUniforms {
     pub grid: f32,
     pub sun: Vec3,
     pub reach: f32,
+    pub sea: f32,
+    pub snow: f32,
+    pub _pad: [f32; 2],
     pub cascades: [Cascade; CASCADES],
 }
 

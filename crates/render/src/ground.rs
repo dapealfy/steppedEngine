@@ -11,11 +11,9 @@ use crate::frame::Volume;
 
 /// Quads a side of a patch. Matches ground.wgsl.
 const QUADS: u32 = 64;
-/// How far a level of detail reaches, in widths of its patches.
-const REACH: f32 = 4.0;
-/// The coarsest level, where one patch covers the world.
-const COARSEST: usize = HeightField::TILES.ilog2() as usize;
-
+/// How far from the camera the finest level of detail is used, in metres. Each
+/// level reaches four times the width of its patches.
+pub const FINEST_REACH: f32 = 4.0 * HeightField::TILE;
 const QUARTER: u32 = 1 << 18;
 
 /// Matches `Patch` in ground.wgsl.
@@ -43,7 +41,7 @@ impl Selection {
     pub fn new(field: &HeightField, eye: Vec3, volume: &Volume) -> Self {
         let mut selection = Self::default();
         let search = Search { field, eye, volume };
-        selection.visit(&search, COARSEST, 0, 0);
+        selection.visit(&search, field.coarsest(), 0, 0);
         selection
     }
 
@@ -118,7 +116,7 @@ struct Search<'a> {
 impl Search<'_> {
     /// The box around a tile of the heightfield.
     fn tile(&self, level: usize, x: usize, z: usize) -> (Vec3, Vec3) {
-        let side = self.field.size() / (HeightField::TILES >> level) as f32;
+        let side = HeightField::TILE * (1 << level) as f32;
         let half_world = self.field.size() * 0.5;
         let (low, high) = self.field.bounds(level, x, z);
         let corner = vec3(
@@ -134,14 +132,9 @@ impl Search<'_> {
     }
 
     fn within_reach(&self, level: usize, low: Vec3, high: Vec3) -> bool {
-        let reach = finest_reach(self.field.size()) * (1 << level) as f32;
+        let reach = FINEST_REACH * (1 << level) as f32;
         self.eye.distance(self.eye.clamp(low, high)) < reach
     }
-}
-
-/// How far from the camera the finest level is used, in metres.
-pub fn finest_reach(world_size: f32) -> f32 {
-    REACH * world_size / HeightField::TILES as f32
 }
 
 /// Which instances in the patch buffer belong to a view.
@@ -177,7 +170,7 @@ impl Ground {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("terrain maps"),
             entries: &[
-                texture_entry(0, wgpu::ShaderStages::VERTEX, false),
+                texture_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, false),
                 texture_entry(1, wgpu::ShaderStages::FRAGMENT, true),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
@@ -191,6 +184,7 @@ impl Ground {
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
             include_str!("shaders/light.wgsl"),
+            include_str!("shaders/noise.wgsl"),
             include_str!("shaders/ground.wgsl"),
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -440,7 +434,7 @@ mod tests {
     fn place(field: &HeightField, eye: Vec3, patch: &Patch, cell: Vec2) -> Vec2 {
         let mut p = patch.origin + cell * patch.quad;
         let mut quad = patch.quad;
-        let mut reach = finest_reach(SIZE) * (1 << (patch.bits & 255)) as f32;
+        let mut reach = FINEST_REACH * (1 << (patch.bits & 255)) as f32;
         for _ in 0..2 {
             let nearest = ((p + SIZE * 0.5) / field.spacing() + 0.5).floor() * field.spacing();
             let ground = field.height(nearest.x - SIZE * 0.5, nearest.y - SIZE * 0.5);

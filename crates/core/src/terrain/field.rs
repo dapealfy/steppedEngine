@@ -6,20 +6,23 @@ pub struct HeightField {
     resolution: usize,
     /// Rows run from north to south, and each row from west to east.
     heights: Vec<f32>,
-    /// The lowest and highest point of every tile: [`HeightField::TILES`]
-    /// tiles a side first, then half as many, down to a single one.
+    /// The lowest and highest point of every tile: the finest tiles first, then
+    /// tiles twice as wide, up to a single one.
     bounds: Vec<Vec<(f32, f32)>>,
 }
 
 impl HeightField {
-    pub const TILES: usize = 128;
+    /// Width of the finest tiles, in metres.
+    pub const TILE: f32 = 16.0;
 
     pub fn new(size: f32, resolution: usize, heights: Vec<f32>) -> Self {
+        let tiles = (size / Self::TILE) as usize;
+        assert!(tiles.is_power_of_two() && tiles as f32 * Self::TILE == size);
         assert_eq!(heights.len(), resolution * resolution);
-        assert_eq!((resolution - 1) % Self::TILES, 0);
-        let step = (resolution - 1) / Self::TILES;
-        let finest = (0..Self::TILES * Self::TILES).map(|tile| {
-            let (x, z) = (tile % Self::TILES * step, tile / Self::TILES * step);
+        assert_eq!((resolution - 1) % tiles, 0);
+        let step = (resolution - 1) / tiles;
+        let finest = (0..tiles * tiles).map(|tile| {
+            let (x, z) = (tile % tiles * step, tile / tiles * step);
             // Neighbouring tiles share the samples along their edge.
             let rows = (z..=z + step).map(|row| &heights[row * resolution + x..][..=step]);
             rows.flatten()
@@ -28,7 +31,7 @@ impl HeightField {
                 })
         });
         let mut bounds = vec![finest.collect::<Vec<_>>()];
-        let mut side = Self::TILES / 2;
+        let mut side = tiles / 2;
         while side > 0 {
             let finer = &bounds[bounds.len() - 1];
             let coarser = (0..side * side).map(|tile| {
@@ -63,10 +66,16 @@ impl HeightField {
         &self.heights
     }
 
-    /// The lowest and highest point of a tile. At level 0 there are
-    /// [`HeightField::TILES`] tiles a side, and half as many at each level above.
+    /// The level at which one tile covers the world.
+    pub fn coarsest(&self) -> usize {
+        self.bounds.len() - 1
+    }
+
+    /// The lowest and highest point of a tile. Tiles are [`HeightField::TILE`]
+    /// metres wide at level 0, and twice as wide at each level above.
     pub fn bounds(&self, level: usize, x: usize, z: usize) -> (f32, f32) {
-        self.bounds[level][z * (Self::TILES >> level) + x]
+        let side = 1 << (self.coarsest() - level);
+        self.bounds[level][z * side + x]
     }
 
     /// The lowest and highest point of all.
@@ -205,8 +214,7 @@ mod tests {
 
     #[test]
     fn rays_meet_level_ground_between_distant_samples() {
-        let side = HeightField::TILES + 1;
-        let level = HeightField::new(2048.0, side, vec![0.0; side * side]);
+        let level = HeightField::new(2048.0, 129, vec![0.0; 129 * 129]);
         for target in [-20.0, -300.0, 0.0] {
             let from = vec3(900.0, 1500.0, 2300.0);
             let hit = level.raycast(from, vec3(0.0, target, 0.0) - from, 9000.0);

@@ -6,12 +6,13 @@ mod layers;
 use std::sync::Arc;
 
 use egui::{
-    Align, Align2, CentralPanel, Color32, Context, DragValue, FontData, FontDefinitions,
-    FontFamily, FontId, Frame, Label, Layout, Margin, Painter, Panel, Rect, Response, RichText,
-    ScrollArea, Sense, Separator, Slider, Stroke, TextStyle, Theme, Ui, vec2,
+    Align, Align2, Button, CentralPanel, Color32, Context, DragValue, FontData, FontDefinitions,
+    FontFamily, FontId, Frame, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Painter,
+    Panel, Rect, Response, RichText, ScrollArea, Sense, Separator, Slider, Stroke, TextStyle,
+    Theme, Ui, vec2,
 };
 use glam::Vec3;
-use studio_core::{Command, HeightField, LayerId, Scene};
+use studio_core::{Command, Document, HeightField, LayerId, Scene};
 use studio_render::Camera;
 
 use crate::navigate::{self, Mode, ViewState};
@@ -87,14 +88,28 @@ pub fn set_style(ctx: &Context) {
 
 /// What the interface works with during one frame.
 pub struct Workbench<'a> {
+    pub document: &'a Document,
     pub scene: &'a Scene,
     pub heights: &'a HeightField,
     pub view: &'a mut ViewState,
     pub selected: &'a mut Option<LayerId>,
     pub reading: Reading,
-    /// What the user asked for.
+    /// Changes to the scene that the user asked for.
     pub commands: &'a mut Vec<Command>,
+    /// What else the user asked for.
+    pub actions: &'a mut Vec<Action>,
 }
+
+/// Something that is not a change within the scene.
+pub enum Action {
+    Undo,
+    Redo,
+    New(Scene),
+}
+
+const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+const REDO: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
 
 /// Lays out the whole window and returns the part that shows the scene.
 pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
@@ -106,7 +121,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
     Panel::top("tools")
         .exact_size(40.0)
         .frame(bar)
-        .show(ui, |ui| tools(ui, bench.heights, bench.view));
+        .show(ui, |ui| tools(ui, bench));
     Panel::bottom("status")
         .exact_size(26.0)
         .frame(bar)
@@ -156,8 +171,38 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
         .inner
 }
 
-fn tools(ui: &mut Ui, heights: &HeightField, view: &mut ViewState) {
+fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
+    let Workbench {
+        document,
+        scene,
+        heights,
+        view,
+        actions,
+        ..
+    } = bench;
     ui.horizontal_centered(|ui| {
+        ui.menu_button("New", |ui| new_menu(ui, actions));
+        divider(ui);
+        // Text fields have an undo of their own. Redo comes first, because egui
+        // takes its keys for those of undo with a shift too many.
+        let listening = !ui.ctx().egui_wants_keyboard_input();
+        let [redo, undo] = [REDO, UNDO]
+            .map(|keys| listening && ui.input_mut(|input| input.consume_shortcut(&keys)));
+        for (label, shortcut, typed, step, action) in [
+            ("Undo", UNDO, undo, document.can_undo(), Action::Undo),
+            ("Redo", REDO, redo, document.can_redo(), Action::Redo),
+        ] {
+            let keys = ui.ctx().format_shortcut(&shortcut);
+            let button = ui.add_enabled(step.is_some(), Button::new(label));
+            let pressed = match step {
+                Some(step) => button.on_hover_text(format!("{step} ({keys})")).clicked(),
+                None => false,
+            };
+            if pressed || (typed && step.is_some()) {
+                actions.push(action);
+            }
+        }
+        divider(ui);
         ui.selectable_value(&mut view.mode, Mode::Orbit, "Orbit")
             .on_hover_text("Circle the spot in the middle of the view");
         ui.selectable_value(&mut view.mode, Mode::Fly, "Fly")
@@ -168,20 +213,42 @@ fn tools(ui: &mut Ui, heights: &HeightField, view: &mut ViewState) {
             .on_hover_text("See everything from the south-east")
             .clicked()
         {
-            view.show_world(heights, navigate::SOUTH_EAST);
+            view.show_world(heights, scene.sea, navigate::SOUTH_EAST);
         }
         if ui
             .button("From above")
             .on_hover_text("Look straight down, north at the top")
             .clicked()
         {
-            view.show_world(heights, navigate::ABOVE);
+            view.show_world(heights, scene.sea, navigate::ABOVE);
         }
         divider(ui);
         ui.toggle_value(&mut view.grid, "Grid").on_hover_text(
             "Lines every 10 m, stronger every 100 m. Red runs east, blue runs south.",
         );
     });
+}
+
+/// Worlds to start from.
+fn new_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
+    let mut choose = |ui: &mut Ui, label: &str, scene: fn() -> Scene| {
+        if ui.button(label).clicked() {
+            actions.push(Action::New(scene()));
+            ui.close();
+        }
+    };
+    choose(ui, "Volcanic island, 8 km", Scene::island);
+    choose(ui, "Alpine valley, 2 km", Scene::valley);
+    ui.separator();
+    for size in Scene::SIZES {
+        if ui
+            .button(format!("Level ground, {} km", size / 1024.0))
+            .clicked()
+        {
+            actions.push(Action::New(Scene::new(size)));
+            ui.close();
+        }
+    }
 }
 
 fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut Vec<Command>) {
@@ -205,6 +272,29 @@ fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut V
     .on_hover_text("Angle above the horizon");
     if turned.changed() || raised.changed() {
         commands.push(Command::SetSun(sun));
+    }
+
+    ui.add_space(14.0);
+    title(ui, "Sea");
+    let mut sea = scene.sea;
+    row(ui, "Present", |ui| {
+        let mut present = sea.is_some();
+        if ui.checkbox(&mut present, "").changed() {
+            sea = present.then_some(0.0);
+        }
+    });
+    if let Some(level) = &mut sea {
+        slider(
+            ui,
+            "Level",
+            Slider::new(level, -100.0..=500.0)
+                .fixed_decimals(0)
+                .suffix(" m"),
+        )
+        .on_hover_text("Height of the water");
+    }
+    if sea != scene.sea {
+        commands.push(Command::SetSea(sea));
     }
 
     ui.add_space(14.0);
@@ -403,12 +493,10 @@ mod tests {
         TouchPhase, Vec2, pos2,
     };
     use std::sync::LazyLock;
-    use studio_core::{Document, Sun};
+    use studio_core::Sun;
 
-    static LEVEL: LazyLock<HeightField> = LazyLock::new(|| {
-        let side = HeightField::TILES + 1;
-        HeightField::new(2048.0, side, vec![0.0; side * side])
-    });
+    static LEVEL: LazyLock<HeightField> =
+        LazyLock::new(|| HeightField::new(2048.0, 129, vec![0.0; 129 * 129]));
 
     /// The interface without a window or a GPU, driven by made-up input.
     struct Rig {
@@ -419,6 +507,7 @@ mod tests {
         time: f64,
         viewport: Rect,
         commands: Vec<Command>,
+        actions: Vec<Action>,
         /// What is on screen: its role, its label and where it is, from top to bottom.
         widgets: Vec<(Role, String, Rect)>,
     }
@@ -434,12 +523,13 @@ mod tests {
             ctx.enable_accesskit();
             let mut rig = Self {
                 ctx,
-                view: ViewState::new(&LEVEL),
+                view: ViewState::new(&LEVEL, None),
                 selected: None,
                 scene,
                 time: 0.0,
                 viewport: Rect::NOTHING,
                 commands: Vec::new(),
+                actions: Vec::new(),
                 widgets: Vec::new(),
             };
             // Panels only know their final size after they have been laid out once.
@@ -459,12 +549,14 @@ mod tests {
             };
             let mut output = self.ctx.run_ui(input, |ui| {
                 let mut bench = Workbench {
+                    document: &Document::default(),
                     scene: &self.scene,
                     heights: &LEVEL,
                     view: &mut self.view,
                     selected: &mut self.selected,
                     reading: Reading::default(),
                     commands: &mut self.commands,
+                    actions: &mut self.actions,
                 };
                 self.viewport = show(ui, &mut bench);
             });
@@ -581,7 +673,7 @@ mod tests {
     #[test]
     fn taking_hold_of_the_view_from_above_does_not_spin_it() {
         let mut rig = Rig::new();
-        rig.view.show_world(&LEVEL, navigate::ABOVE);
+        rig.view.show_world(&LEVEL, None, navigate::ABOVE);
         rig.drag(rig.viewport.center(), Vec2::ZERO);
         assert_eq!(rig.view.camera.heading, 0.0);
     }
@@ -659,7 +751,7 @@ mod tests {
 
     #[test]
     fn a_layer_is_selected_by_its_row_and_hidden_by_its_eye() {
-        let mut rig = Rig::with(Scene::example());
+        let mut rig = Rig::with(Scene::valley());
         rig.click("Summit");
         let summit = rig.scene.layer(rig.selected.unwrap()).unwrap().clone();
         assert_eq!(summit.name, "Summit");
@@ -676,7 +768,7 @@ mod tests {
 
     #[test]
     fn rows_can_be_dragged_into_another_order() {
-        let mut rig = Rig::with(Scene::example());
+        let mut rig = Rig::with(Scene::valley());
         let mut move_row = |row: usize, down: f32| {
             let grip = rig.all(Role::ListItem)[row].center();
             rig.drag(grip, vec2(0.0, down * 28.0));
@@ -697,7 +789,7 @@ mod tests {
 
     #[test]
     fn the_menu_adds_a_layer_above_the_selected_one() {
-        let mut rig = Rig::with(Scene::example());
+        let mut rig = Rig::with(Scene::valley());
         rig.click("Summit");
         rig.click("Add");
         rig.frame(vec![]);
@@ -707,8 +799,31 @@ mod tests {
     }
 
     #[test]
+    fn the_sea_can_be_added_and_taken_away() {
+        let mut rig = Rig::new();
+        let tick = rig.all(Role::CheckBox)[0].center();
+        rig.drag(tick, Vec2::ZERO);
+        assert_eq!(rig.commands.pop(), Some(Command::SetSea(Some(0.0))));
+        rig.scene.sea = Some(25.0);
+        rig.drag(tick, Vec2::ZERO);
+        assert_eq!(rig.commands.pop(), Some(Command::SetSea(None)));
+    }
+
+    #[test]
+    fn new_worlds_come_from_the_menu() {
+        let mut rig = Rig::new();
+        rig.click("New");
+        rig.frame(vec![]);
+        rig.click("Level ground, 4 km");
+        let Some(Action::New(scene)) = rig.actions.pop() else {
+            panic!("the menu asked for nothing");
+        };
+        assert_eq!(scene, Scene::new(4096.0));
+    }
+
+    #[test]
     fn a_setting_changes_only_its_layer() {
-        let mut rig = Rig::with(Scene::example());
+        let mut rig = Rig::with(Scene::valley());
         rig.click("Summit");
         rig.frame(vec![]);
         let strength = rig.all(Role::Slider)[0];

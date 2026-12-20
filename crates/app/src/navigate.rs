@@ -35,7 +35,7 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    pub fn new(heights: &HeightField) -> Self {
+    pub fn new(heights: &HeightField, sea: Option<f32>) -> Self {
         let mut view = Self {
             camera: Camera::default(),
             mode: Mode::Orbit,
@@ -46,14 +46,14 @@ impl ViewState {
             // About right for a new window; the first frame sets the real size.
             drawn: uvec2(1640, 1328),
         };
-        view.show_world(heights, SOUTH_EAST);
+        view.show_world(heights, sea, SOUTH_EAST);
         view
     }
 
     /// Shows the whole world from one of the directions above, through the current lens.
-    pub fn show_world(&mut self, heights: &HeightField, from: (f32, f32)) {
+    pub fn show_world(&mut self, heights: &HeightField, sea: Option<f32>, from: (f32, f32)) {
         let aspect = self.drawn.x as f32 / self.drawn.y as f32;
-        self.camera = overview(heights, from, self.camera.fov, aspect);
+        self.camera = overview(heights, sea, from, self.camera.fov, aspect);
     }
 
     /// A steady flight in a circle, low over the ground, for measurements.
@@ -215,9 +215,11 @@ pub fn lowest_eye(eye: Vec3, heights: &HeightField) -> f32 {
     ground + CLEARANCE
 }
 
-/// A camera that has the whole world in view, whatever the shape of the picture.
+/// A camera that has the whole world in view, whatever the shape of the
+/// picture. Where there is a sea, it only looks at the land.
 pub fn overview(
     heights: &HeightField,
+    sea: Option<f32>,
     (heading, pitch): (f32, f32),
     fov: f32,
     aspect: f32,
@@ -228,12 +230,42 @@ pub fn overview(
         fov,
         ..Default::default()
     };
-    let half = heights.size() * 0.5;
-    let (low, high) = (studio_render::floor(heights), heights.range().1);
-    let corners: Vec<Vec3> = [(-half, -half), (half, -half), (-half, half), (half, half)]
-        .into_iter()
-        .flat_map(|(x, z)| [vec3(x, low, z), vec3(x, high, z)])
+    let (low, high) = match sea.and_then(|sea| land(heights, sea)) {
+        Some(land) => land,
+        None => {
+            let half = heights.size() * 0.5;
+            let floor = studio_render::floor(heights);
+            let top = heights.range().1;
+            (vec3(-half, floor, -half), vec3(half, top, half))
+        }
+    };
+    let corners: Vec<Vec3> = (0..8)
+        .map(|corner| {
+            let pick = |bit, low, high| if corner >> bit & 1 == 0 { low } else { high };
+            vec3(
+                pick(0, low.x, high.x),
+                pick(1, low.y, high.y),
+                pick(2, low.z, high.z),
+            )
+        })
         .collect();
-    camera.fit(Vec3::Y * 0.5 * (low + high), &corners, aspect);
+    camera.fit((low + high) * 0.5, &corners, aspect);
     camera
+}
+
+/// The box around everything that rises out of the sea.
+fn land(heights: &HeightField, sea: f32) -> Option<(Vec3, Vec3)> {
+    // Tiles of 128 metres are exact enough to aim a camera.
+    let level = heights.coarsest().min(3);
+    let side = 1 << (heights.coarsest() - level);
+    let width = heights.size() / side as f32;
+    let half = heights.size() * 0.5;
+    (0..side * side)
+        .filter_map(|tile| {
+            let (x, z) = (tile % side, tile / side);
+            let (_, top) = heights.bounds(level, x, z);
+            let corner = vec3(x as f32 * width - half, sea, z as f32 * width - half);
+            (top > sea).then(|| (corner, corner + vec3(width, top - sea, width)))
+        })
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }

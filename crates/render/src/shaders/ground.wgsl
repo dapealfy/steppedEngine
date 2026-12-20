@@ -80,7 +80,8 @@ fn place(tile: Patch, cell: vec2f) -> vec3f {
         quad *= 2.0;
         reach *= 2.0;
     }
-    return vec3f(p.x, height_at(p, tile.quad), p.y);
+    // By the grid it ended up on, so that neighbours of either level agree.
+    return vec3f(p.x, height_at(p, quad), p.y);
 }
 
 fn cell_of(index: u32) -> vec2f {
@@ -132,27 +133,6 @@ fn wall(@builtin(vertex_index) index: u32, tile: Patch) -> Varyings {
 
 // Colours. These are plain stand-ins until there are materials.
 
-fn hash(cell: vec2i) -> f32 {
-    var v = bitcast<vec2u>(cell) * 1664525u + 1013904223u;
-    v.x += v.y * 1664525u;
-    v.y += v.x * 1664525u;
-    v ^= v >> vec2u(16u);
-    v.x += v.y * 1664525u;
-    return f32(v.x ^ (v.x >> 16u)) / 4294967296.0;
-}
-
-// Random patches, from 0 to 1.
-fn patches(p: vec2f) -> f32 {
-    let cell = vec2i(floor(p));
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(hash(cell), hash(cell + vec2i(1, 0)), u.x),
-        mix(hash(cell + vec2i(0, 1)), hash(cell + vec2i(1, 1)), u.x),
-        u.y,
-    );
-}
-
 fn ground_colour(world: vec3f, normal: vec3f, curvature: f32) -> vec3f {
     let p = world.xz;
     let broad = patches(p / 90.0) * 0.6 + patches(p / 23.0 + 7.3) * 0.4;
@@ -167,8 +147,12 @@ fn ground_colour(world: vec3f, normal: vec3f, curvature: f32) -> vec3f {
     var colour = mix(rock, soil, smoothstep(0.74, 0.82, flat_enough));
     let alpine = smoothstep(250.0, 400.0, world.y + (broad - 0.5) * 160.0);
     colour = mix(colour, mix(grass, soil, alpine * 0.8), smoothstep(0.82, 0.90, flat_enough));
-    let cold = smoothstep(400.0, 470.0, world.y + (broad - 0.5) * 140.0 + (fine - 0.5) * 30.0);
-    return mix(colour, snow, cold * smoothstep(0.66, 0.78, flat_enough));
+    // Above the sea the climate is warm, so snow only lies where there is none.
+    let cold = frame.snow * smoothstep(400.0, 470.0, world.y + (broad - 0.5) * 140.0 + (fine - 0.5) * 30.0);
+    colour = mix(colour, snow, cold * smoothstep(0.66, 0.78, flat_enough));
+    let sand = mix(vec3f(0.40, 0.35, 0.25), vec3f(0.50, 0.45, 0.34), fine);
+    let beach = 1.0 - smoothstep(2.0, 4.5, world.y - frame.sea + (broad - 0.5) * 3.0);
+    return mix(colour, sand, beach * smoothstep(0.80, 0.93, flat_enough));
 }
 
 // The measuring grid

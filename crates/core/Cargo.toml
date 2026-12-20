@@ -9,4 +9,8 @@ publish.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 pollster.workspace = true
+serde.workspace = true
 wgpu.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -26,6 +26,11 @@ struct Frame {
     sun: vec3f,
     // How far from the camera the finest level of detail is used, in metres.
     reach: f32,
+    // Height of the sea, far below everything if there is none.
+    sea: f32,
+    // 1 where snow can lie, 0 where it is too warm.
+    snow: f32,
+    pad: vec2f,
     cascades: array<Cascade, 4>,
 }
 

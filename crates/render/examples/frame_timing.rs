@@ -10,8 +10,12 @@ const FRAMES: usize = 240;
 
 fn main() {
     let gpu = Gpu::open().expect("a GPU");
-    let scene = Scene::example();
-    let mut terrain = Terrain::new(&gpu, scene.size, 2049);
+    // "island" as an argument measures the large world.
+    let scene = match std::env::args().nth(1).as_deref() {
+        Some("island") => Scene::island(),
+        _ => Scene::valley(),
+    };
+    let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
     terrain.build(&gpu, &scene.layers);
     let heights = terrain.heights_now(&gpu);
     let world = World {
@@ -22,9 +26,10 @@ fn main() {
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
 
     // Once around the world: close to the ground, and from high above it.
-    for (name, height, radius, pitch) in
-        [("low", 30.0, 570.0, -0.12), ("high", 900.0, 1500.0, -0.6)]
-    {
+    for (name, height, radius, pitch) in [
+        ("low", 30.0, 0.28 * scene.size, -0.12),
+        ("high", 0.45 * scene.size, 0.73 * scene.size, -0.6),
+    ] {
         for size in [uvec2(1600, 1248), uvec2(800, 624)] {
             let mut times: Vec<f32> = (0..FRAMES)
                 .filter_map(|frame| {
