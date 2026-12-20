@@ -3,6 +3,8 @@
 struct Light {
     sun: vec3f,
     exposure: f32,
+    // What level ground throws back. The last number is unused.
+    ground: vec4f,
     sky: array<vec4f, 9>,
 }
 
@@ -26,6 +28,12 @@ fn skylight(n: vec3f) -> vec3f {
         + light.sky[7].rgb * 1.092548 * n.x * n.z
         + light.sky[8].rgb * 0.546274 * (n.x * n.x - n.y * n.y);
     return max(total, vec3f(0.0));
+}
+
+// Light on a matt surface from everywhere but the sun. `open` is how much of
+// the sky it can see; the rest of its view is filled with sunlit ground.
+fn surroundings(n: vec3f, open: f32) -> vec3f {
+    return skylight(n) * open + light.ground.rgb * (1.0 - open * (0.5 + 0.5 * n.y));
 }
 
 fn cascade_shadow(index: u32, world: vec3f, normal: vec3f) -> f32 {

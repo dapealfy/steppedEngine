@@ -30,11 +30,12 @@ pub struct View {
     pub grid: bool,
 }
 
-/// What there is to see. The heights belong to the terrain that the renderer
-/// was made for.
+/// What there is to see.
 #[derive(Clone, Copy)]
 pub struct World<'a> {
     pub scene: &'a Scene,
+    pub terrain: &'a Terrain,
+    /// A copy of the terrain's heights, which may be a frame or two old.
     pub heights: &'a HeightField,
 }
 
@@ -65,7 +66,7 @@ struct Image {
 impl Renderer {
     /// `output_format` is what [`Renderer::show`] draws onto. It must not be an
     /// sRGB format, because the shader does that encoding itself.
-    pub fn new(gpu: &Gpu, terrain: &Terrain, output_format: wgpu::TextureFormat) -> Self {
+    pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat) -> Self {
         let device = &gpu.device;
         let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("smooth"),
@@ -122,7 +123,6 @@ impl Renderer {
 
         let ground = Ground::new(
             gpu,
-            terrain,
             [&frame_layout, &light_layout],
             LIGHT_FORMAT,
             DEPTH_FORMAT,
@@ -205,6 +205,7 @@ impl Renderer {
         let mut views = vec![&seen];
         views.extend(&casting);
         let batches = self.ground.upload(gpu, &views);
+        self.ground.show(gpu, world.terrain);
 
         let half_height = (camera.fov * 0.5).tan();
         let uniforms = FrameUniforms {
@@ -212,7 +213,7 @@ impl Renderer {
             eye: camera.eye,
             half_size: heights.size() * 0.5,
             right: camera.right() * half_height * aspect,
-            spacing: heights.spacing(),
+            spacing: world.terrain.spacing(),
             up: camera.up() * half_height,
             floor: floor(heights),
             forward: camera.forward(),

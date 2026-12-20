@@ -147,6 +147,16 @@ impl Terrain {
         self.size
     }
 
+    /// Metres between samples.
+    pub fn spacing(&self) -> f32 {
+        self.size / (self.resolution - 1) as f32
+    }
+
+    /// Whether the maps are up to date with these layers.
+    pub fn shows(&self, layers: &[Layer]) -> bool {
+        self.steps(layers) == self.built
+    }
+
     /// Height in metres at every sample.
     pub fn height_map(&self) -> &wgpu::Texture {
         &self.heights[0]
@@ -296,7 +306,7 @@ impl Terrain {
 
     fn steps(&self, layers: &[Layer]) -> Vec<Step> {
         let base = Parameters {
-            spacing: self.size / (self.resolution - 1) as f32,
+            spacing: self.spacing(),
             corner: -0.5 * self.size,
             ..Default::default()
         };

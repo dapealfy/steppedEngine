@@ -60,7 +60,7 @@ impl Scene {
         };
         place(
             "Range",
-            7,
+            12,
             vec![],
             LayerKind::Noise(Noise {
                 height: 420.0,

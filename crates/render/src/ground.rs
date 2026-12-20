@@ -155,7 +155,9 @@ pub struct Batch {
 pub struct Ground {
     /// Layout of the terrain maps, bind group 1.
     pub layout: wgpu::BindGroupLayout,
-    maps: wgpu::BindGroup,
+    /// The maps of the terrain drawn last, and the height map they belong to.
+    maps: Option<(wgpu::Texture, wgpu::BindGroup)>,
+    surface_sampler: wgpu::Sampler,
     ground: wgpu::RenderPipeline,
     wall: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
@@ -166,7 +168,6 @@ pub struct Ground {
 impl Ground {
     pub fn new(
         gpu: &Gpu,
-        terrain: &Terrain,
         [frame, light]: [&wgpu::BindGroupLayout; 2],
         target: wgpu::TextureFormat,
         depth: wgpu::TextureFormat,
@@ -186,35 +187,6 @@ impl Ground {
                 },
             ],
         });
-        let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
-        let maps = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("terrain maps"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view(terrain.height_map())),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view(terrain.surface_map())),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&device.create_sampler(
-                        &wgpu::SamplerDescriptor {
-                            label: Some("surface"),
-                            mag_filter: wgpu::FilterMode::Linear,
-                            min_filter: wgpu::FilterMode::Linear,
-                            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                            anisotropy_clamp: 8,
-                            ..Default::default()
-                        },
-                    )),
-                },
-            ],
-        });
-
         let source = concat!(
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
@@ -295,9 +267,49 @@ impl Ground {
                 usage: wgpu::BufferUsages::INDEX,
             }),
             patches: patch_buffer(device, 1024),
-            maps,
+            maps: None,
+            surface_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("surface"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp: 8,
+                ..Default::default()
+            }),
             layout,
         }
+    }
+
+    /// Chooses the terrain that the next draws show.
+    pub fn show(&mut self, gpu: &Gpu, terrain: &Terrain) {
+        let heights = terrain.height_map();
+        if self
+            .maps
+            .as_ref()
+            .is_some_and(|(shown, _)| shown == heights)
+        {
+            return;
+        }
+        let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
+        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("terrain maps"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view(heights)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view(terrain.surface_map())),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.surface_sampler),
+                },
+            ],
+        });
+        self.maps = Some((heights.clone(), group));
     }
 
     /// Uploads the patches of several views. Each view but the first is drawn
@@ -348,7 +360,8 @@ impl Ground {
     }
 
     fn draw_patches(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
-        pass.set_bind_group(1, &self.maps, &[]);
+        let maps = self.maps.as_ref().map(|(_, group)| group);
+        pass.set_bind_group(1, maps, &[]);
         pass.set_vertex_buffer(0, self.patches.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
         let all = QUADS * QUADS * 6;

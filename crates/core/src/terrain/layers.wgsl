@@ -98,10 +98,17 @@ fn unit(bits: vec2u) -> vec2f {
     return vec2f(bits) / 4294967296.0;
 }
 
-fn gradient(cell: vec2i, seed: u32) -> vec2f {
-    let bits = scramble(bitcast<vec2u>(cell) ^ vec2u(seed * 2654435769u, seed * 3266489917u));
-    let angle = unit(bits).x * TAU;
-    return vec2f(cos(angle), sin(angle));
+// A random direction for a number. Grid points are numbered so that a step
+// east or south always adds the same amount, which saves most of the work.
+const EAST = 2654435761u;
+const SOUTH = 2246822519u;
+
+fn gradient(number: u32) -> vec2f {
+    var bits = (number ^ (number >> 15u)) * 2246822519u;
+    bits = (bits ^ (bits >> 13u)) * 3266489917u;
+    bits ^= bits >> 16u;
+    let v = vec2f(f32(bits & 0xffffu), f32(bits >> 16u)) / 32767.5 - 1.0;
+    return v * inverseSqrt(max(dot(v, v), 1e-4));
 }
 
 // Gradient noise from about -1 to 1, followed by its rate of change along x and y.
@@ -111,10 +118,11 @@ fn wave(p: vec2f, seed: u32) -> vec3f {
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
 
-    let ga = gradient(cell, seed);
-    let gb = gradient(cell + vec2i(1, 0), seed);
-    let gc = gradient(cell + vec2i(0, 1), seed);
-    let gd = gradient(cell + vec2i(1, 1), seed);
+    let number = u32(cell.x) * EAST + u32(cell.y) * SOUTH + seed * 3266489917u;
+    let ga = gradient(number);
+    let gb = gradient(number + EAST);
+    let gc = gradient(number + SOUTH);
+    let gd = gradient(number + EAST + SOUTH);
     let a = dot(ga, f);
     let b = dot(gb, f - vec2f(1.0, 0.0));
     let c = dot(gc, f - vec2f(0.0, 1.0));
@@ -147,6 +155,8 @@ struct Form {
     gain: f32,
     weathering: f32,
     relief: f32,
+    // How blunt the crests of `ridges` are.
+    blunt: f32,
 }
 
 // Rounded ground, from 0 to 1.
@@ -186,9 +196,9 @@ fn ridges(p: vec2f, form: Form, seed: u32) -> f32 {
     for (var i = 0u; f32(i) < form.octaves; i++) {
         let part = share * min(form.octaves - f32(i), 1.0);
         let n = wave(turned * p * scale + shift(seed, i), seed + i);
-        // A crest runs where the wave crosses zero. It is slightly rounded, because
+        // A crest runs where the wave crosses zero. It is never quite sharp, because
         // creases at every size look like crumpled paper.
-        let fold = sqrt(n.x * n.x + 0.004);
+        let fold = sqrt(n.x * n.x + form.blunt);
         let crest = max(1.0 - fold, 0.0);
         let steepness = dot(slope, slope) * form.relief * form.relief;
         let kept = part * weight / (1.0 + 6.0 * form.weathering * steepness);
@@ -205,13 +215,13 @@ fn ridges(p: vec2f, form: Form, seed: u32) -> f32 {
 
 // A few gentle octaves, for outlines and slow variation.
 fn bumps(p: vec2f, octaves: f32, seed: u32) -> f32 {
-    return hills(p, Form(octaves, 0.42, 0.0, 0.0), seed);
+    return hills(p, Form(octaves, 0.42, 0.0, 0.0, 0.0), seed);
 }
 
 // Pulls positions sideways by slow waves, so that patterns lose their
 // regularity. The waves are too gentle to fold the pattern over itself.
 fn bend(p: vec2f, amount: f32, seed: u32) -> vec2f {
-    let form = Form(2.0, 0.35, 0.0, 0.0);
+    let form = Form(2.0, 0.35, 0.0, 0.0, 0.0);
     let push = vec2f(hills(p * 0.8, form, seed + 101u), hills(p * 0.8, form, seed + 202u));
     return p + (push - 0.5) * amount * 0.9;
 }
@@ -267,7 +277,7 @@ fn noise(@builtin(global_invocation_id) id: vec3u) {
     let at = vec2i(id.xy);
     let size = layer.a.y;
     let p = bend(position(at) / size, layer.b.y, layer.seed);
-    let form = Form(octaves_between(size, layer.a.z), layer.a.w, layer.b.x, layer.a.x / size);
+    let form = Form(octaves_between(size, layer.a.z), layer.a.w, layer.b.x, layer.a.x / size, 0.004);
     var value = 0.0;
     if layer.style == 0u {
         value = hills(p, form, layer.seed);
@@ -298,7 +308,7 @@ fn from_line(p: vec2f, start: vec2f, end: vec2f) -> Nearest {
 // Crests and gullies cut `depth` metres into a slope. `p` should change fast
 // across the slope and slowly down it, so that they run downhill.
 fn gullies(p: vec2f, size: f32, depth: f32, seed: u32) -> f32 {
-    let form = Form(octaves_between(size, 3.0), 0.45, 0.5, depth / size);
+    let form = Form(octaves_between(size, 3.0), 0.45, 0.5, depth / size, 0.04);
     return ridges(bend(p, 0.6, seed + 7u), form, seed + 50u);
 }
 
@@ -329,7 +339,7 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
             // so the gullies spread out like rays.
             let out = q / max(length(q), 1e-4);
             let rays = gullies(out * 1.9 + q * 0.8, size * 0.4, tall * 0.4, seed);
-            let cut = rugged * 0.6 * smoothstep(0.0, 0.45, length(q));
+            let cut = rugged * 0.45 * smoothstep(0.0, 0.45, length(q));
             let claim = flank(distance, layer.b.z) * (1.0 - cut * (1.0 - rays));
             join(at, tall * claim, tall * claim, smoothstep(0.0, 0.1, claim));
         }
@@ -341,7 +351,7 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
             let distance = near.distance / size * (1.0 + rugged * 1.2 * uneven);
             let crest = 1.0 + rugged * (bumps(p / size * 0.45, 3.0, seed + 9u) - 0.5);
             let down = vec2f(near.along * length(end - start), near.side * 0.35) / (size * 0.55);
-            let cut = rugged * 0.6 * smoothstep(0.0, 0.5, distance);
+            let cut = rugged * 0.45 * smoothstep(0.0, 0.5, distance);
             let claim = flank(distance, 0.6) * crest
                 * (1.0 - cut * (1.0 - gullies(down, size * 0.55, tall * 0.4, seed)));
             join(at, tall * claim, tall * claim, smoothstep(0.0, 0.1, claim));

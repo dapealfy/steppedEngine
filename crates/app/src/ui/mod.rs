@@ -403,7 +403,7 @@ mod tests {
         TouchPhase, Vec2, pos2,
     };
     use std::sync::LazyLock;
-    use studio_core::Sun;
+    use studio_core::{Document, Sun};
 
     static LEVEL: LazyLock<HeightField> = LazyLock::new(|| {
         let side = HeightField::TILES + 1;
@@ -419,16 +419,19 @@ mod tests {
         time: f64,
         viewport: Rect,
         commands: Vec<Command>,
-        /// Where the sliders are, from top to bottom.
-        sliders: Vec<Rect>,
+        /// What is on screen: its role, its label and where it is, from top to bottom.
+        widgets: Vec<(Role, String, Rect)>,
     }
 
     impl Rig {
         fn new() -> Self {
+            Self::with(Scene::default())
+        }
+
+        fn with(scene: Scene) -> Self {
             let ctx = Context::default();
             set_style(&ctx);
             ctx.enable_accesskit();
-            let scene = Scene::default();
             let mut rig = Self {
                 ctx,
                 view: ViewState::new(&LEVEL),
@@ -437,7 +440,7 @@ mod tests {
                 time: 0.0,
                 viewport: Rect::NOTHING,
                 commands: Vec::new(),
-                sliders: Vec::new(),
+                widgets: Vec::new(),
             };
             // Panels only know their final size after they have been laid out once.
             rig.frame(vec![]);
@@ -467,18 +470,44 @@ mod tests {
             });
             output.textures_delta.clear();
             let nodes = output.platform_output.accesskit_update.unwrap().nodes;
-            self.sliders = nodes
+            self.widgets = nodes
                 .iter()
-                .filter(|(_, node)| node.role() == Role::Slider)
-                .filter_map(|(_, node)| node.bounds())
-                .map(|b| {
-                    Rect::from_min_max(
+                .filter_map(|(_, node)| {
+                    let b = node.bounds()?;
+                    let rect = Rect::from_min_max(
                         pos2(b.x0 as f32, b.y0 as f32),
                         pos2(b.x1 as f32, b.y1 as f32),
-                    )
+                    );
+                    Some((
+                        node.role(),
+                        node.label().unwrap_or_default().to_owned(),
+                        rect,
+                    ))
                 })
                 .collect();
-            self.sliders.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            self.widgets
+                .sort_by(|(.., a), (.., b)| a.top().total_cmp(&b.top()));
+        }
+
+        fn all(&self, role: Role) -> Vec<Rect> {
+            let these = self.widgets.iter().filter(|(found, ..)| *found == role);
+            these.map(|(.., rect)| *rect).collect()
+        }
+
+        fn click(&mut self, label: &str) {
+            let found = self.widgets.iter().find(|(_, text, _)| text == label);
+            let (.., rect) = found.unwrap_or_else(|| panic!("nothing is called {label}"));
+            self.drag(rect.center(), Vec2::ZERO);
+        }
+
+        /// The names of the layers from top to bottom, once everything asked for is done.
+        fn names_after_commands(&mut self) -> Vec<String> {
+            let mut document = Document::new(self.scene.clone());
+            for command in self.commands.drain(..) {
+                document.apply(command).unwrap();
+            }
+            let layers = document.scene().layers.iter().rev();
+            layers.map(|layer| layer.name.clone()).collect()
         }
 
         fn drag(&mut self, from: Pos2, by: Vec2) {
@@ -617,10 +646,8 @@ mod tests {
     #[test]
     fn the_sun_slider_asks_for_a_command() {
         let mut rig = Rig::new();
-        rig.drag(
-            rig.sliders[0].left_center() + vec2(4.0, 0.0),
-            vec2(30.0, 0.0),
-        );
+        let slider = rig.all(Role::Slider)[0];
+        rig.drag(slider.left_center() + vec2(4.0, 0.0), vec2(30.0, 0.0));
         // The scene is only read here, so it can't have changed yet.
         assert_eq!(rig.scene, Scene::default());
         let Some(Command::SetSun(Sun { azimuth, elevation })) = rig.commands.last() else {
@@ -628,5 +655,70 @@ mod tests {
         };
         assert!((1.0..359.0).contains(azimuth) && *azimuth != rig.scene.sun.azimuth);
         assert_eq!(*elevation, rig.scene.sun.elevation);
+    }
+
+    #[test]
+    fn a_layer_is_selected_by_its_row_and_hidden_by_its_eye() {
+        let mut rig = Rig::with(Scene::example());
+        rig.click("Summit");
+        let summit = rig.scene.layer(rig.selected.unwrap()).unwrap().clone();
+        assert_eq!(summit.name, "Summit");
+        assert!(rig.commands.is_empty(), "selecting changes nothing");
+
+        let row = rig.all(Role::ListItem)[0];
+        rig.drag(row.left_center() + vec2(14.0, 0.0), Vec2::ZERO);
+        let Some(Command::SetLayer(hidden)) = rig.commands.pop() else {
+            panic!("the eye asked for nothing");
+        };
+        assert_eq!((hidden.name.as_str(), hidden.visible), ("Foothills", false));
+        assert_eq!(rig.selected, Some(summit.id), "the selection stays");
+    }
+
+    #[test]
+    fn rows_can_be_dragged_into_another_order() {
+        let mut rig = Rig::with(Scene::example());
+        let mut move_row = |row: usize, down: f32| {
+            let grip = rig.all(Role::ListItem)[row].center();
+            rig.drag(grip, vec2(0.0, down * 28.0));
+            rig.names_after_commands()
+        };
+        assert_eq!(move_row(0, 0.2), ["Foothills", "Valley", "Summit", "Range"]);
+        assert_eq!(move_row(0, 1.2), ["Valley", "Foothills", "Summit", "Range"]);
+        assert_eq!(move_row(0, 9.0), ["Valley", "Summit", "Range", "Foothills"]);
+        assert_eq!(
+            move_row(3, -9.0),
+            ["Range", "Foothills", "Valley", "Summit"]
+        );
+        assert_eq!(
+            move_row(2, -1.2),
+            ["Foothills", "Summit", "Valley", "Range"]
+        );
+    }
+
+    #[test]
+    fn the_menu_adds_a_layer_above_the_selected_one() {
+        let mut rig = Rig::with(Scene::example());
+        rig.click("Summit");
+        rig.click("Add");
+        rig.frame(vec![]);
+        rig.click("Crater");
+        let names = rig.names_after_commands();
+        assert_eq!(names, ["Foothills", "Valley", "Crater", "Summit", "Range"]);
+    }
+
+    #[test]
+    fn a_setting_changes_only_its_layer() {
+        let mut rig = Rig::with(Scene::example());
+        rig.click("Summit");
+        rig.frame(vec![]);
+        let strength = rig.all(Role::Slider)[0];
+        rig.drag(strength.right_center() - vec2(4.0, 0.0), vec2(-40.0, 0.0));
+        let Some(Command::SetLayer(layer)) = rig.commands.pop() else {
+            panic!("the slider asked for nothing");
+        };
+        assert!((0.2..0.9).contains(&layer.strength), "{}", layer.strength);
+        let before = rig.scene.layer(layer.id).unwrap().clone();
+        let strength = before.strength;
+        assert_eq!(studio_core::Layer { strength, ..layer }, before);
     }
 }

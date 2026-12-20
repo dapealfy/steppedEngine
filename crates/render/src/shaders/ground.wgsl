@@ -226,7 +226,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
     normal = normalize(normal + view * max(0.05 - dot(normal, view), 0.0));
 
     let toward_sun = max(dot(normal, frame.sun), 0.0);
-    var arriving = skylight(normal) * open;
+    var arriving = surroundings(normal, open);
     if toward_sun > 0.0 {
         arriving += light.sun * toward_sun * sun_reaches(in.world, normal);
     }

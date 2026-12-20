@@ -2,8 +2,9 @@
 
 use studio_core::Gpu;
 
-/// Matches `Light` in light.wgsl: the sun and the exposure, then nine colours.
-const LIGHT_BYTES: u64 = 16 + 9 * 16;
+/// Matches `Light` in light.wgsl: the sun with the exposure, the ground, and
+/// nine colours for the sky.
+const LIGHT_BYTES: u64 = 11 * 16;
 
 pub struct Sky {
     pub transmittance: wgpu::TextureView,
@@ -51,7 +52,9 @@ impl Sky {
         let light = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("light"),
             size: LIGHT_BYTES,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::UNIFORM
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
 
@@ -176,5 +179,84 @@ impl Filling {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         pass.dispatch_workgroups(x, y, z);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Camera;
+    use crate::frame::{self, FrameUniforms};
+    use glam::{Vec3, vec3};
+    use studio_core::Sun;
+
+    /// What falls on level ground from the sun, as if it stood overhead, and from the sky.
+    fn daylight(elevation: f32) -> (Vec3, Vec3) {
+        let gpu = Gpu::open().expect("these tests need a GPU");
+        let camera = Camera::looking_at(vec3(0.0, 100.0, 0.0), vec3(0.0, 100.0, -1.0));
+        let sun = Sun {
+            azimuth: 90.0,
+            elevation,
+        }
+        .direction();
+        let uniforms = FrameUniforms {
+            view_projection: frame::view_projection(&camera, 1.0),
+            eye: camera.eye,
+            forward: camera.forward(),
+            right: camera.right(),
+            up: camera.up(),
+            sun,
+            cascades: frame::cascades(&camera, 1.0, sun, 1.0, 100.0),
+            ..bytemuck::Zeroable::zeroed()
+        };
+        let buffer = |usage, size| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let frame = buffer(wgpu::BufferUsages::UNIFORM, size_of_val(&uniforms) as u64);
+        gpu.queue
+            .write_buffer(&frame, 0, bytemuck::bytes_of(&uniforms));
+        let smooth = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let sky = Sky::new(&gpu, &frame, &smooth);
+        let copy = buffer(wgpu::BufferUsages::MAP_READ, LIGHT_BYTES);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        sky.update(&mut encoder.begin_compute_pass(&Default::default()));
+        encoder.copy_buffer_to_buffer(&sky.light, 0, &copy, 0, LIGHT_BYTES);
+        encoder.map_buffer_on_submit(&copy, wgpu::MapMode::Read, .., |result| result.unwrap());
+        gpu.queue.submit([encoder.finish()]);
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let light: Vec<f32> = bytemuck::pod_collect_to_vec(&copy.get_mapped_range(..).unwrap());
+        let colour = |index: usize| Vec3::from_slice(&light[index * 4..]);
+        // The harmonics for a surface that faces up, as in `skylight`.
+        let sky = colour(2) * 0.282095 + colour(3) * 0.488603
+            - colour(8) * 0.315392
+            - colour(10) * 0.546274;
+        (colour(0), sky)
+    }
+
+    /// Measured on clear days, the sky gives level ground roughly a tenth to a
+    /// sixth of what the sun gives a surface that faces it.
+    #[test]
+    fn sun_and_sky_balance_as_outdoors() {
+        for elevation in [25.0, 45.0, 70.0] {
+            let (sun, sky) = daylight(elevation);
+            let share = sky.element_sum() / sun.element_sum();
+            assert!(
+                (0.08..0.22).contains(&share),
+                "at {elevation} degrees: {share}"
+            );
+            assert!(sky.z > 1.5 * sky.x, "skylight is blue: {sky}");
+            assert!(sun.x > sun.z, "sunlight is warm: {sun}");
+        }
     }
 }

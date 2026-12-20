@@ -14,7 +14,7 @@ fn main() {
     let file = std::env::args().nth(1).expect("a file for the picture");
     let gpu = Gpu::open().expect("a GPU");
     let mut terrain = Terrain::new(&gpu, 2048.0, 2049);
-    let mut renderer = Renderer::new(&gpu, &terrain, wgpu::TextureFormat::Rgba8Unorm);
+    let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
     let camera = Camera::looking_at(vec3(650.0, 750.0, 1250.0), vec3(0.0, 20.0, 60.0));
     let hills = Layer::new(LayerKind::Noise(Noise {
         height: 260.0,
@@ -46,6 +46,7 @@ fn main() {
 
         let world = World {
             scene: &scene,
+            terrain: &terrain,
             heights: &heights,
         };
         let view = View {

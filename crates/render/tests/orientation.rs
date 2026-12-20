@@ -12,9 +12,10 @@ fn picture(scene: &Scene, camera: Camera) -> Vec<[u8; 4]> {
     let mut terrain = Terrain::new(&gpu, scene.size, 1025);
     terrain.build(&gpu, &scene.layers);
     let heights = terrain.heights_now(&gpu);
-    let mut renderer = Renderer::new(&gpu, &terrain, wgpu::TextureFormat::Rgba8Unorm);
+    let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
     let world = World {
         scene,
+        terrain: &terrain,
         heights: &heights,
     };
     let view = View { camera, grid: true };

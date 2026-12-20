@@ -9,14 +9,19 @@ use crate::navigate::ViewState;
 use crate::perf::{Frame, Meter};
 use crate::ui::{self, Workbench};
 
-/// Height samples along each side of the world while editing.
+/// Height samples along each side of the world.
 const RESOLUTION: u32 = 2049;
+/// The same for drafts, which take a quarter of the time.
+const DRAFT_RESOLUTION: u32 = 1025;
 
 /// The whole app except its window. The window and `--screenshot --ui` both
 /// draw with [`Studio::frame`], so a checked screenshot is what the window shows.
 pub struct Studio {
     document: Document,
     terrain: Terrain,
+    /// Stands in for the terrain while something is being dragged, so that the
+    /// ground follows the pointer.
+    draft: Terrain,
     /// Follows the terrain a frame or two behind while it changes.
     heights: HeightField,
     pub view: ViewState,
@@ -43,13 +48,15 @@ impl Studio {
         let scene = document.scene();
         let mut terrain = Terrain::new(gpu, scene.size, RESOLUTION);
         terrain.build(gpu, &scene.layers);
+        let draft = Terrain::new(gpu, scene.size, DRAFT_RESOLUTION);
         let heights = terrain.heights_now(gpu);
         Self {
             document,
             view: ViewState::new(&heights),
             selected: None,
             meter: Meter::default(),
-            renderer: Renderer::new(gpu, &terrain, output_format),
+            renderer: Renderer::new(gpu, output_format),
+            draft,
             terrain,
             heights,
             timer: GpuTimer::new(gpu),
@@ -76,6 +83,27 @@ impl Studio {
         Ok(())
     }
 
+    /// Brings the ground up to date with the layers. Returns whether that is
+    /// only a draft for now.
+    fn update_terrain(&mut self, gpu: &Gpu) -> bool {
+        let layers = &self.document.scene().layers;
+        let dragging = self.ctx.input(|input| input.pointer.any_down());
+        let drafting = dragging && !self.terrain.shows(layers);
+        let shown = if drafting {
+            &mut self.draft
+        } else {
+            &mut self.terrain
+        };
+        shown.build(gpu, layers);
+        if shown.heights_pending() {
+            self.ctx.request_repaint();
+        }
+        if let Some(heights) = shown.take_heights(gpu) {
+            self.heights = heights;
+        }
+        drafting
+    }
+
     /// Moves the camera along the path that measurements use.
     pub fn tour(&mut self, seconds: f32) {
         self.view.tour(&self.heights, seconds);
@@ -85,6 +113,7 @@ impl Studio {
     pub fn picture(&mut self, gpu: &Gpu, size: UVec2) -> Vec<u8> {
         let world = World {
             scene: self.document.scene(),
+            terrain: &self.terrain,
             heights: &self.heights,
         };
         let view = View {
@@ -106,9 +135,6 @@ impl Studio {
     ) -> FrameOutput {
         let started = Instant::now();
         let gpu_ms = self.timer.as_mut().and_then(|timer| timer.take(gpu));
-        if let Some(heights) = self.terrain.take_heights(gpu) {
-            self.heights = heights;
-        }
 
         let mut commands = Vec::new();
         let mut viewport = egui::Rect::NOTHING;
@@ -128,10 +154,7 @@ impl Studio {
                 eprintln!("refused: {error}");
             }
         }
-        self.terrain.build(gpu, &self.document.scene().layers);
-        if self.terrain.heights_pending() {
-            self.ctx.request_repaint();
-        }
+        let drafting = self.update_terrain(gpu);
 
         let device = &gpu.device;
         let scale = output.pixels_per_point;
@@ -150,6 +173,7 @@ impl Studio {
         };
         let world = World {
             scene: self.document.scene(),
+            terrain: if drafting { &self.draft } else { &self.terrain },
             heights: &self.heights,
         };
         self.renderer.draw(

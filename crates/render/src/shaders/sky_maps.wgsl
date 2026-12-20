@@ -4,6 +4,7 @@
 struct Light {
     sun: vec3f,
     exposure: f32,
+    ground: vec4f,
     sky: array<vec4f, 9>,
 }
 
@@ -180,7 +181,8 @@ fn fill_air(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // Sums up the light that falls on the ground: the sun, the sky from every side
-// as spherical harmonics, and the exposure that suits both.
+// as spherical harmonics, what sunlit ground throws back, and the exposure
+// that suits them all.
 @compute @workgroup_size(1)
 fn fill_light() {
     const COUNT = 512;
@@ -191,6 +193,9 @@ fn fill_light() {
         let angle = f32(i) * 2.39996322973;
         let level = sqrt(1.0 - y * y);
         let d = vec3f(level * cos(angle), y, level * sin(angle));
+        if d.y < 0.0 {
+            break;
+        }
         let radiance = sky_light(sky_map, smooth_sampler, d) * 4.0 * PI / f32(COUNT);
         sky[0] += radiance * 0.282095;
         sky[1] += radiance * 0.488603 * d.y;
@@ -212,6 +217,7 @@ fn fill_light() {
     let overhead = light.sky[0].rgb * 0.282095 + light.sky[1].rgb * 0.488603
         - light.sky[6].rgb * 0.315392 - light.sky[8].rgb * 0.546274;
     let arriving = light.sun * max(frame.sun.y, 0.0) + max(overhead, vec3f(0.0));
+    light.ground = vec4f(vec3f(0.21, 0.20, 0.17) * arriving, 0.0);
     let brightness = dot(arriving, vec3f(0.2126, 0.7152, 0.0722));
     // Eyes adapt to dim light, but not completely, so evenings stay darker.
     light.exposure = 4.4 * pow(max(brightness, 1e-4), -0.62);

@@ -19,7 +19,7 @@ fn cover(@builtin(vertex_index) index: u32) -> Varyings {
 // highlights. The channels leak into each other first, so that very bright
 // colours turn white instead of garish.
 fn film(light: vec3f) -> vec3f {
-    const CONTRAST = 1.3;
+    const CONTRAST = 1.2;
     const GREY = 0.18;
     let mixed = vec3f(
         dot(light, vec3f(0.86, 0.10, 0.04)),
