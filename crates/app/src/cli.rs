@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use glam::{UVec2, Vec3, uvec2};
+use glam::{UVec2, uvec2};
+use studio_core::Sun;
 
 pub const HELP: &str = "\
 Terrain Studio
@@ -12,9 +13,10 @@ Terrain Studio
       --size WIDTHxHEIGHT             in pixels (1600x1000, or 2560x1600 with --ui)
       --eye X,Y,Z                     where the camera stands, in metres
       --target X,Y,Z                  what it looks at
+      --sun DIRECTION,HEIGHT          in degrees, clockwise from north and above the horizon
   terrain-studio --bench SECONDS      open the app, keep the camera turning, print measurements
 
-X points east, Y up and Z south.
+X points east, Y up and Z south. A height like +20 is measured from the ground.
 ";
 
 #[derive(Debug, PartialEq)]
@@ -29,13 +31,24 @@ pub struct Shot {
     pub file: PathBuf,
     pub ui: bool,
     pub size: UVec2,
-    pub eye: Option<Vec3>,
-    pub target: Option<Vec3>,
+    pub eye: Option<Spot>,
+    pub target: Option<Spot>,
+    pub sun: Option<Sun>,
+}
+
+/// A place in the world, whose height may count from the ground there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub above_ground: bool,
 }
 
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, String> {
     let mut arguments = arguments.into_iter();
-    let (mut file, mut bench, mut size, mut eye, mut target) = (None, None, None, None, None);
+    let (mut file, mut bench, mut size) = (None, None, None);
+    let (mut eye, mut target, mut sun) = (None, None, None);
     let mut ui = false;
     while let Some(name) = arguments.next() {
         let mut value = || {
@@ -49,14 +62,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             "--screenshot" => file = Some(PathBuf::from(value()?)),
             "--bench" => bench = Some(seconds(&value()?)?),
             "--size" => size = Some(dimensions(&value()?)?),
-            "--eye" => eye = Some(point(&value()?)?),
-            "--target" => target = Some(point(&value()?)?),
+            "--eye" => eye = Some(spot(&value()?)?),
+            "--target" => target = Some(spot(&value()?)?),
+            "--sun" => sun = Some(sun_position(&value()?)?),
             _ => return Err(format!("unknown option {name}")),
         }
     }
     let Some(file) = file else {
-        if ui || size.is_some() || eye.is_some() || target.is_some() {
-            return Err("--ui, --size, --eye and --target only go with --screenshot".into());
+        if ui || size.is_some() || eye.is_some() || target.is_some() || sun.is_some() {
+            return Err("--ui, --size, --eye, --target and --sun only go with --screenshot".into());
         }
         return Ok(Request::Window { bench });
     };
@@ -74,6 +88,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
         size: size.unwrap_or(default_size),
         eye,
         target,
+        sun,
     }))
 }
 
@@ -93,21 +108,35 @@ fn dimensions(text: &str) -> Result<UVec2, String> {
         .ok_or_else(|| format!("{text} is not a size like 1600x1000, from 16 to 8192 a side"))
 }
 
-fn point(text: &str) -> Result<Vec3, String> {
+fn numbers<const N: usize>(text: &str) -> Option<[f32; N]> {
     let numbers: Option<Vec<f32>> = text
         .split(',')
         .map(|part| part.trim().parse().ok().filter(|n: &f32| n.is_finite()))
         .collect();
-    numbers
-        .and_then(|numbers| <[f32; 3]>::try_from(numbers).ok())
-        .map(Vec3::from)
-        .ok_or_else(|| format!("{text} is not a position like 100,20,-50"))
+    numbers?.try_into().ok()
+}
+
+fn spot(text: &str) -> Result<Spot, String> {
+    let [x, y, z] =
+        numbers(text).ok_or_else(|| format!("{text} is not a position like 100,20,-50"))?;
+    let height = text.split(',').nth(1).expect("there are three numbers");
+    Ok(Spot {
+        x,
+        y,
+        z,
+        above_ground: height.trim().starts_with('+'),
+    })
+}
+
+fn sun_position(text: &str) -> Result<Sun, String> {
+    numbers(text)
+        .map(|[azimuth, elevation]| Sun { azimuth, elevation })
+        .ok_or_else(|| format!("{text} is not a sun position like 120,30"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::vec3;
 
     fn parse(line: &str) -> Result<Request, String> {
         super::parse(line.split_whitespace().map(String::from))
@@ -126,11 +155,20 @@ mod tests {
             file: "a.png".into(),
             ui: false,
             size: uvec2(800, 600),
-            eye: Some(vec3(-1.5, 20.0, 3.0)),
+            eye: Some(Spot {
+                x: -1.5,
+                y: 20.0,
+                z: 3.0,
+                above_ground: true,
+            }),
             target: None,
+            sun: Some(Sun {
+                azimuth: 120.0,
+                elevation: 5.5,
+            }),
         };
         assert_eq!(
-            parse("--screenshot a.png --size 800x600 --eye -1.5,20,3"),
+            parse("--screenshot a.png --size 800x600 --eye -1.5,+20,3 --sun 120,5.5"),
             Ok(Request::Screenshot(expected))
         );
     }
@@ -144,6 +182,8 @@ mod tests {
             "--screenshot a.png --size 99999x600",
             "--screenshot a.png --eye 1,2",
             "--screenshot a.png --eye 1,2,nan",
+            "--screenshot a.png --sun 1,2,3",
+            "--sun 120,5",
             "--screenshot a.png --bench 5",
             "--bench 0",
             "--ui",

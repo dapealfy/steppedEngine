@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::ViewportId;
-use glam::{uvec2, vec2};
-use studio_render::Gpu;
+use glam::uvec2;
+use studio_core::Gpu;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
@@ -108,8 +108,7 @@ impl Shell {
         match main.draw(&self.gpu) {
             Ok(Some(frame)) => {
                 if let Some(bench) = &mut self.bench {
-                    let seconds = frame.interval.unwrap_or_default();
-                    main.studio.view.camera.orbit(vec2(0.15 * seconds, 0.0));
+                    main.studio.tour(bench.seconds());
                     main.wake();
                     let (window, scene) = (&main.config, main.studio.view.drawn);
                     let setting = || {

@@ -1,6 +1,6 @@
 use std::sync::mpsc;
 
-use crate::Gpu;
+use studio_core::Gpu;
 
 const BYTES: u64 = 2 * size_of::<u64>() as u64;
 
@@ -46,8 +46,8 @@ impl GpuTimer {
         })
     }
 
-    pub fn first_pass(&self) -> wgpu::RenderPassTimestampWrites<'_> {
-        wgpu::RenderPassTimestampWrites {
+    pub fn first_pass(&self) -> wgpu::ComputePassTimestampWrites<'_> {
+        wgpu::ComputePassTimestampWrites {
             query_set: &self.queries,
             beginning_of_pass_write_index: Some(0),
             end_of_pass_write_index: None,

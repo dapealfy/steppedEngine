@@ -2,11 +2,12 @@
 
 use egui::{Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response, TouchPhase, Ui};
 use glam::{UVec2, Vec2, Vec3, uvec2, vec2, vec3};
+use studio_core::HeightField;
 use studio_render::Camera;
 
 const RADIANS_PER_POINT: f32 = 0.005;
 /// The camera stays at least this far above the ground, in metres.
-const CLEARANCE: f32 = 1.0;
+const CLEARANCE: f32 = 1.6;
 
 /// Directions to look from, as a compass heading and an angle in degrees.
 pub const SOUTH_EAST: (f32, f32) = (338.0, -32.0);
@@ -34,48 +35,69 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    pub fn new(world_size: f32) -> Self {
+    pub fn new(heights: &HeightField) -> Self {
         let mut view = Self {
             camera: Camera::default(),
             mode: Mode::Orbit,
             fly_speed: 60.0,
             velocity: Vec3::ZERO,
-            grid: true,
+            grid: false,
             resolution: 1.0,
             // About right for a new window; the first frame sets the real size.
             drawn: uvec2(1640, 1328),
         };
-        view.show_world(world_size, SOUTH_EAST);
+        view.show_world(heights, SOUTH_EAST);
         view
     }
 
     /// Shows the whole world from one of the directions above, through the current lens.
-    pub fn show_world(&mut self, world_size: f32, from: (f32, f32)) {
+    pub fn show_world(&mut self, heights: &HeightField, from: (f32, f32)) {
         let aspect = self.drawn.x as f32 / self.drawn.y as f32;
-        self.camera = overview(world_size, from, self.camera.fov, aspect);
+        self.camera = overview(heights, from, self.camera.fov, aspect);
     }
 
-    pub fn navigate(&mut self, ui: &Ui, viewport: &Response) {
+    /// A steady flight in a circle, low over the ground, for measurements.
+    pub fn tour(&mut self, heights: &HeightField, seconds: f32) {
+        let angle = seconds * 0.05;
+        let (sin, cos) = angle.sin_cos();
+        let (x, z) = (cos * 0.28 * heights.size(), sin * 0.28 * heights.size());
+        let eye = vec3(x, heights.height(x, z) + 30.0, z);
+        // Smooths the bumps of the ground out of the flight.
+        let y = self.camera.eye.y + (eye.y - self.camera.eye.y) * 0.02;
+        let eye = if self.camera.eye.distance(eye) > 100.0 {
+            eye
+        } else {
+            vec3(x, y.max(heights.height(x, z) + CLEARANCE), z)
+        };
+        let ahead = vec3(-sin - 0.5 * cos, -0.12, cos - 0.5 * sin);
+        self.camera = Camera {
+            fov: self.camera.fov,
+            ..Camera::looking_at(eye, eye + ahead * 300.0)
+        };
+    }
+
+    pub fn navigate(&mut self, ui: &Ui, viewport: &Response, heights: &HeightField) {
         // egui sometimes lays a frame out twice, but the camera must move only once.
         if ui.ctx().current_pass_index() > 0 {
             return;
         }
-        self.follow_drag(ui, viewport);
-        self.follow_trackpad(ui, viewport);
+        self.follow_drag(ui, viewport, heights);
+        self.follow_trackpad(ui, viewport, heights);
         self.follow_keys(ui);
 
-        if self.camera.eye.y < CLEARANCE {
+        let lowest = lowest_eye(self.camera.eye, heights);
+        if self.camera.eye.y < lowest {
             let pivot = self.camera.pivot();
-            self.camera.eye.y = CLEARANCE;
+            self.camera.eye.y = lowest;
             if self.mode == Mode::Orbit {
                 self.camera.look_at(pivot);
             }
         }
     }
 
-    fn follow_drag(&mut self, ui: &Ui, viewport: &Response) {
+    fn follow_drag(&mut self, ui: &Ui, viewport: &Response, heights: &HeightField) {
         if viewport.drag_started() {
-            self.aim_at_ground();
+            self.aim_at_ground(heights);
         }
         let delta = viewport.drag_delta();
         if delta == egui::Vec2::ZERO {
@@ -91,7 +113,7 @@ impl ViewState {
     }
 
     /// Two fingers turn the view, pinching zooms. A mouse wheel zooms.
-    fn follow_trackpad(&mut self, ui: &Ui, viewport: &Response) {
+    fn follow_trackpad(&mut self, ui: &Ui, viewport: &Response, heights: &HeightField) {
         let Some(pointer) = viewport.hover_pos() else {
             return;
         };
@@ -111,10 +133,10 @@ impl ViewState {
             if modifiers.command {
                 // egui has already turned this into a pinch.
             } else if unit != MouseWheelUnit::Point {
-                self.zoom((-0.15 * delta.y).exp(), pointer, viewport.rect);
+                self.zoom((-0.15 * delta.y).exp(), pointer, viewport.rect, heights);
             } else {
                 if phase == TouchPhase::Start {
-                    self.aim_at_ground();
+                    self.aim_at_ground(heights);
                 }
                 match self.mode {
                     _ if modifiers.shift => self.camera.pan(delta / viewport.rect.height()),
@@ -125,7 +147,7 @@ impl ViewState {
             }
         }
         if pinch != 1.0 {
-            self.zoom(1.0 / pinch, pointer, viewport.rect);
+            self.zoom(1.0 / pinch, pointer, viewport.rect, heights);
         }
     }
 
@@ -163,39 +185,55 @@ impl ViewState {
         }
     }
 
-    fn zoom(&mut self, factor: f32, pointer: Pos2, viewport: Rect) {
-        self.aim_at_ground();
+    fn zoom(&mut self, factor: f32, pointer: Pos2, viewport: Rect, heights: &HeightField) {
+        self.aim_at_ground(heights);
         let offset = pointer - viewport.center();
         let screen = vec2(offset.x, -offset.y) * 2.0 / vec2(viewport.width(), viewport.height());
         let ray = self.camera.ray(screen, viewport.aspect_ratio());
-        let about = ground_ahead(self.camera.eye, ray).unwrap_or_else(|| self.camera.pivot());
+        let about = heights
+            .raycast(self.camera.eye, ray, Camera::MAX_DISTANCE)
+            .unwrap_or_else(|| self.camera.pivot());
         self.camera.zoom(factor, about);
     }
 
     /// Orbits the spot in the middle of the view from now on, if there is ground there.
-    fn aim_at_ground(&mut self) {
-        if let Some(point) = ground_ahead(self.camera.eye, self.camera.forward()) {
-            self.camera.set_distance(point.distance(self.camera.eye));
+    fn aim_at_ground(&mut self, heights: &HeightField) {
+        let Camera { eye, .. } = self.camera;
+        if let Some(point) = heights.raycast(eye, self.camera.forward(), Camera::MAX_DISTANCE) {
+            self.camera.set_distance(point.distance(eye));
         }
     }
 }
 
-/// Where a ray meets the ground, which is flat until there is terrain.
-fn ground_ahead(eye: Vec3, ray: Vec3) -> Option<Vec3> {
-    let reach = -eye.y / ray.y;
-    (reach > 0.0 && reach * ray.length() < Camera::MAX_DISTANCE).then(|| eye + ray * reach)
+/// How low the camera may go where it is.
+pub fn lowest_eye(eye: Vec3, heights: &HeightField) -> f32 {
+    let ground = if heights.contains(eye.x, eye.z) {
+        heights.height(eye.x, eye.z)
+    } else {
+        heights.range().0
+    };
+    ground + CLEARANCE
 }
 
 /// A camera that has the whole world in view, whatever the shape of the picture.
-pub fn overview(world_size: f32, (heading, pitch): (f32, f32), fov: f32, aspect: f32) -> Camera {
+pub fn overview(
+    heights: &HeightField,
+    (heading, pitch): (f32, f32),
+    fov: f32,
+    aspect: f32,
+) -> Camera {
     let mut camera = Camera {
         heading: heading.to_radians(),
         pitch: pitch.to_radians(),
         fov,
         ..Default::default()
     };
-    let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)]
-        .map(|(x, z)| vec3(x, 0.0, z) * world_size);
-    camera.fit(Vec3::ZERO, &corners, aspect);
+    let half = heights.size() * 0.5;
+    let (low, high) = (studio_render::floor(heights), heights.range().1);
+    let corners: Vec<Vec3> = [(-half, -half), (half, -half), (-half, half), (half, half)]
+        .into_iter()
+        .flat_map(|(x, z)| [vec3(x, low, z), vec3(x, high, z)])
+        .collect();
+    camera.fit(Vec3::Y * 0.5 * (low + high), &corners, aspect);
     camera
 }

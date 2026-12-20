@@ -1,21 +1,27 @@
 //! Draws a scene with wgpu. Knows nothing about windows or the interface.
 
 mod camera;
-mod gpu;
-mod readback;
+mod frame;
+mod ground;
+mod sky;
 mod timer;
 
-use bytemuck::{Pod, Zeroable};
-use glam::{UVec2, Vec3};
-use studio_core::Scene;
+use glam::UVec2;
+use studio_core::{Gpu, HeightField, Scene, Terrain, read_texture};
+
+use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
+use ground::{Ground, Selection, texture_entry};
+use sky::Sky;
 
 pub use camera::Camera;
-pub use gpu::Gpu;
-pub use readback::read_texture;
 pub use timer::GpuTimer;
 
-/// Light is added up in linear HDR and encoded for the display at the very end.
-const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Light is added up in linear HDR and turned into display colours at the very end.
+const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Samples per pixel along edges. Apple's GPUs resolve these on the chip,
+/// without keeping them in memory.
+const SAMPLES: u32 = 4;
 
 /// How to look at a scene.
 #[derive(Clone, Copy, Debug)]
@@ -24,104 +30,154 @@ pub struct View {
     pub grid: bool,
 }
 
+/// What there is to see. The heights belong to the terrain that the renderer
+/// was made for.
+#[derive(Clone, Copy)]
+pub struct World<'a> {
+    pub scene: &'a Scene,
+    pub heights: &'a HeightField,
+}
+
 pub struct Renderer {
     output_format: wgpu::TextureFormat,
-    scene_pipeline: wgpu::RenderPipeline,
+    frame: wgpu::Buffer,
+    frame_group: wgpu::BindGroup,
+    light_group: wgpu::BindGroup,
+    sky: Sky,
+    ground: Ground,
+    /// One view of the shadow texture for each cascade.
+    shadow_maps: [wgpu::TextureView; CASCADES],
+    sky_pipeline: wgpu::RenderPipeline,
     output_pipeline: wgpu::RenderPipeline,
-    uniforms: wgpu::Buffer,
-    uniforms_group: wgpu::BindGroup,
-    sampler: wgpu::Sampler,
+    smooth: wgpu::Sampler,
     image: Option<Image>,
 }
 
 /// The scene at its own resolution, before it is scaled into place.
 struct Image {
     size: UVec2,
-    view: wgpu::TextureView,
+    light: wgpu::TextureView,
+    edges: wgpu::TextureView,
+    depth: wgpu::TextureView,
     group: wgpu::BindGroup,
-}
-
-/// Matches `View` in view.wgsl, where a `vec3f` starts on a multiple of 16 bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Uniforms {
-    eye: Vec3,
-    half_size: f32,
-    right: Vec3,
-    grid: f32,
-    up: Vec3,
-    _up: f32,
-    forward: Vec3,
-    _forward: f32,
-    sun: Vec3,
-    _sun: f32,
-}
-
-impl Uniforms {
-    fn new(scene: &Scene, view: &View, aspect: f32) -> Self {
-        let camera = &view.camera;
-        let half_height = (camera.fov * 0.5).tan();
-        Self {
-            eye: camera.eye,
-            half_size: scene.size * 0.5,
-            right: camera.right() * half_height * aspect,
-            grid: f32::from(view.grid),
-            up: camera.up() * half_height,
-            _up: 0.0,
-            forward: camera.forward(),
-            _forward: 0.0,
-            sun: scene.sun.direction(),
-            _sun: 0.0,
-        }
-    }
 }
 
 impl Renderer {
     /// `output_format` is what [`Renderer::show`] draws onto. It must not be an
     /// sRGB format, because the shader does that encoding itself.
-    pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat) -> Self {
+    pub fn new(gpu: &Gpu, terrain: &Terrain, output_format: wgpu::TextureFormat) -> Self {
         let device = &gpu.device;
-        let scene_pipeline = full_image_pipeline(
-            device,
-            "scene",
-            include_str!("view.wgsl"),
-            "draw",
-            SCENE_FORMAT,
-        );
-        let output_pipeline = full_image_pipeline(
-            device,
-            "output",
-            include_str!("output.wgsl"),
-            "encode",
-            output_format,
-        );
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("view"),
-            size: size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let uniforms_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("view"),
-            layout: &scene_pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniforms.as_entire_binding(),
-            }],
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("smooth"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let frame = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame"),
+            size: size_of::<FrameUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sky = Sky::new(gpu, &frame, &smooth);
+
+        let shadows = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow maps"),
+            size: wgpu::Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: CASCADES as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+
+        let uniform = |binding, visibility| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("frame"),
+            entries: &[uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+        });
+        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame"),
+            layout: &frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame.as_entire_binding(),
+            }],
+        });
+        let (light_layout, light_group) = light_group(device, uniform, &sky, &shadows, &smooth);
+
+        let ground = Ground::new(
+            gpu,
+            terrain,
+            [&frame_layout, &light_layout],
+            LIGHT_FORMAT,
+            DEPTH_FORMAT,
+            SAMPLES,
+        );
+        let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sky"),
+            // The same groups as the ground, which is drawn in the same pass. With a gap
+            // instead of the second one, wgpu 30 mixes up the textures on Metal.
+            bind_group_layouts: &[
+                Some(&frame_layout),
+                Some(&ground.layout),
+                Some(&light_layout),
+            ],
+            immediate_size: 0,
+        });
+        let sky_pipeline = full_image_pipeline(
+            device,
+            concat!(
+                include_str!("shaders/frame.wgsl"),
+                include_str!("shaders/atmosphere.wgsl"),
+                include_str!("shaders/light.wgsl"),
+                include_str!("shaders/sky.wgsl"),
+            ),
+            "draw_sky",
+            Some(&sky_layout),
+            LIGHT_FORMAT,
+            Some(SAMPLES),
+        );
+        let output_pipeline = full_image_pipeline(
+            device,
+            include_str!("shaders/output.wgsl"),
+            "develop",
+            None,
+            output_format,
+            None,
+        );
         Self {
             output_format,
-            scene_pipeline,
+            frame,
+            frame_group,
+            light_group,
+            sky,
+            ground,
+            shadow_maps: std::array::from_fn(|layer| {
+                shadows.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: layer as u32,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            }),
+            sky_pipeline,
             output_pipeline,
-            uniforms,
-            uniforms_group,
-            sampler,
+            smooth,
             image: None,
         }
     }
@@ -131,32 +187,96 @@ impl Renderer {
         &mut self,
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
-        scene: &Scene,
+        world: World<'_>,
         view: &View,
         size: UVec2,
-        timing: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        timer: Option<&GpuTimer>,
     ) {
-        let uniforms = Uniforms::new(scene, view, size.x as f32 / size.y as f32);
+        let camera = &view.camera;
+        let heights = world.heights;
+        let aspect = size.x as f32 / size.y as f32;
+        let sun = world.scene.sun.direction();
+        let view_projection = frame::view_projection(camera, aspect);
+        let seen = Selection::new(heights, camera.eye, &Volume::new(view_projection));
+        let (nearest, furthest) = seen.depths(camera.eye, camera.forward());
+        let cascades = frame::cascades(camera, aspect, sun, nearest, furthest);
+        let casting = cascades
+            .map(|cascade| Selection::new(heights, camera.eye, &Volume::new(cascade.matrix)));
+        let mut views = vec![&seen];
+        views.extend(&casting);
+        let batches = self.ground.upload(gpu, &views);
+
+        let half_height = (camera.fov * 0.5).tan();
+        let uniforms = FrameUniforms {
+            view_projection,
+            eye: camera.eye,
+            half_size: heights.size() * 0.5,
+            right: camera.right() * half_height * aspect,
+            spacing: heights.spacing(),
+            up: camera.up() * half_height,
+            floor: floor(heights),
+            forward: camera.forward(),
+            grid: f32::from(view.grid),
+            sun,
+            reach: ground::finest_reach(heights.size()),
+            cascades,
+        };
         gpu.queue
-            .write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+            .write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
 
         if self.image.as_ref().is_none_or(|image| image.size != size) {
             self.image = Some(self.new_image(gpu, size));
         }
         let image = self.image.as_ref().expect("it was just made");
+
+        self.sky.update(
+            &mut encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("sky maps"),
+                timestamp_writes: timer.map(GpuTimer::first_pass),
+            }),
+        );
+        for (map, batch) in self.shadow_maps.iter().zip(&batches[1..]) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadows"),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: map,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            self.ground.draw_shadow(&mut pass, batch);
+        }
+
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &image.view,
+                view: &image.edges,
                 depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations::default(),
+                resolve_target: Some(&image.light),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Discard,
+                },
             })],
-            timestamp_writes: timing,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &image.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
             ..Default::default()
         });
-        pass.set_pipeline(&self.scene_pipeline);
-        pass.set_bind_group(0, &self.uniforms_group, &[]);
+        pass.set_bind_group(0, &self.frame_group, &[]);
+        pass.set_bind_group(2, &self.light_group, &[]);
+        self.ground.draw(&mut pass, &batches[0]);
+        pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
     }
 
@@ -170,14 +290,18 @@ impl Renderer {
     }
 
     /// Draws a picture on its own and returns its pixels in the output format, from the top.
-    pub fn picture(&mut self, gpu: &Gpu, scene: &Scene, view: &View, size: UVec2) -> Vec<u8> {
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            ..image_descriptor("picture", size, self.output_format)
-        });
+    pub fn picture(&mut self, gpu: &Gpu, world: World<'_>, view: &View, size: UVec2) -> Vec<u8> {
+        let texture = image_texture(
+            &gpu.device,
+            "picture",
+            size,
+            self.output_format,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
         let target = texture.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        self.draw(gpu, &mut encoder, scene, view, size, None);
+        self.draw(gpu, &mut encoder, world, view, size, None);
         self.show(&mut encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("picture"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -193,35 +317,142 @@ impl Renderer {
     }
 
     fn new_image(&self, gpu: &Gpu, size: UVec2) -> Image {
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            ..image_descriptor("scene", size, SCENE_FORMAT)
-        });
-        let view = texture.create_view(&Default::default());
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene"),
+        let device = &gpu.device;
+        let on_chip =
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT;
+        let view = |label, format, samples, usage| {
+            image_texture(device, label, size, format, samples, usage)
+                .create_view(&Default::default())
+        };
+        let light = view(
+            "light",
+            LIGHT_FORMAT,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("output"),
             layout: &self.output_pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(&light),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(&self.smooth),
                 },
             ],
         });
-        Image { size, view, group }
+        Image {
+            size,
+            light,
+            edges: view("edges", LIGHT_FORMAT, SAMPLES, on_chip),
+            depth: view("depth", DEPTH_FORMAT, SAMPLES, on_chip),
+            group,
+        }
     }
 }
 
-fn image_descriptor(
+/// Where the walls around the world end: a little below its lowest point.
+pub fn floor(heights: &HeightField) -> f32 {
+    let (lowest, highest) = heights.range();
+    lowest - 40.0 - 0.1 * (highest - lowest)
+}
+
+/// Everything in light.wgsl that surfaces need to be lit.
+fn light_group(
+    device: &wgpu::Device,
+    uniform: impl Fn(u32, wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry,
+    sky: &Sky,
+    shadows: &wgpu::Texture,
+    smooth: &wgpu::Sampler,
+) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let stage = wgpu::ShaderStages::FRAGMENT;
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: stage,
+        ty,
+        count: None,
+    };
+    let texture = |sample_type, view_dimension| wgpu::BindingType::Texture {
+        sample_type,
+        view_dimension,
+        multisampled: false,
+    };
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("light"),
+        entries: &[
+            entry(
+                0,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+            texture_entry(1, stage, true),
+            texture_entry(2, stage, true),
+            entry(
+                3,
+                texture(
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D3,
+                ),
+            ),
+            uniform(4, stage),
+            entry(
+                5,
+                texture(
+                    wgpu::TextureSampleType::Depth,
+                    wgpu::TextureViewDimension::D2Array,
+                ),
+            ),
+            entry(
+                6,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+            ),
+        ],
+    });
+    let shadow_view = shadows.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("shadows"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        compare: Some(wgpu::CompareFunction::LessEqual),
+        ..Default::default()
+    });
+    use wgpu::BindingResource::{Sampler, TextureView};
+    let resources = [
+        Sampler(smooth),
+        TextureView(&sky.transmittance),
+        TextureView(&sky.sky),
+        TextureView(&sky.air),
+        sky.light.as_entire_binding(),
+        TextureView(&shadow_view),
+        Sampler(&shadow_sampler),
+    ];
+    let entries: Vec<_> = resources
+        .into_iter()
+        .zip(0..)
+        .map(|(resource, binding)| wgpu::BindGroupEntry { binding, resource })
+        .collect();
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("light"),
+        layout: &layout,
+        entries: &entries,
+    });
+    (layout, group)
+}
+
+fn image_texture(
+    device: &wgpu::Device,
     label: &str,
     size: UVec2,
     format: wgpu::TextureFormat,
-) -> wgpu::TextureDescriptor<'_> {
-    wgpu::TextureDescriptor {
+    sample_count: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
             width: size.x,
@@ -229,29 +460,31 @@ fn image_descriptor(
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::empty(),
+        usage,
         view_formats: &[],
-    }
+    })
 }
 
-/// A pipeline whose vertex shader, `cover`, fills the whole image.
+/// A pipeline whose vertex shader, `cover`, fills the whole image. With
+/// `behind_samples` it only fills what nothing else has covered.
 fn full_image_pipeline(
     device: &wgpu::Device,
-    label: &str,
     source: &str,
     fragment: &str,
+    layout: Option<&wgpu::PipelineLayout>,
     format: wgpu::TextureFormat,
+    behind_samples: Option<u32>,
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
+        label: Some(fragment),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(label),
-        layout: None,
+        label: Some(fragment),
+        layout,
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("cover"),
@@ -259,8 +492,17 @@ fn full_image_pipeline(
             buffers: &[],
         },
         primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
+        depth_stencil: behind_samples.map(|_| wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: behind_samples.unwrap_or(1),
+            ..Default::default()
+        },
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some(fragment),

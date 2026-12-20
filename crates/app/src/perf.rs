@@ -92,6 +92,10 @@ impl Bench {
         }
     }
 
+    pub fn seconds(&self) -> f32 {
+        self.started.elapsed().as_secs_f32()
+    }
+
     /// Returns true once the run is over. `setting` says what is being drawn.
     pub fn add(&mut self, frame: Frame, setting: impl FnOnce() -> String) -> bool {
         if self.minute == 0 {

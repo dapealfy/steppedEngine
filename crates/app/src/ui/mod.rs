@@ -1,15 +1,17 @@
 //! The interface around the viewport. It only reads the scene: to change
 //! something it hands back a command.
 
+mod layers;
+
 use std::sync::Arc;
 
 use egui::{
     Align, Align2, CentralPanel, Color32, Context, DragValue, FontData, FontDefinitions,
     FontFamily, FontId, Frame, Label, Layout, Margin, Painter, Panel, Rect, Response, RichText,
-    Sense, Separator, Slider, Stroke, TextStyle, Theme, Ui, vec2,
+    ScrollArea, Sense, Separator, Slider, Stroke, TextStyle, Theme, Ui, vec2,
 };
 use glam::Vec3;
-use studio_core::{Command, Scene};
+use studio_core::{Command, HeightField, LayerId, Scene};
 use studio_render::Camera;
 
 use crate::navigate::{self, Mode, ViewState};
@@ -83,14 +85,19 @@ pub fn set_style(ctx: &Context) {
     });
 }
 
+/// What the interface works with during one frame.
+pub struct Workbench<'a> {
+    pub scene: &'a Scene,
+    pub heights: &'a HeightField,
+    pub view: &'a mut ViewState,
+    pub selected: &'a mut Option<LayerId>,
+    pub reading: Reading,
+    /// What the user asked for.
+    pub commands: &'a mut Vec<Command>,
+}
+
 /// Lays out the whole window and returns the part that shows the scene.
-pub fn show(
-    ui: &mut Ui,
-    scene: &Scene,
-    view: &mut ViewState,
-    reading: &Reading,
-    commands: &mut Vec<Command>,
-) -> Rect {
+pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
     let bar = Frame::new()
         .fill(BAR)
         .inner_margin(Margin::symmetric(12, 0));
@@ -99,24 +106,30 @@ pub fn show(
     Panel::top("tools")
         .exact_size(40.0)
         .frame(bar)
-        .show(ui, |ui| tools(ui, scene, view));
+        .show(ui, |ui| tools(ui, bench.heights, bench.view));
     Panel::bottom("status")
         .exact_size(26.0)
         .frame(bar)
-        .show(ui, |ui| status(ui, view, reading));
+        .show(ui, |ui| status(ui, bench.view, &bench.reading));
     Panel::left("layers")
         .default_size(210.0)
         .size_range(170.0..=400.0)
         .frame(panel)
         .show(ui, |ui| {
-            title(ui, "Layers");
-            empty(ui, "No terrain yet. Layers arrive in milestone 1.");
+            ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| layers::list(ui, bench));
         });
     Panel::right("properties")
         .default_size(270.0)
         .size_range(270.0..=420.0)
         .frame(panel)
-        .show(ui, |ui| properties(ui, scene, view, commands));
+        .show(ui, |ui| {
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                layers::properties(ui, bench);
+                properties(ui, bench.scene, bench.view, bench.commands);
+            });
+        });
     Panel::bottom("assets")
         .default_size(110.0)
         .size_range(70.0..=360.0)
@@ -132,14 +145,18 @@ pub fn show(
     CentralPanel::no_frame()
         .show(ui, |ui| {
             let viewport = ui.allocate_rect(ui.max_rect(), Sense::drag());
-            view.navigate(ui, &viewport);
-            axes(&ui.painter_at(viewport.rect), viewport.rect, &view.camera);
+            bench.view.navigate(ui, &viewport, bench.heights);
+            axes(
+                &ui.painter_at(viewport.rect),
+                viewport.rect,
+                &bench.view.camera,
+            );
             viewport.rect
         })
         .inner
 }
 
-fn tools(ui: &mut Ui, scene: &Scene, view: &mut ViewState) {
+fn tools(ui: &mut Ui, heights: &HeightField, view: &mut ViewState) {
     ui.horizontal_centered(|ui| {
         ui.selectable_value(&mut view.mode, Mode::Orbit, "Orbit")
             .on_hover_text("Circle the spot in the middle of the view");
@@ -151,14 +168,14 @@ fn tools(ui: &mut Ui, scene: &Scene, view: &mut ViewState) {
             .on_hover_text("See everything from the south-east")
             .clicked()
         {
-            view.show_world(scene.size, navigate::SOUTH_EAST);
+            view.show_world(heights, navigate::SOUTH_EAST);
         }
         if ui
             .button("From above")
             .on_hover_text("Look straight down, north at the top")
             .clicked()
         {
-            view.show_world(scene.size, navigate::ABOVE);
+            view.show_world(heights, navigate::ABOVE);
         }
         divider(ui);
         ui.toggle_value(&mut view.grid, "Grid").on_hover_text(
@@ -193,22 +210,15 @@ fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut V
     ui.add_space(14.0);
     title(ui, "Camera");
     row(ui, "Position", |ui| {
-        const GAP: f32 = 4.0;
-        ui.spacing_mut().item_spacing.x = GAP;
-        ui.spacing_mut().button_padding.x = NUMBER_PADDING;
-        let width = ((ui.available_width() - 2.0 * GAP) / 3.0).floor();
         let eye = &mut view.camera.eye;
-        for (value, axis) in [
-            (&mut eye.x, "East"),
-            (&mut eye.y, "Up"),
-            (&mut eye.z, "South"),
-        ] {
-            ui.add_sized(
-                [width, ui.spacing().interact_size.y],
-                DragValue::new(value).speed(1.0).fixed_decimals(0),
-            )
-            .on_hover_text(format!("{axis}, in metres"));
-        }
+        numbers(
+            ui,
+            [
+                (&mut eye.x, "East"),
+                (&mut eye.y, "Up"),
+                (&mut eye.z, "South"),
+            ],
+        );
     });
     let mut degrees = view.camera.fov.to_degrees();
     if slider(
@@ -331,6 +341,21 @@ fn row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
+/// Coordinates side by side, as wide as the row allows.
+fn numbers<const N: usize>(ui: &mut Ui, values: [(&mut f32, &str); N]) {
+    const GAP: f32 = 4.0;
+    ui.spacing_mut().item_spacing.x = GAP;
+    ui.spacing_mut().button_padding.x = NUMBER_PADDING;
+    let width = ((ui.available_width() - (N - 1) as f32 * GAP) / N as f32).floor();
+    for (value, axis) in values {
+        ui.add_sized(
+            [width, ui.spacing().interact_size.y],
+            DragValue::new(value).speed(1.0).fixed_decimals(0),
+        )
+        .on_hover_text(format!("{axis}, in metres"));
+    }
+}
+
 fn slider(ui: &mut Ui, label: &str, slider: Slider<'_>) -> Response {
     const VALUE_WIDTH: f32 = 58.0;
     row(ui, label, |ui| {
@@ -377,13 +402,20 @@ mod tests {
         Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput,
         TouchPhase, Vec2, pos2,
     };
+    use std::sync::LazyLock;
     use studio_core::Sun;
+
+    static LEVEL: LazyLock<HeightField> = LazyLock::new(|| {
+        let side = HeightField::TILES + 1;
+        HeightField::new(2048.0, side, vec![0.0; side * side])
+    });
 
     /// The interface without a window or a GPU, driven by made-up input.
     struct Rig {
         ctx: Context,
         scene: Scene,
         view: ViewState,
+        selected: Option<LayerId>,
         time: f64,
         viewport: Rect,
         commands: Vec<Command>,
@@ -399,7 +431,8 @@ mod tests {
             let scene = Scene::default();
             let mut rig = Self {
                 ctx,
-                view: ViewState::new(scene.size),
+                view: ViewState::new(&LEVEL),
+                selected: None,
                 scene,
                 time: 0.0,
                 viewport: Rect::NOTHING,
@@ -422,14 +455,15 @@ mod tests {
                 ..Default::default()
             };
             let mut output = self.ctx.run_ui(input, |ui| {
-                let reading = Reading::default();
-                self.viewport = show(
-                    ui,
-                    &self.scene,
-                    &mut self.view,
-                    &reading,
-                    &mut self.commands,
-                );
+                let mut bench = Workbench {
+                    scene: &self.scene,
+                    heights: &LEVEL,
+                    view: &mut self.view,
+                    selected: &mut self.selected,
+                    reading: Reading::default(),
+                    commands: &mut self.commands,
+                };
+                self.viewport = show(ui, &mut bench);
             });
             output.textures_delta.clear();
             let nodes = output.platform_output.accesskit_update.unwrap().nodes;
@@ -510,7 +544,7 @@ mod tests {
     #[test]
     fn taking_hold_of_the_view_from_above_does_not_spin_it() {
         let mut rig = Rig::new();
-        rig.view.show_world(rig.scene.size, navigate::ABOVE);
+        rig.view.show_world(&LEVEL, navigate::ABOVE);
         rig.drag(rig.viewport.center(), Vec2::ZERO);
         assert_eq!(rig.view.camera.heading, 0.0);
     }
@@ -518,10 +552,14 @@ mod tests {
     #[test]
     fn the_camera_never_goes_underground() {
         let mut rig = Rig::new();
+        let before = rig.view.camera;
+        let held = LEVEL
+            .raycast(before.eye, before.forward(), Camera::MAX_DISTANCE)
+            .unwrap();
         rig.drag(rig.viewport.center(), vec2(0.0, -380.0));
         assert!(rig.view.camera.eye.y >= 1.0);
-        // It still faces what it orbits.
-        assert!(rig.view.camera.pivot().length() < 2.0);
+        // It still faces the ground that was in the middle of the view.
+        assert!(rig.view.camera.pivot().distance(held) < 2.0);
     }
 
     #[test]

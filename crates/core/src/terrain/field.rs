@@ -1,0 +1,225 @@
+use glam::Vec3;
+
+/// A copy of the terrain's heights that the processor can read.
+pub struct HeightField {
+    size: f32,
+    resolution: usize,
+    /// Rows run from north to south, and each row from west to east.
+    heights: Vec<f32>,
+    /// The lowest and highest point of every tile: [`HeightField::TILES`]
+    /// tiles a side first, then half as many, down to a single one.
+    bounds: Vec<Vec<(f32, f32)>>,
+}
+
+impl HeightField {
+    pub const TILES: usize = 128;
+
+    pub fn new(size: f32, resolution: usize, heights: Vec<f32>) -> Self {
+        assert_eq!(heights.len(), resolution * resolution);
+        assert_eq!((resolution - 1) % Self::TILES, 0);
+        let step = (resolution - 1) / Self::TILES;
+        let finest = (0..Self::TILES * Self::TILES).map(|tile| {
+            let (x, z) = (tile % Self::TILES * step, tile / Self::TILES * step);
+            // Neighbouring tiles share the samples along their edge.
+            let rows = (z..=z + step).map(|row| &heights[row * resolution + x..][..=step]);
+            rows.flatten()
+                .fold((f32::MAX, f32::MIN), |(low, high), &height| {
+                    (low.min(height), high.max(height))
+                })
+        });
+        let mut bounds = vec![finest.collect::<Vec<_>>()];
+        let mut side = Self::TILES / 2;
+        while side > 0 {
+            let finer = &bounds[bounds.len() - 1];
+            let coarser = (0..side * side).map(|tile| {
+                let (x, z) = (tile % side * 2, tile / side * 2);
+                let quarters = [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)];
+                quarters
+                    .map(|(x, z)| finer[z * side * 2 + x])
+                    .into_iter()
+                    .fold((f32::MAX, f32::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)))
+            });
+            bounds.push(coarser.collect());
+            side /= 2;
+        }
+        Self {
+            size,
+            resolution,
+            heights,
+            bounds,
+        }
+    }
+
+    pub fn size(&self) -> f32 {
+        self.size
+    }
+
+    /// Metres between samples.
+    pub fn spacing(&self) -> f32 {
+        self.size / (self.resolution - 1) as f32
+    }
+
+    pub fn heights(&self) -> &[f32] {
+        &self.heights
+    }
+
+    /// The lowest and highest point of a tile. At level 0 there are
+    /// [`HeightField::TILES`] tiles a side, and half as many at each level above.
+    pub fn bounds(&self, level: usize, x: usize, z: usize) -> (f32, f32) {
+        self.bounds[level][z * (Self::TILES >> level) + x]
+    }
+
+    /// The lowest and highest point of all.
+    pub fn range(&self) -> (f32, f32) {
+        self.bounds[self.bounds.len() - 1][0]
+    }
+
+    pub fn contains(&self, x: f32, z: f32) -> bool {
+        x.abs().max(z.abs()) <= self.size * 0.5
+    }
+
+    /// Height at any place, along the same smooth curve that the renderer
+    /// draws up close. Outside the world it continues the edge.
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        let last = (self.resolution - 1) as f32;
+        let locate = |metres: f32| {
+            let at = ((metres / self.size + 0.5) * last).clamp(0.0, last);
+            (at.floor() as isize, weights(at.fract()))
+        };
+        let ((ix, across), (iz, down)) = (locate(x), locate(z));
+        let sample = |x: isize, z: isize| {
+            let last = self.resolution as isize - 1;
+            self.heights[z.clamp(0, last) as usize * self.resolution + x.clamp(0, last) as usize]
+        };
+        (0..4)
+            .map(|j| {
+                let row: f32 = (0..4)
+                    .map(|i| across[i as usize] * sample(ix + i - 1, iz + j - 1))
+                    .sum();
+                down[j as usize] * row
+            })
+            .sum()
+    }
+
+    /// Where a ray first meets the ground, if it does within `reach` metres.
+    pub fn raycast(&self, from: Vec3, direction: Vec3, reach: f32) -> Option<Vec3> {
+        let direction = direction.normalize_or_zero();
+        let spacing = self.spacing();
+        let (start, end) = self.crossing(from, direction, reach)?;
+        let above = |distance: f32| {
+            let at = from + direction * distance;
+            at.y - self.height(at.x, at.z)
+        };
+        let mut before = start;
+        let mut distance = start;
+        while distance < end {
+            let gap = above(distance);
+            if gap <= 0.0 {
+                // It went under somewhere since the last step: close in on where.
+                let (mut over, mut under) = (before, distance);
+                for _ in 0..24 {
+                    let middle = 0.5 * (over + under);
+                    if above(middle) > 0.0 {
+                        over = middle;
+                    } else {
+                        under = middle;
+                    }
+                }
+                return Some(from + direction * under);
+            }
+            before = distance;
+            // High above the ground it is safe to take longer steps.
+            distance += (gap * 0.3).max(spacing * 0.5);
+        }
+        None
+    }
+
+    /// The stretch of a ray that is over the world and low enough to meet the ground.
+    fn crossing(&self, from: Vec3, direction: Vec3, reach: f32) -> Option<(f32, f32)> {
+        let half = self.size * 0.5;
+        let (low, high) = self.range();
+        let slabs = [
+            (from.x, direction.x, -half, half),
+            (from.y, direction.y, low - 1.0, high + 1.0),
+            (from.z, direction.z, -half, half),
+        ];
+        let mut span = (0.0_f32, reach);
+        for (from, direction, low, high) in slabs {
+            if direction.abs() < 1e-9 {
+                if !(low..=high).contains(&from) {
+                    return None;
+                }
+            } else {
+                let (a, b) = ((low - from) / direction, (high - from) / direction);
+                span = (span.0.max(a.min(b)), span.1.min(a.max(b)));
+            }
+        }
+        (span.0 < span.1).then_some(span)
+    }
+}
+
+/// How much the four samples around a place count (a Catmull-Rom spline).
+fn weights(t: f32) -> [f32; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    [
+        0.5 * (-t3 + 2.0 * t2 - t),
+        0.5 * (3.0 * t3 - 5.0 * t2 + 2.0),
+        0.5 * (-3.0 * t3 + 4.0 * t2 + t),
+        0.5 * (t3 - t2),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::vec3;
+
+    /// A plane that rises to the east and, more steeply, to the south.
+    fn incline() -> HeightField {
+        let resolution = 257;
+        let heights = (0..resolution * resolution)
+            .map(|i| (i % resolution) as f32 * 1.0 + (i / resolution) as f32 * 2.0)
+            .collect();
+        HeightField::new(2048.0, resolution, heights)
+    }
+
+    #[test]
+    fn heights_are_read_where_they_belong() {
+        let field = incline();
+        // Samples are 8 m apart, so the ground rises 1/8 to the east and 2/8 to the south.
+        for (x, z) in [(0.0, 0.0), (500.0, -300.0), (-701.3, 222.2)] {
+            let expected = (x + 1024.0) / 8.0 + (z + 1024.0) / 4.0;
+            assert!((field.height(x, z) - expected).abs() < 1e-2, "at {x}, {z}");
+        }
+    }
+
+    #[test]
+    fn bounds_cover_their_tiles() {
+        let field = incline();
+        assert_eq!(field.range(), (0.0, 768.0));
+        assert_eq!(field.bounds(0, 0, 0), (0.0, 6.0));
+        // The north-east quarter.
+        assert_eq!(field.bounds(6, 1, 0), (128.0, 512.0));
+    }
+
+    #[test]
+    fn rays_stop_at_the_ground() {
+        let field = incline();
+        let from = vec3(300.0, 2000.0, 100.0);
+        let down = field.raycast(from, Vec3::NEG_Y, 5000.0).unwrap();
+        assert!((down.y - field.height(300.0, 100.0)).abs() < 0.01);
+
+        let slanted = field.raycast(from, vec3(-1.0, -1.5, 0.4), 5000.0).unwrap();
+        assert!((slanted.y - field.height(slanted.x, slanted.z)).abs() < 0.01);
+
+        assert!(field.raycast(from, Vec3::Y, 5000.0).is_none());
+        assert!(field.raycast(from, Vec3::NEG_Y, 100.0).is_none(), "too far");
+        // Starts outside the world and passes over it.
+        let outside = vec3(-3000.0, 900.0, 0.0);
+        assert!(field.raycast(outside, Vec3::X, 9000.0).is_none());
+        let hit = field
+            .raycast(outside, vec3(1.0, -0.25, 0.0), 9000.0)
+            .unwrap();
+        assert!(field.contains(hit.x, hit.z));
+    }
+}

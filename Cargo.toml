@@ -29,6 +29,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 
 [profile.dev]
 debug = "line-tables-only"
+# Enough to loop over four million heights without a wait.
+opt-level = 1
 
 # Unoptimised wgpu, naga and egui are painfully slow, and they rarely rebuild.
 [profile.dev.package."*"]

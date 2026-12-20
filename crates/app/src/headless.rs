@@ -6,11 +6,11 @@ use std::io::BufWriter;
 use std::path::Path;
 
 use egui::{Pos2, Rect, ViewportId};
-use glam::{UVec2, Vec3};
-use studio_core::Scene;
-use studio_render::{Camera, Gpu, Renderer, View, read_texture};
+use glam::{UVec2, Vec3, vec3};
+use studio_core::{Command, Gpu, HeightField, read_texture};
+use studio_render::Camera;
 
-use crate::cli::Shot;
+use crate::cli::{Shot, Spot};
 use crate::navigate;
 use crate::studio::Studio;
 
@@ -20,13 +20,15 @@ const PIXELS_PER_POINT: f32 = 2.0;
 
 pub fn screenshot(shot: &Shot) -> Result<(), Box<dyn Error>> {
     let gpu = Gpu::open()?;
+    let mut studio = Studio::new(&gpu, FORMAT);
+    if let Some(sun) = shot.sun {
+        studio.apply(Command::SetSun(sun))?;
+    }
     let pixels = if shot.ui {
-        interface(&gpu, shot)
+        interface(&gpu, &mut studio, shot)
     } else {
-        let scene = Scene::default();
-        let camera = camera(shot, &scene, shot.size);
-        let view = View { camera, grid: true };
-        Renderer::new(&gpu, FORMAT).picture(&gpu, &scene, &view, shot.size)
+        studio.view.camera = camera(shot, studio.heights(), shot.size);
+        studio.picture(&gpu, shot.size)
     };
     write_png(&shot.file, shot.size, &pixels)
         .map_err(|error| format!("can't write {}: {error}", shot.file.display()))?;
@@ -35,18 +37,34 @@ pub fn screenshot(shot: &Shot) -> Result<(), Box<dyn Error>> {
 }
 
 /// The camera that was asked for, or one that has the whole world in a picture of `size`.
-fn camera(shot: &Shot, scene: &Scene, size: UVec2) -> Camera {
+fn camera(shot: &Shot, heights: &HeightField, size: UVec2) -> Camera {
     let aspect = size.x as f32 / size.y as f32;
     let fov = Camera::default().fov;
-    let overview = navigate::overview(scene.size, navigate::SOUTH_EAST, fov, aspect);
+    let overview = navigate::overview(heights, navigate::SOUTH_EAST, fov, aspect);
     if shot.eye.is_none() && shot.target.is_none() {
         return overview;
     }
-    let eye = shot.eye.unwrap_or(overview.eye);
-    Camera::looking_at(eye, shot.target.unwrap_or(Vec3::ZERO))
+    let place = |spot: Spot| {
+        let ground = if spot.above_ground {
+            heights.height(spot.x, spot.z)
+        } else {
+            0.0
+        };
+        vec3(spot.x, spot.y + ground, spot.z)
+    };
+    let mut eye = shot.eye.map_or(overview.eye, place);
+    let lowest = navigate::lowest_eye(eye, heights);
+    if eye.y < lowest {
+        eprintln!(
+            "raised the camera from {} to {lowest:.1}, above the ground",
+            eye.y
+        );
+        eye.y = lowest;
+    }
+    Camera::looking_at(eye, shot.target.map_or(Vec3::ZERO, place))
 }
 
-fn interface(gpu: &Gpu, shot: &Shot) -> Vec<u8> {
+fn interface(gpu: &Gpu, studio: &mut Studio, shot: &Shot) -> Vec<u8> {
     let size = shot.size;
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("screenshot"),
@@ -63,12 +81,11 @@ fn interface(gpu: &Gpu, shot: &Shot) -> Vec<u8> {
         view_formats: &[],
     });
     let target = texture.create_view(&Default::default());
-    let mut studio = Studio::new(gpu, FORMAT);
 
     // Panels, and so the viewport, only have their final size after the first layouts.
     for frame in 0..4 {
         if frame == 2 {
-            studio.view.camera = camera(shot, studio.scene(), studio.view.drawn);
+            studio.view.camera = camera(shot, studio.heights(), studio.view.drawn);
         }
         let extent = size.as_vec2() / PIXELS_PER_POINT;
         let mut input = egui::RawInput {

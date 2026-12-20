@@ -1,9 +1,18 @@
-//! The scene and the commands that change it. No window, no interface.
+//! The scene, the commands that change it, and the terrain it describes.
+//! It uses the GPU to build terrain, but never opens a window.
 //!
 //! Axes: X east, Y up, Z south, right-handed. Lengths are metres.
 
 mod command;
+mod gpu;
+mod layer;
+mod readback;
 mod scene;
+mod terrain;
 
-pub use command::{Command, CommandError, Document};
+pub use command::{Command, CommandError, Document, Outcome};
+pub use gpu::Gpu;
+pub use layer::*;
+pub use readback::read_texture;
 pub use scene::{Scene, Sun};
+pub use terrain::{HeightField, Terrain};

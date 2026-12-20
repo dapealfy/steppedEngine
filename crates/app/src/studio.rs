@@ -2,18 +2,25 @@ use std::time::{Duration, Instant};
 
 use egui_wgpu::ScreenDescriptor;
 use glam::{UVec2, uvec2};
-use studio_core::{Document, Scene};
-use studio_render::{Gpu, GpuTimer, Renderer, View};
+use studio_core::{Command, CommandError, Document, Gpu, HeightField, LayerId, Scene, Terrain};
+use studio_render::{GpuTimer, Renderer, View, World};
 
 use crate::navigate::ViewState;
 use crate::perf::{Frame, Meter};
-use crate::ui;
+use crate::ui::{self, Workbench};
+
+/// Height samples along each side of the world while editing.
+const RESOLUTION: u32 = 2049;
 
 /// The whole app except its window. The window and `--screenshot --ui` both
 /// draw with [`Studio::frame`], so a checked screenshot is what the window shows.
 pub struct Studio {
     document: Document,
+    terrain: Terrain,
+    /// Follows the terrain a frame or two behind while it changes.
+    heights: HeightField,
     pub view: ViewState,
+    selected: Option<LayerId>,
     meter: Meter,
     renderer: Renderer,
     timer: Option<GpuTimer>,
@@ -32,13 +39,19 @@ impl Studio {
     pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat) -> Self {
         let ctx = egui::Context::default();
         ui::set_style(&ctx);
-        let document = Document::default();
-        let view = ViewState::new(document.scene().size);
+        let document = Document::new(Scene::example());
+        let scene = document.scene();
+        let mut terrain = Terrain::new(gpu, scene.size, RESOLUTION);
+        terrain.build(gpu, &scene.layers);
+        let heights = terrain.heights_now(gpu);
         Self {
             document,
-            view,
+            view: ViewState::new(&heights),
+            selected: None,
             meter: Meter::default(),
-            renderer: Renderer::new(gpu, output_format),
+            renderer: Renderer::new(gpu, &terrain, output_format),
+            terrain,
+            heights,
             timer: GpuTimer::new(gpu),
             ctx,
             painter: egui_wgpu::Renderer::new(&gpu.device, output_format, Default::default()),
@@ -49,8 +62,36 @@ impl Studio {
         &self.ctx
     }
 
-    pub fn scene(&self) -> &Scene {
-        self.document.scene()
+    pub fn heights(&self) -> &HeightField {
+        &self.heights
+    }
+
+    /// Changes the scene. A layer that this adds is selected.
+    pub fn apply(&mut self, command: Command) -> Result<(), CommandError> {
+        let adds = matches!(command, Command::AddLayer { .. });
+        let outcome = self.document.apply(command)?;
+        if adds {
+            self.selected = outcome.layer;
+        }
+        Ok(())
+    }
+
+    /// Moves the camera along the path that measurements use.
+    pub fn tour(&mut self, seconds: f32) {
+        self.view.tour(&self.heights, seconds);
+    }
+
+    /// Draws the scene alone, without the interface.
+    pub fn picture(&mut self, gpu: &Gpu, size: UVec2) -> Vec<u8> {
+        let world = World {
+            scene: self.document.scene(),
+            heights: &self.heights,
+        };
+        let view = View {
+            camera: self.view.camera,
+            grid: self.view.grid,
+        };
+        self.renderer.picture(gpu, world, &view, size)
     }
 
     /// Runs the interface, applies what it asks for and draws everything onto
@@ -65,18 +106,31 @@ impl Studio {
     ) -> FrameOutput {
         let started = Instant::now();
         let gpu_ms = self.timer.as_mut().and_then(|timer| timer.take(gpu));
+        if let Some(heights) = self.terrain.take_heights(gpu) {
+            self.heights = heights;
+        }
 
         let mut commands = Vec::new();
         let mut viewport = egui::Rect::NOTHING;
-        let reading = self.meter.reading();
         let mut output = self.ctx.run_ui(input, |ui| {
-            let scene = self.document.scene();
-            viewport = ui::show(ui, scene, &mut self.view, &reading, &mut commands);
+            let mut bench = Workbench {
+                scene: self.document.scene(),
+                heights: &self.heights,
+                view: &mut self.view,
+                selected: &mut self.selected,
+                reading: self.meter.reading(),
+                commands: &mut commands,
+            };
+            viewport = ui::show(ui, &mut bench);
         });
         for command in commands {
-            if let Err(error) = self.document.apply(command) {
+            if let Err(error) = self.apply(command) {
                 eprintln!("refused: {error}");
             }
+        }
+        self.terrain.build(gpu, &self.document.scene().layers);
+        if self.terrain.heights_pending() {
+            self.ctx.request_repaint();
         }
 
         let device = &gpu.device;
@@ -94,13 +148,17 @@ impl Studio {
             camera: self.view.camera,
             grid: self.view.grid,
         };
+        let world = World {
+            scene: self.document.scene(),
+            heights: &self.heights,
+        };
         self.renderer.draw(
             gpu,
             &mut encoder,
-            self.document.scene(),
+            world,
             &view,
             self.view.drawn,
-            self.timer.as_ref().map(GpuTimer::first_pass),
+            self.timer.as_ref(),
         );
 
         let shapes = self.ctx.tessellate(output.shapes, scale);

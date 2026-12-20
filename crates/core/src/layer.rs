@@ -1,0 +1,675 @@
+//! The layers a terrain is built from, bottom to top, as plain data.
+
+use std::ops::RangeInclusive;
+
+use glam::{Vec2, vec2};
+
+/// Names a layer for as long as its project exists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LayerId(pub u32);
+
+/// One step in building a terrain. It changes what the layers below it made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    pub id: LayerId,
+    pub name: String,
+    pub visible: bool,
+    /// How much of the layer's effect is used, from 0 to 1.
+    pub strength: f32,
+    pub blend: Blend,
+    /// Every random detail of the layer follows from this number.
+    pub seed: u32,
+    pub kind: LayerKind,
+    /// Where the layer applies. A spot counts as far as every rule accepts it.
+    pub mask: Vec<MaskRule>,
+}
+
+impl Layer {
+    pub const MAX_RULES: usize = 4;
+
+    /// A layer that is not part of a scene yet. Adding it gives it an ID.
+    pub fn new(kind: LayerKind) -> Self {
+        Self {
+            id: LayerId::default(),
+            name: kind.label().into(),
+            visible: true,
+            strength: 1.0,
+            blend: match kind {
+                LayerKind::Plateau(_) => Blend::Level,
+                _ => Blend::Add,
+            },
+            seed: 1,
+            kind,
+            mask: Vec::new(),
+        }
+    }
+}
+
+/// How a layer's heights join the terrain below it. Filters have none, because
+/// they change the terrain itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blend {
+    /// Adds its height to the terrain.
+    Add,
+    /// Shows only where it is higher than the terrain.
+    Highest,
+    /// Shows only where it is lower than the terrain.
+    Lowest,
+    /// Pulls the terrain towards its own height.
+    Level,
+}
+
+impl Blend {
+    pub const ALL: [Self; 4] = [Self::Add, Self::Highest, Self::Lowest, Self::Level];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Add => "Add",
+            Self::Highest => "Highest",
+            Self::Lowest => "Lowest",
+            Self::Level => "Level",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LayerKind {
+    Noise(Noise),
+    Mountain(Mountain),
+    Ridge(Ridge),
+    Canyon(Canyon),
+    Plateau(Plateau),
+    Crater(Crater),
+    Terraces(Terraces),
+    Smoothing(Smoothing),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoiseStyle {
+    /// Rounded, rolling ground (fractal Brownian motion).
+    Hills,
+    /// Sharp crests with smooth valleys between them (ridged multifractal).
+    Ridges,
+}
+
+/// Random ground without a beginning or an end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Noise {
+    pub style: NoiseStyle,
+    pub height: f32,
+    /// Width of the largest features.
+    pub size: f32,
+    /// Width of the smallest features.
+    pub detail: f32,
+    pub roughness: f32,
+    /// Smooths slopes the way rain does, without simulating it.
+    pub weathering: f32,
+    /// How far the pattern is pulled out of shape (domain warping).
+    pub warp: f32,
+}
+
+impl Noise {
+    pub fn new(style: NoiseStyle) -> Self {
+        Self {
+            style,
+            height: 300.0,
+            size: 900.0,
+            detail: 4.0,
+            roughness: 0.5,
+            weathering: 0.4,
+            warp: 0.2,
+        }
+    }
+}
+
+// In every `Vec2` that is a place on the ground, `x` runs east and `y` runs south.
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mountain {
+    pub centre: Vec2,
+    pub radius: f32,
+    pub height: f32,
+    pub steepness: f32,
+    pub ruggedness: f32,
+}
+
+impl Default for Mountain {
+    fn default() -> Self {
+        Self {
+            centre: Vec2::ZERO,
+            radius: 600.0,
+            height: 450.0,
+            steepness: 0.5,
+            ruggedness: 0.6,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ridge {
+    pub start: Vec2,
+    pub end: Vec2,
+    pub width: f32,
+    pub height: f32,
+    pub ruggedness: f32,
+}
+
+impl Default for Ridge {
+    fn default() -> Self {
+        Self {
+            start: vec2(-500.0, 150.0),
+            end: vec2(500.0, -150.0),
+            width: 280.0,
+            height: 220.0,
+            ruggedness: 0.6,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Canyon {
+    pub start: Vec2,
+    pub end: Vec2,
+    pub width: f32,
+    pub depth: f32,
+    /// Share of the width that is flat floor.
+    pub floor: f32,
+    pub winding: f32,
+}
+
+impl Default for Canyon {
+    fn default() -> Self {
+        Self {
+            start: vec2(-800.0, -200.0),
+            end: vec2(800.0, 200.0),
+            width: 200.0,
+            depth: 140.0,
+            floor: 0.3,
+            winding: 0.5,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plateau {
+    pub centre: Vec2,
+    pub radius: f32,
+    pub height: f32,
+    /// Share of the radius that the slope around the top takes up.
+    pub edge: f32,
+    pub ruggedness: f32,
+}
+
+impl Default for Plateau {
+    fn default() -> Self {
+        Self {
+            centre: Vec2::ZERO,
+            radius: 350.0,
+            height: 180.0,
+            edge: 0.25,
+            ruggedness: 0.4,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crater {
+    pub centre: Vec2,
+    pub radius: f32,
+    pub depth: f32,
+    /// Height of the rim above the ground around it.
+    pub rim: f32,
+    pub ruggedness: f32,
+}
+
+impl Default for Crater {
+    fn default() -> Self {
+        Self {
+            centre: Vec2::ZERO,
+            radius: 300.0,
+            depth: 110.0,
+            rim: 45.0,
+            ruggedness: 0.4,
+        }
+    }
+}
+
+/// Turns slopes into steps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Terraces {
+    pub step: f32,
+    pub sharpness: f32,
+    /// Keeps the steps from following perfect contour lines.
+    pub unevenness: f32,
+}
+
+impl Default for Terraces {
+    fn default() -> Self {
+        Self {
+            step: 20.0,
+            sharpness: 0.6,
+            unevenness: 0.4,
+        }
+    }
+}
+
+/// Evens out everything smaller than its radius.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Smoothing {
+    pub radius: f32,
+}
+
+impl Default for Smoothing {
+    fn default() -> Self {
+        Self { radius: 8.0 }
+    }
+}
+
+/// Accepts the places where one property of the terrain below lies in a range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskRule {
+    pub by: MaskBy,
+    pub from: f32,
+    pub to: f32,
+    /// How far outside the range the rule takes to fade out.
+    pub fade: f32,
+    /// Accepts everything outside the range instead.
+    pub invert: bool,
+    /// Width of the patches. Only noise rules use it.
+    pub size: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaskBy {
+    /// Metres above zero.
+    Height,
+    /// Degrees from level, over about a dozen metres.
+    Slope,
+    /// From -1 in hollows to 1 on crests.
+    Curvature,
+    /// Random patches, from 0 to 1.
+    Noise,
+}
+
+impl MaskBy {
+    pub const ALL: [Self; 4] = [Self::Height, Self::Slope, Self::Curvature, Self::Noise];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Height => "Height",
+            Self::Slope => "Slope",
+            Self::Curvature => "Curvature",
+            Self::Noise => "Noise",
+        }
+    }
+}
+
+impl MaskRule {
+    pub fn new(by: MaskBy) -> Self {
+        let (from, to, fade) = match by {
+            MaskBy::Height => (100.0, 3000.0, 50.0),
+            MaskBy::Slope => (0.0, 30.0, 8.0),
+            MaskBy::Curvature => (0.0, 1.0, 0.2),
+            MaskBy::Noise => (0.5, 1.0, 0.1),
+        };
+        Self {
+            by,
+            from,
+            to,
+            fade,
+            invert: false,
+            size: 250.0,
+        }
+    }
+
+    pub fn settings(&mut self) -> Vec<Setting<'_>> {
+        let (unit, limits, widest) = match self.by {
+            MaskBy::Height => (Unit::Metres, -1000.0..=3000.0, 1000.0),
+            MaskBy::Slope => (Unit::Degrees, 0.0..=90.0, 45.0),
+            MaskBy::Curvature => (Unit::None, -1.0..=1.0, 1.0),
+            MaskBy::Noise => (Unit::None, 0.0..=1.0, 1.0),
+        };
+        let mut settings = vec![
+            Setting::new(
+                "From",
+                unit,
+                limits.clone(),
+                &mut self.from,
+                "The range begins here",
+            ),
+            Setting::new("To", unit, limits, &mut self.to, "The range ends here"),
+            Setting::new(
+                "Fade",
+                unit,
+                0.0..=widest,
+                &mut self.fade,
+                "How gradually the range begins and ends",
+            ),
+        ];
+        if self.by == MaskBy::Noise {
+            settings.push(Setting::new(
+                "Patch size",
+                Unit::Metres,
+                5.0..=2000.0,
+                &mut self.size,
+                "Width of the random patches",
+            ));
+        }
+        settings
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    None,
+    Metres,
+    Degrees,
+    /// From 0 to 1, shown as a percentage.
+    Share,
+}
+
+/// A number that can be changed, together with its limits. Sliders, checks and
+/// AI tools all take them from here, so they can't disagree.
+pub struct Setting<'a> {
+    pub name: &'static str,
+    pub unit: Unit,
+    pub limits: RangeInclusive<f32>,
+    pub value: &'a mut f32,
+    pub help: &'static str,
+}
+
+impl<'a> Setting<'a> {
+    fn new(
+        name: &'static str,
+        unit: Unit,
+        limits: RangeInclusive<f32>,
+        value: &'a mut f32,
+        help: &'static str,
+    ) -> Self {
+        Self {
+            name,
+            unit,
+            limits,
+            value,
+            help,
+        }
+    }
+}
+
+const RUGGEDNESS: &str = "How far it departs from a perfect shape";
+
+impl LayerKind {
+    /// One of each, with settings to start from.
+    pub fn examples() -> [Self; 9] {
+        [
+            Self::Noise(Noise::new(NoiseStyle::Hills)),
+            Self::Noise(Noise::new(NoiseStyle::Ridges)),
+            Self::Mountain(Mountain::default()),
+            Self::Ridge(Ridge::default()),
+            Self::Canyon(Canyon::default()),
+            Self::Plateau(Plateau::default()),
+            Self::Crater(Crater::default()),
+            Self::Terraces(Terraces::default()),
+            Self::Smoothing(Smoothing::default()),
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Noise(noise) => match noise.style {
+                NoiseStyle::Hills => "Hills",
+                NoiseStyle::Ridges => "Ridges",
+            },
+            Self::Mountain(_) => "Mountain",
+            Self::Ridge(_) => "Ridge",
+            Self::Canyon(_) => "Canyon",
+            Self::Plateau(_) => "Plateau",
+            Self::Crater(_) => "Crater",
+            Self::Terraces(_) => "Terraces",
+            Self::Smoothing(_) => "Smoothing",
+        }
+    }
+
+    /// Filters change the terrain below instead of adding heights of their own.
+    pub fn is_filter(&self) -> bool {
+        matches!(self, Self::Terraces(_) | Self::Smoothing(_))
+    }
+
+    /// The places on the ground that position the layer.
+    pub fn points(&mut self) -> Vec<(&'static str, &mut Vec2)> {
+        match self {
+            Self::Mountain(Mountain { centre, .. })
+            | Self::Plateau(Plateau { centre, .. })
+            | Self::Crater(Crater { centre, .. }) => vec![("Centre", centre)],
+            Self::Ridge(Ridge { start, end, .. }) | Self::Canyon(Canyon { start, end, .. }) => {
+                vec![("Start", start), ("End", end)]
+            }
+            Self::Noise(_) | Self::Terraces(_) | Self::Smoothing(_) => vec![],
+        }
+    }
+
+    /// Every number that shapes the layer.
+    pub fn settings(&mut self) -> Vec<Setting<'_>> {
+        use Unit::{Metres, Share};
+        let share = 0.0..=1.0;
+        match self {
+            Self::Noise(noise) => vec![
+                Setting::new(
+                    "Height",
+                    Metres,
+                    0.0..=1500.0,
+                    &mut noise.height,
+                    "From the lowest valleys to the highest tops",
+                ),
+                Setting::new(
+                    "Size",
+                    Metres,
+                    20.0..=4000.0,
+                    &mut noise.size,
+                    "Width of the largest features",
+                ),
+                Setting::new(
+                    "Detail",
+                    Metres,
+                    1.0..=200.0,
+                    &mut noise.detail,
+                    "Width of the smallest features",
+                ),
+                Setting::new(
+                    "Roughness",
+                    Share,
+                    share.clone(),
+                    &mut noise.roughness,
+                    "How strong small features are next to large ones",
+                ),
+                Setting::new(
+                    "Weathering",
+                    Share,
+                    share.clone(),
+                    &mut noise.weathering,
+                    "Smooths steep ground and leaves detail on crests",
+                ),
+                Setting::new(
+                    "Warp",
+                    Share,
+                    share,
+                    &mut noise.warp,
+                    "How far the pattern is pulled out of shape",
+                ),
+            ],
+            Self::Mountain(mountain) => vec![
+                Setting::new(
+                    "Radius",
+                    Metres,
+                    20.0..=2000.0,
+                    &mut mountain.radius,
+                    "From the summit to the foot",
+                ),
+                Setting::new(
+                    "Height",
+                    Metres,
+                    5.0..=2000.0,
+                    &mut mountain.height,
+                    "Height of the summit",
+                ),
+                Setting::new(
+                    "Steepness",
+                    Share,
+                    share.clone(),
+                    &mut mountain.steepness,
+                    "From a broad dome to a sharp peak",
+                ),
+                Setting::new(
+                    "Ruggedness",
+                    Share,
+                    share,
+                    &mut mountain.ruggedness,
+                    RUGGEDNESS,
+                ),
+            ],
+            Self::Ridge(ridge) => vec![
+                Setting::new(
+                    "Width",
+                    Metres,
+                    10.0..=1000.0,
+                    &mut ridge.width,
+                    "From the crest to the foot on either side",
+                ),
+                Setting::new(
+                    "Height",
+                    Metres,
+                    5.0..=1500.0,
+                    &mut ridge.height,
+                    "Height of the crest",
+                ),
+                Setting::new(
+                    "Ruggedness",
+                    Share,
+                    share,
+                    &mut ridge.ruggedness,
+                    RUGGEDNESS,
+                ),
+            ],
+            Self::Canyon(canyon) => vec![
+                Setting::new(
+                    "Width",
+                    Metres,
+                    10.0..=1000.0,
+                    &mut canyon.width,
+                    "From rim to rim",
+                ),
+                Setting::new(
+                    "Depth",
+                    Metres,
+                    5.0..=1000.0,
+                    &mut canyon.depth,
+                    "From the rim to the floor",
+                ),
+                Setting::new(
+                    "Floor",
+                    Share,
+                    0.0..=0.9,
+                    &mut canyon.floor,
+                    "How much of the width is flat floor",
+                ),
+                Setting::new(
+                    "Winding",
+                    Share,
+                    share,
+                    &mut canyon.winding,
+                    "How far it strays from a straight line",
+                ),
+            ],
+            Self::Plateau(plateau) => vec![
+                Setting::new(
+                    "Radius",
+                    Metres,
+                    20.0..=2000.0,
+                    &mut plateau.radius,
+                    "From the middle to the foot",
+                ),
+                Setting::new(
+                    "Height",
+                    Metres,
+                    -500.0..=1500.0,
+                    &mut plateau.height,
+                    "Height of the top",
+                ),
+                Setting::new(
+                    "Edge",
+                    Share,
+                    0.02..=1.0,
+                    &mut plateau.edge,
+                    "How much of the radius the slope takes up",
+                ),
+                Setting::new(
+                    "Ruggedness",
+                    Share,
+                    share,
+                    &mut plateau.ruggedness,
+                    RUGGEDNESS,
+                ),
+            ],
+            Self::Crater(crater) => vec![
+                Setting::new(
+                    "Radius",
+                    Metres,
+                    20.0..=1500.0,
+                    &mut crater.radius,
+                    "From the middle to the rim",
+                ),
+                Setting::new(
+                    "Depth",
+                    Metres,
+                    5.0..=800.0,
+                    &mut crater.depth,
+                    "Below the ground around it",
+                ),
+                Setting::new(
+                    "Rim",
+                    Metres,
+                    0.0..=400.0,
+                    &mut crater.rim,
+                    "Above the ground around it",
+                ),
+                Setting::new(
+                    "Ruggedness",
+                    Share,
+                    share,
+                    &mut crater.ruggedness,
+                    RUGGEDNESS,
+                ),
+            ],
+            Self::Terraces(terraces) => vec![
+                Setting::new(
+                    "Step",
+                    Metres,
+                    1.0..=200.0,
+                    &mut terraces.step,
+                    "Height of each step",
+                ),
+                Setting::new(
+                    "Sharpness",
+                    Share,
+                    share.clone(),
+                    &mut terraces.sharpness,
+                    "From gentle waves to hard edges",
+                ),
+                Setting::new(
+                    "Unevenness",
+                    Share,
+                    share,
+                    &mut terraces.unevenness,
+                    "Keeps the steps from following exact contour lines",
+                ),
+            ],
+            Self::Smoothing(smoothing) => vec![Setting::new(
+                "Radius",
+                Metres,
+                1.0..=40.0,
+                &mut smoothing.radius,
+                "Features smaller than this disappear",
+            )],
+        }
+    }
+}
