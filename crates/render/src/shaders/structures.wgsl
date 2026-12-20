@@ -1,0 +1,100 @@
+// Kerbs, pavements and bridges. Their road is drawn like the one on the ground.
+
+struct Corner {
+    @location(0) position: vec3f,
+    @location(1) material: u32,
+    @location(2) normal: vec3f,
+    @location(3) along: f32,
+}
+
+// Matches `material` in structures.rs.
+const DECK = 0u;
+const STONE = 1u;
+const KERB_STONE = 2u;
+const PAVEMENT = 3u;
+
+struct Varyings {
+    @builtin(position) position: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) along: f32,
+    @location(3) @interpolate(flat) material: u32,
+}
+
+@vertex
+fn structure(corner: Corner) -> Varyings {
+    return Varyings(
+        frame.view_projection * vec4f(corner.position, 1.0),
+        corner.position,
+        corner.normal,
+        corner.along,
+        corner.material,
+    );
+}
+
+// Each shadow map is drawn as its own instance.
+@vertex
+fn structure_shadow(corner: Corner, @builtin(instance_index) cascade: u32) -> @builtin(position) vec4f {
+    return frame.cascades[cascade].matrix * vec4f(corner.position, 1.0);
+}
+
+// Concrete is seen from the side it faces.
+fn concrete(at: Place) -> Covering {
+    let n = abs(at.normal);
+    var spot = Spot(at.world.xz, at.dx.xz, at.dy.xz);
+    if n.x > max(n.y, n.z) {
+        spot = Spot(at.world.zy, at.dx.zy, at.dy.zy);
+    } else if n.z > n.y {
+        spot = Spot(at.world.xy, at.dx.xy, at.dy.xy);
+    }
+    let it = grain(CONCRETE, spot, at.away);
+    var colour = it.colour;
+    // Rain leaves dark streaks, and the sea a darker band above itself.
+    let streaks = patches(vec2f(dot(at.world.xz, vec2f(0.7, 0.7)) / 1.3, at.world.y / 9.0));
+    colour *= 0.75 + 0.35 * streaks;
+    let splashed = 1.0 - smoothstep(0.5, 3.5, at.world.y - frame.sea);
+    colour = mix(colour, colour * vec3f(0.42, 0.45, 0.40), splashed);
+    return Covering(colour, it.height, vec3f(0.0), materials[CONCRETE].roughness);
+}
+
+@fragment
+fn shade_structure(in: Varyings) -> @location(0) vec4f {
+    let dx = dpdx(in.world);
+    let dy = dpdy(in.world);
+    let away = length(in.world - frame.eye);
+    let view = (frame.eye - in.world) / away;
+    var normal = normalize(in.normal);
+    let here = Place(in.world, dx, dy, normal, away, 0.0);
+    var it = Covering(vec3f(0.0), 0.0, vec3f(0.0), 0.9);
+    var open = 0.55 + 0.4 * max(normal.y, 0.0);
+    switch in.material {
+        case DECK: {
+            let road = roads_at(in.world.xz, 0u);
+            it = road_surface(here, road);
+            open = 0.95;
+        }
+        case KERB_STONE: {
+            it = concrete(here);
+            let fine = patches(in.world.xz / 1.1 + 2.9);
+            let pixel = max(length(dx), length(dy));
+            it.colour = kerb_paint(in.along, pixel, 0.4, fine) * (0.85 + 0.3 * it.height);
+        }
+        case PAVEMENT: {
+            it = lay(PAVING, here);
+            it.colour *= 0.75 + 0.4 * patches(in.world.xz / 7.0 + 1.3);
+            open = 0.9;
+        }
+        default: {
+            it = concrete(here);
+        }
+    }
+    let detailed = normalize(normal + it.bump);
+    var lit = 0.0;
+    if dot(detailed, frame.sun) > 0.0 {
+        lit = sun_reaches(in.world, normal);
+    }
+    let seen = reflected(it.colour, it.roughness, detailed, view, open, lit, 1.0);
+    let clip = frame.view_projection * vec4f(in.world, 1.0);
+    let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+    return vec4f(through_air(seen, screen, away) * light.exposure, 1.0);
+}

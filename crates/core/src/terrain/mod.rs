@@ -10,17 +10,18 @@ use std::sync::{Arc, mpsc};
 
 use wgpu::util::DeviceExt;
 
-use crate::{Area, Gpu, Layer, Picture, Raster, Scene};
+use crate::{Area, Gpu, Layer, Network, Picture, Raster, Scene};
 use passes::{LayerViews, Parameters, Part, Pass, Passes};
 use steps::{Step, repainted, steps};
 
 pub use atlas::Atlas;
 pub use field::HeightField;
+pub use passes::PIECES;
 
 /// Uniform buffers are read at offsets that are multiples of this.
 const STRIDE: usize = 256;
-/// Level ground first, then at most two passes for each layer.
-const MAX_STEPS: usize = 1 + 2 * Scene::MAX_LAYERS;
+/// Level ground first, then at most two passes for each layer, then the roads.
+const MAX_STEPS: usize = 2 + 2 * Scene::MAX_LAYERS;
 /// Samples a side of the largest part that is rebuilt on its own.
 const PART: u32 = 1280;
 /// How far around a place the sky it sees is measured, in metres. See surface.wgsl.
@@ -34,6 +35,9 @@ pub struct Terrain {
     built: Vec<Step>,
     /// Steps of a terrain under construction that have not run yet.
     to_do: Range<usize>,
+    /// The roads that the ground has to meet.
+    roads: Arc<Network>,
+    laid: Option<Laid>,
     passes: Passes,
     atlas: Atlas,
     /// Heightmap pictures in use.
@@ -62,6 +66,13 @@ struct Work {
     versions: [wgpu::Texture; 2],
     /// Between the two passes of a blur. Most terrains never need it.
     halfway: Option<wgpu::Texture>,
+}
+
+/// Roads on the GPU.
+struct Laid {
+    network: Arc<Network>,
+    pieces: wgpu::Buffer,
+    tiles: wgpu::Buffer,
 }
 
 /// Heights on their way back from the GPU.
@@ -106,6 +117,8 @@ impl Terrain {
             resolution,
             built: Vec::new(),
             to_do: 0..0,
+            roads: Arc::default(),
+            laid: None,
             atlas: Atlas::new(gpu),
             pictures: Vec::new(),
             parameters: uniforms("layer parameters", MAX_STEPS),
@@ -140,6 +153,15 @@ impl Terrain {
     /// the sky is. It has mip levels.
     pub fn surface_map(&self) -> &wgpu::Texture {
         &self.surface
+    }
+
+    /// Chooses the roads that the ground comes to meet. The maps follow when the
+    /// terrain is built the next time.
+    pub fn lay(&mut self, roads: &Arc<Network>) {
+        // Two networks from the same roads are the same.
+        if !Arc::ptr_eq(&self.roads, roads) && self.roads != *roads {
+            self.roads = roads.clone();
+        }
     }
 
     /// Whether the maps are up to date with these layers.
@@ -204,7 +226,7 @@ impl Terrain {
     }
 
     fn steps(&self, layers: &[Layer]) -> Vec<Step> {
-        steps(layers, self.size, self.resolution)
+        steps(layers, &self.roads, self.size, self.resolution)
     }
 
     fn everything(&self) -> Area {
@@ -241,6 +263,27 @@ impl Terrain {
                 let view = picture_view(gpu, picture);
                 self.pictures.push((picture.clone(), view));
             }
+        }
+
+        let roads = steps.iter().find_map(|step| step.roads.as_ref());
+        self.laid
+            .take_if(|laid| roads.is_none_or(|it| !Arc::ptr_eq(it, &laid.network)));
+        if let Some(network) = roads
+            && self.laid.is_none()
+        {
+            let list = |label, contents: &[u8]| {
+                gpu.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some(label),
+                        contents,
+                        usage: wgpu::BufferUsages::STORAGE,
+                    })
+            };
+            self.laid = Some(Laid {
+                network: network.clone(),
+                pieces: list("roads", bytemuck::cast_slice(&network.pieces)),
+                tiles: list("where roads are", bytemuck::cast_slice(&network.wide.words)),
+            });
         }
 
         let mut bytes = vec![0; steps.len() * STRIDE];
@@ -299,6 +342,23 @@ impl Terrain {
                 (Pass::SmoothDown, Some(halfway)) => (halfway, &above),
                 _ => (&below, &above),
             };
+            let groups = extent.map(|side| side.div_ceil(8));
+            pass.set_pipeline(self.passes.pipeline(step.pass));
+            if step.pass == Pass::Roads {
+                let laid = self
+                    .laid
+                    .as_ref()
+                    .expect("roads are uploaded with their step");
+                let group = self.passes.road_group(
+                    gpu,
+                    &self.parameters,
+                    [&below, &above],
+                    [&laid.pieces, &laid.tiles],
+                );
+                pass.set_bind_group(0, &group, &[(index * STRIDE) as u32]);
+                pass.dispatch_workgroups(groups[0], groups[1], 1);
+                continue;
+            }
             let picture = step.picture.as_ref().and_then(|held| self.picture(held));
             let group = self.passes.layer_group(
                 gpu,
@@ -313,8 +373,6 @@ impl Terrain {
                     picture: picture.unwrap_or(&blank),
                 },
             );
-            let groups = extent.map(|side| side.div_ceil(8));
-            pass.set_pipeline(self.passes.pipeline(step.pass));
             pass.set_bind_group(0, &group, &[(index * STRIDE) as u32]);
             pass.dispatch_workgroups(groups[0], groups[1], 1);
         }

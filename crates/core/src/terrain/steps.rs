@@ -2,8 +2,10 @@
 
 use std::sync::Arc;
 
+use glam::Vec2;
+
 use super::passes::{Parameters, Pass, Rule};
-use crate::{Area, Layer, LayerKind, MaskBy, NoiseStyle, Picture, Raster};
+use crate::{Area, Layer, LayerKind, MaskBy, Network, NoiseStyle, Picture, Raster};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
@@ -14,25 +16,28 @@ pub struct Step {
     pub own_map: Option<Arc<Raster>>,
     pub painted_mask: Option<Arc<Raster>>,
     pub picture: Option<Arc<Picture>>,
+    pub roads: Option<Arc<Network>>,
 }
 
 /// What it takes to build these layers in a world `size` metres wide with
-/// `resolution` samples a side.
-pub fn steps(layers: &[Layer], size: f32, resolution: u32) -> Vec<Step> {
+/// `resolution` samples a side, and the roads on top of them.
+pub fn steps(layers: &[Layer], roads: &Arc<Network>, size: f32, resolution: u32) -> Vec<Step> {
     let base = Parameters {
         spacing: size / (resolution - 1) as f32,
         corner: -0.5 * size,
         map_step: 1,
         ..Default::default()
     };
-    let mut steps = vec![Step {
+    let level = Step {
         pass: Pass::LevelGround,
         parameters: base,
         margin: 0.0,
         own_map: None,
         painted_mask: None,
         picture: None,
-    }];
+        roads: None,
+    };
+    let mut steps = vec![level.clone()];
     for layer in layers.iter().filter(|layer| layer.visible) {
         let mut step = Step::new(layer, base);
         if let Some(map) = step.own_map.as_ref().or(step.painted_mask.as_ref()) {
@@ -49,6 +54,13 @@ pub fn steps(layers: &[Layer], size: f32, resolution: u32) -> Vec<Step> {
             });
         }
         steps.push(step);
+    }
+    if !roads.is_empty() {
+        steps.push(Step {
+            pass: Pass::Roads,
+            roads: Some(roads.clone()),
+            ..level
+        });
     }
     steps
 }
@@ -79,6 +91,11 @@ pub fn repainted(old: &[Step], new: &[Step]) -> Option<Vec<Area>> {
                         _ => return None,
                     }
                 }
+                if let (Some(old), Some(new)) = (&a.roads, &b.roads)
+                    && !Arc::ptr_eq(old, new)
+                {
+                    mark(b, b.around(old.changed(new)));
+                }
                 old.next();
                 new.next();
             }
@@ -91,12 +108,42 @@ pub fn repainted(old: &[Step], new: &[Step]) -> Option<Vec<Area>> {
                 mark(step, step.sculpted());
                 old.next();
             }
+            // The same goes for roads.
+            (_, Some(step)) if step.pass == Pass::Roads => {
+                mark(step, step.paved());
+                new.next();
+            }
+            (Some(step), _) if step.pass == Pass::Roads => {
+                mark(step, step.paved());
+                old.next();
+            }
             _ => return None,
         }
     }
 }
 
 impl Step {
+    /// Where a step with roads changes the ground.
+    fn paved(&self) -> Option<Area> {
+        self.around(self.roads.as_ref()?.changed(&Network::default()))
+    }
+
+    /// The samples inside a box that is given in metres.
+    fn around(&self, metres: Option<(Vec2, Vec2)>) -> Option<Area> {
+        let Parameters {
+            spacing, corner, ..
+        } = self.parameters;
+        let last = (-2.0 * corner / spacing).round();
+        let (low, high) = metres?;
+        let low = ((low - corner) / spacing).floor().max(Vec2::ZERO);
+        let high = ((high - corner) / spacing).ceil().min(Vec2::splat(last));
+        // Roads may run outside the world.
+        low.cmple(high).all().then(|| Area {
+            low: low.to_array().map(|at| at as usize),
+            high: high.to_array().map(|at| at as usize + 1),
+        })
+    }
+
     /// Whether two steps are the same, apart from what is painted.
     fn matches(&self, other: &Self) -> bool {
         (self.pass, &self.parameters, &self.picture)
@@ -235,6 +282,7 @@ impl Step {
             own_map,
             painted_mask,
             picture,
+            roads: None,
         }
     }
 }

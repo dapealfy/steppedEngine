@@ -411,7 +411,7 @@ pub struct CreateLake {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateObject {
-    /// ID of a lake, a planting or an object.
+    /// ID of a lake, a road, a planting or an object.
     pub id: u32,
     pub name: Option<String>,
     /// For lakes and objects: where it is, as [x, z].
@@ -428,14 +428,22 @@ pub struct UpdateObject {
     /// For plantings: replaces what grows there.
     #[schemars(length(min = 1, max = 8))]
     pub assets: Option<Vec<AssetShare>>,
-    /// For plantings.
+    /// For plantings and roads.
     pub visible: Option<bool>,
+    /// For roads: metres from edge to edge.
+    #[schemars(range(min = 2.5, max = 40))]
+    pub width: Option<f32>,
+    /// For roads: from 0 for new asphalt to 1 for a road that is falling apart.
+    #[schemars(range(min = 0, max = 1))]
+    pub wear: Option<f32>,
+    /// For roads: gives it new heights that suit the ground as it is now.
+    pub follow_ground: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteObject {
-    /// ID of a lake, a planting, an object or an imported model. Layers are removed with `edit_layers`.
+    /// ID of a lake, a road, a planting, an object or an imported model. Layers are removed with `edit_layers`.
     pub id: u32,
 }
 
@@ -528,6 +536,7 @@ pub enum BatchTool {
     PaintMask,
     ImportHeightmap,
     CreateLake,
+    CreateRoad,
     UpdateObject,
     DeleteObject,
     SetEnvironment,
@@ -543,6 +552,7 @@ pub enum Edit {
     PaintMask(PaintMask),
     ImportHeightmap(ImportHeightmap),
     CreateLake(CreateLake),
+    CreateRoad(crate::CreateRoad),
     UpdateObject(UpdateObject),
     DeleteObject(DeleteObject),
     Environment(SetEnvironment),
@@ -586,6 +596,7 @@ impl Call {
             "paint_mask" => Self::Edit(Edit::PaintMask(read(arguments)?)),
             "import_heightmap" => Self::Edit(Edit::ImportHeightmap(read(arguments)?)),
             "create_lake" => Self::Edit(Edit::CreateLake(read(arguments)?)),
+            "create_road" => Self::Edit(Edit::CreateRoad(read(arguments)?)),
             "update_object" => Self::Edit(Edit::UpdateObject(read(arguments)?)),
             "delete_object" => Self::Edit(Edit::DeleteObject(read(arguments)?)),
             "set_environment" => Self::Edit(Edit::Environment(read(arguments)?)),
@@ -624,6 +635,7 @@ fn batch_tool_name(tool: BatchTool) -> &'static str {
         BatchTool::PaintMask => "paint_mask",
         BatchTool::ImportHeightmap => "import_heightmap",
         BatchTool::CreateLake => "create_lake",
+        BatchTool::CreateRoad => "create_road",
         BatchTool::UpdateObject => "update_object",
         BatchTool::DeleteObject => "delete_object",
         BatchTool::SetEnvironment => "set_environment",

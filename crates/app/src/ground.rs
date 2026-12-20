@@ -1,7 +1,9 @@
 //! The terrain on screen with its lakes, and the draft that stands in for it
 //! while it changes.
 
-use studio_core::{Gpu, HeightField, Id, Lake, Layer, Pool, Scene, Terrain};
+use std::sync::Arc;
+
+use studio_core::{Gpu, HeightField, Id, Lake, Network, Pool, Road, Scene, Terrain};
 
 /// Height samples along each side of a draft. Few enough to follow a slider.
 const DRAFT_RESOLUTION: u32 = 1025;
@@ -19,6 +21,9 @@ pub struct Ground {
     /// Goes up whenever other heights become the newest.
     revision: u64,
     lakes: Lakes,
+    /// The roads of the scene, and what follows from them.
+    roads: Vec<Road>,
+    network: Arc<Network>,
 }
 
 /// The water in the lakes, and what it was worked out from.
@@ -41,6 +46,8 @@ impl Ground {
             drafted: false,
             revision: 0,
             lakes: Lakes::default(),
+            roads: Vec::new(),
+            network: Arc::default(),
         };
         ground.finish(gpu, scene);
         ground
@@ -67,6 +74,22 @@ impl Ground {
     /// Goes up whenever the heights change.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Where the roads run and meet.
+    pub fn network(&self) -> &Arc<Network> {
+        &self.network
+    }
+
+    /// Brings the roads up to date with the scene.
+    fn follow_roads(&mut self, scene: &Scene) {
+        if self.roads == scene.roads && self.network.size == scene.size {
+            return;
+        }
+        self.roads.clone_from(&scene.roads);
+        self.network = Arc::new(Network::new(&scene.roads, scene.size));
+        self.terrain.lay(&self.network);
+        self.draft.lay(&self.network);
     }
 
     /// The water in the lakes.
@@ -100,8 +123,10 @@ impl Ground {
     }
 
     /// The full terrain, if it is up to date in every way.
-    pub fn finished(&self, layers: &[Layer]) -> Option<&Terrain> {
-        let current = self.terrain.shows(layers) && !self.terrain.heights_pending();
+    pub fn finished(&self, scene: &Scene) -> Option<&Terrain> {
+        let current = self.terrain.shows(&scene.layers)
+            && self.roads == scene.roads
+            && !self.terrain.heights_pending();
         current.then_some(&self.terrain)
     }
 
@@ -110,6 +135,7 @@ impl Ground {
     /// full terrain would be out of date before it is done. Returns whether
     /// there is more to come.
     pub fn follow(&mut self, gpu: &Gpu, scene: &Scene, dragging: bool) -> bool {
+        self.follow_roads(scene);
         let layers = &scene.layers;
         if !self.terrain.touch_up(gpu, layers) && !dragging {
             self.terrain.build_some(gpu, layers, STEPS_PER_FRAME);
@@ -136,6 +162,7 @@ impl Ground {
 
     /// Builds the full terrain at once and waits for its heights.
     pub fn finish(&mut self, gpu: &Gpu, scene: &Scene) -> &Terrain {
+        self.follow_roads(scene);
         self.terrain.build(gpu, &scene.layers);
         self.terrain.heights_now(gpu);
         (self.drafting, self.drafted) = (false, false);

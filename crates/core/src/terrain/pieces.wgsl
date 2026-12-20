@@ -1,0 +1,109 @@
+// Roads as shaders see them: pieces of circles and straight lines. Matches
+// network.rs and course.rs.
+
+struct Piece {
+    start: vec2f,
+    // Which way it leads at its start.
+    ahead: vec2f,
+    // One divided by its radius. Positive bends go to the right.
+    bend: f32,
+    length: f32,
+    // Metres from the beginning of the road to its start.
+    before: f32,
+    // Half the width of the road.
+    half: f32,
+    // At its start and at its end.
+    heights: vec2f,
+    grades: vec2f,
+    way: u32,
+    // Bits 0-1: kind. 2: first piece of its road. 3: last one. 4: on a bridge.
+    // 5 and 6: a bridge begins before its start or behind its end.
+    flags: u32,
+    // Where the marks of its road begin.
+    marks: u32,
+    wear: f32,
+}
+
+const HIGHWAY = 0u;
+const MAIN = 1u;
+const STREET = 2u;
+const LANE = 3u;
+
+const FIRST = 4u;
+const LAST = 8u;
+const BRIDGE = 16u;
+const AFTER_BRIDGE = 32u;
+const BEFORE_BRIDGE = 64u;
+
+fn right_of(ahead: vec2f) -> vec2f {
+    return vec2f(-ahead.y, ahead.x);
+}
+
+// How far along a piece a place lies, and how far to the right of its middle.
+fn locate(piece: Piece, place: vec2f) -> vec2f {
+    let offset = place - piece.start;
+    let forward = dot(offset, piece.ahead);
+    let aside = dot(offset, right_of(piece.ahead));
+    let seen = vec2f(forward * piece.bend, 1.0 - aside * piece.bend);
+    let across = (2.0 * aside - piece.bend * dot(offset, offset)) / (1.0 + length(seen));
+    if abs(piece.bend * piece.length) < 1e-3 {
+        return vec2f(forward / seen.y, across);
+    }
+    return vec2f(atan2(seen.x, seen.y) / piece.bend, across);
+}
+
+// The place on a piece so many metres from its start, and the way ahead there.
+fn station(piece: Piece, along: f32) -> vec4f {
+    let turn = piece.bend * along;
+    var moved = vec2f(along, 0.5 * along * turn);
+    if abs(turn) > 1e-3 {
+        moved = vec2f(sin(turn), 1.0 - cos(turn)) / piece.bend;
+    }
+    let right = right_of(piece.ahead);
+    return vec4f(
+        piece.start + piece.ahead * moved.x + right * moved.y,
+        piece.ahead * cos(turn) + right * sin(turn),
+    );
+}
+
+// Height of the middle of the road.
+fn crown(piece: Piece, along: f32) -> f32 {
+    let t = along / piece.length;
+    let rise = (piece.heights.y - piece.heights.x) / piece.length;
+    let ends = piece.grades - rise;
+    let bow = piece.length * t * (1.0 - t) * (ends.x * (1.0 - t) - ends.y * t);
+    return piece.heights.x + rise * along + bow;
+}
+
+// Its rise per metre.
+fn grade_at(piece: Piece, along: f32) -> f32 {
+    let t = clamp(along / piece.length, 0.0, 1.0);
+    let rise = (piece.heights.y - piece.heights.x) / piece.length;
+    let ends = piece.grades - rise;
+    return rise + ends.x * (1.0 - t) * (1.0 - 3.0 * t) + ends.y * t * (3.0 * t - 2.0);
+}
+
+// How much lower the road is towards its edges, so that rain runs off.
+fn camber(across: f32) -> f32 {
+    return 0.02 * (sqrt(across * across + 0.25) - 0.5);
+}
+
+// How far a place lies outside a piece, how far along it, and how far to the
+// right. The last number is 0 if the piece has nothing to say about the place,
+// because another one of the same road lies closer. `ends` are the flags that
+// make the piece speak for what lies before and behind it.
+fn reach_of(piece: Piece, place: vec2f, ends: vec2u) -> vec4f {
+    const SEAM = 0.01;
+    let here = locate(piece, place);
+    if here.x >= -SEAM && here.x <= piece.length + SEAM {
+        return vec4f(abs(here.y) - piece.half, here, 1.0);
+    }
+    let end = select(ends.y, ends.x, here.x < 0.0);
+    if (piece.flags & end) == 0u {
+        return vec4f(1e6, 0.0, 0.0, 0.0);
+    }
+    let along = clamp(here.x, 0.0, piece.length);
+    let on = station(piece, along);
+    let offset = place - on.xy;
+    return vec4f(length(offset) - piece.half, along, dot(offset, right_of(on.zw)), 1.0);
+}

@@ -5,12 +5,14 @@ use std::time::{Duration, Instant};
 use egui_wgpu::ScreenDescriptor;
 use glam::{UVec2, Vec3, uvec2, vec2, vec3};
 use serde_json::json;
+use studio_core::route::{self, Land, Wishes};
 use studio_core::{
-    Command, CommandError, Document, Gpu, HeightField, Id, Lake, Object, Pool, Scene,
+    Command, CommandError, Document, Gpu, HeightField, Id, Lake, Network, Object, Pool, Road, Scene,
 };
 use studio_mcp::{Reply, oneshot};
 use studio_render::{GpuTimer, Renderer, View, World};
 
+use crate::brush::Laying;
 use crate::brush::{self, Brush, Hand, Pointer, Tool};
 use crate::files::{self, FileAction};
 use crate::ground::Ground;
@@ -271,6 +273,7 @@ impl Studio {
                 | Command::AddLake(_)
                 | Command::AddPlanting(_)
                 | Command::AddObject(_)
+                | Command::AddRoad(_)
         );
         let outcome = self.document.apply(command)?;
         if adds {
@@ -356,6 +359,115 @@ impl Studio {
         }
     }
 
+    /// Begins a road where the user clicks first, and builds it on to every
+    /// place clicked after that.
+    fn lay_road(&mut self, pointer: Option<Pointer>) {
+        let pressed = self.ctx.input(|input| input.pointer.primary_pressed());
+        let at = pointer
+            .filter(|it| it.pressed && pressed)
+            .and_then(|it| it.at);
+        let Some(at) = at else { return };
+        let here = vec2(at.x, at.z);
+        let scene = self.document.scene();
+        let growing = match self.brush.laying {
+            Some(Laying::Road(id)) => scene.road(id),
+            _ => None,
+        };
+        let from = match (self.brush.laying, growing) {
+            (Some(Laying::Start(place)), _) => place,
+            (Some(Laying::Road(_)), Some(road)) => road.points[road.points.len() - 1].place,
+            _ => {
+                self.brush.laying = Some(Laying::Start(here));
+                return;
+            }
+        };
+        let kind = self.brush.road;
+        let wishes = Wishes::of(kind);
+        let land = Land {
+            heights: self.ground.heights(),
+            sea: scene.sea,
+            pools: self.ground.pools(),
+            roads: self.ground.network(),
+        };
+        let through = [from, here];
+        let plan = if self.brush.finding {
+            route::find(&land, &through, &wishes)
+        } else {
+            route::direct(&land, &through, &wishes)
+        };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(problem) => return self.tell(format!("No road can go there: {problem}.")),
+        };
+        let growing = growing.cloned();
+        let command = match &growing {
+            Some(road) => {
+                let mut road = road.clone();
+                let last = road.points.len() - 1;
+                road.points[last].bridge = plan.points[0].bridge;
+                road.points.extend(&plan.points[1..]);
+                Command::SetRoad(road)
+            }
+            None => {
+                let same = scene.roads.iter().filter(|it| it.kind == kind).count();
+                let mut road = Road::new(kind, plan.points.clone());
+                road.name = match same {
+                    0 => kind.label().into(),
+                    _ => format!("{} {}", kind.label(), same + 1),
+                };
+                Command::AddRoad(road)
+            }
+        };
+        match self.apply(command) {
+            Ok(()) => {
+                let id = growing.map(|road| road.id).or(self.selected);
+                self.brush.laying = id.map(Laying::Road);
+                let mut news = format!(
+                    "{:.0} m more, rising {:.1} m on 100 m at most",
+                    plan.length,
+                    plan.steepest * 100.0
+                );
+                if !plan.bridges.is_empty() {
+                    let long: f32 = plan.bridges.iter().sum();
+                    news.push_str(&format!(", {long:.0} m of it on a bridge"));
+                }
+                self.mention(&format!("{news}."));
+            }
+            Err(error) => self.tell(error.to_string()),
+        }
+    }
+
+    /// Gives a road new heights that suit the ground as it is now.
+    fn follow_ground(&mut self, gpu: &Gpu, id: Id) {
+        let scene = self.document.scene();
+        let Some(road) = scene.road(id).cloned() else {
+            return;
+        };
+        self.ground.finish(gpu, scene);
+        let mut others = scene.roads.clone();
+        others.retain(|it| it.id != id);
+        let others = Network::new(&others, scene.size);
+        let land = Land {
+            heights: self.ground.heights(),
+            sea: scene.sea,
+            pools: self.ground.pools(),
+            roads: &others,
+        };
+        let mut wishes = Wishes::of(road.kind);
+        wishes.width = road.width;
+        let plan = route::follow_ground(&land, &road, &wishes);
+        let changed = plan.map(|plan| Road {
+            points: plan.points,
+            ..road
+        });
+        let done = changed.map(|road| self.apply(Command::SetRoad(road)));
+        match done {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => self.tell(error.to_string()),
+            Err(problem) => self.tell(format!("The road can't follow the ground: {problem}.")),
+        }
+    }
+
     /// Puts an object where the user has clicked.
     fn place_object(&mut self, pointer: Option<Pointer>) {
         // Holding the button down is still one click.
@@ -414,12 +526,19 @@ impl Studio {
             (enter <= leave && enter < furthest).then_some((enter, object.id))
         });
         let nearest = hits.min_by(|a, b| a.0.total_cmp(&b.0));
-        match nearest {
-            Some((_, id)) => self.selected = Some(id),
+        // Without an object in the way, the road at that place.
+        let network = self.ground.network();
+        let road = ground
+            .and_then(|at| network.at(vec2(at.x, at.z)))
+            .filter(|near| near.edge < 1.5)
+            .map(|near| network.ways[near.way].id);
+        match nearest.map(|it| it.1).or(road) {
+            Some(id) => self.selected = Some(id),
             // A click into the open puts an object down, but nothing else.
             None => {
                 let scene = self.document.scene();
-                self.selected.take_if(|id| scene.object(*id).is_some());
+                let picked = |id: &mut Id| scene.object(*id).is_some() || scene.road(*id).is_some();
+                self.selected.take_if(picked);
             }
         }
     }
@@ -432,6 +551,10 @@ impl Studio {
         if self.brush.tool == Some(Tool::Place) {
             return self.place_object(pointer);
         }
+        if self.brush.tool == Some(Tool::Road) {
+            return self.lay_road(pointer);
+        }
+        self.brush.laying = None;
         let seconds = self.ctx.input(|input| input.stable_dt.min(0.1));
         let made = self.hand.work(
             gpu,
@@ -471,6 +594,7 @@ impl Studio {
                 && scene.lake(*id).is_none()
                 && scene.planting(*id).is_none()
                 && scene.object(*id).is_none()
+                && scene.road(*id).is_none()
         });
     }
 
@@ -487,6 +611,7 @@ impl Studio {
             terrain: self.ground.shown(),
             heights: self.ground.heights(),
             pools: self.ground.pools(),
+            roads: self.ground.network(),
             revision: self.ground.revision(),
         };
         let view = View {
@@ -550,6 +675,7 @@ impl Studio {
                 Action::Undo => self.step(true),
                 Action::Redo => self.step(false),
                 Action::File(action) => files.push(action),
+                Action::FollowGround(id) => self.follow_ground(gpu, id),
             }
         }
         self.sculpt(gpu, pointer);
@@ -579,12 +705,15 @@ impl Studio {
             brush: brush::ring(&self.brush, pointer),
             clear_air: false,
             time: self.wind,
+            // The window keeps moving while kerbs and bridges are made anew.
+            settled: false,
         };
         let world = World {
             scene: self.document.scene(),
             terrain: self.ground.shown(),
             heights: self.ground.heights(),
             pools: self.ground.pools(),
+            roads: self.ground.network(),
             revision: self.ground.revision(),
         };
         self.renderer.draw(
@@ -819,8 +948,8 @@ mod tests {
     /// Draws frames until the ground is up to date.
     fn settle(rig: &mut Rig) {
         for _ in 0..2000 {
-            let layers = &rig.studio.document.scene().layers;
-            if rig.studio.ground.finished(layers).is_some() {
+            let scene = rig.studio.document.scene();
+            if rig.studio.ground.finished(scene).is_some() {
                 return rig.frame(vec![]);
             }
             rig.frame(vec![]);
@@ -987,6 +1116,74 @@ mod tests {
         rig.press(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
         assert!(rig.studio.counts.contains_key("split_gate"));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A click of the main button somewhere in the window.
+    fn click_at(rig: &mut Rig, at: Pos2) {
+        rig.frame(vec![Event::PointerMoved(at)]);
+        rig.frame(vec![rig.button(at, true)]);
+        rig.frame(vec![rig.button(at, false)]);
+        rig.frame(vec![]);
+    }
+
+    #[test]
+    fn clicks_lay_a_road_that_can_be_picked_and_moved() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        rig.studio.brush.tool = Some(Tool::Road);
+        rig.studio.brush.road = studio_core::RoadKind::Lane;
+        let [first, second, third] =
+            [(-160.0, 70.0), (120.0, 40.0), (200.0, -60.0)].map(|(x, y)| MIDDLE + egui::vec2(x, y));
+        click_at(&mut rig, first);
+        assert!(
+            rig.studio.scene().roads.is_empty(),
+            "one click is only a beginning"
+        );
+        click_at(&mut rig, second);
+        let road = rig.studio.scene().roads[0].clone();
+        assert_eq!(
+            (road.name.as_str(), road.kind),
+            ("Lane", studio_core::RoadKind::Lane)
+        );
+        assert_eq!(rig.studio.selected, Some(road.id));
+        click_at(&mut rig, third);
+        let longer = rig.studio.scene().roads[0].clone();
+        assert!(longer.points.len() > road.points.len());
+        assert_eq!(
+            longer.points[..road.points.len() - 1],
+            road.points[..road.points.len() - 1]
+        );
+        rig.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(rig.studio.brush.laying, None);
+        assert_eq!(
+            rig.studio.brush.tool,
+            Some(Tool::Road),
+            "Enter ends only the road"
+        );
+
+        // Without a tool, a click on the road selects it, and its points can be dragged.
+        rig.press(Key::Escape, Modifiers::NONE);
+        assert_eq!(rig.studio.brush.tool, None);
+        rig.studio.selected = None;
+        click_at(&mut rig, second);
+        assert_eq!(rig.studio.selected, Some(road.id));
+        settle(&mut rig);
+        let before = rig.studio.scene().roads[0].points[0].place;
+        let moved = first + egui::vec2(0.0, 25.0);
+        rig.frame(vec![Event::PointerMoved(first)]);
+        rig.frame(vec![rig.button(first, true)]);
+        for step in 1..=4 {
+            let at = first + egui::vec2(0.0, 25.0 * step as f32 / 4.0);
+            rig.frame(vec![Event::PointerMoved(at)]);
+        }
+        rig.frame(vec![rig.button(moved, false)]);
+        let after = rig.studio.scene().roads[0].points[0].place;
+        assert!(after.distance(before) > 5.0, "{before} {after}");
+        assert_eq!(rig.studio.document.can_undo(), Some("Change a road"));
+        rig.press(Key::Z, Modifiers::COMMAND);
+        assert_eq!(rig.studio.scene().roads[0], longer, "the drag is one step");
+        rig.press(Key::Z, Modifiers::COMMAND);
+        rig.press(Key::Z, Modifiers::COMMAND);
+        assert!(rig.studio.scene().roads.is_empty());
     }
 
     #[test]

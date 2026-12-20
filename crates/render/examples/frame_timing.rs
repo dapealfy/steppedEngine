@@ -4,8 +4,10 @@
 //! Behind `--`, `island` measures the large world, and parts of names after that
 //! leave only those plantings: `island Grass`, or `island -` for none.
 
+use std::sync::Arc;
+
 use glam::{UVec2, uvec2, vec3};
-use studio_core::{Gpu, Lake, Scene, Terrain};
+use studio_core::{Gpu, Lake, Network, Scene, Terrain};
 use studio_render::{Camera, GpuTimer, Renderer, View, World};
 
 const FRAMES: usize = 240;
@@ -23,7 +25,9 @@ fn main() {
         let named = |name: &str| only.iter().any(|part| name.contains(part.as_str()));
         scene.plantings.retain(|planting| named(&planting.name));
     }
+    let roads = Arc::new(Network::new(&scene.roads, scene.size));
     let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
+    terrain.lay(&roads);
     terrain.build(&gpu, &scene.layers);
     terrain.heights_now(&gpu);
     let heights = terrain.heights();
@@ -34,6 +38,7 @@ fn main() {
         terrain: &terrain,
         heights,
         pools: &pools,
+        roads: &roads,
         revision: 0,
     };
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use glam::{Vec2, Vec3, vec2};
 use studio_core::{
     Canvas, Command, CommandError, Document, Gpu, Group, HeightField, Id, Layer, LayerKind, Raster,
-    Sculpt, Stamp, Stroke, Terrain, Touch,
+    RoadKind, Sculpt, Stamp, Stroke, Terrain, Touch,
 };
 use studio_render::Ring;
 
@@ -25,6 +25,8 @@ pub enum Tool {
     Lake,
     /// Places an object with every click.
     Place,
+    /// Lays a road from click to click.
+    Road,
 }
 
 impl Tool {
@@ -47,6 +49,7 @@ impl Tool {
             Self::Mask => "Mask",
             Self::Lake => "Lake",
             Self::Place => "Place",
+            Self::Road => "Road",
         }
     }
 }
@@ -71,6 +74,22 @@ pub struct Brush {
     pub shelf: Group,
     /// The handle of an object that is being dragged.
     pub held: Option<Held>,
+    /// What kind of road the road tool lays, and whether it looks for a way.
+    pub road: RoadKind,
+    pub finding: bool,
+    /// How far the road that is being laid has got.
+    pub laying: Option<Laying>,
+    /// The point of the selected road that is being dragged.
+    pub road_point: Option<usize>,
+}
+
+/// A road on its way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Laying {
+    /// Where it begins: nothing is built before the second click.
+    Start(Vec2),
+    /// It is there, and every click makes it longer.
+    Road(Id),
 }
 
 impl Brush {
@@ -95,6 +114,10 @@ impl Default for Brush {
             asset: String::new(),
             shelf: Group::Trees,
             held: None,
+            road: RoadKind::Main,
+            finding: true,
+            laying: None,
+            road_point: None,
         }
     }
 }
@@ -168,7 +191,7 @@ impl Hand {
         let here = vec2(at.x, at.z);
         if self.stroke.is_none() {
             // Brushes need to know the ground as it is now.
-            let Some(terrain) = ground.finished(&document.scene().layers) else {
+            let Some(terrain) = ground.finished(document.scene()) else {
                 return Ok(None);
             };
             self.stroke = begin(tool, document, terrain, selected, here);
@@ -201,7 +224,7 @@ impl Hand {
                     Tool::Lower => sculpting.lift(ground, &touch, -sign * lift),
                     Tool::Smooth => sculpting.smooth(ground, &touch, share),
                     Tool::Flatten => sculpting.flatten(ground, &touch, stroke.level, share),
-                    Tool::Stamp | Tool::Mask | Tool::Lake | Tool::Place => {
+                    Tool::Stamp | Tool::Mask | Tool::Lake | Tool::Place | Tool::Road => {
                         let here = Touch {
                             path: &path[1..],
                             ..touch

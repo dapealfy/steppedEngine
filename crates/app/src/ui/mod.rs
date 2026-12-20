@@ -6,6 +6,7 @@ pub mod handles;
 mod lakes;
 mod layers;
 mod plants;
+mod roads;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -140,6 +141,8 @@ pub enum Action {
     Undo,
     Redo,
     File(FileAction),
+    /// Gives a road new heights that suit the ground.
+    FollowGround(Id),
 }
 
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -175,6 +178,8 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
                 ui.add_space(14.0);
                 lakes::list(ui, bench);
                 ui.add_space(14.0);
+                roads::list(ui, bench);
+                ui.add_space(14.0);
                 plants::list(ui, bench);
             });
         });
@@ -187,6 +192,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
                 brush::properties(ui, bench.brush, bench.scene);
                 layers::properties(ui, bench);
                 lakes::properties(ui, bench);
+                roads::properties(ui, bench);
                 plants::properties(ui, bench);
                 properties(ui, bench.scene, bench.view, bench.commands);
             });
@@ -202,7 +208,8 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
             let viewport = ui.allocate_rect(ui.max_rect(), Sense::drag());
             brush::shortcuts(ui, bench.brush);
             // A tool or a handle takes the main button, which otherwise moves the view.
-            let on_handle = handles::show(ui, &viewport, bench);
+            let on_handle =
+                handles::show(ui, &viewport, bench) | roads::handles(ui, &viewport, bench);
             let brush_in_hand = bench.brush.tool.is_some() || on_handle;
             bench.view.navigate(
                 ui,

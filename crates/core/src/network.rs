@@ -1,0 +1,616 @@
+//! Works out everything that follows from where the roads of a scene run: which
+//! of them lie near any place, where they meet, and what is painted on them.
+//! The terrain, the renderer and the tools all ask the same network, and the
+//! shaders read the same numbers (see pieces.wgsl).
+
+use std::ops::Range;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Vec2, vec2};
+
+use crate::{Course, Id, Piece, Road, RoadKind, Station};
+
+/// One piece of a road for the GPU. Matches `Piece` in pieces.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct PackedPiece {
+    pub start: [f32; 2],
+    pub ahead: [f32; 2],
+    pub bend: f32,
+    pub length: f32,
+    /// Metres from the beginning of the road.
+    pub from: f32,
+    /// Half its width.
+    pub half: f32,
+    pub heights: [f32; 2],
+    pub grades: [f32; 2],
+    /// Which road it belongs to, counted from 0.
+    pub way: u32,
+    pub flags: u32,
+    /// Where the marks of its road begin.
+    pub marks: u32,
+    pub wear: f32,
+}
+
+impl PackedPiece {
+    /// The road begins or ends here, and does not go on in another piece.
+    pub const FIRST: u32 = 4;
+    pub const LAST: u32 = 8;
+    pub const BRIDGE: u32 = 16;
+    /// It lies on the ground, and a bridge ends at its start or begins at its end.
+    pub const AFTER_BRIDGE: u32 = 32;
+    pub const BEFORE_BRIDGE: u32 = 64;
+}
+
+/// What is painted on one metre of a road, as bits.
+pub mod mark {
+    /// Broken line in the middle.
+    pub const DASHED: u32 = 1;
+    pub const SOLID: u32 = 2;
+    pub const ZEBRA: u32 = 4;
+    /// Where traffic that follows the road stops, and where oncoming traffic does.
+    pub const STOP: u32 = 8;
+    pub const STOP_BACK: u32 = 16;
+    /// Inside a junction.
+    pub const JUNCTION: u32 = 32;
+}
+
+/// A road of the network.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Way {
+    pub id: Id,
+    pub kind: RoadKind,
+    pub half: f32,
+    pub course: Course,
+    /// Its pieces and its marks among those of all roads.
+    pub pieces: Range<usize>,
+    pub marks: Range<usize>,
+    /// The stretches on pillars, in metres from its beginning.
+    pub bridges: Vec<Range<f32>>,
+}
+
+/// Lists which pieces lie near each square of the world. It starts with one
+/// number for each square: where its list begins, and how long it is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tiles {
+    /// Squares along each side of the world.
+    pub across: usize,
+    pub words: Vec<u32>,
+}
+
+/// What the nearest roads have to say about a place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Near {
+    /// Metres to the edge of the asphalt, negative on it. Corners are rounded
+    /// where roads meet.
+    pub edge: f32,
+    /// The closest road, and the place on it.
+    pub way: usize,
+    pub along: f32,
+    /// How far to the right of its middle the place lies.
+    pub across: f32,
+    pub station: Station,
+    pub bridge: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Network {
+    pub size: f32,
+    pub ways: Vec<Way>,
+    pub pieces: Vec<PackedPiece>,
+    /// For looks and plants: everything within a few metres of a road.
+    pub near: Tiles,
+    /// For cutting and filling, which reaches much further.
+    pub wide: Tiles,
+    /// One number for each metre of every road. See [`mark`].
+    pub marks: Vec<u32>,
+}
+
+/// Where the edges of two roads meet, they are joined by a circle this large.
+pub const CORNER: f32 = 6.0;
+
+impl Network {
+    /// Side of the squares of `near` and `wide`, in metres.
+    pub const NEAR_TILE: f32 = 16.0;
+    pub const WIDE_TILE: f32 = 32.0;
+    /// How far beyond the edge of a road each of them reaches.
+    pub const NEAR_REACH: f32 = 9.0;
+    pub const WIDE_REACH: f32 = 46.0;
+
+    pub fn new(roads: &[Road], size: f32) -> Self {
+        let mut network = Self {
+            size,
+            ..Self::default()
+        };
+        for road in roads.iter().filter(|road| road.visible) {
+            network.add(road);
+        }
+        let halves = |piece: &PackedPiece| piece.half;
+        network.near = network.tiles(Self::NEAR_TILE, &|it| halves(it) + Self::NEAR_REACH);
+        network.wide = network.tiles(Self::WIDE_TILE, &|it| halves(it) + Self::WIDE_REACH);
+        network.paint();
+        network
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ways.is_empty()
+    }
+
+    fn add(&mut self, road: &Road) {
+        let course = road.course();
+        if course.length < 0.5 {
+            return;
+        }
+        let half = 0.5 * road.width;
+        let on_bridge = |piece: &Piece| road.points[piece.span].bridge;
+        let mut bridges: Vec<Range<f32>> = Vec::new();
+        for piece in course.pieces.iter().filter(|piece| on_bridge(piece)) {
+            let end = piece.from + piece.length;
+            match bridges.last_mut() {
+                Some(last) if piece.from - last.end < 0.01 => last.end = end,
+                _ => bridges.push(piece.from..end),
+            }
+        }
+        let first = self.pieces.len();
+        let marks = self.marks.len();
+        let last = course.pieces.len() - 1;
+        for (index, piece) in course.pieces.iter().enumerate() {
+            let mut flags = road.kind as u32;
+            let bridge = on_bridge(piece);
+            let beside = |other: usize| !bridge && on_bridge(&course.pieces[other]);
+            for (bit, here) in [
+                (PackedPiece::FIRST, index == 0),
+                (PackedPiece::LAST, index == last),
+                (PackedPiece::BRIDGE, bridge),
+                (PackedPiece::AFTER_BRIDGE, index > 0 && beside(index - 1)),
+                (
+                    PackedPiece::BEFORE_BRIDGE,
+                    index < last && beside(index + 1),
+                ),
+            ] {
+                flags |= if here { bit } else { 0 };
+            }
+            self.pieces.push(PackedPiece {
+                start: piece.start.to_array(),
+                ahead: piece.ahead.to_array(),
+                bend: piece.bend,
+                length: piece.length,
+                from: piece.from,
+                half,
+                heights: piece.heights,
+                grades: piece.grades,
+                way: self.ways.len() as u32,
+                flags,
+                marks: marks as u32,
+                wear: road.wear,
+            });
+        }
+        let metres = course.length.ceil() as usize + 1;
+        self.marks.resize(marks + metres, 0);
+        self.ways.push(Way {
+            id: road.id,
+            kind: road.kind,
+            half,
+            course,
+            pieces: first..self.pieces.len(),
+            marks: marks..marks + metres,
+            bridges,
+        });
+    }
+
+    /// Sorts the pieces into squares, by how far around themselves they matter.
+    fn tiles(&self, tile: f32, reach: &dyn Fn(&PackedPiece) -> f32) -> Tiles {
+        let across = (self.size / tile).round().max(1.0) as usize;
+        let mut found: Vec<(u32, u32)> = Vec::new();
+        let corner = -0.5 * self.size;
+        for way in &self.ways {
+            for (piece, index) in way.course.pieces.iter().zip(way.pieces.clone()) {
+                let reach = reach(&self.pieces[index]) + tile * 0.708;
+                let (low, high) = piece.bounds();
+                let cell = |metres: f32| ((metres - corner) / tile).floor() as i64;
+                let last = across as i64 - 1;
+                for y in cell(low.y - reach).max(0)..=cell(high.y + reach).min(last) {
+                    for x in cell(low.x - reach).max(0)..=cell(high.x + reach).min(last) {
+                        let middle = (vec2(x as f32, y as f32) + 0.5) * tile + corner;
+                        let (along, _) = piece.locate(middle);
+                        let on = piece.at(along.clamp(0.0, piece.length));
+                        if on.place.distance(middle) < reach {
+                            found.push(((y * across as i64 + x) as u32, index as u32));
+                        }
+                    }
+                }
+            }
+        }
+        found.sort_unstable();
+        let mut words = vec![0; across * across];
+        for (tile, index) in found {
+            let entry = &mut words[tile as usize];
+            let count = *entry >> 24;
+            if count == 255 {
+                continue;
+            }
+            let first = if count == 0 {
+                words.len() as u32
+            } else {
+                *entry & 0xff_ffff
+            };
+            words[tile as usize] = (count + 1) << 24 | first;
+            words.push(index);
+        }
+        Tiles { across, words }
+    }
+
+    /// The pieces near a place.
+    fn around(&self, place: Vec2) -> &[u32] {
+        let Tiles { across, words } = &self.near;
+        let cell = ((place + 0.5 * self.size) / Self::NEAR_TILE).floor();
+        let last = *across as f32 - 1.0;
+        if *across == 0 || cell.min_element() < 0.0 || cell.max_element() > last {
+            return &[];
+        }
+        let entry = words[cell.y as usize * across + cell.x as usize];
+        let first = (entry & 0xff_ffff) as usize;
+        &words[first..first + (entry >> 24) as usize]
+    }
+
+    /// The closest place of every road near a place: its edge, its road, how far
+    /// along and how far to the right.
+    fn roads_at(&self, place: Vec2) -> impl Iterator<Item = (f32, usize, f32, f32)> {
+        let mut found: Vec<(f32, usize, f32, f32)> = Vec::new();
+        for &index in self.around(place) {
+            let packed = &self.pieces[index as usize];
+            let way = packed.way as usize;
+            let piece = &self.ways[way].course.pieces[index as usize - self.ways[way].pieces.start];
+            let Some((edge, along, across)) = reach(piece, packed, place) else {
+                continue;
+            };
+            let here = (edge, way, piece.from + along, across);
+            match found.last_mut() {
+                Some(last) if last.1 == way => {
+                    if edge < last.0 {
+                        *last = here;
+                    }
+                }
+                _ => found.push(here),
+            }
+        }
+        found.into_iter()
+    }
+
+    /// What lies at a place, if there is a road within a few metres.
+    pub fn at(&self, place: Vec2) -> Option<Near> {
+        self.at_without(place, usize::MAX)
+    }
+
+    fn at_without(&self, place: Vec2, left_out: usize) -> Option<Near> {
+        const NOTHING: (f32, usize, f32, f32) = (f32::MAX, 0, 0.0, 0.0);
+        let (mut first, mut second) = (NOTHING, NOTHING);
+        for it in self.roads_at(place).filter(|it| it.1 != left_out) {
+            if it.0 < first.0 {
+                (first, second) = (it, first);
+            } else if it.0 < second.0 {
+                second = it;
+            }
+        }
+        if first.0 == f32::MAX {
+            return None;
+        }
+        let way = &self.ways[first.1];
+        let station = way.course.at(first.2);
+        let mut edge = first.0;
+        if second.0 < CORNER {
+            let other = self.ways[second.1].course.at(second.2);
+            edge = rounded(first.0, second.0, station.ahead.perp_dot(other.ahead));
+        }
+        Some(Near {
+            edge,
+            way: first.1,
+            along: first.2,
+            across: first.3,
+            station,
+            bridge: way.bridges.iter().any(|it| it.contains(&first.2)),
+        })
+    }
+
+    /// Finds the junctions, and paints the roads accordingly.
+    fn paint(&mut self) {
+        for index in 0..self.ways.len() {
+            let marks = self.painted(index);
+            let range = self.ways[index].marks.clone();
+            self.marks[range].copy_from_slice(&marks);
+        }
+    }
+
+    fn painted(&self, index: usize) -> Vec<u32> {
+        let way = &self.ways[index];
+        let metres = way.marks.len();
+        let usual = match way.kind {
+            RoadKind::Lane => 0,
+            // A street needs room for two lanes before they are marked.
+            RoadKind::Street if way.half < 3.0 => 0,
+            _ => mark::DASHED,
+        };
+        let mut marks = vec![usual; metres];
+        for junction in self.junctions(index) {
+            let Junction {
+                from, to, yields, ..
+            } = junction;
+            for metre in from..=to.min(metres - 1) {
+                marks[metre] |= mark::JUNCTION;
+                if yields || junction.crossed {
+                    marks[metre] &= !(mark::DASHED | mark::SOLID);
+                }
+            }
+            if usual == 0 {
+                continue;
+            }
+            // What lies before and behind it, as steps away from the junction.
+            let (before, behind) = (from, metres.saturating_sub(to + 1));
+            for (room, forward) in [(before, false), (behind, true)] {
+                let at = |step: usize| {
+                    if forward {
+                        to + 1 + step
+                    } else {
+                        from - 1 - step
+                    }
+                };
+                if room < 12 {
+                    continue;
+                }
+                let stop = if forward { mark::STOP_BACK } else { mark::STOP };
+                let corner = CORNER as usize - 1;
+                let solid = 22.min(room);
+                if yields || junction.crossed {
+                    for step in 0..solid {
+                        marks[at(step)] &= !mark::DASHED;
+                        marks[at(step)] |= mark::SOLID;
+                    }
+                }
+                let zebra = way.kind == RoadKind::Street && junction.zebra && room > 26;
+                if zebra {
+                    for step in 0..corner + 4 {
+                        marks[at(step)] &= !(mark::DASHED | mark::SOLID);
+                    }
+                    for step in corner..corner + 3 {
+                        marks[at(step)] |= mark::ZEBRA;
+                    }
+                    marks[at(corner + 4)] |= stop;
+                } else if yields {
+                    for step in 0..2 {
+                        marks[at(step)] &= !(mark::DASHED | mark::SOLID);
+                    }
+                    marks[at(2)] |= stop;
+                }
+            }
+        }
+        marks
+    }
+
+    /// Where a road meets others, in order.
+    pub fn junctions(&self, index: usize) -> Vec<Junction> {
+        let way = &self.ways[index];
+        let metres = way.marks.len();
+        let mut found: Vec<Junction> = Vec::new();
+        for metre in 0..metres {
+            let along = (metre as f32 + 0.5).min(way.course.length);
+            let here = way.course.at(along);
+            for (edge, other, there, _) in self.roads_at(here.place) {
+                if other == index || edge > 0.0 {
+                    continue;
+                }
+                let partner = &self.ways[other];
+                let angle = here.ahead.perp_dot(partner.course.at(there).ahead).abs();
+                // One that goes on in the same direction is no junction.
+                if angle < 0.35 {
+                    continue;
+                }
+                let reach = way.half + 4.0;
+                let ends =
+                    along < partner.half + 4.0 || way.course.length - along < partner.half + 4.0;
+                let passes = there > reach && partner.course.length - there > reach;
+                let rank = |way: &Way| (way.kind.rank(), (way.half * 10.0) as u32);
+                let junction = Junction {
+                    from: metre,
+                    to: metre,
+                    with: other,
+                    ends,
+                    crossed: passes && !ends,
+                    yields: ends || (passes && rank(partner) > rank(way)),
+                    zebra: scramble(way.id.0, metre as u32 / 8) % 100 < 55 || way.half > 5.0,
+                };
+                match found.last_mut() {
+                    Some(last) if metre - last.to <= 3 => {
+                        last.to = metre;
+                        last.yields |= junction.yields;
+                        last.crossed |= junction.crossed;
+                        last.ends |= junction.ends;
+                    }
+                    _ => found.push(junction),
+                }
+            }
+        }
+        found
+    }
+
+    /// Where two networks differ, as boxes that hold everything their roads
+    /// change about the ground.
+    pub fn changed(&self, other: &Self) -> Option<(Vec2, Vec2)> {
+        let same = |way: &Way, network: &Self| {
+            let mut ways = network.ways.iter();
+            ways.any(|it| {
+                it.id == way.id
+                    && it.half == way.half
+                    && it.course == way.course
+                    && it.bridges == way.bridges
+            })
+        };
+        let mine = self.ways.iter().filter(|way| !same(way, other));
+        let theirs = other.ways.iter().filter(|way| !same(way, self));
+        let boxes = mine.chain(theirs).flat_map(|way| {
+            let reach = way.half + Self::WIDE_REACH;
+            way.course.pieces.iter().map(move |piece| {
+                let (low, high) = piece.bounds();
+                (low - reach, high + reach)
+            })
+        });
+        boxes.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+}
+
+/// Where a road meets another one, in metres from its beginning.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Junction {
+    pub from: usize,
+    pub to: usize,
+    /// The other road.
+    pub with: usize,
+    /// It ends here.
+    pub ends: bool,
+    /// Both of them go on behind it.
+    pub crossed: bool,
+    /// The other one has the right of way.
+    pub yields: bool,
+    zebra: bool,
+}
+
+/// How far a place lies outside a piece, and where on it. Pieces only speak for
+/// what lies beside them, except at the two ends of a road.
+fn reach(piece: &Piece, packed: &PackedPiece, place: Vec2) -> Option<(f32, f32, f32)> {
+    const SEAM: f32 = 0.01;
+    let (along, across) = piece.locate(place);
+    let over = if along < -SEAM {
+        along
+    } else if along > piece.length + SEAM {
+        along - piece.length
+    } else {
+        return Some((across.abs() - packed.half, along, across));
+    };
+    let end = if over < 0.0 {
+        PackedPiece::FIRST
+    } else {
+        PackedPiece::LAST
+    };
+    if packed.flags & end == 0 {
+        return None;
+    }
+    let on = piece.at(along.clamp(0.0, piece.length));
+    let distance = on.place.distance(place);
+    let side = (place - on.place).dot(on.right());
+    let along = along.clamp(0.0, piece.length);
+    Some((distance - packed.half, along, side))
+}
+
+/// Joins two edges with a round corner, if the roads meet at an angle. `angle`
+/// is the sine between them. Matches pieces.wgsl.
+pub fn rounded(a: f32, b: f32, angle: f32) -> f32 {
+    let t = ((angle.abs() - 0.35) / 0.4).clamp(0.0, 1.0);
+    let radius = CORNER * t * t * (3.0 - 2.0 * t);
+    if radius < 0.01 {
+        return a.min(b);
+    }
+    let corner = vec2(radius - a, radius - b).max(Vec2::ZERO);
+    radius.max(a.min(b)) - corner.length()
+}
+
+fn scramble(a: u32, b: u32) -> u32 {
+    let mut value = a.wrapping_mul(0x9e37_79b9) ^ b.wrapping_mul(0x85eb_ca6b);
+    value = (value ^ value >> 15).wrapping_mul(0x2c1b_3c6d);
+    value ^ value >> 12
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RoadPoint;
+
+    fn road(id: u32, kind: RoadKind, places: &[(f32, f32)]) -> Road {
+        let points = places.iter().map(|&place| RoadPoint {
+            place: place.into(),
+            height: 5.0,
+            bridge: false,
+        });
+        Road {
+            id: Id(id),
+            ..Road::new(kind, points.collect())
+        }
+    }
+
+    /// A street that crosses another one, and a lane that ends on the first.
+    fn crossing() -> Network {
+        let roads = [
+            road(1, RoadKind::Street, &[(-200.0, 0.0), (200.0, 0.0)]),
+            road(2, RoadKind::Street, &[(0.0, -150.0), (0.0, 150.0)]),
+            road(3, RoadKind::Lane, &[(100.0, 0.0), (100.0, 90.0)]),
+        ];
+        Network::new(&roads, 1024.0)
+    }
+
+    #[test]
+    fn every_place_knows_the_roads_around_it() {
+        let network = crossing();
+        let near = network.at(vec2(-60.0, 2.0)).unwrap();
+        assert_eq!((near.way, near.across), (0, 2.0));
+        assert!((near.edge + 1.8).abs() < 1e-3 && (near.along - 140.0).abs() < 1e-3);
+        assert!(network.at(vec2(-60.0, 40.0)).is_none());
+        // A lane ends in a half circle.
+        let end = network.at(vec2(100.0, 92.0)).unwrap();
+        assert!((end.edge - (2.0 - 2.1)).abs() < 1e-3, "{end:?}");
+    }
+
+    #[test]
+    fn corners_are_round() {
+        let network = crossing();
+        let half = RoadKind::Street.width() * 0.5;
+        // On the diagonal the circle passes closest to the corner.
+        let gap = CORNER * (1.0 - 0.5_f32.sqrt());
+        let place = Vec2::splat(-half - gap);
+        let near = network.at(place).unwrap();
+        assert!(near.edge.abs() < 1e-3, "{near:?}");
+        // Along the edge further away nothing has changed.
+        let straight = network.at(vec2(-40.0, -half)).unwrap();
+        assert!(straight.edge.abs() < 1e-3);
+        // Roads that go on in the same direction have no corner.
+        assert_eq!(rounded(0.5, 0.5, 0.0), 0.5);
+    }
+
+    #[test]
+    fn junctions_are_found_and_painted() {
+        let network = crossing();
+        let junctions = network.junctions(0);
+        let places: Vec<_> = junctions.iter().map(|it| (it.from, it.to)).collect();
+        assert_eq!(places, [(196, 203), (298, 301)]);
+        assert!(junctions[0].crossed && !junctions[0].yields);
+        assert!(!junctions[1].crossed && !junctions[1].yields);
+        let lane = network.junctions(2);
+        assert!(lane.len() == 1 && lane[0].ends && lane[0].yields);
+
+        let marks = &network.marks[network.ways[0].marks.clone()];
+        assert_eq!(marks[50], mark::DASHED);
+        assert_eq!(
+            marks[200],
+            mark::JUNCTION,
+            "no line runs through a crossing"
+        );
+        assert_eq!(
+            marks[300] & mark::DASHED,
+            mark::DASHED,
+            "but it passes a lane"
+        );
+        let lane = &network.marks[network.ways[2].marks.clone()];
+        assert!(lane.iter().all(|it| it & (mark::DASHED | mark::ZEBRA) == 0));
+        let zebras: u32 = network.marks.iter().map(|it| it & mark::ZEBRA).sum();
+        assert_eq!(zebras % (3 * mark::ZEBRA), 0);
+    }
+
+    #[test]
+    fn only_what_changed_is_rebuilt() {
+        let before = crossing();
+        assert_eq!(before.changed(&before.clone()), None);
+        let mut roads = vec![road(1, RoadKind::Street, &[(-200.0, 0.0), (200.0, 0.0)])];
+        let one = Network::new(&roads, 1024.0);
+        roads.push(road(9, RoadKind::Lane, &[(300.0, 300.0), (340.0, 300.0)]));
+        let two = Network::new(&roads, 1024.0);
+        let (low, high) = one.changed(&two).unwrap();
+        assert!(low.x > 240.0 && high.y < 360.0, "{low} {high}");
+    }
+}

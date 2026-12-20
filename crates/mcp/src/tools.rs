@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::calls::*;
 use crate::plants::{ImportAsset, PlaceObject, Scatter};
+use crate::roads::CreateRoad;
 
 const INSTRUCTIONS: &str = "\
 Terrain Studio is an app that builds landscapes. You work in the running app while a person watches.
@@ -18,7 +19,7 @@ Work in a loop: look, change, look again. Begin with get_scene, which gives the 
 
 The ground is a stack of layers. Each one changes what the layers below it made. Put large forms first (island, mountains, canyons), then noise for detail, with masks to keep it off beaches and building sites, then sculpting on top. Coordinates on a captured map are exact enough to place things with.
 
-Plants and rocks come after the ground. `scatter` lets thousands grow by rules of height, slope and patches, and they follow the ground when it changes. `place_object` puts single things where you want them. Look at a planted area from close to the ground, because a map does not show whether it feels right.
+Roads come next: `create_road` finds a way that is not too steep, and joins other roads where it ends on them. Plants and rocks come after the ground. `scatter` lets thousands grow by rules of height, slope and patches, and they follow the ground when it changes. `place_object` puts single things where you want them. Look at a planted area from close to the ground, because a map does not show whether it feels right.
 
 The person may change the scene as well, so look again before you rely on what you saw earlier. Do not remove or undo what you did not make unless you are asked to. Use batch for changes that only make sense together. Save only when asked to, or when the project already has a name.";
 
@@ -99,6 +100,12 @@ pub fn tools() -> Vec<Tool> {
             "Fills a hollow of the ground with water. It never stands higher than the rim. `find_sites` with kind `hollow` finds places.",
             Changes,
         ),
+        tool::<CreateRoad>(
+            "create_road",
+            "Build a road",
+            "Builds a road through places, or finds a way for it over the land. The ground is cut and filled to meet it, it gets markings and a worn surface, and it goes on a bridge over water and deep gullies. Returns its length, how steep it is, its tightest bend and its bridges.",
+            Changes,
+        ),
         tool::<Nothing>(
             "list_assets",
             "List plants, rocks and models",
@@ -125,14 +132,14 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool::<UpdateObject>(
             "update_object",
-            "Change a lake, a planting or an object",
-            "Changes a lake, something that `scatter` made, or something that `place_object` made.",
+            "Change a lake, a road, a planting or an object",
+            "Changes a lake, a road, something that `scatter` made, or something that `place_object` made.",
             Changes,
         ),
         tool::<DeleteObject>(
             "delete_object",
             "Delete something",
-            "Deletes a lake, a planting, an object or an imported model by its ID.",
+            "Deletes a lake, a road, a planting, an object or an imported model by its ID.",
             Changes,
         ),
         tool::<SetEnvironment>(
@@ -245,6 +252,6 @@ mod tests {
             .collect();
         sizes.sort_by(|a, b| b.cmp(a));
         let all: usize = sizes.iter().map(|it| it.0).sum();
-        assert!(all < 41_000, "{all} characters: {sizes:?}");
+        assert!(all < 44_000, "{all} characters: {sizes:?}");
     }
 }

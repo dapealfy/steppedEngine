@@ -168,67 +168,8 @@ fn crowns(p: vec2f) -> vec3f {
 
 // Materials
 
-struct Place {
-    world: vec3f,
-    // From here to the next pixel of the screen on the right and below.
-    dx: vec3f,
-    dy: vec3f,
-    normal: vec3f,
-    // Metres to the camera.
-    away: f32,
-    // How much of it lies below trees.
-    cover: f32,
-}
-
-struct Covering {
-    colour: vec3f,
-    height: f32,
-    // How its relief leans, as an offset to the normal.
-    bump: vec3f,
-    roughness: f32,
-}
-
-// Lays a material onto the ground. On steep slopes a picture seen from above
-// would be drawn out, so there it is seen from the sides instead.
-fn lay(kind: u32, at: Place) -> Covering {
-    let roughness = materials[kind].roughness;
-    let above = Spot(at.world.xz, at.dx.xz, at.dy.xz);
-    let craggy = kind == ROCK || kind == MOSSY || kind == SCREE;
-    if !craggy || at.normal.y > 0.92 {
-        let it = grain(kind, above, at.away);
-        return Covering(it.colour, it.height, vec3f(it.lean.x, 0.0, -it.lean.y), roughness);
-    }
-    var weights = pow(abs(at.normal), vec3f(4.0));
-    weights = max(weights / (weights.x + weights.y + weights.z) - 0.1, vec3f(0.0));
-    weights /= weights.x + weights.y + weights.z;
-    var sum = Covering(vec3f(0.0), 0.0, vec3f(0.0), roughness);
-    if weights.y > 0.0 {
-        let it = grain(kind, above, at.away);
-        sum.colour += weights.y * it.colour;
-        sum.height += weights.y * it.height;
-        sum.bump += weights.y * vec3f(it.lean.x, 0.0, -it.lean.y);
-    }
-    // Pictures of the sides stand upright: their top is up.
-    let down = vec2f(1.0, -1.0);
-    if weights.x > 0.0 {
-        let side = Spot(at.world.zy * down, at.dx.zy * down, at.dy.zy * down);
-        let it = grain(kind, side, at.away);
-        sum.colour += weights.x * it.colour;
-        sum.height += weights.x * it.height;
-        sum.bump += weights.x * vec3f(0.0, it.lean.y, it.lean.x);
-    }
-    if weights.z > 0.0 {
-        let side = Spot(at.world.xy * down, at.dx.xy * down, at.dy.xy * down);
-        let it = grain(kind, side, at.away);
-        sum.colour += weights.z * it.colour;
-        sum.height += weights.z * it.height;
-        sum.bump += weights.z * vec3f(it.lean.x, it.lean.y, 0.0);
-    }
-    return sum;
-}
-
 // How much there is of each material.
-fn shares(world: vec3f, normal: vec3f, curvature: f32, cover: f32) -> array<f32, KINDS> {
+fn shares(world: vec3f, normal: vec3f, curvature: f32, cover: f32) -> array<f32, NATURAL> {
     let p = world.xz;
     let broad = patches(p / 90.0) * 0.6 + patches(p / 23.0 + 7.3) * 0.4;
     let fine = patches(p / 3.1) * 0.6 + patches(p / 0.7 + 3.1) * 0.4;
@@ -243,7 +184,7 @@ fn shares(world: vec3f, normal: vec3f, curvature: f32, cover: f32) -> array<f32,
     let high = mix(smoothstep(430.0, 640.0, uneven), smoothstep(250.0, 400.0, uneven), frame.snow);
     let damp = (1.0 - high) * smoothstep(0.3, 0.6, broad) * (1.0 - 0.7 * frame.snow);
 
-    var result = array<f32, KINDS>();
+    var result = array<f32, NATURAL>();
     result[MOSSY] = rocky * damp;
     result[ROCK] = rocky * (1.0 - damp);
     result[SCREE] = loose * mix(0.35, 0.9, high) + green * high * 0.75;
@@ -262,7 +203,7 @@ fn shares(world: vec3f, normal: vec3f, curvature: f32, cover: f32) -> array<f32,
     let shore = 1.0 - smoothstep(2.0, 7.0, above + (broad - 0.5) * 4.0 + (fine - 0.5) * 2.0);
     let gentle = smoothstep(0.80, 0.93, flat_enough);
     let stony = max(1.0 - gentle, 0.8 * smoothstep(0.66, 0.78, patches(p / 37.0 + 11.9)));
-    for (var i = 0u; i < KINDS; i++) {
+    for (var i = 0u; i < NATURAL; i++) {
         result[i] *= (1.0 - cold) * (1.0 - shore * mix(0.4, 1.0, gentle));
     }
     result[SNOW] += cold;
@@ -281,7 +222,7 @@ fn covering(at: Place, curvature: f32) -> Covering {
         first = 1u;
         second = 0u;
     }
-    for (var i = 2u; i < KINDS; i++) {
+    for (var i = 2u; i < NATURAL; i++) {
         if all[i] > all[first] {
             second = first;
             first = i;
@@ -359,9 +300,38 @@ fn shade(in: Varyings) -> @location(0) vec4f {
     } else {
         let on_map = in.world.xz / (2.0 * frame.half_size) + 0.5;
         let cover = textureSampleLevel(cover_map, plant_sampler, on_map, 0.0).r;
-        let it = covering(Place(in.world, dx, dy, normal, away, cover), measured.z);
+        let here = Place(in.world, dx, dy, normal, away, cover);
+        let road = roads_at(in.world.xz, BRIDGE);
+        // Seen from afar a road is narrower than a pixel, and only covers a part of it.
+        let right = right_of(road.ahead);
+        let pixel = abs(dot(dx.xz, right)) + abs(dot(dy.xz, right));
+        var paved = 0.0;
+        if road.edge < 3.5 {
+            let worn = mix(0.25, 1.1, road.wear) * f32((road.flags & 3u) != STREET);
+            let ragged = (patches(in.world.xz / 1.1 + 4.0) - 0.5) * 0.34
+                + (patches(in.world.xz / 0.27) - 0.5) * 0.17;
+            let close = smoothstep(0.02 + 0.5 * pixel, -0.02 - 0.5 * pixel, road.edge + worn * ragged);
+            paved = mix(close, stripe(road.across, road.half, max(pixel, 0.01)), smoothstep(1.0, 3.0, pixel));
+        }
+        var it = Covering(vec3f(0.0), 0.0, vec3f(0.0), 0.95);
+        if paved < 0.999 {
+            it = covering(here, measured.z);
+            if road.edge < 3.5 {
+                let beside = roadside(here, road);
+                let t = beside.share * smoothstep(3.0, 1.0, pixel);
+                it = blended(it, beside.it, smoothstep(0.0, 1.0, t + 0.5 * t * (1.0 - t) * (beside.it.height - it.height)));
+            }
+        }
+        if paved > 0.001 {
+            it = blended(it, road_surface(here, road), paved);
+            // The road is flatter than the samples of the ground around it.
+            let side = sign(road.across) * 0.02 * min(abs(road.across) * 2.0, 1.0);
+            let rise = road.ahead * road.grade - right * side;
+            let level = normalize(vec3f(-rise.x, 1.0, -rise.y));
+            normal = normalize(mix(normal, level, paved * smoothstep(0.0, -0.6, road.edge)));
+        }
         let slow = patches(in.world.xz / 210.0 + 5.1) * 0.6 + patches(in.world.xz / 61.0) * 0.4;
-        colour = it.colour * (0.82 + 0.36 * slow);
+        colour = it.colour * mix(0.82 + 0.36 * slow, 1.0, 0.7 * paved);
         bump = it.bump;
         // Gaps between stones and leaves see less of the sky.
         open *= 0.65 + 0.35 * smoothstep(0.05, 0.5, it.height);
@@ -371,7 +341,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         roughness = mix(it.roughness, 0.4, wet);
         shade_of_trees = cover;
         // Where trees are too small to be drawn, the ground takes on their looks.
-        let forest = cover * smoothstep(0.55 * TREES_END, 0.95 * TREES_END, away);
+        let forest = cover * smoothstep(0.55 * TREES_END, 0.95 * TREES_END, away) * (1.0 - paved);
         if forest > 0.0 {
             let crown = crowns(in.world.xz);
             // Crowns narrower than a pixel only leave their average.

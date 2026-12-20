@@ -1,0 +1,669 @@
+//! Drafts the roads of the island: a city, seven small towns, the roads between
+//! them and a highway across the bay. The island has them built in, from the
+//! file that this writes:
+//! `cargo run --release -p studio-core --example draft_roads`
+//! Run it again after the ground of the island has changed.
+
+use std::sync::Arc;
+
+use glam::{Vec2, vec2};
+use serde_json::{Value, json};
+use studio_core::route::{Land, Plan, Wishes, direct, find};
+use studio_core::*;
+
+const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/island_roads.json");
+
+/// A town is a bent grid of streets inside an uneven oval.
+struct Town {
+    name: &'static str,
+    centre: (f32, f32),
+    /// How far it reaches along its main street, and to the side of it.
+    reach: (f32, f32),
+    /// Compass bearing of its main street, in degrees.
+    bearing: f32,
+    /// The size of its blocks.
+    block: (f32, f32),
+    /// Every so many streets one is an avenue, or 0 for none.
+    avenues: i32,
+    /// How many of its streets are missing.
+    gaps: f32,
+    seed: u32,
+    streets: &'static [&'static str],
+}
+
+const TOWNS: [Town; 8] = [
+    Town {
+        name: "Denpasar",
+        centre: (60.0, 1050.0),
+        reach: (850.0, 400.0),
+        bearing: 92.0,
+        block: (118.0, 92.0),
+        avenues: 3,
+        gaps: 0.16,
+        seed: 4,
+        streets: &[
+            "Jalan Gajah Mada",
+            "Jalan Sudirman",
+            "Jalan Diponegoro",
+            "Jalan Teuku Umar",
+            "Jalan Hayam Wuruk",
+            "Jalan Imam Bonjol",
+            "Jalan Hasanuddin",
+            "Jalan Kartini",
+            "Jalan Veteran",
+            "Jalan Surapati",
+            "Jalan Sumatra",
+            "Jalan Sulawesi",
+            "Jalan Melati",
+            "Jalan Kamboja",
+            "Jalan Kenanga",
+            "Jalan Cempaka",
+            "Jalan Nangka",
+            "Jalan Ratna",
+            "Jalan Suli",
+            "Jalan Kecubung",
+            "Jalan Merdeka",
+            "Jalan Tantular",
+            "Jalan Badak Agung",
+            "Jalan Drupadi",
+            "Jalan Bisma",
+            "Jalan Yudistira",
+            "Jalan Nakula",
+            "Jalan Sadewa",
+            "Jalan Arjuna",
+            "Jalan Bima",
+            "Jalan Kresna",
+            "Jalan Srikandi",
+        ],
+    },
+    Town {
+        name: "Kuta",
+        centre: (-880.0, 1425.0),
+        reach: (250.0, 150.0),
+        bearing: 112.0,
+        block: (92.0, 74.0),
+        avenues: 0,
+        gaps: 0.18,
+        seed: 11,
+        streets: &[
+            "Jalan Legian",
+            "Jalan Pantai Kuta",
+            "Jalan Poppies",
+            "Jalan Kartika Plaza",
+            "Jalan Benesari",
+        ],
+    },
+    Town {
+        name: "Canggu",
+        centre: (-1640.0, 690.0),
+        reach: (240.0, 150.0),
+        bearing: 125.0,
+        block: (96.0, 80.0),
+        avenues: 0,
+        gaps: 0.25,
+        seed: 23,
+        streets: &[
+            "Jalan Pantai Batu Bolong",
+            "Jalan Nelayan",
+            "Jalan Subak Sari",
+            "Jalan Berawa",
+        ],
+    },
+    Town {
+        name: "Bedugul",
+        centre: (-2010.0, 0.0),
+        reach: (210.0, 130.0),
+        bearing: 140.0,
+        block: (90.0, 76.0),
+        avenues: 0,
+        gaps: 0.25,
+        seed: 31,
+        streets: &[
+            "Jalan Kebun Raya",
+            "Jalan Danau Beratan",
+            "Jalan Pancasari",
+            "Jalan Baturiti",
+        ],
+    },
+    Town {
+        name: "Ubud",
+        centre: (-640.0, 470.0),
+        reach: (260.0, 150.0),
+        bearing: 100.0,
+        block: (96.0, 78.0),
+        avenues: 0,
+        gaps: 0.2,
+        seed: 47,
+        streets: &[
+            "Jalan Raya Ubud",
+            "Jalan Monkey Forest",
+            "Jalan Hanoman",
+            "Jalan Dewi Sita",
+            "Jalan Goutama",
+        ],
+    },
+    Town {
+        name: "Singaraja",
+        centre: (1150.0, -2250.0),
+        reach: (330.0, 112.0),
+        bearing: 92.0,
+        block: (98.0, 74.0),
+        avenues: 0,
+        gaps: 0.15,
+        seed: 52,
+        streets: &[
+            "Jalan Ahmad Yani",
+            "Jalan Ngurah Rai",
+            "Jalan Pramuka",
+            "Jalan Udayana",
+            "Jalan Dewi Sartika",
+        ],
+    },
+    Town {
+        name: "Nusa Dua",
+        centre: (330.0, 2610.0),
+        reach: (215.0, 165.0),
+        bearing: 170.0,
+        block: (92.0, 80.0),
+        avenues: 0,
+        gaps: 0.18,
+        seed: 68,
+        streets: &[
+            "Jalan Pantai Mengiat",
+            "Jalan Pratama",
+            "Jalan Siligita",
+            "Jalan Srikandi Nusa Dua",
+        ],
+    },
+    Town {
+        name: "Uluwatu",
+        centre: (-800.0, 2570.0),
+        reach: (200.0, 112.0),
+        bearing: 98.0,
+        block: (88.0, 74.0),
+        avenues: 0,
+        gaps: 0.25,
+        seed: 75,
+        streets: &[
+            "Jalan Labuan Sait",
+            "Jalan Padang Padang",
+            "Jalan Bingin",
+            "Jalan Pecatu",
+        ],
+    },
+];
+
+struct Draft {
+    heights: HeightField,
+    size: f32,
+    sea: Option<f32>,
+    pools: Vec<Pool>,
+    roads: Vec<Road>,
+    network: Network,
+}
+
+/// Where the main streets of a town end, and which way they lead out of it.
+#[derive(Clone, Copy)]
+struct Gate {
+    place: Vec2,
+    out: Vec2,
+}
+
+/// Along the main street forwards and backwards, then to its right and left.
+type Gates = [Gate; 4];
+
+fn scramble(a: i32, b: i32, seed: u32) -> f32 {
+    let mut value = (a as u32).wrapping_mul(0x9e37_79b9)
+        ^ (b as u32).wrapping_mul(0x85eb_ca6b)
+        ^ seed.wrapping_mul(0xc2b2_ae35);
+    value = (value ^ value >> 15).wrapping_mul(0x2c1b_3c6d);
+    value = (value ^ value >> 12).wrapping_mul(0x297a_2d39);
+    (value ^ value >> 15) as f32 / u32::MAX as f32
+}
+
+/// Smooth randomness from -1 to 1.
+fn noise(at: Vec2, seed: u32) -> f32 {
+    let cell = at.floor();
+    let f = at - cell;
+    let f = f * f * (3.0 - 2.0 * f);
+    let (x, y) = (cell.x as i32, cell.y as i32);
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let north = mix(scramble(x, y, seed), scramble(x + 1, y, seed), f.x);
+    let south = mix(scramble(x, y + 1, seed), scramble(x + 1, y + 1, seed), f.x);
+    mix(north, south, f.y) * 2.0 - 1.0
+}
+
+impl Draft {
+    /// The ground around a place, without its bumps.
+    fn level(&self, place: Vec2) -> f32 {
+        let ring = (0..8).map(|step| Vec2::from_angle(step as f32 * 0.785) * 16.0);
+        let around: f32 = ring.map(|it| self.ground(place + it)).sum();
+        0.2 * self.ground(place) + 0.1 * around
+    }
+
+    fn ground(&self, place: Vec2) -> f32 {
+        self.heights.height(place.x, place.y)
+    }
+
+    fn add(&mut self, road: Road) {
+        let id = Id(self.roads.len() as u32 + 1);
+        self.roads.push(Road { id, ..road });
+        self.network = Network::new(&self.roads, self.size);
+    }
+
+    fn town(&mut self, town: &Town) -> Gates {
+        let bearing = town.bearing.to_radians();
+        let ahead = vec2(bearing.sin(), -bearing.cos());
+        let right = right_of(ahead);
+        let centre = Vec2::from(town.centre);
+        let block = Vec2::from(town.block);
+        let reach = Vec2::from(town.reach);
+        let most = (reach / block).floor().as_ivec2();
+        // Every place of the plan moves a little, the same for all streets.
+        let place = |x: f32, y: f32| {
+            let plan = vec2(x, y) * block;
+            let bend = 0.17 * block.min_element();
+            let moved = vec2(
+                noise(plan / 260.0, town.seed) * 1.6 + 0.5 * noise(plan / 90.0, town.seed + 7),
+                noise(plan / 260.0, town.seed + 1) * 1.6 + 0.5 * noise(plan / 90.0, town.seed + 8),
+            );
+            let plan = plan + moved * bend;
+            centre + ahead * plan.x + right * plan.y
+        };
+        let there = |x: i32, y: i32| {
+            if x.abs() > most.x || y.abs() > most.y {
+                return false;
+            }
+            let at = place(x as f32, y as f32);
+            let share = vec2(x as f32, y as f32) * block / reach;
+            let edge = 1.0 + 0.22 * noise(at / 170.0, town.seed + 2);
+            let dry = self.level(at) > self.sea.unwrap_or(-1e3) + 3.6;
+            let gentle = self.heights.rise(at.x, at.y).length() < 0.2;
+            dry && gentle && (share.length() < edge || x == 0 || y == 0)
+        };
+        let mut roads = Vec::new();
+        let mut gates = Vec::new();
+        for along in [true, false] {
+            let (lines, steps) = if along {
+                (most.y, most.x)
+            } else {
+                (most.x, most.y)
+            };
+            for line in -lines..=lines {
+                let node = |step: i32| if along { (step, line) } else { (line, step) };
+                let main = line == 0;
+                let avenue = town.avenues > 0 && line.rem_euclid(town.avenues) == 0;
+                let mut run: Vec<i32> = Vec::new();
+                let mut runs = Vec::new();
+                for step in -steps..=steps {
+                    let (x, y) = node(step);
+                    let open = there(x, y);
+                    let luck = scramble(x * 2 + i32::from(along), y, town.seed + 3);
+                    let joined = run.last().is_some_and(|&last| last == step - 1);
+                    if open && joined && (main || avenue || luck > town.gaps) {
+                        run.push(step);
+                        continue;
+                    }
+                    runs.push(std::mem::take(&mut run));
+                    if open {
+                        run.push(step);
+                    }
+                }
+                runs.push(run);
+                runs.retain(|run| run.len() > 1);
+                if main {
+                    // The main streets are in one piece.
+                    runs.sort_by_key(|run| std::cmp::Reverse(run.len()));
+                    runs.truncate(1);
+                }
+                for run in runs {
+                    let mut points = Vec::new();
+                    let (first, last) = (run[0], run[run.len() - 1]);
+                    // At every corner, and once in between.
+                    for half in first * 2..=last * 2 {
+                        let at = half as f32 * 0.5;
+                        let at = if along {
+                            place(at, line as f32)
+                        } else {
+                            place(line as f32, at)
+                        };
+                        points.push(RoadPoint {
+                            place: at,
+                            height: self.level(at),
+                            bridge: false,
+                        });
+                    }
+                    if main {
+                        let (a, b) = (points[0].place, points[1].place);
+                        let count = points.len();
+                        let (c, d) = (points[count - 2].place, points[count - 1].place);
+                        gates.push(Gate {
+                            place: d,
+                            out: (d - c).normalize(),
+                        });
+                        gates.push(Gate {
+                            place: a,
+                            out: (a - b).normalize(),
+                        });
+                    }
+                    let mut road = Road::new(RoadKind::Street, points);
+                    if avenue {
+                        road.width = 14.0;
+                        road.wear = 0.3;
+                    } else if !main && scramble(line, first, town.seed + 5) < 0.3 {
+                        // Some are narrow alleys.
+                        road.kind = RoadKind::Lane;
+                        road.width = 4.6;
+                        road.wear = 0.6;
+                    }
+                    roads.push(road);
+                }
+            }
+        }
+        // Widest first, so that they get the best names.
+        roads.sort_by(|a, b| b.width.total_cmp(&a.width));
+        let mut gang = 0;
+        for (index, mut road) in roads.into_iter().enumerate() {
+            let name = town
+                .streets
+                .get(index)
+                .filter(|_| road.kind == RoadKind::Street);
+            road.name = match name {
+                Some(name) => (*name).into(),
+                None => {
+                    gang += 1;
+                    format!("Gang {gang}, {}", town.name)
+                }
+            };
+            self.add(road);
+        }
+        let gates = gates.try_into();
+        gates.unwrap_or_else(|_| panic!("{} has no main streets", town.name))
+    }
+
+    /// Plans a road between two gates, or two places on other roads.
+    fn connect(&mut self, name: &str, kind: RoadKind, ends: [Gate; 2], through: &[(f32, f32)]) {
+        let lead = |gate: Gate| (gate.out != Vec2::ZERO).then(|| gate.place + gate.out * 42.0);
+        let places: Vec<Vec2> = std::iter::once(ends[0].place)
+            .chain(lead(ends[0]))
+            .chain(through.iter().map(|&it| it.into()))
+            .chain(lead(ends[1]))
+            .chain([ends[1].place])
+            .collect();
+        let land = Land {
+            heights: &self.heights,
+            sea: self.sea,
+            pools: &self.pools,
+            roads: &self.network,
+        };
+        let plan = find(&land, &places, &Wishes::of(kind));
+        self.build(name, kind, plan);
+    }
+
+    fn build(&mut self, name: &str, kind: RoadKind, plan: Result<Plan, String>) {
+        let plan = plan.unwrap_or_else(|problem| panic!("{name}: {problem}"));
+        let bridges: Vec<String> = plan.bridges.iter().map(|it| format!("{it:.0}")).collect();
+        println!(
+            "{name:32} {:>5.2} km, {:>4.1} % at most, bends of {:>3.0} m, cut {:>4.1} m, filled {:>4.1} m, bridges [{}]",
+            plan.length / 1000.0,
+            plan.steepest * 100.0,
+            plan.tightest,
+            plan.deepest_cut,
+            plan.highest_fill,
+            bridges.join(", ")
+        );
+        let mut road = Road::new(kind, plan.points);
+        road.name = name.into();
+        self.add(road);
+    }
+
+    /// Where the land falls to the beach, on the way from one place to another.
+    fn beach(&self, from: Vec2, towards: (f32, f32)) -> Gate {
+        let way = (Vec2::from(towards) - from).normalize();
+        let mut along = 0.0;
+        while self.level(from + way * along) > 3.4 && along < 2000.0 {
+            along += 4.0;
+        }
+        Gate {
+            place: from + way * along,
+            out: Vec2::ZERO,
+        }
+    }
+
+    /// The closest place on a road that is there already.
+    fn on(&self, name: &str, near: (f32, f32)) -> Gate {
+        let index = self.roads.iter().position(|road| road.name == name);
+        let way = &self.network.ways[index.unwrap_or_else(|| panic!("there is no {name}"))];
+        let (along, _) = way.course.nearest(near.into()).expect("it has a length");
+        Gate {
+            place: way.course.at(along).place,
+            out: Vec2::ZERO,
+        }
+    }
+}
+
+fn at(x: f32, z: f32) -> Gate {
+    Gate {
+        place: vec2(x, z),
+        out: Vec2::ZERO,
+    }
+}
+
+fn main() {
+    let gpu = Gpu::open().expect("a GPU");
+    let mut scene = Scene::island();
+    scene.roads.clear();
+    let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
+    terrain.lay(&Arc::default());
+    terrain.build(&gpu, &scene.layers);
+    let heights = terrain.heights_now(&gpu).clone();
+    let pools = scene
+        .lakes
+        .iter()
+        .filter_map(|lake| lake.fill(&heights, scene.sea));
+    let mut draft = Draft {
+        size: scene.size,
+        sea: scene.sea,
+        pools: pools.collect(),
+        heights,
+        roads: Vec::new(),
+        network: Network::default(),
+    };
+
+    let gates: Vec<Gates> = TOWNS.iter().map(|town| draft.town(town)).collect();
+    let streets: f32 = draft.network.ways.iter().map(|way| way.course.length).sum();
+    println!(
+        "{} streets in towns, {:.1} km",
+        draft.roads.len(),
+        streets / 1000.0
+    );
+    let [
+        denpasar,
+        kuta,
+        canggu,
+        bedugul,
+        ubud,
+        singaraja,
+        nusa_dua,
+        uluwatu,
+    ] = gates[..]
+    else {
+        unreachable!("there are eight towns")
+    };
+    const FORWARD: usize = 0;
+    const BACK: usize = 1;
+    const RIGHT: usize = 2;
+    const LEFT: usize = 3;
+    use RoadKind::{Lane, Main};
+
+    draft.connect("Jalan Raya Kuta", Main, [denpasar[BACK], kuta[LEFT]], &[]);
+    draft.connect(
+        "Jalan Raya Canggu",
+        Main,
+        [kuta[BACK], canggu[FORWARD]],
+        &[],
+    );
+    draft.connect(
+        "Jalan Raya Bedugul",
+        Main,
+        [canggu[BACK], bedugul[FORWARD]],
+        &[],
+    );
+    draft.connect(
+        "Jalan Raya Ubud",
+        Main,
+        [denpasar[LEFT], ubud[FORWARD]],
+        &[],
+    );
+    draft.connect(
+        "Jalan Raya Tabanan",
+        Main,
+        [ubud[BACK], bedugul[RIGHT]],
+        &[(-1250.0, 420.0)],
+    );
+    draft.connect(
+        "Jalan Raya Gilimanuk",
+        Main,
+        [bedugul[BACK], singaraja[BACK]],
+        &[
+            (-2480.0, -430.0),
+            (-2330.0, -1150.0),
+            (-2280.0, -1700.0),
+            (-2050.0, -2380.0),
+            (-1000.0, -2400.0),
+            (-250.0, -2420.0),
+            (520.0, -2330.0),
+        ],
+    );
+    draft.connect(
+        "Jalan Raya Amlapura",
+        Main,
+        [singaraja[FORWARD], denpasar[FORWARD]],
+        &[
+            (1900.0, -2080.0),
+            (2200.0, -1500.0),
+            (2230.0, -650.0),
+            (1900.0, 230.0),
+        ],
+    );
+    draft.connect(
+        "Jalan Bypass Ngurah Rai",
+        Main,
+        [denpasar[RIGHT], nusa_dua[BACK]],
+        &[(-330.0, 1800.0), (-240.0, 2180.0)],
+    );
+    let start = draft.on("Jalan Raya Kuta", (-650.0, 1330.0));
+    let end = draft.on("Jalan Bypass Ngurah Rai", (-330.0, 1640.0));
+    draft.connect("Jalan Kuta Selatan", Main, [start, end], &[]);
+    let start = draft.on("Jalan Bypass Ngurah Rai", (-230.0, 2230.0));
+    draft.connect("Jalan Raya Uluwatu", Main, [start, uluwatu[FORWARD]], &[]);
+    draft.connect(
+        "Jalan Danau Batur",
+        Main,
+        [ubud[LEFT], at(330.0, -520.0)],
+        &[(-330.0, -330.0), (60.0, -455.0)],
+    );
+
+    // Lanes to beaches, temples and villages.
+    draft.connect(
+        "Jalan Pura Uluwatu",
+        Lane,
+        [uluwatu[BACK], at(-1120.0, 2990.0)],
+        &[],
+    );
+    let beach = draft.beach(canggu[RIGHT].place, (-1830.0, 860.0));
+    draft.connect("Jalan Pantai Batu Mejan", Lane, [canggu[RIGHT], beach], &[]);
+    let beach = draft.beach(kuta[RIGHT].place, (-1010.0, 1700.0));
+    draft.connect("Jalan Pantai Segara", Lane, [kuta[RIGHT], beach], &[]);
+    draft.connect(
+        "Jalan Pantai Pererenan",
+        Lane,
+        [canggu[LEFT], ubud[RIGHT]],
+        &[(-1100.0, 700.0)],
+    );
+    let start = draft.on("Jalan Raya Gilimanuk", (-2050.0, -2380.0));
+    let end = draft.on("Jalan Raya Gilimanuk", (-1000.0, -2400.0));
+    draft.connect(
+        "Jalan Desa Pemuteran",
+        Lane,
+        [start, end],
+        &[(-1980.0, -1950.0), (-1400.0, -2050.0)],
+    );
+    let start = draft.on("Jalan Raya Gilimanuk", (-2480.0, -430.0));
+    draft.connect(
+        "Jalan Desa Pekutatan",
+        Lane,
+        [start, at(-2790.0, -390.0)],
+        &[(-2700.0, -520.0)],
+    );
+    let start = draft.on("Jalan Raya Amlapura", (1900.0, 230.0));
+    let end = draft.on("Jalan Raya Amlapura", (1150.0, 830.0));
+    draft.connect(
+        "Jalan Desa Sidemen",
+        Lane,
+        [start, end],
+        &[(2080.0, 560.0), (1500.0, 800.0)],
+    );
+    draft.connect(
+        "Jalan Pantai Pandawa",
+        Lane,
+        [nusa_dua[FORWARD], at(250.0, 3170.0)],
+        &[],
+    );
+
+    // The highway stands in the bay on its own pillars.
+    let mut wishes = Wishes::of(RoadKind::Highway);
+    wishes.raised = true;
+    wishes.clearance = 6.5;
+    let land = Land {
+        heights: &draft.heights,
+        sea: draft.sea,
+        pools: &draft.pools,
+        roads: &draft.network,
+    };
+    let through: Vec<Vec2> = [
+        (560.0, 1330.0),
+        (700.0, 1400.0),
+        (880.0, 1540.0),
+        (1010.0, 1760.0),
+        (1010.0, 2010.0),
+        (870.0, 2220.0),
+        (690.0, 2340.0),
+        (500.0, 2420.0),
+    ]
+    .map(Vec2::from)
+    .to_vec();
+    let plan = direct(&land, &through, &wishes);
+    draft.build("Jalan Tol Bali Mandara", RoadKind::Highway, plan);
+    let end = draft.on("Jalan Tol Bali Mandara", (500.0, 2420.0));
+    draft.connect("Jalan Tol Nusa Dua", Main, [end, nusa_dua[LEFT]], &[]);
+
+    let length: f32 = draft.network.ways.iter().map(|way| way.course.length).sum();
+    println!(
+        "{} roads, {:.1} km in all",
+        draft.roads.len(),
+        length / 1000.0
+    );
+    let tidy = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
+    let roads = draft.roads.iter().map(|road| {
+        let points = road.points.iter().map(|point| {
+            let mut numbers = vec![tidy(point.place.x), tidy(point.place.y), tidy(point.height)];
+            if point.bridge {
+                numbers.push(1.0);
+            }
+            json!(numbers)
+        });
+        json!({
+            "name": road.name,
+            "kind": road.kind,
+            "width": tidy(road.width),
+            "wear": tidy(road.wear),
+            "points": points.collect::<Vec<Value>>(),
+        })
+    });
+    // One road on each line, so that changes can be read.
+    let lines: Vec<String> = roads.map(|road| road.to_string()).collect();
+    let text = format!("[\n{}\n]\n", lines.join(",\n"));
+    std::fs::write(FILE, &text).expect("the file can be written");
+    println!("{FILE}: {} KB", text.len() / 1000);
+}

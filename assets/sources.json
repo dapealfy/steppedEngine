@@ -26,5 +26,12 @@
   {"id": "boulder_01", "kind": "model", "resolution": "2k"},
   {"id": "dead_tree_trunk", "kind": "model", "resolution": "2k"},
   {"id": "palm_tree_bark", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
-  {"id": "chinese_hackberry_bark", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]}
+  {"id": "chinese_hackberry_bark", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "tarred_gravel", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "aerial_asphalt_01", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "asphalt_02", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "asphalt_pit_lane", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "road_damaged", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "concrete_pavers", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "dirty_concrete", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]}
 ]

@@ -39,8 +39,9 @@ const fn scan(source: &'static str, metres: f32) -> Scan {
     Scan { source, metres }
 }
 
-/// Their order matches surfaces.wgsl.
-pub const MATERIALS: [Material; 9] = [
+/// Their order matches surfaces.wgsl. The first nine lie on natural ground, the
+/// others on roads.
+pub const MATERIALS: [Material; 15] = [
     Material {
         name: "Sand",
         colour: [0.42, 0.355, 0.262],
@@ -112,6 +113,54 @@ pub const MATERIALS: [Material; 9] = [
         roughness: 0.7,
         near: scan("snow_02", 2.0),
         far: scan("snow_field_aerial", 80.0),
+    },
+    Material {
+        name: "Asphalt",
+        colour: [0.128, 0.124, 0.117],
+        unity: 0.55,
+        roughness: 0.88,
+        near: scan("tarred_gravel", 2.2),
+        far: scan("aerial_asphalt_01", 30.0),
+    },
+    Material {
+        name: "Cracked asphalt",
+        colour: [0.148, 0.142, 0.132],
+        unity: 0.55,
+        roughness: 0.9,
+        near: scan("asphalt_02", 3.0),
+        far: scan("aerial_asphalt_01", 30.0),
+    },
+    Material {
+        name: "Fresh asphalt",
+        colour: [0.056, 0.056, 0.058],
+        unity: 0.7,
+        roughness: 0.8,
+        near: scan("asphalt_pit_lane", 2.0),
+        far: scan("aerial_asphalt_01", 30.0),
+    },
+    Material {
+        name: "Broken road",
+        colour: [0.118, 0.100, 0.082],
+        unity: 0.4,
+        roughness: 0.95,
+        near: scan("road_damaged", 2.2),
+        far: scan("aerial_asphalt_01", 30.0),
+    },
+    Material {
+        name: "Paving",
+        colour: [0.270, 0.252, 0.228],
+        unity: 0.45,
+        roughness: 0.85,
+        near: scan("concrete_pavers", 1.92),
+        far: scan("concrete_pavers", 7.7),
+    },
+    Material {
+        name: "Concrete",
+        colour: [0.330, 0.318, 0.292],
+        unity: 0.45,
+        roughness: 0.85,
+        near: scan("dirty_concrete", 3.0),
+        far: scan("dirty_concrete", 13.0),
     },
 ];
 

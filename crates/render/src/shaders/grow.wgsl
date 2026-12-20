@@ -12,6 +12,8 @@
 // Height of the water in lakes, and far below everything elsewhere.
 @group(1) @binding(3) var lakes: texture_2d<f32>;
 @group(1) @binding(4) var pages: texture_2d_array<f32>;
+@group(1) @binding(5) var<storage, read> pieces: array<Piece>;
+@group(1) @binding(6) var<storage, read> road_tiles: array<u32>;
 
 @group(2) @binding(0) var<uniform> growth: Growth;
 @group(2) @binding(1) var<storage, read> plantings: array<Planting>;
@@ -200,6 +202,15 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
         return;
     }
     if luck.x >= accepted(tile.planting, p, rough_height, uv) {
+        return;
+    }
+    // Nothing stands on roads. Trees keep more distance than grass, and only what
+    // is low grows below bridges.
+    let model = models[chosen];
+    let tall = model.height * size;
+    let beside = min(max(0.11 * tall, 0.6 * min(model.radius * size, 2.0)), 3.2);
+    let room = room_beside_roads(p);
+    if room.x < beside * (0.6 + 0.8 * odds.x) || (tall > 1.5 && room.y < beside + 1.0) {
         return;
     }
     let height = exact_height(p);

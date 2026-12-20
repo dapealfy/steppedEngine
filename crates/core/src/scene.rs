@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Blend, Canvas, Canyon, Crater, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule,
-    Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, Share, Tile,
+    Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, Road, RoadKind, RoadPoint,
+    Share, Tile,
 };
 
 /// Everything a project contains, as plain data.
@@ -22,6 +23,8 @@ pub struct Scene {
     pub layers: Vec<Layer>,
     #[serde(default)]
     pub lakes: Vec<Lake>,
+    #[serde(default)]
+    pub roads: Vec<Road>,
     /// What grows and lies on the ground by rules.
     #[serde(default)]
     pub plantings: Vec<Planting>,
@@ -46,6 +49,9 @@ impl Scene {
     pub const SIZES: [f32; 4] = [1024.0, 2048.0, 4096.0, 8192.0];
     pub const MAX_LAYERS: usize = 64;
     pub const MAX_LAKES: usize = 64;
+    pub const MAX_ROADS: usize = 1000;
+    /// All roads together, in metres.
+    pub const MAX_ROAD_LENGTH: f32 = 400_000.0;
     pub const MAX_PLANTINGS: usize = 24;
     pub const MAX_OBJECTS: usize = 10_000;
     pub const MAX_IMPORTS: usize = 32;
@@ -66,6 +72,7 @@ impl Scene {
             sea: None,
             layers: Vec::new(),
             lakes: Vec::new(),
+            roads: Vec::new(),
             plantings: Vec::new(),
             objects: Vec::new(),
             imports: Vec::new(),
@@ -93,6 +100,10 @@ impl Scene {
 
     pub fn lake(&self, id: Id) -> Option<&Lake> {
         self.lakes.iter().find(|lake| lake.id == id)
+    }
+
+    pub fn road(&self, id: Id) -> Option<&Road> {
+        self.roads.iter().find(|road| road.id == id)
     }
 
     pub fn planting(&self, id: Id) -> Option<&Planting> {
@@ -442,6 +453,7 @@ impl Scene {
                 }),
             ));
         }
+        scene.level_towns();
         let id = scene.next_id();
         scene.lakes.push(Lake {
             id,
@@ -449,8 +461,72 @@ impl Scene {
             place: vec2(130.0, -1060.0),
             level: 231.0,
         });
+        scene.build_roads();
         scene.plant_jungle();
         scene
+    }
+
+    /// Levels the ground below the towns of the island, but leaves its beaches.
+    fn level_towns(&mut self) {
+        // Where they are, how far they reach, how high, and how level.
+        for (name, x, z, radius, height, strength) in [
+            ("Denpasar", 60.0, 1050.0, 1250.0, 13.0, 0.55),
+            ("Kuta", -880.0, 1425.0, 400.0, 8.5, 0.8),
+            ("Canggu", -1640.0, 690.0, 400.0, 10.0, 0.8),
+            ("Bedugul", -2010.0, 0.0, 380.0, 17.0, 0.85),
+            ("Ubud", -640.0, 470.0, 430.0, 29.0, 0.85),
+            ("Singaraja", 1150.0, -2250.0, 470.0, 9.5, 0.7),
+            ("Nusa Dua", 330.0, 2610.0, 390.0, 8.5, 0.8),
+            ("Uluwatu", -800.0, 2570.0, 360.0, 26.0, 0.85),
+        ] {
+            self.push(Layer {
+                blend: Blend::Level,
+                strength,
+                mask: vec![range_rule(MaskBy::Height, 6.0, 120.0, 4.0)],
+                ..named(
+                    &format!("Ground of {name}"),
+                    1,
+                    LayerKind::Plateau(Plateau {
+                        centre: vec2(x, z),
+                        radius,
+                        height,
+                        edge: 0.45,
+                        ruggedness: 0.0,
+                    }),
+                )
+            });
+        }
+    }
+
+    /// The roads of the island. `examples/draft_roads.rs` has planned them.
+    fn build_roads(&mut self) {
+        #[derive(Deserialize)]
+        struct Drafted {
+            name: String,
+            kind: RoadKind,
+            width: f32,
+            wear: f32,
+            /// East, south, height, and perhaps a 1 for a bridge.
+            points: Vec<Vec<f32>>,
+        }
+        let drafted: Vec<Drafted> =
+            serde_json::from_str(include_str!("island_roads.json")).expect("the draft is whole");
+        for it in drafted {
+            let points = it.points.iter().map(|numbers| RoadPoint {
+                place: vec2(numbers[0], numbers[1]),
+                height: numbers[2],
+                bridge: numbers.len() > 3,
+            });
+            let points = points.collect();
+            let id = self.next_id();
+            self.roads.push(Road {
+                id,
+                name: it.name,
+                width: it.width,
+                wear: it.wear,
+                ..Road::new(it.kind, points)
+            });
+        }
     }
 
     /// What grows on the island: rainforest on the mountains, groves and

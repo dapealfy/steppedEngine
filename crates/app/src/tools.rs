@@ -6,15 +6,17 @@ use std::path::{Path, PathBuf};
 use glam::{UVec2, Vec2, Vec3, uvec2, vec2, vec3};
 use serde_json::{Value, json};
 use studio_core::project::{self, tidy};
+use studio_core::route::{self, Land, Wishes};
 use studio_core::sites::{self, Site, bearing, find_sites};
 use studio_core::{
     BUILT_IN, Canvas, Command, Document, Gpu, HeightField, Heightmap, Id, Lake, Layer, LayerKind,
-    MaskBy, MaskRule, Object, Picture, Planting, Raster, Scene, Stamp, Stroke, Sun, Touch,
+    MaskBy, MaskRule, Network, Object, Picture, Planting, Raster, Road, RoadKind, Scene, Stamp,
+    Stroke, Sun, Touch,
 };
 use studio_mcp::{
-    Bounds, Call, CaptureView, Edit, FindSites, ImportAsset, LayerChange, PaintMask, Point,
-    QueryTerrain, Reply, Scatter, SculptTool, SiteKind, Spot, StampName, UpdateObject, ViewKind,
-    WorldName, layer_to_json, oneshot, replace_assets,
+    Bounds, Call, CaptureView, CreateRoad, Edit, FindSites, ImportAsset, LayerChange, PaintMask,
+    Point, QueryTerrain, Reply, RouteName, Scatter, SculptTool, SiteKind, Spot, StampName,
+    UpdateObject, ViewKind, WorldName, layer_to_json, oneshot, replace_assets,
 };
 use studio_render::{Camera, Form, Renderer, View, World};
 
@@ -234,6 +236,7 @@ impl Desk<'_> {
             "sea_level": scene.sea,
             "layers_from_bottom_to_top": layers,
             "lakes": lakes,
+            "roads": scene.roads.iter().map(describe_road).collect::<Vec<_>>(),
             "plantings": scene.plantings.iter().map(describe_planting).collect::<Vec<_>>(),
             "objects": describe_objects(scene),
             "next_undo": studio.document.can_undo(),
@@ -462,6 +465,7 @@ impl Desk<'_> {
             terrain: ground.shown(),
             heights,
             pools: ground.pools(),
+            roads: ground.network(),
             revision: ground.revision(),
         };
         let view = View {
@@ -470,6 +474,7 @@ impl Desk<'_> {
             brush: None,
             clear_air: is_map,
             time: 0.0,
+            settled: true,
         };
         let mut pixels = studio.renderer.picture(self.gpu, world, &view, size);
         if is_map {
@@ -697,9 +702,13 @@ impl Maker<'_> {
                 }
                 Ok(value)
             }
+            Edit::CreateRoad(create) => self.create_road(create),
             Edit::UpdateObject(update) => {
                 let id = Id(update.id);
                 let scene = self.document.scene();
+                if let Some(road) = scene.road(id).cloned() {
+                    return self.update_road(road, update);
+                }
                 if let Some(planting) = scene.planting(id).cloned() {
                     return self.update_planting(planting, update);
                 }
@@ -723,7 +732,9 @@ impl Maker<'_> {
             }
             Edit::DeleteObject(delete) => {
                 let (id, scene) = (Id(delete.id), self.document.scene());
-                let command = if scene.planting(id).is_some() {
+                let command = if scene.road(id).is_some() {
+                    Command::RemoveRoad(id)
+                } else if scene.planting(id).is_some() {
                     Command::RemovePlanting(id)
                 } else if scene.object(id).is_some() {
                     Command::RemoveObject(id)
@@ -803,6 +814,111 @@ impl Maker<'_> {
         Ok(self.planting(id.unwrap_or_default()))
     }
 
+    /// The land as it is now, for planning roads.
+    fn land(&mut self) -> Land<'_> {
+        let scene = self.document.scene();
+        self.ground.finish(self.gpu, scene);
+        Land {
+            heights: self.ground.heights(),
+            sea: scene.sea,
+            pools: self.ground.pools(),
+            roads: self.ground.network(),
+        }
+    }
+
+    fn create_road(&mut self, create: &CreateRoad) -> Result<Value, String> {
+        let kind: RoadKind = create.kind.map_or(RoadKind::Main, Into::into);
+        let mut wishes = Wishes::of(kind);
+        if let Some(width) = create.width {
+            within("width", width, 2.5..=40.0)?;
+            wishes.width = width;
+        }
+        if let Some(steepest) = create.steepest {
+            within("steepest", steepest, 0.01..=0.3)?;
+            wishes.steepest = steepest;
+        }
+        if let Some(raised) = create.raised {
+            within("raised", raised, 2.0..=60.0)?;
+            (wishes.raised, wishes.clearance) = (true, raised);
+        }
+        count("through", create.through.len(), 2..=64)?;
+        let through: Vec<Vec2> = create.through.iter().map(|&it| it.into()).collect();
+        for &place in &through {
+            inside(self.document.scene(), place)?;
+        }
+        let straight = create.route == Some(RouteName::Straight);
+        let land = self.land();
+        let plan = if straight {
+            route::direct(&land, &through, &wishes)?
+        } else {
+            route::find(&land, &through, &wishes)?
+        };
+        let scene = self.document.scene();
+        let mut road = Road::new(kind, plan.points.clone());
+        road.width = wishes.width;
+        if let Some(wear) = create.wear {
+            within("wear", wear, 0.0..=1.0)?;
+            road.wear = wear;
+        }
+        let same = scene.roads.iter().filter(|it| it.kind == kind).count();
+        road.name = create.name.clone().unwrap_or_else(|| match same {
+            0 => kind.label().into(),
+            _ => format!("{} {}", kind.label(), same + 1),
+        });
+        let id = self.apply(Command::AddRoad(road))?.unwrap_or_default();
+        let road = self.document.scene().road(id).expect("it was just built");
+        let mut value = json!({ "road": describe_road(road) });
+        value["built"] = describe_plan(&plan);
+        if plan.steepest > 1.05 * wishes.steepest {
+            value["note"] = format!(
+                "Its ends lie so far apart in height that it has to rise {:.1} m on 100 m.",
+                plan.steepest * 100.0
+            )
+            .into();
+        }
+        Ok(value)
+    }
+
+    fn update_road(&mut self, mut road: Road, update: &UpdateObject) -> Result<Value, String> {
+        let foreign = update.place.is_some()
+            || update.level.is_some()
+            || update.pose.is_some()
+            || update.settings.is_some()
+            || update.assets.is_some();
+        if foreign {
+            return Err(format!(
+                "{} is a road. It has a name, a width, wear, visible and follow_ground",
+                road.id.0
+            ));
+        }
+        if let Some(name) = &update.name {
+            road.name.clone_from(name);
+        }
+        road.width = update.width.unwrap_or(road.width);
+        road.wear = update.wear.unwrap_or(road.wear);
+        road.visible = update.visible.unwrap_or(road.visible);
+        let mut value = json!({});
+        if update.follow_ground == Some(true) {
+            let mut wishes = Wishes::of(road.kind);
+            wishes.width = road.width;
+            // Without itself, or it would follow its own cut.
+            let mut others = self.document.scene().clone();
+            others.roads.retain(|it| it.id != road.id);
+            let bare = Network::new(&others.roads, others.size);
+            let land = Land {
+                roads: &bare,
+                ..self.land()
+            };
+            let plan = route::follow_ground(&land, &road, &wishes)?;
+            value["built"] = describe_plan(&plan);
+            road.points = plan.points;
+        }
+        let id = road.id;
+        self.apply(Command::SetRoad(road))?;
+        value["road"] = describe_road(self.document.scene().road(id).expect("it is there"));
+        Ok(value)
+    }
+
     fn update_planting(
         &mut self,
         mut planting: Planting,
@@ -869,6 +985,7 @@ impl Maker<'_> {
             terrain: self.ground.shown(),
             heights: self.ground.heights(),
             pools: self.ground.pools(),
+            roads: self.ground.network(),
             revision: self.ground.revision(),
         };
         let census = self.renderer.census(self.gpu, world);
@@ -1073,6 +1190,7 @@ fn name_of(edit: &Edit) -> &'static str {
         Edit::PaintMask(_) => "Paint a mask by AI",
         Edit::ImportHeightmap(_) => "Import a heightmap by AI",
         Edit::CreateLake(_) => "Add a lake by AI",
+        Edit::CreateRoad(_) => "Build a road by AI",
         Edit::UpdateObject(_) => "Change something by AI",
         Edit::DeleteObject(_) => "Delete something by AI",
         Edit::Scatter(_) => "Add plants or rocks by AI",
@@ -1098,6 +1216,7 @@ pub fn news(call: &Call) -> &'static str {
         Call::Edit(Edit::PaintMask(_)) => "AI: painting a mask",
         Call::Edit(Edit::ImportHeightmap(_)) => "AI: importing a heightmap",
         Call::Edit(Edit::CreateLake(_)) => "AI: filling a lake",
+        Call::Edit(Edit::CreateRoad(_)) => "AI: building a road",
         Call::Edit(Edit::UpdateObject(_) | Edit::DeleteObject(_)) => "AI: changing something",
         Call::Edit(Edit::Environment(_)) => "AI: changing sun and sea",
         Call::Batch(_) => "AI: making several changes",
@@ -1187,6 +1306,39 @@ fn describe_objects(scene: &Scene) -> Value {
     json!({
         "count": scene.objects.len(),
         "latest": latest.map(describe_object).collect::<Vec<_>>(),
+    })
+}
+
+fn describe_road(road: &Road) -> Value {
+    let course = road.course();
+    let ends = |index: usize| road.points[index].place.to_array().map(tenth);
+    let kind = serde_json::to_value(road.kind).unwrap_or_default();
+    let mut value = json!({
+        "id": road.id,
+        "name": road.name,
+        "kind": kind,
+        "width": road.width,
+        "length": course.length.round(),
+        "from": ends(0),
+        "to": ends(road.points.len() - 1),
+    });
+    if !road.visible {
+        value["visible"] = false.into();
+    }
+    let bridges = road.points.iter().filter(|point| point.bridge).count();
+    if bridges > 0 {
+        value["on_pillars_after_points"] = bridges.into();
+    }
+    value
+}
+
+fn describe_plan(plan: &route::Plan) -> Value {
+    json!({
+        "steepest_percent": tenth(plan.steepest * 100.0),
+        "tightest_bend_m": plan.tightest.round(),
+        "deepest_cut_m": tenth(plan.deepest_cut),
+        "highest_fill_m": tenth(plan.highest_fill),
+        "bridges_m": plan.bridges.iter().map(|it| it.round()).collect::<Vec<_>>(),
     })
 }
 
@@ -1707,6 +1859,57 @@ mod tests {
         assert!(rig.studio.scene().objects.is_empty());
         rig.ok("delete_object", json!({ "id": id }));
         assert!(rig.studio.scene().plantings.is_empty());
+    }
+
+    #[test]
+    fn roads_find_their_way_and_can_be_changed() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let hill = json!({ "changes": [{ "add": {
+            "kind": "mountain",
+            "settings": { "centre": [0, 0], "radius": 400, "height": 90, "ruggedness": 0 },
+        }}]});
+        rig.ok("edit_layers", hill);
+        let made = rig.ok(
+            "create_road",
+            json!({ "through": [[-450, 0], [0, 0]], "name": "Up the hill" }),
+        );
+        let road = &made["road"];
+        assert_eq!(
+            (&road["name"], &road["kind"]),
+            (&json!("Up the hill"), &json!("main"))
+        );
+        let steepest = made["built"]["steepest_percent"].as_f64().unwrap();
+        assert!(steepest < 10.6, "{made}");
+        assert!(
+            road["length"].as_f64().unwrap() > 700.0,
+            "it winds up: {made}"
+        );
+        // The ground has come to meet it at the top.
+        let id = road["id"].clone();
+        let top = rig.height(0.0, 0.0);
+        assert!((80.0..92.0).contains(&top), "{top}");
+
+        let lane = json!({ "through": [[0, 0], [300, 300]], "kind": "lane", "route": "straight" });
+        let lane = rig.ok("create_road", lane);
+        assert_eq!(lane["road"]["name"], "Lane");
+        let wider = json!({ "id": id, "width": 9, "wear": 0.9, "follow_ground": true });
+        let changed = rig.ok("update_object", wider);
+        assert_eq!(changed["road"]["width"], 9.0);
+        let scene = rig.ok("get_scene", json!({}));
+        assert_eq!(scene["roads"].as_array().unwrap().len(), 2);
+        let wrong = json!({ "id": id, "place": [0, 0] });
+        assert!(rig.refused("update_object", wrong).contains("is a road"));
+        for wrong in [
+            json!({ "through": [[0, 0]] }),
+            json!({ "through": [[0, 0], [900, 0]] }),
+            json!({ "through": [[0, 0], [10, 0]], "width": 90 }),
+        ] {
+            rig.refused("create_road", wrong);
+        }
+        rig.ok("delete_object", json!({ "id": id }));
+        assert_eq!(rig.studio.scene().roads.len(), 1);
+        rig.ok("undo", json!({ "steps": 4 }));
+        assert!(rig.studio.scene().roads.is_empty());
     }
 
     #[test]

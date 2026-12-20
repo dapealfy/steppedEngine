@@ -11,7 +11,15 @@ const MOSSY = 5u;
 const SCREE = 6u;
 const PEBBLES = 7u;
 const SNOW = 8u;
-const KINDS = 9u;
+// Natural ground is made of those so far.
+const NATURAL = 9u;
+const ASPHALT = 9u;
+const CRACKED = 10u;
+const FRESH = 11u;
+const BROKEN = 12u;
+const PAVING = 13u;
+const CONCRETE = 14u;
+const KINDS = 15u;
 
 struct Material {
     // Its average, in linear light.
@@ -115,4 +123,63 @@ fn grain(kind: u32, at: Spot, away: f32) -> Grain {
     let varied = mix(1.0, clamp(dot(wide.colour, BRIGHTNESS) / usual, 0.55, 1.25), 0.7);
     let near = Grain(close.colour * varied, close.height, close.lean);
     return between(near, wide, far);
+}
+
+struct Place {
+    world: vec3f,
+    // From here to the next pixel of the screen on the right and below.
+    dx: vec3f,
+    dy: vec3f,
+    normal: vec3f,
+    // Metres to the camera.
+    away: f32,
+    // How much of it lies below trees.
+    cover: f32,
+}
+
+struct Covering {
+    colour: vec3f,
+    height: f32,
+    // How its relief leans, as an offset to the normal.
+    bump: vec3f,
+    roughness: f32,
+}
+
+// Lays a material onto the ground. On steep slopes a picture seen from above
+// would be drawn out, so there it is seen from the sides instead.
+fn lay(kind: u32, at: Place) -> Covering {
+    let roughness = materials[kind].roughness;
+    let above = Spot(at.world.xz, at.dx.xz, at.dy.xz);
+    let craggy = kind == ROCK || kind == MOSSY || kind == SCREE;
+    if !craggy || at.normal.y > 0.92 {
+        let it = grain(kind, above, at.away);
+        return Covering(it.colour, it.height, vec3f(it.lean.x, 0.0, -it.lean.y), roughness);
+    }
+    var weights = pow(abs(at.normal), vec3f(4.0));
+    weights = max(weights / (weights.x + weights.y + weights.z) - 0.1, vec3f(0.0));
+    weights /= weights.x + weights.y + weights.z;
+    var sum = Covering(vec3f(0.0), 0.0, vec3f(0.0), roughness);
+    if weights.y > 0.0 {
+        let it = grain(kind, above, at.away);
+        sum.colour += weights.y * it.colour;
+        sum.height += weights.y * it.height;
+        sum.bump += weights.y * vec3f(it.lean.x, 0.0, -it.lean.y);
+    }
+    // Pictures of the sides stand upright: their top is up.
+    let down = vec2f(1.0, -1.0);
+    if weights.x > 0.0 {
+        let side = Spot(at.world.zy * down, at.dx.zy * down, at.dy.zy * down);
+        let it = grain(kind, side, at.away);
+        sum.colour += weights.x * it.colour;
+        sum.height += weights.x * it.height;
+        sum.bump += weights.x * vec3f(0.0, it.lean.y, it.lean.x);
+    }
+    if weights.z > 0.0 {
+        let side = Spot(at.world.xy * down, at.dx.xy * down, at.dy.xy * down);
+        let it = grain(kind, side, at.away);
+        sum.colour += weights.z * it.colour;
+        sum.height += weights.z * it.height;
+        sum.bump += weights.z * vec3f(it.lean.x, it.lean.y, 0.0);
+    }
+    return sum;
 }

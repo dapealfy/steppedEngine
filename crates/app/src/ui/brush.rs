@@ -18,7 +18,7 @@ pub fn tools(ui: &mut Ui, brush: &mut Brush) {
                 Tool::Smooth => "Even out bumps",
                 Tool::Flatten => "Make the ground as high as where you begin",
                 Tool::Stamp => "Press a peak, a crater or another shape into the ground",
-                Tool::Mask | Tool::Lake | Tool::Place => "",
+                Tool::Mask | Tool::Lake | Tool::Place | Tool::Road => "",
             });
         if button.clicked() {
             brush.tool = (!held).then_some(tool);
@@ -32,7 +32,11 @@ pub fn shortcuts(ui: &Ui, brush: &mut Brush) {
         return;
     }
     ui.input(|input| {
-        if input.key_pressed(Key::Escape) {
+        // A road that is being laid ends first, and then the tool is put away.
+        let laying = brush.laying.is_some();
+        if input.key_pressed(Key::Enter) || (laying && input.key_pressed(Key::Escape)) {
+            brush.laying = None;
+        } else if input.key_pressed(Key::Escape) {
             brush.tool = None;
         }
         for (key, factor) in [(Key::OpenBracket, 1.0 / 1.2), (Key::CloseBracket, 1.2)] {
@@ -53,6 +57,30 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush, scene: &Scene) {
         empty(
             ui,
             &format!("{name}: click in the view, as often as you like. Esc stops."),
+        );
+        ui.add_space(14.0);
+        return;
+    }
+    if tool == Tool::Road {
+        title(ui, "Road");
+        row(ui, "Kind", |ui| {
+            ComboBox::from_id_salt("kind of new road")
+                .selected_text(brush.road.label())
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for kind in studio_core::RoadKind::ALL {
+                        ui.selectable_value(&mut brush.road, kind, kind.label());
+                    }
+                });
+        });
+        ui.checkbox(&mut brush.finding, "Find a way over the land")
+            .on_hover_text("Otherwise it runs straight from click to click, in a smooth curve");
+        empty(
+            ui,
+            match brush.laying {
+                None => "Click where it begins. A click on another road joins it.",
+                Some(_) => "Click where it goes next. Enter or Esc ends it.",
+            },
         );
         ui.add_space(14.0);
         return;
@@ -116,7 +144,7 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush, scene: &Scene) {
             Tool::Smooth => "Press longer to smooth more.",
             Tool::Flatten => "Hold Shift to smooth.",
             Tool::Stamp => "Press, and drag it into place. Hold Option to press it in upside down.",
-            Tool::Mask | Tool::Lake | Tool::Place => {
+            Tool::Mask | Tool::Lake | Tool::Place | Tool::Road => {
                 "Paints where it applies. Hold Option to erase."
             }
         },

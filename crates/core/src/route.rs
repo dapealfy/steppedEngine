@@ -1,0 +1,890 @@
+//! Finds out where a new road can run. It looks for a way that is not too steep,
+//! smooths it, and then chooses heights that cut and fill as little as possible.
+//! Over water and deep gullies the road goes onto a bridge.
+
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+
+use glam::{Vec2, vec2};
+
+use crate::{Course, HeightField, Network, Pool, Road, RoadKind, RoadPoint, right_of};
+
+/// The ground that a road has to deal with.
+#[derive(Clone, Copy)]
+pub struct Land<'a> {
+    pub heights: &'a HeightField,
+    pub sea: Option<f32>,
+    pub pools: &'a [Pool],
+    /// The roads that are there already.
+    pub roads: &'a Network,
+}
+
+/// What the road should be like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wishes {
+    pub kind: RoadKind,
+    pub width: f32,
+    /// Rise per metre.
+    pub steepest: f32,
+    /// How far above water the road runs, in metres.
+    pub clearance: f32,
+    /// All of it stands on pillars, at the height of the clearance or above.
+    pub raised: bool,
+}
+
+impl Wishes {
+    pub fn of(kind: RoadKind) -> Self {
+        Self {
+            kind,
+            width: kind.width(),
+            steepest: kind.steepest(),
+            clearance: match kind {
+                RoadKind::Highway => 7.0,
+                _ => 3.0,
+            },
+            raised: false,
+        }
+    }
+}
+
+/// A road that was planned, and what it takes to build it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    pub points: Vec<RoadPoint>,
+    pub length: f32,
+    /// The steepest grade it has in the end, as rise per metre.
+    pub steepest: f32,
+    /// The radius of its tightest bend.
+    pub tightest: f32,
+    /// How far it cuts into the ground at most, and how high it is filled up.
+    pub deepest_cut: f32,
+    pub highest_fill: f32,
+    /// The length of every bridge.
+    pub bridges: Vec<f32>,
+}
+
+/// Metres between the places that a search tries.
+const STEP: f32 = 16.0;
+/// Metres between the samples of a line.
+const SAMPLE: f32 = 4.0;
+/// A road that stands this high above the ground needs a bridge.
+const BRIDGE: f32 = 5.0;
+
+impl Land<'_> {
+    /// Height of the water at a place, if there is any.
+    fn water(&self, place: Vec2) -> Option<f32> {
+        let ground = self.heights.height(place.x, place.y);
+        let pools = self.pools.iter();
+        let pools = pools.filter(|pool| ground < pool.surface && pool.covers(place));
+        let lake = pools.map(|pool| pool.surface).fold(f32::MIN, f32::max);
+        let level = lake.max(self.sea.unwrap_or(f32::MIN));
+        (ground < level).then_some(level)
+    }
+
+    /// Where a road begins or ends: on another road if there is one, or else
+    /// just there. The second place makes the new road leave the other one at a
+    /// right angle, towards a third place.
+    fn joint(&self, place: Vec2, towards: Vec2) -> Joint {
+        const CLOSE: f32 = 5.0;
+        let near = self.roads.at(place).filter(|near| near.edge < CLOSE);
+        let Some(near) = near else {
+            return Joint {
+                place,
+                height: None,
+                stub: None,
+                leave: None,
+            };
+        };
+        let way = &self.roads.ways[near.way];
+        let station = near.station;
+        // At the end of a road the new one simply goes on.
+        let left = (way.course.length - near.along).min(near.along);
+        let right = right_of(station.ahead);
+        let side = (towards - station.place).dot(right);
+        let out = if side < 0.0 { -right } else { right };
+        let at_end = left <= 2.0 * way.half;
+        let onward = if near.along > 0.5 * way.course.length {
+            station.ahead
+        } else {
+            -station.ahead
+        };
+        Joint {
+            place: station.place,
+            height: Some(station.height),
+            stub: (!at_end).then(|| station.place + out * (way.half + 12.0)),
+            leave: at_end.then_some(onward),
+        }
+    }
+}
+
+struct Joint {
+    place: Vec2,
+    height: Option<f32>,
+    stub: Option<Vec2>,
+    /// At the end of a road: the way it went on, which the new one keeps.
+    leave: Option<Vec2>,
+}
+
+/// Looks for a way from each place to the next one.
+pub fn find(land: &Land<'_>, through: &[Vec2], wishes: &Wishes) -> Result<Plan, String> {
+    let joints = joints(land, through)?;
+    let line = &joints.line;
+    let (first, last) = (
+        usize::from(joints.stubs[0]),
+        line.len() - 1 - usize::from(joints.stubs[1]),
+    );
+    // Next to another road it goes straight, and the search begins behind that.
+    let mut whole: Vec<Vec2> = line[..=first].to_vec();
+    let mut heading = joints.stubs[0].then(|| line[1] - line[0]).or(joints.leave);
+    let arrive = joints.stubs[1].then(|| line[last + 1] - line[last]);
+    for leg in first..last {
+        let arrive = arrive.filter(|_| leg + 1 == last);
+        let way = search(land, [line[leg], line[leg + 1]], [heading, arrive], wishes)?;
+        whole.extend(&way[1..]);
+        heading = Some(way[way.len() - 1] - way[way.len() - 2]);
+    }
+    whole.extend(&line[last + 1..]);
+    let keep = [&line[..=first], &line[last..]].concat();
+    plan(land, &smoothed(&whole, &keep, wishes), joints.ends, wishes)
+}
+
+/// Runs straight through the places, in a smooth curve.
+pub fn direct(land: &Land<'_>, through: &[Vec2], wishes: &Wishes) -> Result<Plan, String> {
+    let Joints { line, ends, .. } = joints(land, through)?;
+    let level: Vec<(Vec2, f32)> = line.iter().map(|&place| (place, 0.0)).collect();
+    let whole = sampled(&Course::through(&level), [line[0], line[line.len() - 1]]);
+    plan(land, &whole, ends, wishes)
+}
+
+/// Gives a road new heights that suit the ground as it is now. Where it meets
+/// other roads, it keeps to theirs.
+pub fn follow_ground(land: &Land<'_>, road: &Road, wishes: &Wishes) -> Result<Plan, String> {
+    let places: Vec<Vec2> = road.points.iter().map(|point| point.place).collect();
+    direct(land, &places, wishes)
+}
+
+type Ends = [Option<f32>; 2];
+
+/// The places that a road runs through, with both of its ends on the roads
+/// they touch.
+struct Joints {
+    line: Vec<Vec2>,
+    /// The heights of the roads at both ends.
+    ends: Ends,
+    /// Whether the line has an extra place behind its start, and before its end.
+    stubs: [bool; 2],
+    /// Which way it leaves its start, if that is the end of another road.
+    leave: Option<Vec2>,
+}
+
+fn joints(land: &Land<'_>, through: &[Vec2]) -> Result<Joints, String> {
+    if through.iter().any(|place| !place.is_finite()) {
+        return Err("a place is not a number".into());
+    }
+    let [first, .., last] = through else {
+        return Err("a road needs at least two places".into());
+    };
+    let (start, end) = (
+        land.joint(*first, through[1]),
+        land.joint(*last, through[through.len() - 2]),
+    );
+    if start.place.distance(end.place) < 4.0 && through.len() == 2 {
+        return Err("both ends are at the same place".into());
+    }
+    let inner = through[1..through.len() - 1].iter().copied();
+    let line = std::iter::once(start.place)
+        .chain(start.stub)
+        .chain(inner)
+        .chain(end.stub)
+        .chain([end.place]);
+    Ok(Joints {
+        line: line.collect(),
+        ends: [start.height, end.height],
+        stubs: [start.stub.is_some(), end.stub.is_some()],
+        leave: start.leave,
+    })
+}
+
+/// A place that a search has reached with some heading, ordered by how long the
+/// way through it is.
+struct Open {
+    estimate: f32,
+    state: usize,
+}
+
+impl PartialEq for Open {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+impl Eq for Open {}
+impl PartialOrd for Open {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Open {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // The heap gives back the largest first.
+        other.estimate.total_cmp(&self.estimate)
+    }
+}
+
+/// All directions that a step of at most three squares can take.
+fn ways() -> Vec<(i32, i32)> {
+    let all = (-3..=3).flat_map(|y| (-3..=3).map(move |x| (x, y)));
+    let shortest = |&(x, y): &(i32, i32)| {
+        let shares = |by: i32| x % by == 0 && y % by == 0;
+        (x, y) != (0, 0) && !shares(2) && !shares(3)
+    };
+    all.filter(shortest).collect()
+}
+
+/// The easiest way from one place to another (A*, Hart, Nilsson and Raphael,
+/// 1968). It knows which way it is heading, so it never turns more sharply than
+/// such a road can. Headings for the start and the end are only kept roughly.
+fn search(
+    land: &Land<'_>,
+    [from, to]: [Vec2; 2],
+    [leave, arrive]: [Option<Vec2>; 2],
+    wishes: &Wishes,
+) -> Result<Vec<Vec2>, String> {
+    let distance = from.distance(to);
+    let step = if distance < 3000.0 { STEP } else { 1.5 * STEP };
+    if distance < 3.0 * step {
+        return Ok(vec![from, to]);
+    }
+    // Ways around mountains need room to either side.
+    let room = (0.5 * distance).clamp(300.0, 2000.0);
+    let half = 0.5 * land.heights.size() - 1.0;
+    let low = (from.min(to) - room).max(Vec2::splat(-half));
+    // The start lies on the grid.
+    let low = from - ((from - low) / step).floor() * step;
+    let high = (from.max(to) + room).min(Vec2::splat(half));
+    let count = ((high - low) / step).floor().as_usizevec2() + 1;
+    let inside = |place: Vec2| place.cmpge(low).all() && place.cmple(high).all();
+    if !inside(from) || !inside(to) {
+        return Err("a road can't run outside the world".into());
+    }
+    let place = |node: usize| low + vec2((node % count.x) as f32, (node / count.x) as f32) * step;
+    let nodes = count.x * count.y;
+    let height = |at: Vec2| land.heights.height(at.x, at.y);
+    let heights: Vec<f32> = (0..nodes).map(|node| height(place(node))).collect();
+    let closest = |at: Vec2| {
+        let cell = ((at - low) / step).round().as_usizevec2().min(count - 1);
+        cell.y * count.x + cell.x
+    };
+    let (start, goal) = (closest(from), closest(to));
+
+    // Water and other roads make a place expensive.
+    let dear = |node: usize| {
+        let at = place(node);
+        let mut factor = 1.0;
+        if let Some(sea) = land.sea {
+            let above = heights[node] - sea;
+            factor *= match above {
+                _ if above < 0.8 => 14.0,
+                _ if above < 3.0 => 1.8,
+                _ => 1.0,
+            };
+        }
+        let mut pools = land.pools.iter();
+        if pools.any(|pool| heights[node] < pool.surface && pool.covers(at)) {
+            factor *= 14.0;
+        }
+        let ends = at.distance(from).min(at.distance(to));
+        if ends > 70.0 && land.roads.at(at).is_some_and(|near| near.edge < 8.0) {
+            factor *= 5.0;
+        }
+        factor
+    };
+
+    let ways = ways();
+    let count_ways = ways.len();
+    let steps: Vec<Vec2> = ways
+        .iter()
+        .map(|&(x, y)| vec2(x as f32, y as f32) * step)
+        .collect();
+    // Which step can follow which, and how much worse that is than going straight.
+    let radius = 0.85 * wishes.kind.tightest();
+    let turns: Vec<f32> = steps
+        .iter()
+        .flat_map(|a| steps.iter().map(move |b| (*a, *b)))
+        .map(|(a, b)| {
+            let angle = a.angle_to(b).abs();
+            let chord = 0.5 * (a.length() + b.length());
+            let most = 2.0 * (chord / (2.0 * radius)).min(1.0).asin();
+            if angle <= most + 0.02 {
+                9.0 * angle * angle
+            } else {
+                f32::INFINITY
+            }
+        })
+        .collect();
+
+    // Smoothing cuts corners, which makes the way shorter and steeper. Without
+    // something in reserve the road would fall behind the ground on a long climb.
+    let gentle = 0.82 * wishes.steepest;
+    let price = |node: usize, next: usize, way: usize, factor: f32| {
+        let long = steps[way].length();
+        let there = place(node) + 0.5 * steps[way];
+        let halfway = height(there);
+        let rise = (heights[next] - halfway).abs();
+        let rise = 2.0 * rise.max((halfway - heights[node]).abs()) / long / gentle;
+        // A little too steep can be cut and filled. Much too steep can't.
+        let over = (rise - 1.0).max(0.0);
+        let climb = 1.2 * rise.min(1.0).powi(2) + 10.0 * over + 30.0 * over * over;
+        // On a slope that falls to the side, half of the road has to be dug out.
+        let right = right_of(steps[way] / long) * STEP;
+        let aside = (height(there + right) - height(there - right)).abs() / (2.0 * STEP);
+        long * (1.0 + climb + 2.2 * aside * aside) * factor
+    };
+
+    const NONE: u8 = u8::MAX;
+    let mut cost = vec![f32::MAX; nodes * count_ways];
+    let mut before = vec![NONE; nodes * count_ways];
+    let mut prices = vec![0.0_f32; nodes * count_ways];
+    let mut factors = vec![0.0_f32; nodes];
+    let mut done = vec![false; nodes * count_ways];
+    let mut open = BinaryHeap::new();
+    // Standing at the start it has no heading yet, or any that is close enough.
+    let fits = |wanted: Option<Vec2>, way: usize| {
+        wanted.is_none_or(|wanted| wanted.angle_to(steps[way]).abs() < 0.75)
+    };
+    for way in (0..count_ways).filter(|&way| fits(leave, way)) {
+        cost[start * count_ways + way] = 0.0;
+        open.push(Open {
+            estimate: 0.0,
+            state: start * count_ways + way,
+        });
+    }
+    let mut end = None;
+    while let Some(Open { state, .. }) = open.pop() {
+        if std::mem::replace(&mut done[state], true) {
+            continue;
+        }
+        let (node, heading) = (state / count_ways, state % count_ways);
+        if node == goal && fits(arrive, heading) {
+            end = Some(state);
+            break;
+        }
+        let (x, y) = ((node % count.x) as i32, (node / count.x) as i32);
+        for (way, &(dx, dy)) in ways.iter().enumerate() {
+            let turn = turns[heading * count_ways + way];
+            // At the very start the first step decides about the heading.
+            let turn = match (node == start, heading == way) {
+                (true, false) => continue,
+                (true, true) => 0.0,
+                (false, _) => turn,
+            };
+            let (nx, ny) = (x + dx, y + dy);
+            if turn.is_infinite() || nx < 0 || ny < 0 {
+                continue;
+            }
+            if nx >= count.x as i32 || ny >= count.y as i32 {
+                continue;
+            }
+            let next = ny as usize * count.x + nx as usize;
+            let reached = next * count_ways + way;
+            if done[reached] {
+                continue;
+            }
+            let edge = node * count_ways + way;
+            if prices[edge] == 0.0 {
+                if factors[next] == 0.0 {
+                    factors[next] = dear(next);
+                }
+                prices[edge] = price(node, next, way, factors[next]);
+            }
+            let total = cost[state] + prices[edge] + turn;
+            if total < cost[reached] {
+                cost[reached] = total;
+                before[reached] = heading as u8;
+                open.push(Open {
+                    estimate: total + place(next).distance(to),
+                    state: reached,
+                });
+            }
+        }
+    }
+    let mut state = end.ok_or("no way was found")?;
+    let mut line = vec![place(goal)];
+    loop {
+        let (node, heading) = (state / count_ways, state % count_ways);
+        let (dx, dy) = ways[heading];
+        let last = node as i64 - i64::from(dy) * count.x as i64 - i64::from(dx);
+        if before[state] == NONE || last as usize == start {
+            break;
+        }
+        line.push(place(last as usize));
+        state = last as usize * count_ways + usize::from(before[state]);
+    }
+    line.push(from);
+    // The goal hardly ever does, so the last stretch moves over to it.
+    let off = to - place(goal);
+    let moving = line.len().min(9) - 1;
+    for (index, place) in line.iter_mut().enumerate().take(moving) {
+        let t = 1.0 - index as f32 / moving as f32;
+        *place += off * t * t * (3.0 - 2.0 * t);
+    }
+    line.reverse();
+    Ok(line)
+}
+
+/// A line with a place every few metres.
+fn resampled(line: &[Vec2], step: f32) -> Vec<Vec2> {
+    let mut result = vec![line[0]];
+    let mut left = step;
+    for pair in line.windows(2) {
+        let long = pair[0].distance(pair[1]);
+        let mut at = left;
+        while at < long {
+            result.push(pair[0].lerp(pair[1], at / long));
+            at += step;
+        }
+        left = at - long;
+    }
+    let last = line[line.len() - 1];
+    if result
+        .last()
+        .is_some_and(|it| it.distance(last) < 0.5 * step)
+        && result.len() > 1
+    {
+        result.pop();
+    }
+    result.push(last);
+    result
+}
+
+/// Takes the corners of the search's grid out of a line. It stays close to
+/// where it was, and goes on through the places in `keep`.
+fn smoothed(line: &[Vec2], keep: &[Vec2], wishes: &Wishes) -> Vec<Vec2> {
+    const SPACE: f32 = 8.0;
+    // Wider bends for faster roads. Too much of it would pull serpentines apart.
+    let (rounds, most) = match wishes.kind {
+        RoadKind::Highway => (900, 60.0),
+        RoadKind::Main => (36, 7.0),
+        RoadKind::Street => (20, 5.0),
+        RoadKind::Lane => (20, 5.0),
+    };
+    let original = resampled(line, SPACE);
+    let count = original.len();
+    let fixed: Vec<bool> = (0..count)
+        .map(|index| {
+            index == 0
+                || index + 1 == count
+                || keep
+                    .iter()
+                    .any(|it| it.distance(original[index]) < 0.5 * SPACE)
+        })
+        .collect();
+    let mut places = original.clone();
+    for _ in 0..rounds {
+        let last = places.clone();
+        for index in 1..count - 1 {
+            if fixed[index] {
+                continue;
+            }
+            let middle = 0.5 * (last[index - 1] + last[index + 1]);
+            let moved = last[index].lerp(middle, 0.6);
+            places[index] = original[index] + (moved - original[index]).clamp_length_max(most);
+        }
+    }
+    // Bends that are smooth between the remaining corners, too.
+    let level: Vec<(Vec2, f32)> = places.iter().map(|&place| (place, 0.0)).collect();
+    sampled(&Course::through(&level), [places[0], places[count - 1]])
+}
+
+/// Places along a course, with its exact ends.
+fn sampled(course: &Course, ends: [Vec2; 2]) -> Vec<Vec2> {
+    let steps = (course.length / SAMPLE).ceil().max(1.0) as usize;
+    let inner = (1..steps).map(|step| course.length * step as f32 / steps as f32);
+    let inner = inner.map(|along| course.at(along).place);
+    std::iter::once(ends[0])
+        .chain(inner)
+        .chain([ends[1]])
+        .collect()
+}
+
+/// The closest values to the given ones that nowhere change faster than `most`
+/// from one to the next. Both ends stay as they are.
+fn limited(values: &[f32], steps: &[f32], most: f32) -> Vec<f32> {
+    let last = values.len() - 1;
+    let mut wanted = values.to_vec();
+    // First into what can be reached from both ends.
+    let mut along = 0.0;
+    for index in 1..last {
+        along += steps[index - 1];
+        wanted[index] = wanted[index].clamp(values[0] - most * along, values[0] + most * along);
+    }
+    along = 0.0;
+    for index in (1..last).rev() {
+        along += steps[index];
+        wanted[index] =
+            wanted[index].clamp(values[last] - most * along, values[last] + most * along);
+    }
+    // Then halfway between the highest line that stays below and the lowest one
+    // that stays above, so that cutting and filling balance each other.
+    let (mut below, mut above) = (wanted.clone(), wanted.clone());
+    for index in 1..=last {
+        let step = most * steps[index - 1];
+        below[index] = below[index].min(below[index - 1] + step);
+        above[index] = above[index].max(above[index - 1] - step);
+    }
+    for index in (0..last).rev() {
+        let step = most * steps[index];
+        below[index] = below[index].min(below[index + 1] + step);
+        above[index] = above[index].max(above[index + 1] - step);
+    }
+    let pairs = below.iter().zip(&above);
+    pairs.map(|(below, above)| 0.5 * (below + above)).collect()
+}
+
+/// A moving average that leaves both ends where they are.
+fn blurred(values: &[f32], reach: usize) -> Vec<f32> {
+    let last = values.len() as isize - 1;
+    let value = |at: isize| {
+        // Beyond an end the line goes on turned around.
+        if at < 0 {
+            2.0 * values[0] - values[(-at).min(last) as usize]
+        } else if at > last {
+            2.0 * values[last as usize] - values[(2 * last - at).max(0) as usize]
+        } else {
+            values[at as usize]
+        }
+    };
+    let reach = reach as isize;
+    (0..=last)
+        .map(|at| {
+            let mut sum = 0.0;
+            let mut whole = 0.0;
+            for offset in -reach..=reach {
+                let t = offset as f32 / (reach as f32 + 1.0);
+                let weight = (1.0 - t * t).powi(2);
+                sum += weight * value(at + offset);
+                whole += weight;
+            }
+            sum / whole
+        })
+        .collect()
+}
+
+/// Chooses heights along a line, and where it needs bridges.
+fn plan(land: &Land<'_>, line: &[Vec2], ends: Ends, wishes: &Wishes) -> Result<Plan, String> {
+    let half = 0.5 * land.heights.size();
+    if line.iter().any(|at| at.abs().max_element() > half) {
+        return Err("a road can't run outside the world".into());
+    }
+    let count = line.len();
+    let steps: Vec<f32> = line
+        .windows(2)
+        .map(|pair| pair[0].distance(pair[1]).max(1e-3))
+        .collect();
+    let length: f32 = steps.iter().sum();
+    // Over its whole width, so that no single bump decides.
+    let ground: Vec<f32> = (0..count)
+        .map(|index| {
+            let (a, b) = (
+                line[index.saturating_sub(1)],
+                line[(index + 1).min(count - 1)],
+            );
+            let aside = right_of((b - a).normalize_or(Vec2::X)) * 0.4 * wishes.width;
+            let height = |at: Vec2| land.heights.height(at.x, at.y);
+            0.5 * height(line[index])
+                + 0.25 * (height(line[index] + aside) + height(line[index] - aside))
+        })
+        .collect();
+    let water: Vec<Option<f32>> = line.iter().map(|&place| land.water(place)).collect();
+    let mut wanted: Vec<f32> = ground.clone();
+    for index in 0..count {
+        if let Some(level) = water[index] {
+            wanted[index] = level + wishes.clearance;
+        }
+        if wishes.raised {
+            let least = land.sea.unwrap_or(f32::MIN).max(ground[index]) + wishes.clearance;
+            wanted[index] = wanted[index].max(least);
+        }
+    }
+    let first = ends[0].unwrap_or(ground[0].max(water[0].unwrap_or(f32::MIN)));
+    let last = ends[1].unwrap_or(ground[count - 1].max(water[count - 1].unwrap_or(f32::MIN)));
+    (wanted[0], wanted[count - 1]) = (first, last);
+
+    // If its ends are too far apart in height, it has to be steeper than wanted.
+    let needed = (last - first).abs() / length * 1.02;
+    let soft = match wishes.kind {
+        RoadKind::Highway => 14,
+        RoadKind::Main => 6,
+        _ => 4,
+    };
+    let profile = |steepest: f32| {
+        let mut heights = limited(&blurred(&wanted, soft), &steps, steepest);
+        // Above water the road may rise, but never fall short.
+        for _ in 0..3 {
+            for index in 1..count - 1 {
+                if let Some(level) = water[index] {
+                    heights[index] = heights[index].max(level + 0.8 * wishes.clearance);
+                }
+            }
+            heights = limited(&blurred(&heights, soft), &steps, steepest);
+        }
+        heights
+    };
+    // The finished curve is a little steeper than its points here and there. If
+    // that is too much, they have to keep more distance from the limit.
+    let mut limit = wishes.steepest;
+    let (heights, bridge, points, course) = loop {
+        let heights = profile(limit.max(needed));
+        let bridge = bridges(&heights, &ground, &water);
+        let points = thinned(line, &heights, &bridge);
+        let outline: Vec<(Vec2, f32)> = points.iter().map(|it| (it.place, it.height)).collect();
+        let course = Course::through(&outline);
+        let good = course.steepest() < 1.04 * wishes.steepest.max(needed);
+        if good || limit < 0.75 * wishes.steepest {
+            break (heights, bridge, points, course);
+        }
+        limit *= 0.94;
+    };
+    let gap = |index: usize| heights[index] - ground[index];
+    let mut lengths: Vec<f32> = Vec::new();
+    let mut last_one = false;
+    for (index, pair) in course.points.windows(2).enumerate() {
+        let on = points[index].bridge;
+        match lengths.last_mut() {
+            Some(length) if on && last_one => *length += pair[1] - pair[0],
+            _ if on => lengths.push(pair[1] - pair[0]),
+            _ => {}
+        }
+        last_one = on;
+    }
+    let dry = (0..count).filter(|&index| !bridge[index]);
+    let gaps: Vec<f32> = dry.map(gap).collect();
+    Ok(Plan {
+        length: course.length,
+        steepest: course.steepest(),
+        tightest: course.tightest(),
+        deepest_cut: gaps.iter().fold(0.0, |most: f32, gap| most.max(-gap)),
+        highest_fill: gaps.iter().fold(0.0, |most: f32, gap| most.max(*gap)),
+        bridges: lengths,
+        points,
+    })
+}
+
+/// Where a road needs bridges: from where it leaves the ground to where it
+/// comes back.
+fn bridges(heights: &[f32], ground: &[f32], water: &[Option<f32>]) -> Vec<bool> {
+    let count = heights.len();
+    let gap = |index: usize| heights[index] - ground[index];
+    let mut bridge: Vec<bool> = (0..count)
+        .map(|index| water[index].is_some() || gap(index) > BRIDGE)
+        .collect();
+    for index in 1..count {
+        bridge[index] |= bridge[index - 1] && gap(index) > 0.35 * BRIDGE;
+    }
+    for index in (0..count - 1).rev() {
+        bridge[index] |= bridge[index + 1] && gap(index) > 0.35 * BRIDGE;
+    }
+    // Short stretches of ground between two bridges are not worth it, and a
+    // very short bridge isn't either.
+    let mut runs: Vec<(usize, usize, bool)> = Vec::new();
+    for (index, &on) in bridge.iter().enumerate() {
+        match runs.last_mut() {
+            Some(run) if run.2 == on => run.1 = index,
+            _ => runs.push((index, index, on)),
+        }
+    }
+    let last = runs.len() - 1;
+    for (place, &(from, to, on)) in runs.iter().enumerate() {
+        let metres = (to - from + 1) as f32 * SAMPLE;
+        let inner = place > 0 && place < last;
+        let wet = water[from..=to].iter().any(Option::is_some);
+        if (!on && inner && metres < 24.0) || (on && metres < 10.0 && !wet) {
+            bridge[from..=to].fill(!on);
+        }
+    }
+    bridge
+}
+
+/// As few points as it takes to keep a line where it is (Ramer, Douglas and
+/// Peucker, 1972).
+fn thinned(line: &[Vec2], heights: &[f32], bridge: &[bool]) -> Vec<RoadPoint> {
+    /// Never further apart, in samples.
+    const APART: usize = 20;
+    // A metre up or down counts as much as seven to the side, because it makes
+    // the road steeper than it was meant to be.
+    let at = |index: usize| line[index].extend(heights[index] * 7.0);
+    let last = line.len() - 1;
+    let mut kept = vec![false; line.len()];
+    (kept[0], kept[last]) = (true, true);
+    for index in 1..=last {
+        // Bridges begin and end exactly at a point.
+        kept[index] |= bridge[index] != bridge[index - 1];
+    }
+    let fixed: Vec<usize> = (0..=last).filter(|&index| kept[index]).collect();
+    let mut spans: Vec<(usize, usize)> = fixed.windows(2).map(|it| (it[0], it[1])).collect();
+    while let Some((from, to)) = spans.pop() {
+        if to - from < 4 {
+            continue;
+        }
+        let (a, b) = (at(from), at(to));
+        let chord = (b - a).normalize_or_zero();
+        let off = |index: usize| {
+            let offset = at(index) - a;
+            (offset - chord * offset.dot(chord)).length()
+        };
+        let worst = (from + 2..to - 1).max_by(|&i, &j| off(i).total_cmp(&off(j)));
+        let Some(worst) = worst else { continue };
+        let split = if off(worst) > 0.8 {
+            worst
+        } else if to - from > APART {
+            (from + to) / 2
+        } else {
+            continue;
+        };
+        kept[split] = true;
+        spans.extend([(from, split), (split, to)]);
+    }
+    (0..=last)
+        .filter(|&index| kept[index])
+        .map(|index| RoadPoint {
+            place: line[index],
+            height: heights[index],
+            // What counts is what comes after the point.
+            bridge: index < last && bridge[index] && bridge[index + 1],
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Id;
+
+    /// Ground with a height for every place, two kilometres wide.
+    fn ground(height: impl Fn(f32, f32) -> f32) -> HeightField {
+        const SIDE: usize = 1025;
+        let at = |index: usize| (index as f32 - 512.0) * 2.0;
+        let heights = (0..SIDE * SIDE).map(|it| height(at(it % SIDE), at(it / SIDE)));
+        HeightField::new(2048.0, SIDE, heights.collect())
+    }
+
+    fn plan_on(heights: &HeightField, sea: Option<f32>, ends: [(f32, f32); 2]) -> Plan {
+        let roads = Network::default();
+        let land = Land {
+            heights,
+            sea,
+            pools: &[],
+            roads: &roads,
+        };
+        let through = ends.map(Vec2::from);
+        find(&land, &through, &Wishes::of(RoadKind::Main)).unwrap()
+    }
+
+    #[test]
+    fn a_way_up_a_steep_slope_is_not_steep() {
+        // A hill 120 m high with slopes twice as steep as a main road may be.
+        let hill = ground(|x, _| (0.2 * (x + 300.0)).clamp(0.0, 120.0));
+        let plan = plan_on(&hill, None, [(-500.0, 0.0), (500.0, 0.0)]);
+        assert!(plan.steepest < 0.115, "{}", plan.steepest);
+        assert!(plan.length > 1300.0, "it has to wind up: {}", plan.length);
+        assert!(
+            plan.deepest_cut < 9.0 && plan.highest_fill < 6.0,
+            "{plan:?}"
+        );
+        assert!(plan.tightest > 8.0, "{}", plan.tightest);
+        assert!(plan.bridges.is_empty(), "{:?}", plan.bridges);
+        let (first, last) = (plan.points[0], plan.points[plan.points.len() - 1]);
+        assert_eq!((first.place.x, last.place.x), (-500.0, 500.0));
+    }
+
+    #[test]
+    fn bridges_cross_water_and_gullies() {
+        // An inlet 80 m wide that goes all the way across.
+        let inlet = ground(|x, _| ((x.abs() - 40.0) * 0.4).clamp(-6.0, 5.0));
+        let plan = plan_on(&inlet, Some(0.0), [(-300.0, 0.0), (300.0, 20.0)]);
+        assert_eq!(plan.bridges.len(), 1, "{plan:?}");
+        assert!((70.0..150.0).contains(&plan.bridges[0]), "{plan:?}");
+        let roads = [Road {
+            id: Id(1),
+            ..Road::new(RoadKind::Main, plan.points)
+        }];
+        let network = Network::new(&roads, 2048.0);
+        let way = &network.ways[0];
+        let [bridge] = &way.bridges[..] else {
+            panic!("{:?}", way.bridges);
+        };
+        let middle = way.course.at(0.5 * (bridge.start + bridge.end));
+        assert!(
+            middle.place.x.abs() < 30.0 && middle.height > 2.0,
+            "{middle:?}"
+        );
+        assert!(network.at(middle.place).unwrap().bridge);
+        assert!(!network.at(way.course.at(20.0).place).unwrap().bridge);
+    }
+
+    #[test]
+    fn water_is_avoided_if_there_is_a_way_around() {
+        let lake = ground(|x, z| if x.hypot(z) < 150.0 { -5.0 } else { 6.0 });
+        let plan = plan_on(&lake, Some(0.0), [(-400.0, 0.0), (400.0, 0.0)]);
+        assert!(plan.bridges.is_empty(), "{:?}", plan.bridges);
+        let closest = plan.points.iter().map(|it| it.place.length());
+        assert!(closest.fold(f32::MAX, f32::min) > 150.0);
+    }
+
+    #[test]
+    fn a_new_road_joins_another_one() {
+        let level = ground(|x, _| 10.0 + x * 0.02);
+        let main = Road::new(
+            RoadKind::Main,
+            [-400.0, 400.0]
+                .map(|x: f32| RoadPoint {
+                    place: vec2(x, 0.0),
+                    height: 10.0 + x * 0.02,
+                    bridge: false,
+                })
+                .into(),
+        );
+        let roads = Network::new(&[main], 2048.0);
+        let land = Land {
+            heights: &level,
+            sea: None,
+            pools: &[],
+            roads: &roads,
+        };
+        let through = [vec2(100.0, 5.0), vec2(160.0, 300.0)];
+        let plan = find(&land, &through, &Wishes::of(RoadKind::Lane)).unwrap();
+        let first = plan.points[0];
+        assert!(first.place.distance(vec2(100.0, 0.0)) < 0.01, "{first:?}");
+        assert!((first.height - 12.0).abs() < 0.01);
+        let course = Course::through(
+            &plan
+                .points
+                .iter()
+                .map(|it| (it.place, 0.0))
+                .collect::<Vec<_>>(),
+        );
+        assert!(course.at(2.0).ahead.y > 0.97, "it leaves at a right angle");
+    }
+
+    #[test]
+    fn the_impossible_is_refused() {
+        let level = ground(|_, _| 0.0);
+        let roads = Network::default();
+        let land = Land {
+            heights: &level,
+            sea: None,
+            pools: &[],
+            roads: &roads,
+        };
+        let wishes = Wishes::of(RoadKind::Lane);
+        for through in [
+            vec![],
+            vec![Vec2::ZERO],
+            vec![Vec2::ZERO, Vec2::ZERO],
+            vec![Vec2::ZERO, vec2(5000.0, 0.0)],
+            vec![Vec2::ZERO, Vec2::NAN],
+        ] {
+            assert!(find(&land, &through, &wishes).is_err(), "{through:?}");
+            assert!(direct(&land, &through, &wishes).is_err(), "{through:?}");
+        }
+    }
+}

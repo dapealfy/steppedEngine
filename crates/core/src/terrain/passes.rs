@@ -4,6 +4,9 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::{Gpu, Layer, Terrain};
 
+/// What shaders need to know about roads, to be put in front of them.
+pub const PIECES: &str = include_str!("pieces.wgsl");
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pass {
     LevelGround,
@@ -14,6 +17,8 @@ pub enum Pass {
     SmoothDown,
     Sculpt,
     Picture,
+    /// Comes after all layers.
+    Roads,
 }
 
 /// Matches `Layer` in layers.wgsl.
@@ -60,6 +65,7 @@ pub struct Part {
 
 pub struct Passes {
     layer_layout: wgpu::BindGroupLayout,
+    road_layout: wgpu::BindGroupLayout,
     surface_layout: wgpu::BindGroupLayout,
     level_ground: wgpu::ComputePipeline,
     noise: wgpu::ComputePipeline,
@@ -69,6 +75,7 @@ pub struct Passes {
     smooth_down: wgpu::ComputePipeline,
     sculpt: wgpu::ComputePipeline,
     picture: wgpu::ComputePipeline,
+    roads: wgpu::ComputePipeline,
     pub measure: wgpu::ComputePipeline,
     pub shrink: wgpu::ComputePipeline,
 }
@@ -102,6 +109,16 @@ impl Passes {
                 texture(7, Uint, D2),
             ],
         });
+        let road_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("roads"),
+            entries: &[
+                uniform(0, size_of::<Parameters>()),
+                texture(1, numbers, D2),
+                storage(2, Terrain::HEIGHT_FORMAT),
+                list(3),
+                list(4),
+            ],
+        });
         let surface_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("surface"),
             entries: &[
@@ -114,6 +131,12 @@ impl Passes {
         let layers = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("layers"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let roads = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("roads"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("pieces.wgsl"), include_str!("roads.wgsl")).into(),
+            ),
         });
         let surface = device.create_shader_module(wgpu::include_wgsl!("surface.wgsl"));
         let pipeline = |module, layout, entry| {
@@ -140,9 +163,11 @@ impl Passes {
             smooth_down: pipeline(&layers, &layer_layout, "smooth_down"),
             sculpt: pipeline(&layers, &layer_layout, "sculpt"),
             picture: pipeline(&layers, &layer_layout, "picture"),
+            roads: pipeline(&roads, &road_layout, "lay_roads"),
             measure: pipeline(&surface, &surface_layout, "measure"),
             shrink: pipeline(&surface, &surface_layout, "shrink"),
             layer_layout,
+            road_layout,
             surface_layout,
         }
     }
@@ -157,6 +182,7 @@ impl Passes {
             Pass::SmoothDown => &self.smooth_down,
             Pass::Sculpt => &self.sculpt,
             Pass::Picture => &self.picture,
+            Pass::Roads => &self.roads,
         }
     }
 
@@ -178,6 +204,32 @@ impl Passes {
                 view(5, views.own_map),
                 view(6, views.painted_mask),
                 view(7, views.picture),
+            ],
+        })
+    }
+
+    pub fn road_group(
+        &self,
+        gpu: &Gpu,
+        parameters: &wgpu::Buffer,
+        [below, result]: [&wgpu::TextureView; 2],
+        [pieces, tiles]: [&wgpu::Buffer; 2],
+    ) -> wgpu::BindGroup {
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("roads"),
+            layout: &self.road_layout,
+            entries: &[
+                slot(0, parameters, size_of::<Parameters>()),
+                view(1, below),
+                view(2, result),
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: pieces.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: tiles.as_entire_binding(),
+                },
             ],
         })
     }
@@ -251,6 +303,16 @@ fn storage(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEn
         access: wgpu::StorageTextureAccess::WriteOnly,
         format,
         view_dimension: wgpu::TextureViewDimension::D2,
+    };
+    layout_entry(binding, ty)
+}
+
+/// Numbers that a shader can look up, as many as there are.
+fn list(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    let ty = wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only: true },
+        has_dynamic_offset: false,
+        min_binding_size: None,
     };
     layout_entry(binding, ty)
 }

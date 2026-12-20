@@ -50,6 +50,7 @@ fn main() {
             terrain: &terrain,
             heights,
             pools: &[],
+            roads: &Default::default(),
             revision: 0,
         };
         let view = View {

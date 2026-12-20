@@ -4,20 +4,25 @@ mod camera;
 mod frame;
 mod ground;
 mod plants;
+mod roads;
 mod sky;
+mod structures;
 mod surfaces;
 mod timer;
 mod water;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use glam::{UVec2, Vec2, Vec4, vec4};
-use studio_core::{Gpu, HeightField, Id, Pool, Scene, Terrain, read_texture};
+use studio_core::{Gpu, HeightField, Id, Network, Pool, Scene, Terrain, read_texture};
 
 use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
 use ground::{Ground, Selection, texture_entry};
 use plants::{Plants, Targets};
+use roads::Roads;
 use sky::Sky;
+use structures::Built;
 use water::Water;
 
 pub use camera::Camera;
@@ -43,6 +48,9 @@ pub struct View {
     pub clear_air: bool,
     /// Seconds, for whatever moves in the wind.
     pub time: f32,
+    /// Draw everything as it is now, even if that takes longer. Pictures need it,
+    /// a window would rather keep moving.
+    pub settled: bool,
 }
 
 /// The outline of a brush on the ground.
@@ -64,6 +72,8 @@ pub struct World<'a> {
     pub heights: &'a HeightField,
     /// The water of the scene's lakes on this ground.
     pub pools: &'a [Pool],
+    /// Where its roads run and meet.
+    pub roads: &'a Arc<Network>,
     /// Another number whenever the heights have changed.
     pub revision: u64,
 }
@@ -76,6 +86,8 @@ pub struct Renderer {
     sky: Sky,
     ground: Ground,
     plants: Plants,
+    roads: Roads,
+    built: Built,
     water: Water,
     /// Stands where the light does not belong, in shadow passes.
     nothing: wgpu::BindGroup,
@@ -227,6 +239,14 @@ impl Renderer {
                 entries: &[],
             }),
             plants,
+            roads: Roads::new(gpu),
+            built: Built::new(
+                gpu,
+                [&scene_layout, &shadow_layout],
+                LIGHT_FORMAT,
+                DEPTH_FORMAT,
+                SAMPLES,
+            ),
             frame,
             frame_group,
             light_group,
@@ -276,7 +296,8 @@ impl Renderer {
         };
         gpu.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
-        self.plants.census(gpu, &world)
+        self.roads.follow(gpu, world.roads);
+        self.plants.census(gpu, &world, &self.roads.lists)
     }
 
     /// The forms of every plant, rock and model that was loaded.
@@ -316,7 +337,10 @@ impl Renderer {
         let mut views = vec![&seen];
         views.extend(&casting);
         let batches = self.ground.upload(gpu, &views);
-        self.ground.show(gpu, world.terrain);
+        self.roads.follow(gpu, world.roads);
+        self.ground.show(gpu, world.terrain, &self.roads.lists);
+        self.built
+            .follow(gpu, world.roads, heights, world.revision, view.settled);
         self.water.upload(gpu, world.pools);
 
         let uniforms = FrameUniforms {
@@ -356,8 +380,15 @@ impl Renderer {
         );
         let pixels = size.y as f32 / (2.0 * half_height);
         let volumes = (&visible, &cascades[..]);
-        self.plants
-            .grow(gpu, encoder, &world, camera.eye, volumes, pixels);
+        self.plants.grow(
+            gpu,
+            encoder,
+            &world,
+            &self.roads.lists,
+            camera.eye,
+            volumes,
+            pixels,
+        );
         for (index, (map, batch)) in self.shadow_maps.iter().zip(&batches[1..]).enumerate() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadows"),
@@ -375,6 +406,9 @@ impl Renderer {
             pass.set_bind_group(2, &self.nothing, &[]);
             pass.set_bind_group(3, self.plants.group(), &[]);
             self.ground.draw_shadow(&mut pass, batch);
+            let seen = Volume::new(cascades[index].matrix);
+            self.built
+                .draw_shadow(&mut pass, camera.eye, &seen, index as u32);
             self.plants.draw_shadow(&mut pass, index);
         }
 
@@ -403,6 +437,7 @@ impl Renderer {
         pass.set_bind_group(2, &self.light_group, &[]);
         pass.set_bind_group(3, self.plants.group(), &[]);
         self.ground.draw(&mut pass, &batches[0]);
+        self.built.draw(&mut pass, camera.eye, &visible);
         self.plants.draw(&mut pass);
         self.water.draw(&mut pass, world.scene.sea.is_some());
         pass.set_pipeline(&self.sky_pipeline);
@@ -430,7 +465,12 @@ impl Renderer {
         );
         let target = texture.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        self.draw(gpu, &mut encoder, world, view, size, None);
+        // A picture shows everything as it is.
+        let view = View {
+            settled: true,
+            ..view.clone()
+        };
+        self.draw(gpu, &mut encoder, world, &view, size, None);
         self.show(&mut encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("picture"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

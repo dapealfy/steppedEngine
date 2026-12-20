@@ -5,27 +5,35 @@
 
 mod brush;
 mod command;
+mod course;
 mod gpu;
 mod lake;
 mod layer;
+mod network;
 mod picture;
 mod planting;
 pub mod project;
 mod raster;
 mod readback;
+mod road;
+pub mod route;
 mod scene;
 pub mod sites;
+pub mod structures;
 mod terrain;
 
 pub use brush::{Stamp, Stroke, Touch};
 pub use command::{Command, CommandError, Document, Outcome};
+pub use course::{Course, Piece, Station, right_of};
 pub use gpu::Gpu;
 pub use lake::{Lake, Pool};
 pub use layer::*;
+pub use network::{CORNER, Junction, Near, Network, PackedPiece, Tiles, Way, mark, rounded};
 pub use planting::{
     BUILT_IN, BuiltIn, Group, Import, Object, Planting, Share, find_built_in, key_for,
 };
 pub use raster::{Area, Raster, Tile};
 pub use readback::read_texture;
+pub use road::{Road, RoadKind, RoadPoint};
 pub use scene::{Scene, Sun};
-pub use terrain::{Atlas, HeightField, Terrain};
+pub use terrain::{Atlas, HeightField, PIECES, Terrain};

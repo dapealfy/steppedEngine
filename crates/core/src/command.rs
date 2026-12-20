@@ -4,8 +4,8 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use crate::{
-    Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Object, Planting, Raster, Scene,
-    Setting, Sun, Tile,
+    Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Object, Planting, Raster, Road,
+    Scene, Setting, Sun, Tile,
 };
 
 /// One change to a scene. Buttons, brush strokes and AI requests all become commands.
@@ -39,6 +39,11 @@ pub enum Command {
     /// Replaces the lake that has the same ID.
     SetLake(Lake),
     RemoveLake(Id),
+    /// Builds a road, and lets the ground come to meet it. The scene chooses the ID.
+    AddRoad(Road),
+    /// Replaces the road that has the same ID.
+    SetRoad(Road),
+    RemoveRoad(Id),
     /// Lets something grow by rules. The scene chooses the ID.
     AddPlanting(Planting),
     /// Replaces the planting that has the same ID.
@@ -83,6 +88,9 @@ impl Command {
             Self::AddLake(_) => "Add a lake",
             Self::SetLake(_) => "Change a lake",
             Self::RemoveLake(_) => "Delete a lake",
+            Self::AddRoad(_) => "Build a road",
+            Self::SetRoad(_) => "Change a road",
+            Self::RemoveRoad(_) => "Delete a road",
             Self::AddPlanting(_) => "Add plants or rocks",
             Self::SetPlanting(_) => "Change plants or rocks",
             Self::RemovePlanting(_) => "Delete plants or rocks",
@@ -101,6 +109,7 @@ impl Command {
             (Self::SetSun(_), Self::SetSun(_)) | (Self::SetSea(_), Self::SetSea(_)) => true,
             (Self::SetLayer(a), Self::SetLayer(b)) => a.id == b.id,
             (Self::SetLake(a), Self::SetLake(b)) => a.id == b.id,
+            (Self::SetRoad(a), Self::SetRoad(b)) => a.id == b.id,
             (Self::SetPlanting(a), Self::SetPlanting(b)) => a.id == b.id,
             (Self::SetObject(a), Self::SetObject(b)) => a.id == b.id,
             _ => false,
@@ -190,6 +199,27 @@ impl Command {
                 scene.lakes.remove(find_lake(scene, id)?);
                 None
             }
+            Self::AddRoad(mut road) => {
+                check_road(&mut road)?;
+                if scene.roads.len() >= Scene::MAX_ROADS {
+                    return Err(CommandError::TooMany("roads", Scene::MAX_ROADS));
+                }
+                road.id = scene.next_id();
+                let id = road.id;
+                scene.roads.push(road);
+                Some(id)
+            }
+            Self::SetRoad(mut road) => {
+                check_road(&mut road)?;
+                let index = find_road(scene, road.id)?;
+                let id = road.id;
+                scene.roads[index] = road;
+                Some(id)
+            }
+            Self::RemoveRoad(id) => {
+                scene.roads.remove(find_road(scene, id)?);
+                None
+            }
             Self::AddPlanting(mut planting) => {
                 check_planting(&mut planting, scene, resolution)?;
                 if scene.plantings.len() >= Scene::MAX_PLANTINGS {
@@ -262,6 +292,7 @@ impl Command {
         if scene.tiles().count() > Scene::MAX_TILES {
             return Err(CommandError::TooMuchPaint);
         }
+        check_lengths(scene)?;
         Ok(Outcome { id })
     }
 }
@@ -296,6 +327,10 @@ pub enum CommandError {
     NoSuchAsset(String),
     /// A planting needs from one to [`Planting::MAX_MIX`] assets.
     WrongMix(String),
+    /// A road needs from 2 to [`Road::MAX_POINTS`] points.
+    WrongPoints(String),
+    /// All roads together are longer than [`Scene::MAX_ROAD_LENGTH`].
+    TooMuchRoad,
     KeyTaken(String),
     /// The model can't go while something uses it.
     InUse(String),
@@ -348,6 +383,14 @@ impl fmt::Display for CommandError {
                     "{name}: it needs from 1 to {most} assets, and not all of them may have a share of 0"
                 )
             }
+            Self::WrongPoints(name) => {
+                let most = Road::MAX_POINTS;
+                write!(f, "{name}: a road needs from 2 to {most} points")
+            }
+            Self::TooMuchRoad => {
+                let most = Scene::MAX_ROAD_LENGTH / 1000.0;
+                write!(f, "a scene holds {most} km of roads")
+            }
             Self::KeyTaken(key) => write!(f, "there already is an asset called {key}"),
             Self::InUse(name) => write!(
                 f,
@@ -393,6 +436,7 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
     }
     scene.lakes.iter().try_for_each(check_lake)?;
     for (what, count, most) in [
+        ("roads", scene.roads.len(), Scene::MAX_ROADS),
         ("plantings", scene.plantings.len(), Scene::MAX_PLANTINGS),
         ("objects", scene.objects.len(), Scene::MAX_OBJECTS),
         ("imported models", scene.imports.len(), Scene::MAX_IMPORTS),
@@ -401,6 +445,8 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
             return Err(CommandError::TooMany(what, most));
         }
     }
+    scene.roads.iter_mut().try_for_each(check_road)?;
+    check_lengths(scene)?;
     let mut keys = HashSet::new();
     for key in scene.imports.iter().map(|import| &import.key) {
         if crate::find_built_in(key).is_some() || !keys.insert(key) {
@@ -418,6 +464,7 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
     let mut seen = HashSet::new();
     let ids: Vec<Id> = (scene.layers.iter().map(|it| it.id))
         .chain(scene.lakes.iter().map(|it| it.id))
+        .chain(scene.roads.iter().map(|it| it.id))
         .chain(scene.plantings.iter().map(|it| it.id))
         .chain(scene.objects.iter().map(|it| it.id))
         .chain(scene.imports.iter().map(|it| it.id))
@@ -435,6 +482,40 @@ fn find_lake(scene: &Scene, id: Id) -> Result<usize, CommandError> {
     let mut lakes = scene.lakes.iter();
     let found = lakes.position(|lake| lake.id == id);
     found.ok_or(CommandError::NoSuchLake(id))
+}
+
+fn find_road(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut roads = scene.roads.iter();
+    let found = roads.position(|road| road.id == id);
+    found.ok_or(CommandError::NoSuch("road", id))
+}
+
+fn check_road(road: &mut Road) -> Result<(), CommandError> {
+    let name = road.name.clone();
+    if !(2..=Road::MAX_POINTS).contains(&road.points.len()) {
+        return Err(CommandError::WrongPoints(name));
+    }
+    for point in &road.points {
+        for at in point.place.to_array() {
+            check(format!("{name}: place"), at, -Scene::REACH..=Scene::REACH)?;
+        }
+        check(format!("{name}: height"), point.height, Road::HEIGHTS)?;
+    }
+    for setting in road.settings() {
+        check_setting(&name, setting)?;
+    }
+    Ok(())
+}
+
+/// Keeps what follows from the roads within bounds.
+fn check_lengths(scene: &Scene) -> Result<(), CommandError> {
+    let spans = scene.roads.iter().flat_map(|road| road.points.windows(2));
+    let whole: f32 = spans.map(|it| it[0].place.distance(it[1].place)).sum();
+    if whole <= Scene::MAX_ROAD_LENGTH {
+        Ok(())
+    } else {
+        Err(CommandError::TooMuchRoad)
+    }
 }
 
 fn find_planting(scene: &Scene, id: Id) -> Result<usize, CommandError> {
@@ -706,7 +787,9 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Crater, LayerKind, MaskBy, MaskRule, Mountain, Smoothing, Terraces};
+    use crate::{
+        Crater, LayerKind, MaskBy, MaskRule, Mountain, RoadKind, RoadPoint, Smoothing, Terraces,
+    };
     use glam::{vec2, vec3};
 
     fn mountain() -> Layer {
@@ -787,7 +870,18 @@ mod tests {
         let first = scenes[0].layers[0].clone();
         // The layer gets the first new ID, and then come the others in turn.
         let new = |count: u32| Id(scenes[0].last_id + 1 + count);
-        let (lake_id, planting_id, object_id) = (new(1), new(2), new(3));
+        let (lake_id, planting_id, object_id, road_id) = (new(1), new(2), new(3), new(4));
+        let road = |height: f32| {
+            let point = |x: f32| RoadPoint {
+                place: vec2(x, 0.0),
+                height,
+                bridge: false,
+            };
+            Road {
+                id: road_id,
+                ..Road::new(RoadKind::Main, vec![point(0.0), point(80.0)])
+            }
+        };
         let object = |turn: f32| Object {
             id: object_id,
             name: "Gate".into(),
@@ -832,6 +926,9 @@ mod tests {
             Command::AddObject(object(0.0)),
             Command::SetObject(object(90.0)),
             Command::RemoveObject(object_id),
+            Command::AddRoad(road(3.0)),
+            Command::SetRoad(road(4.0)),
+            Command::RemoveRoad(road_id),
         ] {
             document.apply(command).unwrap();
             assert_ne!(Some(document.scene()), scenes.last());

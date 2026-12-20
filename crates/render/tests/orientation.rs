@@ -18,6 +18,7 @@ fn picture(scene: &Scene, camera: Camera) -> Vec<[u8; 4]> {
         terrain: &terrain,
         heights: terrain.heights(),
         pools: &[],
+        roads: &Default::default(),
         revision: 0,
     };
     let view = View {

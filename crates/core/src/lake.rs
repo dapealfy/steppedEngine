@@ -35,6 +35,14 @@ pub struct Pool {
     pub strips: Vec<[Vec2; 2]>,
 }
 
+impl Pool {
+    /// Whether there is water above a place, or just below its shore.
+    pub fn covers(&self, place: Vec2) -> bool {
+        let inside = |[low, high]: &[Vec2; 2]| place.cmpge(*low).all() && place.cmple(*high).all();
+        self.strips.iter().any(inside)
+    }
+}
+
 impl Lake {
     /// Higher than any brim, to find out how much a hollow holds.
     pub const BRIM: f32 = f32::INFINITY;

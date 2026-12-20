@@ -17,6 +17,7 @@ use wgpu::util::DeviceExt;
 
 use crate::World;
 use crate::frame::{Cascade, SHADOW_SIZE, Volume};
+use crate::roads::Lists;
 
 /// The camera and the nearest three shadow maps. These numbers match growth.wgsl.
 pub const VIEWS: usize = 4;
@@ -174,6 +175,7 @@ struct Known {
     ground: u64,
     pools: Option<Vec<Pool>>,
     heights: Option<wgpu::Texture>,
+    roads: Option<wgpu::Buffer>,
 }
 
 pub struct Plants {
@@ -451,6 +453,7 @@ impl Plants {
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
         world: &World<'_>,
+        roads: &Lists,
         eye: Vec3,
         (camera, cascades): (&Volume, &[Cascade]),
         pixels: f32,
@@ -469,7 +472,7 @@ impl Plants {
         queue.write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
         queue.write_buffer(&self.buffers.tiles, 0, bytemuck::cast_slice(&tiles));
 
-        self.prepare_groups(gpu, world.terrain);
+        self.prepare_groups(gpu, world.terrain, roads);
         encoder.clear_buffer(&self.buffers.counters, 0, None);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("grow plants"),
@@ -513,9 +516,9 @@ impl Plants {
     /// About how many of each planting there are in the whole world, at
     /// several hundred thousand places looked up. Expects the frame to know
     /// the world.
-    pub fn census(&mut self, gpu: &Gpu, world: &World<'_>) -> Vec<(Id, u64)> {
+    pub fn census(&mut self, gpu: &Gpu, world: &World<'_>, roads: &Lists) -> Vec<(Id, u64)> {
         self.follow(gpu, world);
-        self.prepare_groups(gpu, world.terrain);
+        self.prepare_groups(gpu, world.terrain, roads);
         let growth = self.growth(world, [[Vec4::W; 6]; VIEWS], 1.0);
         gpu.queue
             .write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
@@ -865,11 +868,15 @@ impl Plants {
         tiles
     }
 
-    fn prepare_groups(&mut self, gpu: &Gpu, terrain: &Terrain) {
+    fn prepare_groups(&mut self, gpu: &Gpu, terrain: &Terrain, roads: &Lists) {
         let device = &gpu.device;
         let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
         if self.known.heights.as_ref() != Some(terrain.height_map()) {
             self.known.heights = Some(terrain.height_map().clone());
+            self.maps = None;
+        }
+        if self.known.roads.as_ref() != Some(&roads.pieces) {
+            self.known.roads = Some(roads.pieces.clone());
             self.maps = None;
         }
         use wgpu::BindingResource::{Sampler, TextureView};
@@ -885,6 +892,8 @@ impl Plants {
                     Sampler(&self.surface_sampler),
                     TextureView(&lakes),
                     TextureView(&pages),
+                    roads.pieces.as_entire_binding(),
+                    roads.tiles.as_entire_binding(),
                 ],
             ));
         }
@@ -1334,6 +1343,8 @@ impl Passes {
                 entry(2, filtering),
                 texture(3, false, D2),
                 texture(4, false, D2Array),
+                buffer(5, read),
+                buffer(6, read),
             ],
         );
         let rules_layout = layout(
@@ -1362,7 +1373,9 @@ impl Passes {
             concat!(
                 include_str!("shaders/frame.wgsl"),
                 include_str!("../../core/src/terrain/noise.wgsl"),
+                include_str!("../../core/src/terrain/pieces.wgsl"),
                 include_str!("shaders/growth.wgsl"),
+                include_str!("shaders/lookup.wgsl"),
                 include_str!("shaders/grow.wgsl"),
             ),
         );

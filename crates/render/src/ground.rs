@@ -9,6 +9,7 @@ use studio_core::{Gpu, HeightField, Terrain};
 use wgpu::util::DeviceExt;
 
 use crate::frame::Volume;
+use crate::roads::Lists;
 use crate::surfaces::Surfaces;
 
 /// Quads a side of a patch. Matches ground.wgsl. The nearest are half a metre
@@ -166,8 +167,9 @@ pub struct Batch {
 pub struct Ground {
     /// Layout of the terrain maps, bind group 1.
     pub layout: wgpu::BindGroupLayout,
-    /// The maps of the terrain drawn last, and the height map they belong to.
-    maps: Option<(wgpu::Texture, wgpu::BindGroup)>,
+    /// The maps of the terrain drawn last, and the height map and the roads they
+    /// belong to.
+    maps: Option<(wgpu::Texture, wgpu::Buffer, wgpu::BindGroup)>,
     surface_sampler: wgpu::Sampler,
     surfaces: Surfaces,
     ground: wgpu::RenderPipeline,
@@ -211,6 +213,9 @@ impl Ground {
                         min_binding_size: None,
                     },
                 ),
+                list(7),
+                list(8),
+                list(9),
             ],
         });
         let source = concat!(
@@ -218,7 +223,10 @@ impl Ground {
             include_str!("shaders/atmosphere.wgsl"),
             include_str!("shaders/light.wgsl"),
             include_str!("shaders/noise.wgsl"),
+            include_str!("../../core/src/terrain/pieces.wgsl"),
             include_str!("shaders/surfaces.wgsl"),
+            include_str!("shaders/lookup.wgsl"),
+            include_str!("shaders/roads.wgsl"),
             include_str!("shaders/ground.wgsl"),
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -320,13 +328,13 @@ impl Ground {
         Ok(())
     }
 
-    /// Chooses the terrain that the next draws show.
-    pub fn show(&mut self, gpu: &Gpu, terrain: &Terrain) {
+    /// Chooses the terrain that the next draws show, with its roads.
+    pub fn show(&mut self, gpu: &Gpu, terrain: &Terrain, roads: &Lists) {
         let heights = terrain.height_map();
         if self
             .maps
             .as_ref()
-            .is_some_and(|(shown, _)| shown == heights)
+            .is_some_and(|(shown, laid, _)| shown == heights && *laid == roads.pieces)
         {
             return;
         }
@@ -363,9 +371,21 @@ impl Ground {
                     binding: 6,
                     resource: self.surfaces.materials.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: roads.pieces.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: roads.tiles.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: roads.marks.as_entire_binding(),
+                },
             ],
         });
-        self.maps = Some((heights.clone(), group));
+        self.maps = Some((heights.clone(), roads.pieces.clone(), group));
     }
 
     /// Uploads the patches of several views. Each view but the first is drawn
@@ -401,7 +421,7 @@ impl Ground {
     }
 
     /// Draws the terrain and the walls around it. Expects the frame and the
-    /// light to be bound.
+    /// light to be bound, and leaves the maps of the ground bound.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
         pass.set_pipeline(&self.ground);
         self.draw_patches(pass, batch);
@@ -416,7 +436,7 @@ impl Ground {
     }
 
     fn draw_patches(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
-        let maps = self.maps.as_ref().map(|(_, group)| group);
+        let maps = self.maps.as_ref().map(|(.., group)| group);
         pass.set_bind_group(1, maps, &[]);
         pass.set_vertex_buffer(0, self.patches.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
@@ -463,6 +483,18 @@ fn for_shading(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntr
 }
 
 /// A stack of textures with one layer for every scan.
+/// Numbers that the shading looks up.
+fn list(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    for_shading(
+        binding,
+        wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+    )
+}
+
 fn scans(binding: u32) -> wgpu::BindGroupLayoutEntry {
     for_shading(
         binding,

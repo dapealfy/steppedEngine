@@ -22,10 +22,17 @@ impl Gpu {
             | wgpu::Features::TEXTURE_COMPRESSION_BC
             | wgpu::Features::INDIRECT_FIRST_INSTANCE;
         let required_features = adapter.features() & wanted;
+        // Growing plants around roads takes more lists than the usual eight.
+        let most = adapter.limits().max_storage_buffers_per_shader_stage;
+        let required_limits = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: most.min(12),
+            ..Default::default()
+        };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("Terrain Studio"),
                 required_features,
+                required_limits,
                 ..Default::default()
             }))?;
         Ok(Self {

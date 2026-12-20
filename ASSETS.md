@@ -27,6 +27,12 @@ All of them come from [Poly Haven](https://polyhaven.com) and are [CC0](https://
 | snow_02, snow_field_aerial | snow | Rob Tuytel |
 | palm_tree_bark | coconut palms | Dimitrios Savva, Rico Cilliers |
 | chinese_hackberry_bark | broad-leaved trees | Charlotte Baglioni |
+| tarred_gravel, aerial_asphalt_01 | asphalt, up close and from further away | Dimitrios Savva; Rob Tuytel |
+| asphalt_02 | old, cracked asphalt | Rob Tuytel |
+| asphalt_pit_lane | patches of fresh asphalt | Dimitrios Savva |
+| road_damaged | potholes | Dimitrios Savva |
+| concrete_pavers | pavements in towns | Amal Kumar |
+| dirty_concrete | kerbs, gutters, bridges | Rob Tuytel |
 
 | Models | Used for | By |
 | --- | --- | --- |
