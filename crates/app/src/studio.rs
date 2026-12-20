@@ -1,15 +1,20 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui_wgpu::ScreenDescriptor;
-use glam::{UVec2, uvec2, vec2};
+use glam::{UVec2, Vec3, uvec2, vec2, vec3};
 use serde_json::json;
-use studio_core::{Command, CommandError, Document, Gpu, HeightField, Id, Lake, Pool, Scene};
+use studio_core::{
+    Command, CommandError, Document, Gpu, HeightField, Id, Lake, Object, Pool, Scene,
+};
+use studio_mcp::{Reply, oneshot};
 use studio_render::{GpuTimer, Renderer, View, World};
 
 use crate::brush::{self, Brush, Hand, Pointer, Tool};
-use crate::files::FileAction;
+use crate::files::{self, FileAction};
 use crate::ground::Ground;
+use crate::models::Importing;
 use crate::navigate::{self, ViewState};
 use crate::perf::{Frame, Meter};
 use crate::ui::{self, Action, Workbench};
@@ -31,7 +36,16 @@ pub struct Studio {
     message: Option<Message>,
     /// What to tell MCP clients, if the server runs.
     pub setup: Option<Setup>,
+    /// The models of the project that the renderer has, if it has the library.
+    loaded: Option<Vec<(String, PathBuf)>>,
+    pictures: HashMap<String, egui::TextureHandle>,
+    counts: HashMap<String, u32>,
+    /// Models on their way, and who waits for them.
+    importing: Vec<(Importing, Option<oneshot::Sender<Reply>>)>,
     meter: Meter,
+    /// Seconds that the wind has blown. It stands still while nothing is drawn, or
+    /// plants would jump whenever an idle window is drawn anew.
+    wind: f32,
     pub renderer: Renderer,
     timer: Option<GpuTimer>,
     ctx: egui::Context,
@@ -97,7 +111,12 @@ impl Studio {
             last_change: None,
             message: None,
             setup: None,
+            loaded: None,
+            pictures: HashMap::new(),
+            counts: HashMap::new(),
+            importing: Vec::new(),
             meter: Meter::default(),
+            wind: 0.0,
             renderer: Renderer::new(gpu, output_format),
             ground,
             document: Document::new(scene),
@@ -109,15 +128,111 @@ impl Studio {
 
     /// Loads textures and models. Without them the app works, but looks plain.
     pub fn load_library(&mut self, gpu: &Gpu) {
-        if let Err(problem) = self
-            .renderer
-            .load(gpu, &studio_assets::library_folder(), &[])
-        {
+        if let Err(problem) = self.take_models(gpu) {
             eprintln!("{problem}");
             self.tell(
                 "Textures are missing. Run scripts/fetch-assets.py, then cargo run --release --bin prepare-assets.".into(),
             );
         }
+    }
+
+    /// Gives the renderer the library and the models of the project.
+    fn take_models(&mut self, gpu: &Gpu) -> Result<(), String> {
+        let models = project_models(self.scene());
+        self.renderer
+            .load(gpu, &studio_assets::library_folder(), &models)?;
+        self.loaded = Some(models);
+        self.counts.clear();
+        for form in self.renderer.forms() {
+            *self.counts.entry(form.asset.clone()).or_default() += 1;
+        }
+        self.pictures.clear();
+        for portrait in self.renderer.portraits() {
+            let size = [portrait.side as usize; 2];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, &portrait.pixels);
+            let options = egui::TextureOptions::LINEAR;
+            let texture = self.ctx.load_texture(&portrait.asset, image, options);
+            self.pictures.insert(portrait.asset.clone(), texture);
+        }
+        Ok(())
+    }
+
+    /// Notices when models have come into the project or left it.
+    pub fn follow_models(&mut self, gpu: &Gpu) {
+        let current = project_models(self.document.scene());
+        if self
+            .loaded
+            .as_ref()
+            .is_some_and(|loaded| *loaded != current)
+            && let Err(problem) = self.take_models(gpu)
+        {
+            // Trying again in every frame would not help.
+            self.loaded = Some(current);
+            self.tell(format!("Could not load the models: {problem}"));
+        }
+    }
+
+    /// Begins to bring a model into the project. `reply` is told how it went.
+    pub fn import_model(
+        &mut self,
+        path: &Path,
+        name: Option<String>,
+        reply: Option<oneshot::Sender<Reply>>,
+    ) {
+        let importing = Importing::start(path, name, files::models_folder());
+        self.mention(&format!("Importing {}…", importing.name));
+        self.importing.push((importing, reply));
+    }
+
+    /// Takes in models that are ready. Returns whether there are any under way.
+    pub fn finish_imports(&mut self, gpu: &Gpu) -> bool {
+        let busy = !self.importing.is_empty();
+        while let Some(index) = self.importing.iter().position(|(it, _)| it.is_finished()) {
+            let (importing, reply) = self.importing.swap_remove(index);
+            let name = importing.name.clone();
+            let import = importing.finish(self.scene()).and_then(|import| {
+                let key = import.key.clone();
+                let command = Command::AddImport(import);
+                self.apply(command).map_err(|error| error.to_string())?;
+                self.follow_models(gpu);
+                Ok(key)
+            });
+            let answer = match import {
+                Ok(key) => {
+                    self.brush.shelf = studio_core::Group::Imported;
+                    self.mention(&format!("{name} is ready. You find it under Assets."));
+                    let import = self.scene().imports.iter().find(|it| it.key == key);
+                    let import = import.expect("it was just added");
+                    let [width, height, depth] = import.size.to_array();
+                    Reply {
+                        text: json!({
+                            "asset": key,
+                            "name": name,
+                            "metres": { "width": width, "height": height, "depth": depth },
+                            "triangles": import.triangles,
+                        })
+                        .to_string(),
+                        picture: None,
+                        failed: false,
+                    }
+                }
+                Err(problem) => {
+                    let problem = format!("Could not import {name}: {problem}");
+                    self.tell(problem.clone());
+                    Reply::failure(problem)
+                }
+            };
+            if let Some(reply) = reply {
+                // Nobody may be waiting any more.
+                let _ = reply.send(answer);
+            }
+        }
+        if let Some((importing, _)) = self.importing.first() {
+            let news = format!("Importing {}: {}", importing.name, importing.progress());
+            self.mention(&news);
+            self.ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        busy
     }
 
     /// Leaves the current scene for another one.
@@ -150,7 +265,13 @@ impl Studio {
 
     /// Changes the scene. A layer that this adds is selected.
     pub fn apply(&mut self, command: Command) -> Result<(), CommandError> {
-        let adds = matches!(command, Command::AddLayer { .. } | Command::AddLake(_));
+        let adds = matches!(
+            command,
+            Command::AddLayer { .. }
+                | Command::AddLake(_)
+                | Command::AddPlanting(_)
+                | Command::AddObject(_)
+        );
         let outcome = self.document.apply(command)?;
         if adds {
             self.selected = outcome.id;
@@ -235,10 +356,81 @@ impl Studio {
         }
     }
 
+    /// Puts an object where the user has clicked.
+    fn place_object(&mut self, pointer: Option<Pointer>) {
+        // Holding the button down is still one click.
+        let pressed = self.ctx.input(|input| input.pointer.primary_pressed());
+        let at = pointer
+            .filter(|it| it.pressed && pressed)
+            .and_then(|it| it.at);
+        let Some(at) = at else { return };
+        let asset = self.brush.asset.clone();
+        let count = self.scene().objects.len() as u32;
+        let forms = self.counts.get(&asset).copied().unwrap_or(1);
+        // Neighbours should not all look the same, unless they are buildings.
+        let built_in = studio_core::find_built_in(&asset).is_some();
+        let turn = if built_in {
+            (count * 137 % 360) as f32 - 180.0
+        } else {
+            0.0
+        };
+        let object = Object {
+            id: Id::default(),
+            name: ui::name_of(self.scene(), &asset),
+            asset,
+            form: count % forms,
+            place: vec2(at.x, at.z),
+            above: 0.0,
+            turn: vec3(0.0, turn, 0.0),
+            scale: 1.0,
+        };
+        if let Err(error) = self.apply(Command::AddObject(object)) {
+            self.tell(error.to_string());
+        }
+    }
+
+    /// Selects the object that a ray from the camera meets first.
+    fn pick(&mut self, ray: Vec3) {
+        let eye = self.view.camera.eye;
+        let ray = ray.normalize();
+        let ground = self.heights().raycast(eye, ray, 20_000.0);
+        // What stands in a meadow still shows above the ground behind it.
+        let furthest = ground.map_or(f32::MAX, |at| at.distance(eye) + 1.0);
+        let forms = self.renderer.forms();
+        let hits = self.scene().objects.iter().filter_map(|object| {
+            let own = forms.iter().filter(|form| form.asset == object.asset);
+            let own: Vec<_> = own.collect();
+            let form = own.get(object.form as usize % own.len().max(1))?;
+            let height = self.heights().height(object.place.x, object.place.y) + object.above;
+            let place = vec3(object.place.x, height, object.place.y);
+            // Into the object's own space, where its box is straight.
+            let back = studio_render::turn(object.turn).conjugate();
+            let from = back * (eye - place) / object.scale;
+            let along = back * ray / object.scale;
+            let one = (Vec3::from(form.low) - from) / along;
+            let other = (Vec3::from(form.high) - from) / along;
+            let enter = one.min(other).max_element().max(0.0);
+            let leave = one.max(other).min_element();
+            (enter <= leave && enter < furthest).then_some((enter, object.id))
+        });
+        let nearest = hits.min_by(|a, b| a.0.total_cmp(&b.0));
+        match nearest {
+            Some((_, id)) => self.selected = Some(id),
+            // A click into the open puts an object down, but nothing else.
+            None => {
+                let scene = self.document.scene();
+                self.selected.take_if(|id| scene.object(*id).is_some());
+            }
+        }
+    }
+
     /// Lets the brush do what the pointer asks for.
     fn sculpt(&mut self, gpu: &Gpu, pointer: Option<Pointer>) {
         if self.brush.tool == Some(Tool::Lake) {
             return self.fill_hollow(pointer);
+        }
+        if self.brush.tool == Some(Tool::Place) {
+            return self.place_object(pointer);
         }
         let seconds = self.ctx.input(|input| input.stable_dt.min(0.1));
         let made = self.hand.work(
@@ -274,8 +466,12 @@ impl Studio {
         self.last_change = None;
         // What was selected may be gone.
         let scene = self.document.scene();
-        self.selected
-            .take_if(|id| scene.layer(*id).is_none() && scene.lake(*id).is_none());
+        self.selected.take_if(|id| {
+            scene.layer(*id).is_none()
+                && scene.lake(*id).is_none()
+                && scene.planting(*id).is_none()
+                && scene.object(*id).is_none()
+        });
     }
 
     /// Moves the camera along the path that measurements use.
@@ -285,6 +481,7 @@ impl Studio {
 
     /// Draws the scene alone, without the interface.
     pub fn picture(&mut self, gpu: &Gpu, size: UVec2) -> Vec<u8> {
+        self.follow_models(gpu);
         let world = World {
             scene: self.document.scene(),
             terrain: self.ground.shown(),
@@ -314,10 +511,13 @@ impl Studio {
         let gpu_ms = self.timer.as_mut().and_then(|timer| timer.take(gpu));
 
         let time = input.time.unwrap_or_default();
+        self.wind += interval.unwrap_or_default();
         self.message.take_if(|message| message.until <= time);
         let (mut commands, mut actions) = (Vec::new(), Vec::new());
         let mut pointer = None;
         let mut viewport = egui::Rect::NOTHING;
+        let mut clicked = None;
+        self.finish_imports(gpu);
         let mut output = self.ctx.run_ui(input, |ui| {
             let mut bench = Workbench {
                 document: &self.document,
@@ -333,6 +533,9 @@ impl Studio {
                     .as_ref()
                     .map(|message| (message.text.as_str(), message.calm)),
                 setup: self.setup.as_ref(),
+                pictures: &self.pictures,
+                counts: &self.counts,
+                clicked: &mut clicked,
                 commands: &mut commands,
                 actions: &mut actions,
             };
@@ -350,6 +553,10 @@ impl Studio {
             }
         }
         self.sculpt(gpu, pointer);
+        if let Some(ray) = clicked {
+            self.pick(ray);
+        }
+        self.follow_models(gpu);
         let dragging = self.ctx.input(|input| input.pointer.any_down());
         if self.ground.follow(gpu, self.document.scene(), dragging) {
             self.ctx.request_repaint();
@@ -371,7 +578,7 @@ impl Studio {
             grid: self.view.grid,
             brush: brush::ring(&self.brush, pointer),
             clear_air: false,
-            time: self.ctx.input(|input| input.time) as f32,
+            time: self.wind,
         };
         let world = World {
             scene: self.document.scene(),
@@ -446,6 +653,14 @@ impl Studio {
             files,
         }
     }
+}
+
+/// The models that a scene brings along: what it calls them, and their files.
+fn project_models(scene: &Scene) -> Vec<(String, PathBuf)> {
+    let imports = scene.imports.iter();
+    imports
+        .map(|import| (import.key.clone(), import.path.clone()))
+        .collect()
 }
 
 impl ui::Land for Ground {
@@ -590,7 +805,7 @@ mod tests {
     }
 
     /// The middle of the view.
-    const MIDDLE: Pos2 = pos2(610.0, 352.0);
+    const MIDDLE: Pos2 = pos2(610.0, 332.0);
 
     /// Holds the main button down in the middle of the view for some frames.
     fn press_in_the_middle(rig: &mut Rig, frames: usize) {
@@ -673,6 +888,105 @@ mod tests {
         rig.press(Key::Z, Modifiers::COMMAND);
         assert!(rig.studio.ground.pools().is_empty());
         assert_eq!(rig.studio.selected, None);
+    }
+
+    /// Loads the prepared plants and rocks, if this machine has them.
+    fn with_library(rig: &mut Rig) -> bool {
+        let folder = studio_assets::library_folder();
+        let ready = [studio_assets::library::FILE, studio_assets::ground::FILE];
+        let ready = ready.iter().all(|file| folder.join(file).is_file());
+        if ready {
+            rig.studio.load_library(&rig.gpu);
+            rig.frame(vec![]);
+        } else {
+            eprintln!("skipped, because there are no prepared assets");
+        }
+        ready
+    }
+
+    #[test]
+    fn a_click_places_an_object_and_another_one_selects_it() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        if !with_library(&mut rig) {
+            return;
+        }
+        rig.studio.brush.tool = Some(Tool::Place);
+        rig.studio.brush.asset = "boulder".into();
+        press_in_the_middle(&mut rig, 5);
+        let objects = &rig.studio.scene().objects;
+        assert_eq!(objects.len(), 1, "holding the button down is one click");
+        let object = objects[0].clone();
+        assert_eq!(object.name, "Boulder");
+        let camera = rig.studio.view.camera;
+        let middle = rig
+            .studio
+            .heights()
+            .raycast(camera.eye, camera.forward(), 9000.0);
+        let middle = middle.expect("the camera faces the ground");
+        assert!(object.place.distance(vec2(middle.x, middle.z)) < 3.0);
+        assert_eq!(rig.studio.selected, Some(object.id));
+
+        // From this far away a boulder is tiny, so the camera comes closer.
+        rig.studio.brush.tool = None;
+        rig.studio.selected = None;
+        let at = vec3(object.place.x, 0.8, object.place.y);
+        rig.studio.view.camera = studio_render::Camera::looking_at(at + vec3(4.0, 3.0, 6.0), at);
+        rig.frame(vec![]);
+        press_in_the_middle(&mut rig, 1);
+        assert_eq!(rig.studio.selected, Some(object.id));
+        let aside = MIDDLE + egui::vec2(-240.0, -120.0);
+        rig.frame(vec![Event::PointerMoved(aside)]);
+        rig.frame(vec![rig.button(aside, true)]);
+        rig.frame(vec![rig.button(aside, false)]);
+        rig.frame(vec![]);
+        assert_eq!(rig.studio.selected, None, "a click beside it lets go");
+
+        rig.press(Key::Z, Modifiers::COMMAND);
+        assert!(rig.studio.scene().objects.is_empty());
+    }
+
+    #[test]
+    fn an_imported_model_is_an_asset_like_any_other() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        if !with_library(&mut rig) {
+            return;
+        }
+        let folder = format!("terrain-studio-import-{}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Split gate.obj");
+        let text = "v 0 0 0\nv 2 0 0\nv 0 3 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
+        std::fs::write(&file, text).unwrap();
+        let import = |rig: &mut Rig, file: &Path| {
+            let (reply, mut answer) = oneshot::channel();
+            rig.studio.import_model(file, None, Some(reply));
+            for _ in 0..2000 {
+                rig.frame(vec![]);
+                if let Ok(answer) = answer.try_recv() {
+                    return answer;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("the import never ends");
+        };
+        let answer = import(&mut rig, &file);
+        assert!(!answer.failed, "{}", answer.text);
+        let answer: serde_json::Value = serde_json::from_str(&answer.text).unwrap();
+        assert_eq!(
+            (&answer["asset"], &answer["metres"]["height"]),
+            (&json!("split_gate"), &json!(3.0))
+        );
+        assert_eq!(rig.studio.counts["split_gate"], 1);
+        assert!(rig.studio.pictures.contains_key("split_gate"));
+        let missing = import(&mut rig, &folder.join("nothing.glb"));
+        assert!(missing.failed && missing.text.contains("nothing"));
+
+        // It goes when the step is undone, and comes back with it.
+        rig.press(Key::Z, Modifiers::COMMAND);
+        assert!(!rig.studio.counts.contains_key("split_gate"));
+        rig.press(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert!(rig.studio.counts.contains_key("split_gate"));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

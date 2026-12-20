@@ -9,9 +9,9 @@ use studio_render::Camera;
 use super::Workbench;
 
 /// How large the handles are, in points.
-const RING: f32 = 64.0;
-const ARROW: f32 = 84.0;
-const SQUARE: f32 = 92.0;
+pub(super) const RING: f32 = 64.0;
+pub(super) const ARROW: f32 = 84.0;
+pub(super) const SQUARE: f32 = 92.0;
 
 const PLAIN: Color32 = Color32::from_rgb(0xe8, 0xea, 0xec);
 const HELD: Color32 = Color32::from_rgb(0xff, 0xc8, 0x57);
@@ -38,9 +38,9 @@ pub struct Held {
 }
 
 /// Turns places in the world into places on the screen and back.
-struct Lens<'a> {
-    camera: &'a Camera,
-    rect: Rect,
+pub(super) struct Lens<'a> {
+    pub camera: &'a Camera,
+    pub rect: Rect,
 }
 
 impl Lens<'_> {
@@ -48,7 +48,7 @@ impl Lens<'_> {
         (self.camera.fov * 0.5).tan()
     }
 
-    fn on_screen(&self, place: Vec3) -> Option<Pos2> {
+    pub fn on_screen(&self, place: Vec3) -> Option<Pos2> {
         let offset = place - self.camera.eye;
         let ahead = offset.dot(self.camera.forward());
         if ahead < 0.2 {
@@ -61,8 +61,10 @@ impl Lens<'_> {
     }
 
     /// How many metres a point of the screen covers at a place.
-    fn metres(&self, place: Vec3) -> f32 {
-        let ahead = (place - self.camera.eye).dot(self.camera.forward()).max(0.2);
+    pub fn metres(&self, place: Vec3) -> f32 {
+        let ahead = (place - self.camera.eye)
+            .dot(self.camera.forward())
+            .max(0.2);
         ahead * self.half_height() / (0.5 * self.rect.height())
     }
 
@@ -132,7 +134,9 @@ pub fn show(ui: &Ui, viewport: &Response, bench: &mut Workbench<'_>) -> bool {
         let place = bench.view.place_under(at, viewport.rect, heights, None);
         let offset = place.map_or(Vec2::ZERO, |it| object.place - vec2(it.x, it.z));
         let from = match part {
-            Part::Ring => lens.on_plane(at, middle.y).map_or(0.0, |it| bearing(middle, it)),
+            Part::Ring => lens
+                .on_plane(at, middle.y)
+                .map_or(0.0, |it| bearing(middle, it)),
             _ => at.distance(centre).max(1.0),
         };
         bench.brush.held = Some(Held {
@@ -198,13 +202,20 @@ pub fn show(ui: &Ui, viewport: &Response, bench: &mut Workbench<'_>) -> bool {
         let head = vec![tip + up * 9.0, tip + side, tip - side];
         painter.add(Shape::convex_polygon(head, ink(Part::Arrow), Stroke::NONE));
     }
-    painter.line_segment([centre, square], Stroke::new(1.0, PLAIN.gamma_multiply(0.5)));
+    painter.line_segment(
+        [centre, square],
+        Stroke::new(1.0, PLAIN.gamma_multiply(0.5)),
+    );
     let shape = Rect::from_center_size(square, egui::vec2(11.0, 11.0));
     painter.rect_filled(shape, 2.0, ink(Part::Square));
     painter.circle_filled(centre, 8.0, Color32::from_black_alpha(90));
     painter.circle_filled(centre, 6.0, ink(Part::Middle));
     if active.is_some() {
-        let icon = if held.is_some() { CursorIcon::Grabbing } else { CursorIcon::Grab };
+        let icon = if held.is_some() {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::Grab
+        };
         ui.ctx().set_cursor_icon(icon);
     }
     active.is_some()

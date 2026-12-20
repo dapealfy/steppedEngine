@@ -271,7 +271,7 @@ impl ViewState {
     }
 
     /// Direction through a point of the viewport. It is one metre long ahead.
-    fn ray(&self, pointer: Pos2, viewport: Rect) -> Vec3 {
+    pub fn ray(&self, pointer: Pos2, viewport: Rect) -> Vec3 {
         let offset = pointer - viewport.center();
         let screen = vec2(offset.x, -offset.y) * 2.0 / vec2(viewport.width(), viewport.height());
         self.camera.ray(screen, viewport.aspect_ratio())

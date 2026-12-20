@@ -8,19 +8,21 @@ use serde_json::{Value, json};
 use studio_core::project::{self, tidy};
 use studio_core::sites::{self, Site, bearing, find_sites};
 use studio_core::{
-    Canvas, Command, Document, Gpu, HeightField, Heightmap, Id, Lake, Layer, LayerKind, MaskBy,
-    MaskRule, Picture, Raster, Scene, Stamp, Stroke, Sun, Touch,
+    BUILT_IN, Canvas, Command, Document, Gpu, HeightField, Heightmap, Id, Lake, Layer, LayerKind,
+    MaskBy, MaskRule, Object, Picture, Planting, Raster, Scene, Stamp, Stroke, Sun, Touch,
 };
 use studio_mcp::{
-    Bounds, Call, CaptureView, Edit, FindSites, LayerChange, PaintMask, Point, QueryTerrain, Reply,
-    SculptTool, SiteKind, Spot, StampName, ViewKind, WorldName, layer_to_json,
+    Bounds, Call, CaptureView, Edit, FindSites, ImportAsset, LayerChange, PaintMask, Point,
+    QueryTerrain, Reply, Scatter, SculptTool, SiteKind, Spot, StampName, UpdateObject, ViewKind,
+    WorldName, layer_to_json, oneshot, replace_assets,
 };
-use studio_render::{Camera, View, World};
+use studio_render::{Camera, Form, Renderer, View, World};
 
 use crate::brush::sculpting_layer;
 use crate::files::{Files, projects_folder};
 use crate::ground::Ground;
 use crate::studio::Studio;
+use crate::ui::name_of as asset_name;
 use crate::{map, navigate};
 
 /// How far below its rim a lake ends if nobody says otherwise, in metres.
@@ -74,6 +76,9 @@ impl Desk<'_> {
             Call::Undo(steps) => self.step(steps, true)?,
             Call::Redo(steps) => self.step(steps, false)?,
             Call::ListProjects => json!({ "projects": project_names() }),
+            Call::ListAssets => self.assets(),
+            // It takes a while, so the window answers once it is done: see `import`.
+            Call::ImportAsset(_) => return Err("models are imported beside other work".into()),
             Call::NewProject(new) => {
                 let scene = match (new.world, new.size) {
                     (WorldName::Level, size) => {
@@ -113,6 +118,52 @@ impl Desk<'_> {
             }
         };
         Ok((value, None))
+    }
+
+    /// Begins to bring a model into the project. The reply comes when it is there.
+    pub fn import(&mut self, wanted: &ImportAsset, reply: oneshot::Sender<Reply>) {
+        match find_file(&self.folders(), &wanted.file) {
+            Ok(path) => {
+                let name = wanted.name.clone();
+                self.studio.import_model(&path, name, Some(reply));
+            }
+            Err(problem) => drop(reply.send(Reply::failure(problem))),
+        }
+    }
+
+    /// Where files may come from.
+    fn folders(&self) -> Vec<PathBuf> {
+        let project = self.files.folder().map(Path::to_path_buf);
+        project.into_iter().chain(projects_folder()).collect()
+    }
+
+    /// Everything that can be scattered or placed.
+    fn assets(&self) -> Value {
+        let (scene, forms) = (self.studio.scene(), self.studio.renderer.forms());
+        let describe = |key: &str, name: &str, group: &str, density: Option<f32>| {
+            let own: Vec<&Form> = forms.iter().filter(|form| form.asset == key).collect();
+            let mut value = json!({ "asset": key, "name": name, "group": group });
+            if let Some(form) = own.first() {
+                let size = [0, 1, 2].map(|axis| form.high[axis] - form.low[axis]);
+                value["height"] = json!(tenth(size[1]));
+                value["width"] = json!(tenth(size[0].max(size[2])));
+                value["forms"] = json!(own.len());
+            }
+            if let Some(density) = density {
+                value["usual_density"] = json!(density);
+            }
+            value
+        };
+        let built_in = BUILT_IN.iter().map(|asset| {
+            let group = asset.group.label();
+            describe(asset.key, asset.name, group, Some(asset.density))
+        });
+        let imported = scene.imports.iter().map(|import| {
+            let mut value = describe(&import.key, &import.name, "Imported", None);
+            value["id"] = json!(import.id);
+            value
+        });
+        json!({ "assets": built_in.chain(imported).collect::<Vec<_>>() })
     }
 
     /// Nothing unsaved may get lost, whoever made it.
@@ -183,6 +234,8 @@ impl Desk<'_> {
             "sea_level": scene.sea,
             "layers_from_bottom_to_top": layers,
             "lakes": lakes,
+            "plantings": scene.plantings.iter().map(describe_planting).collect::<Vec<_>>(),
+            "objects": describe_objects(scene),
             "next_undo": studio.document.can_undo(),
             "next_redo": studio.document.can_redo(),
         });
@@ -482,21 +535,19 @@ impl Desk<'_> {
     ) -> Result<(Vec<Value>, Value), String> {
         let before = self.before();
         let several = edits.len() > 1;
-        let folders: Vec<PathBuf> = self
-            .files
-            .folder()
-            .map(Path::to_path_buf)
-            .into_iter()
-            .chain(projects_folder())
-            .collect();
+        let folders = self.folders();
         let Studio {
-            document, ground, ..
+            document,
+            ground,
+            renderer,
+            ..
         } = &mut *self.studio;
         let done = document.group(name, |document| {
             let mut maker = Maker {
                 gpu: self.gpu,
                 document,
                 ground,
+                renderer,
                 folders: &folders,
             };
             let make = |(index, edit): (usize, &Edit)| {
@@ -545,6 +596,7 @@ struct Maker<'a> {
     gpu: &'a Gpu,
     document: &'a mut Document,
     ground: &'a mut Ground,
+    renderer: &'a mut Renderer,
     /// Where files may come from.
     folders: &'a [PathBuf],
 }
@@ -577,7 +629,7 @@ impl Maker<'_> {
             Edit::Sculpt(sculpt) => self.sculpt(sculpt),
             Edit::PaintMask(paint) => self.paint_mask(paint),
             Edit::ImportHeightmap(import) => {
-                let path = self.find_file(&import.file)?;
+                let path = find_file(self.folders, &import.file)?;
                 let (picture, bits) = Picture::read(&path)
                     .map_err(|problem| format!("can't read {}: {problem}", import.file))?;
                 let mut layer = Layer::new(LayerKind::Heightmap(Heightmap {
@@ -647,10 +699,16 @@ impl Maker<'_> {
             }
             Edit::UpdateObject(update) => {
                 let id = Id(update.id);
-                let lake = self.document.scene().lake(id);
-                let mut lake = lake
-                    .ok_or_else(|| format!("there is no lake {}", update.id))?
-                    .clone();
+                let scene = self.document.scene();
+                if let Some(planting) = scene.planting(id).cloned() {
+                    return self.update_planting(planting, update);
+                }
+                if let Some(object) = scene.object(id).cloned() {
+                    return self.update_object(object, update);
+                }
+                let lake = scene.lake(id).cloned();
+                let nothing = || format!("there is no lake, planting or object {}", update.id);
+                let mut lake = lake.ok_or_else(nothing)?;
                 if let Some(name) = &update.name {
                     lake.name.clone_from(name);
                 }
@@ -664,8 +722,42 @@ impl Maker<'_> {
                 Ok(self.lake(id))
             }
             Edit::DeleteObject(delete) => {
-                self.apply(Command::RemoveLake(Id(delete.id)))?;
+                let (id, scene) = (Id(delete.id), self.document.scene());
+                let command = if scene.planting(id).is_some() {
+                    Command::RemovePlanting(id)
+                } else if scene.object(id).is_some() {
+                    Command::RemoveObject(id)
+                } else if scene.imports.iter().any(|import| import.id == id) {
+                    Command::RemoveImport(id)
+                } else if scene.lake(id).is_some() {
+                    Command::RemoveLake(id)
+                } else {
+                    return Err(format!(
+                        "there is nothing with the ID {} to delete",
+                        delete.id
+                    ));
+                };
+                self.apply(command)?;
                 Ok(json!({ "deleted": delete.id }))
+            }
+            Edit::Scatter(scatter) => self.scatter(scatter),
+            Edit::PlaceObject(place) => {
+                count("objects", place.objects.len(), 1..=256)?;
+                let mut placed = Vec::new();
+                for (index, new) in place.objects.iter().enumerate() {
+                    let scene = self.document.scene();
+                    let place = || {
+                        inside(scene, new.place.into())?;
+                        self.known_asset(&new.asset)?;
+                        Ok::<_, String>(new.to_object(|key| asset_name(scene, key)))
+                    };
+                    let object = place();
+                    let made = object.and_then(|object| self.apply(Command::AddObject(object)));
+                    let id = made.map_err(|problem| format!("object {index}: {problem}"))?;
+                    let object = self.document.scene().object(id.unwrap_or_default());
+                    placed.push(describe_object(object.expect("it was just placed")));
+                }
+                Ok(json!({ "objects": placed }))
             }
             Edit::Environment(set) => {
                 if set.sea_level.is_some() && set.no_sea {
@@ -684,6 +776,109 @@ impl Maker<'_> {
                 Ok(json!({ "sun": scene.sun, "sea_level": scene.sea }))
             }
         }
+    }
+
+    /// Says which assets there are if one is not among them.
+    fn known_asset(&self, key: &str) -> Result<(), String> {
+        let scene = self.document.scene();
+        if scene.has_asset(key) {
+            return Ok(());
+        }
+        let built_in = BUILT_IN.iter().map(|asset| asset.key);
+        let imported = scene.imports.iter().map(|import| import.key.as_str());
+        let keys: Vec<&str> = built_in.chain(imported).collect();
+        Err(format!(
+            "there is no asset {key}. There are: {}",
+            keys.join(", ")
+        ))
+    }
+
+    fn scatter(&mut self, scatter: &Scatter) -> Result<Value, String> {
+        for part in &scatter.assets {
+            self.known_asset(&part.asset)?;
+        }
+        let scene = self.document.scene();
+        let planting = scatter.to_planting(|key| asset_name(scene, key))?;
+        let id = self.apply(Command::AddPlanting(planting))?;
+        Ok(self.planting(id.unwrap_or_default()))
+    }
+
+    fn update_planting(
+        &mut self,
+        mut planting: Planting,
+        update: &UpdateObject,
+    ) -> Result<Value, String> {
+        if update.place.is_some() || update.level.is_some() || update.pose.is_some() {
+            return Err(format!(
+                "{} is a planting. It has no place, level or pose, only rules in `settings`",
+                planting.id.0
+            ));
+        }
+        if let Some(name) = &update.name {
+            planting.name.clone_from(name);
+        }
+        if let Some(assets) = &update.assets {
+            for part in assets {
+                self.known_asset(&part.asset)?;
+            }
+            replace_assets(&mut planting, assets);
+        }
+        if let Some(settings) = &update.settings {
+            settings.change(&mut planting);
+        }
+        planting.visible = update.visible.unwrap_or(planting.visible);
+        let id = planting.id;
+        self.apply(Command::SetPlanting(planting))?;
+        Ok(self.planting(id))
+    }
+
+    fn update_object(
+        &mut self,
+        mut object: Object,
+        update: &UpdateObject,
+    ) -> Result<Value, String> {
+        if update.level.is_some() || update.settings.is_some() || update.assets.is_some() {
+            return Err(format!(
+                "{} is an object. It has no level, settings or assets, only a place and a pose",
+                object.id.0
+            ));
+        }
+        if let Some(name) = &update.name {
+            object.name.clone_from(name);
+        }
+        if let Some(place) = update.place {
+            inside(self.document.scene(), place.into())?;
+            object.place = place.into();
+        }
+        if let Some(pose) = &update.pose {
+            pose.change(&mut object);
+        }
+        let value = describe_object(&object);
+        self.apply(Command::SetObject(object))?;
+        Ok(json!({ "object": value }))
+    }
+
+    /// A planting, and about how many there are of it.
+    fn planting(&mut self, id: Id) -> Value {
+        let scene = self.document.scene();
+        let planting = scene.planting(id).expect("it was just made or changed");
+        let mut value = json!({ "planting": describe_planting(planting) });
+        self.ground.finish(self.gpu, scene);
+        let world = World {
+            scene,
+            terrain: self.ground.shown(),
+            heights: self.ground.heights(),
+            pools: self.ground.pools(),
+            revision: self.ground.revision(),
+        };
+        let census = self.renderer.census(self.gpu, world);
+        if let Some((_, count)) = census.into_iter().find(|(own, _)| *own == id) {
+            value["about"] = json!(count);
+            if count == 0 && planting.map().is_none() {
+                value["note"] = "Its rules accept no ground at all. Check the heights and slopes there with query_terrain.".into();
+            }
+        }
+        value
     }
 
     fn lake(&mut self, id: Id) -> Value {
@@ -810,16 +1005,27 @@ impl Maker<'_> {
         within("softness", touch.softness, 0.0..=1.0)?;
         let value = it.value.unwrap_or(1.0);
         within("value", value, 0.0..=1.0)?;
-        let mut layer = self.layer(it.layer)?.clone();
-        let is_new = layer.map(Canvas::Mask).is_none();
+        let id = Id(it.layer);
+        let is_new = self.document.scene().map(id, Canvas::Mask).is_none();
         if is_new {
-            layer.mask.push(MaskRule::new(MaskBy::Painted));
-            self.apply(Command::SetLayer(layer))?;
+            let rule = MaskRule::new(MaskBy::Painted);
+            let command = match self.document.scene().planting(id).cloned() {
+                Some(mut planting) => {
+                    planting.mask.push(rule);
+                    Command::SetPlanting(planting)
+                }
+                None => {
+                    let mut layer = self.layer(it.layer)?.clone();
+                    layer.mask.push(rule);
+                    Command::SetLayer(layer)
+                }
+            };
+            self.apply(command)?;
         }
         let scene = self.document.scene();
         let size = scene.size;
         let blank = Raster::new(scene.resolution() as usize);
-        let painted = self.layer(it.layer)?.map(Canvas::Mask);
+        let painted = scene.map(id, Canvas::Mask);
         let mut map = match painted {
             Some(map) if !it.clear_first => (**map).clone(),
             _ => blank,
@@ -827,41 +1033,37 @@ impl Maker<'_> {
         touch.press(&mut map, size, |_, weight, old| {
             old + (value - old) * weight
         });
-        let (id, on) = (Id(it.layer), Canvas::Mask);
         self.apply(Command::Paint {
             id,
-            on,
+            on: Canvas::Mask,
             map: map.into(),
         })?;
         let mut result = json!({ "layer": it.layer });
         if is_new {
-            result["note"] = "The layer's mask has a painted rule now, so the layer applies only where it is painted.".into();
+            result["note"] =
+                "It has a painted rule now, so it applies only where it is painted.".into();
         }
         Ok(result)
     }
+}
 
-    /// Finds a file in the folders that an AI may read from, and nowhere else.
-    fn find_file(&self, name: &str) -> Result<PathBuf, String> {
-        for folder in self.folders {
-            // Links and `..` are followed before comparing.
-            let (Ok(folder), Ok(path)) = (folder.canonicalize(), folder.join(name).canonicalize())
-            else {
-                continue;
-            };
-            if path.starts_with(&folder) && path.is_file() {
-                return Ok(path);
-            }
+/// Finds a file in the folders that an AI may read from, and nowhere else.
+fn find_file(folders: &[PathBuf], name: &str) -> Result<PathBuf, String> {
+    for folder in folders {
+        // Links and `..` are followed before comparing.
+        let (Ok(folder), Ok(path)) = (folder.canonicalize(), folder.join(name).canonicalize())
+        else {
+            continue;
+        };
+        if path.starts_with(&folder) && path.is_file() {
+            return Ok(path);
         }
-        let folders: Vec<_> = self
-            .folders
-            .iter()
-            .map(|it| it.display().to_string())
-            .collect();
-        Err(format!(
-            "there is no file {name} in {}",
-            folders.join(" or ")
-        ))
     }
+    let folders: Vec<_> = folders.iter().map(|it| it.display().to_string()).collect();
+    Err(format!(
+        "there is no file {name} in {}",
+        folders.join(" or ")
+    ))
 }
 
 fn name_of(edit: &Edit) -> &'static str {
@@ -871,8 +1073,10 @@ fn name_of(edit: &Edit) -> &'static str {
         Edit::PaintMask(_) => "Paint a mask by AI",
         Edit::ImportHeightmap(_) => "Import a heightmap by AI",
         Edit::CreateLake(_) => "Add a lake by AI",
-        Edit::UpdateObject(_) => "Change a lake by AI",
-        Edit::DeleteObject(_) => "Delete a lake by AI",
+        Edit::UpdateObject(_) => "Change something by AI",
+        Edit::DeleteObject(_) => "Delete something by AI",
+        Edit::Scatter(_) => "Add plants or rocks by AI",
+        Edit::PlaceObject(_) => "Place objects by AI",
         Edit::Environment(_) => "Change sun and sea by AI",
     }
 }
@@ -880,17 +1084,21 @@ fn name_of(edit: &Edit) -> &'static str {
 /// What the user reads while an AI works.
 pub fn news(call: &Call) -> &'static str {
     match call {
-        Call::GetScene | Call::QueryTerrain(_) | Call::FindSites(_) | Call::ListProjects => {
-            "AI: looking around"
-        }
+        Call::GetScene
+        | Call::QueryTerrain(_)
+        | Call::FindSites(_)
+        | Call::ListAssets
+        | Call::ListProjects => "AI: looking around",
+        Call::ImportAsset(_) => "AI: importing a model",
+        Call::Edit(Edit::Scatter(_)) => "AI: planting",
+        Call::Edit(Edit::PlaceObject(_)) => "AI: placing objects",
         Call::CaptureView(_) => "AI: taking a picture",
         Call::Edit(Edit::Layers(_)) => "AI: changing layers",
         Call::Edit(Edit::Sculpt(_)) => "AI: sculpting",
         Call::Edit(Edit::PaintMask(_)) => "AI: painting a mask",
         Call::Edit(Edit::ImportHeightmap(_)) => "AI: importing a heightmap",
-        Call::Edit(Edit::CreateLake(_) | Edit::UpdateObject(_) | Edit::DeleteObject(_)) => {
-            "AI: working on a lake"
-        }
+        Call::Edit(Edit::CreateLake(_)) => "AI: filling a lake",
+        Call::Edit(Edit::UpdateObject(_) | Edit::DeleteObject(_)) => "AI: changing something",
         Call::Edit(Edit::Environment(_)) => "AI: changing sun and sea",
         Call::Batch(_) => "AI: making several changes",
         Call::Undo(_) | Call::Redo(_) => "AI: undoing or redoing",
@@ -939,6 +1147,64 @@ fn describe_layer(layer: &Layer, scene: &Scene) -> Value {
         value["picture"] = json!({ "width": picture.width, "height": picture.height });
     }
     value
+}
+
+fn describe_planting(planting: &Planting) -> Value {
+    let assets = planting.mix.iter();
+    let assets = assets.map(|it| json!({ "asset": it.asset, "share": it.share }));
+    let rules = planting.mask.iter().map(|rule| {
+        let mut value = serde_json::to_value(rule).expect("a rule is plain data");
+        // Only what means something for this kind of rule.
+        let mut known: Vec<String> = vec!["by".into(), "invert".into()];
+        let mut own = rule.clone();
+        known.extend(own.settings().iter().map(|it| it.name.to_lowercase()));
+        if let Value::Object(value) = &mut value {
+            value.retain(|key, _| known.contains(key));
+        }
+        value
+    });
+    json!({
+        "id": planting.id,
+        "name": planting.name,
+        "visible": planting.visible,
+        "assets": assets.collect::<Vec<_>>(),
+        "settings": {
+            "density": planting.density,
+            "smallest": planting.smallest,
+            "largest": planting.largest,
+            "lean": planting.lean,
+            "sink": planting.sink,
+            "seed": planting.seed,
+            "rules": rules.collect::<Vec<_>>(),
+        },
+    })
+}
+
+/// What was placed by hand. Long lists help nobody, so only the latest are shown.
+fn describe_objects(scene: &Scene) -> Value {
+    const SHOWN: usize = 60;
+    let latest = scene.objects.iter().rev().take(SHOWN);
+    json!({
+        "count": scene.objects.len(),
+        "latest": latest.map(describe_object).collect::<Vec<_>>(),
+    })
+}
+
+fn describe_object(object: &Object) -> Value {
+    json!({
+        "id": object.id,
+        "name": object.name,
+        "asset": object.asset,
+        "place": object.place.to_array().map(tenth),
+        "pose": {
+            "above": tenth(object.above),
+            "turn": object.turn.y,
+            "nod": object.turn.x,
+            "roll": object.turn.z,
+            "scale": object.scale,
+            "form": object.form,
+        },
+    })
 }
 
 fn describe_lake(lake: &Lake, ground: &Ground) -> Value {
@@ -1033,6 +1299,15 @@ fn warnings(scene: &Scene, ground: &Ground) -> Vec<String> {
             warnings.push(format!(
                 "Layer {} ({}) does nothing until its mask is painted with paint_mask.",
                 layer.id.0, layer.name
+            ));
+        }
+    }
+    for planting in &scene.plantings {
+        let blank = planting.map().is_some_and(|map| map.painted().is_none());
+        if blank {
+            warnings.push(format!(
+                "Planting {} ({}) grows nowhere until it is painted with paint_mask.",
+                planting.id.0, planting.name
             ));
         }
     }
@@ -1359,6 +1634,79 @@ mod tests {
         assert_eq!(lower["lake"]["depth"], 12.0);
         rig.ok("delete_object", json!({ "id": id }));
         assert!(rig.studio.ground.pools().is_empty());
+    }
+
+    #[test]
+    fn plants_grow_by_rules_and_objects_stand_where_they_are_put() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let library = studio_assets::library_folder().join(studio_assets::library::FILE);
+        let prepared = library.is_file();
+        if prepared {
+            rig.studio.load_library(&rig.gpu);
+        }
+        let assets = rig.ok("list_assets", json!({}));
+        let keys = assets["assets"].as_array().unwrap().iter();
+        let keys: Vec<&str> = keys.map(|it| it["asset"].as_str().unwrap()).collect();
+        assert!(keys.contains(&"coconut_palm") && keys.contains(&"mossy_rock"));
+
+        let palms = json!({
+            "assets": [{ "asset": "coconut_palm", "share": 3 }, { "asset": "fern" }],
+            "name": "Grove",
+            "settings": { "density": 40, "rules": [{ "by": "height", "from": -5, "to": 20 }] },
+        });
+        let made = rig.ok("scatter", palms);
+        let id = made["planting"]["id"].clone();
+        // 40 on each of the 105 hectares. Without models nothing can be counted.
+        if prepared {
+            let about = made["about"].as_f64().unwrap();
+            assert!((3800.0..4600.0).contains(&about), "{about}");
+        }
+        let nowhere = json!({ "rules": [{ "by": "height", "from": 500, "to": 900 }] });
+        let made = rig.ok("update_object", json!({ "id": id, "settings": nowhere }));
+        if prepared {
+            assert!(made["note"].as_str().unwrap().contains("no ground at all"));
+        }
+        assert_eq!(made["planting"]["name"], "Grove");
+        let refused = rig.refused("scatter", json!({ "assets": [{ "asset": "oak" }] }));
+        assert!(refused.contains("no asset oak") && refused.contains("banana"));
+        let wrong = json!({ "id": id, "place": [0, 0] });
+        assert!(
+            rig.refused("update_object", wrong)
+                .contains("is a planting")
+        );
+
+        let rocks = json!({ "objects": [
+            { "asset": "boulder", "place": [10, 20] },
+            { "asset": "boulder", "place": [30, 20], "name": "Big one", "pose": { "scale": 3, "turn": 45 } },
+        ]});
+        let placed = rig.ok("place_object", rocks);
+        let big = &placed["objects"][1];
+        assert_eq!(
+            (&big["name"], &big["pose"]["scale"]),
+            (&json!("Big one"), &json!(3.0))
+        );
+        let moved = json!({ "id": big["id"], "place": [50, 60], "pose": { "above": 2 } });
+        let moved = rig.ok("update_object", moved);
+        assert_eq!(moved["object"]["place"], json!([50.0, 60.0]));
+        assert_eq!(
+            moved["object"]["pose"]["turn"], 45.0,
+            "what is left out stays"
+        );
+        for outside in [
+            json!({ "objects": [{ "asset": "boulder", "place": [900, 0] }] }),
+            json!({ "objects": [{ "asset": "boulder", "place": [0, 0] }, { "asset": "oak", "place": [0, 0] }] }),
+        ] {
+            rig.refused("place_object", outside);
+        }
+        assert_eq!(
+            rig.studio.scene().objects.len(),
+            2,
+            "all of a call or nothing"
+        );
+        rig.ok("undo", json!({ "steps": 2 }));
+        assert!(rig.studio.scene().objects.is_empty());
+        rig.ok("delete_object", json!({ "id": id }));
+        assert!(rig.studio.scene().plantings.is_empty());
     }
 
     #[test]

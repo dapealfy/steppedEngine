@@ -430,8 +430,8 @@ mod tests {
             .find(|name| name.ends_with(".map"));
         let map = map.unwrap();
         for (from, to) in [
-            ("\"format\": 1", "\"format\": 2"),
-            ("\"format\": 1", "\"fromat\": 1"),
+            ("\"format\": 2", "\"format\": 999"),
+            ("\"format\": 2", "\"fromat\": 2"),
             ("\"size\": 2048.0", "\"size\": 2000.0"),
             ("\"size\": 2048.0", "\"size\": 1024.0"),
             ("\"ruggedness\": 0.55", "\"ruggedness\": 55"),

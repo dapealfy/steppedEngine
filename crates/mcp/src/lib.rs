@@ -7,11 +7,13 @@ pub mod bridge;
 mod calls;
 mod connection;
 mod http;
+mod plants;
 mod server;
 mod tools;
 
 pub use calls::*;
 pub use connection::{Connection, support_folder};
+pub use plants::*;
 pub use server::{App, Reply, Server};
 /// How the app sends its replies.
 pub use tokio::sync::oneshot;

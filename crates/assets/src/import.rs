@@ -55,7 +55,13 @@ pub fn prepare(from: &Path, to: &Path, mut tell: impl FnMut(&str)) -> Result<Pre
     for piece in &model.pieces {
         let material = &model.materials[piece.material];
         let first = mesh.corners.len();
-        add_piece(&mut mesh, piece, skins[piece.material], material.holes, Vec3::ZERO);
+        add_piece(
+            &mut mesh,
+            piece,
+            skins[piece.material],
+            material.holes,
+            Vec3::ZERO,
+        );
         for corner in &mut mesh.corners[first..] {
             corner.colour *= material.tint.clamp(Vec3::ZERO, Vec3::ONE);
         }

@@ -2,44 +2,14 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach is in [PLAN.md](PLAN.md).
 
-**Now:** milestone 5 (rocks, trees, grass, scattering, import) is under way on the branch `milestone-5`, paused in the evening of 2026-12-20. The user chose to skip milestones 3 and 4 for now. Milestone 2's brushes, saving and AI control are in `main`, which is also the last state whose tests all passed.
+**Now:** milestone 6, roads, on the branch `milestone-6`. The order is 5, 6, 7, 8, then 3 and 4, without waiting for a go-ahead in between (the user, 2026-12-21). What they want of the roads is in [PLAN.md](PLAN.md). Nothing is merged into `main` yet: it stands at milestone 2.
 
 ## Where to continue
 
-The user asked for one full test and lint run at the very end instead of tests after each step. So nothing on this branch has been tested since 043317d, only built and looked at.
-
-1. Compare the timings below with the limit of 33 ms, and look at the jungle from close up, from the shore, from above and from far away (`--screenshot`, with `--eye` and `--target`).
-2. Connect what is written but not used yet: `python3 unfinished/integrate_1.py`, then `_2` and `_3`, from the root of the repository. They change files in place and stop if something does not fit. They have never been applied or compiled. They bring in `crates/assets/src/import.rs`, `crates/app/src/models.rs`, `crates/app/src/ui/plants.rs`, `crates/app/src/ui/handles.rs` and `crates/mcp/src/plants.rs`. After the first one, bake again, because the pack gets portraits: `cargo run --release --bin prepare-assets -- plants`. Then delete `unfinished/`.
-3. Check in the window: the list of plants, placing, the handles, importing a model, and the AI tools `list_assets`, `scatter`, `place_object` and `import_asset`.
-4. Run all tests and lint. Known to need a change: the test for broken projects expects format 1, which is 2 now, and the tools' schemas will outgrow their limit of 33,000 characters.
-5. Measure in the real window on a warm machine, add pictures to `docs/`, and bring PLAN.md up to date. Then stop for the go-ahead.
-
-`crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
-
-### Timings of the jungle on this branch
-
-`frame_timing island`, then with only the plantings named. `-` is the bare island, measured first and last to show how much the machine drifts.
-
-```
-== -
-low   1600x1248  14.37 ms in the middle, 16.66 ms for the slowest tenth
-high  1600x1248   7.26 ms in the middle,  7.86 ms for the slowest tenth
-== everything
-low   1600x1248  22.54 ms in the middle, 28.15 ms for the slowest tenth
-high  1600x1248   7.44 ms in the middle,  7.95 ms for the slowest tenth
-== Grass
-low   1600x1248  14.85 ms in the middle, 17.15 ms for the slowest tenth
-high  1600x1248   7.40 ms in the middle,  7.95 ms for the slowest tenth
-== Undergrowth
-low   1600x1248  16.16 ms in the middle, 19.73 ms for the slowest tenth
-high  1600x1248   7.30 ms in the middle,  7.86 ms for the slowest tenth
-== forest Groves
-low   1600x1248  18.85 ms in the middle, 23.18 ms for the slowest tenth
-high  1600x1248   7.52 ms in the middle,  8.04 ms for the slowest tenth
-== -
-low   1600x1248  14.56 ms in the middle, 17.53 ms for the slowest tenth
-high  1600x1248   7.29 ms in the middle,  7.84 ms for the slowest tenth
-```
+1. Milestone 6: see "Milestone 6" under "Done" for what is there and what is missing.
+2. Run all tests and lint once when a milestone is finished, not after each step (the user's wish). In between, build and look at pictures.
+3. `crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
+4. Set `CARGO_INCREMENTAL=0` for tests. Without it `target/` grows by some 3 GB, and the project folder has to stay below 10 GB.
 
 ## Commands
 
@@ -78,13 +48,26 @@ Workspace, window, orbit and fly cameras, interface shell, performance readout, 
 - Physically based sky with haze over distance, light from the sky and from sunlit ground, four shadow cascades, filmic output.
 - `--screenshot` takes `--sun`, and heights above ground such as `--eye 10,+2,30`.
 
-### Milestone 5: so far (2026-12-20)
+### Milestone 2: brushes, projects, AI (2026-12-20)
+
+Sculpting brushes, painted masks, lakes, heightmaps, undo, saving with recovery after a crash, the 8 km island, and 18 MCP tools that work in the running app.
+
+### Milestone 5: plants, rocks and models (2026-12-21)
+
+![Shore](docs/milestone-5-shore.jpg)
+
+![Jungle from above](docs/milestone-5-above.jpg)
+
+![Inside](docs/milestone-5-inside.jpg)
 
 - Nine ground materials from CC0 scans, without visible repeats, at no cost per frame: the ground mesh was four times denser than the heights could show.
 - The narrow neck of the island flows into both coasts, with a new setting for islands, the waist.
 - Fly works like a city builder: W A S D, Q E, R F, Z X, faster high up.
 - Palms, banana plants, three kinds of broad-leaved trees, taro and grass made by the app; ferns, undergrowth, rocks and logs from scans. Distant trees are pictures taken from all sides.
 - Plants grow on the GPU from rules around the camera, so they take no memory. They are part of the scene, can be undone and are saved.
+- The shelf at the bottom shows every asset with a picture. One click takes it, another one places it. Handles move, lift, turn and resize what is selected.
+- glTF, GLB and OBJ models can be imported. They get coarser versions for further away and are saved with the project.
+- MCP tools: `list_assets`, `scatter`, `place_object`, `import_asset`. `update_object` and `delete_object` work for all of it.
 
 ## Measurements
 
@@ -95,6 +78,10 @@ Release build, default window (2560×1600 pixels), camera moving throughout.
 | 0 | 1649×1248 | 60.0 (display limit) | 1.5 | 1.6 | 115 MB, 128 MB | 2.1 GB |
 | 1 | 1600×1248 | 60.0 after 1 min; the long run was stopped early, as good enough | 10.3 | 2.9 | 355 MB, 381 MB | 3.0 GB |
 
+### The jungle of milestone 5
+
+`frame_timing island`, without a window, on a cool machine: 22.3 ms low over the forest at 1600×1248, 27.3 ms for the slowest tenth, and 7.5 ms high up. The limit is 33 ms. Single parts, measured a day earlier: bare island 14.4, grass 14.9, undergrowth 16.2, trees 18.9.
+
 The GPU figure in the window is too high, because macOS slows the GPU down while it has time to spare. Without a window, a frame of milestone 1 takes 4.8 ms, and 6.8 ms for the slowest tenth, flying low over the ground.
 
 Rebuilding the example's four layers takes 67 ms at 2049 samples a side, 18 ms for a draft at 1025, and 265 ms at 4097.
@@ -103,9 +90,9 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 
 ## Known problems
 
-- The frame rate of the 8 km island has not been measured in the real window yet. Without a window, a frame takes 6.9 ms low over the ground, and 9.7 ms for the slowest tenth.
-- Plants can't be added or changed in the interface yet. That code waits in `unfinished/`.
-- No sustained measurement on a warm machine yet for milestone 1.
+- The island with its jungle has not been measured in the real window and on a warm machine yet. That comes at the end of milestone 8.
+- The handles, the shelf and importing are tested with simulated input, not yet by hand.
+- From more than 2 km away forests are a pattern on the ground. From high up one can see where the trees end.
 - Below 100% resolution the picture is scaled up with plain filtering, which looks soft. Temporal upscaling comes in milestone 8.
 - Pinching and two-finger gestures are tested with simulated input only, not yet on the trackpad itself.
 - No app icon yet.

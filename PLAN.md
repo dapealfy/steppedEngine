@@ -24,6 +24,14 @@ The user also decided on 2026-12-20:
 - Milestone 5: jungle before pines, so palms, banana plants, broad-leaved trees and ferns.
 - Milestone 6: roads made for driving, with junctions, bridges, flat sites for towns, and centre lines for traffic and navigation.
 
+And on 2026-12-21:
+
+- The order is now 5, 6, 7, 8, and then 3 and 4. Work goes on from one milestone to the next without waiting for a go-ahead.
+- The island gets a draft of its roads: one major city, and small towns everywhere else. One highway joins the city to the town on the peninsula, and it runs above the water.
+- Roads look Indonesian and worn: pebbles, patches, sand where the beach is near, white lines, zebra crossings "and all that".
+
+How that is read, following the user's own map in [docs/target-map.png](docs/target-map.png): Denpasar in the south is the city. Singaraja, Bedugul, Canggu, Ubud, Kuta, Uluwatu and Nusa Dua are towns. The highway stands on pillars in the eastern bay between Denpasar and Nusa Dua, like the toll road of the real Bali. Traffic keeps left, roads are narrow with two lanes, and kerbs in towns are painted black and white. Towns are level ground with streets. Buildings are in no milestone.
+
 Still open: driving a simple car over the bare island in Unity after milestone 4, to find out whether the size feels right, and building a Bali-like island as the final test instead of the brief's alpine valley.
 
 ## Versions
@@ -75,20 +83,22 @@ Corrected after milestone 1, which used 380 MB in all for a 2 km world, and plan
 
 ## Milestones
 
+In the order 0, 1, 2, 5, 6, 7, 8, 3, 4: see the decisions of 2026-12-21 above.
+
 0. **Skeleton.** Workspace, window, orbit and fly cameras, interface shell, performance readout, `--screenshot`.
 1. **Terrain.** Layer stack, noise and shapes on the GPU, CDLOD, cascaded shadows, physically based sky.
 2. **Commands and MCP.** In this order: worlds up to 8 km; undo; sculpt brushes, the first thing to see; painted masks and imported heightmaps; save and load; the server inside the app, stdio bridge and `capture_view`.
 3. **Erosion and materials.** Hydraulic and thermal erosion, flow and wear maps, rule-based PBR materials, painting.
 4. **Unity export.** Terrain, materials, importer script, orientation test. Unity 6000.7.1f1 is installed.
 5. **Rocks, trees, grass, scattering, import.** Models come from [Poly Haven's nature collection](https://polyhaven.com/models/nature) first (CC0, fetched through its API, asking before anything over 500 MB). What it lacks, or what stays too heavy for 8 GB after making lower levels of detail, we build ourselves. Checked on 2026-12-20: 110 models. Rocks, sea cliffs, ferns and stumps are mostly under 350,000 polygons and usable. The full-grown pine (17.4 million) and fir (7.9 million) are not, and there are no palms or banana plants, so trees will mostly be our own, with bark and leaves from scans.
-6. **Roads.**
+6. **Roads.** Splines that cut and fill the ground, junctions, bridges and viaducts, surfaces and markings. Then the draft of the island's network: the city, the towns, and the highway across the bay.
 7. **Rivers, lakes, waterfalls.**
 8. **Finish.** Atmosphere, upscaling, photo mode, other formats, presets, performance.
 
 ## Main risks
 
 - **Foliage overdraw on an 8-core GPU.** The likeliest way to miss 30 fps. Milestone 5 starts with a measured test forest, before any species work.
-- **Too many plants to store.** An 8 km island has close to 40 km² of land. One tree for every 25 m² would be 1.5 million trees, before any undergrowth. Plants have to be grown from rules around the camera, in the studio and in Unity alike.
+- **Too many plants to store.** The island has 22.3 km² of land, a third of its 67 km² (measured). One tree for every 25 m² would be 900,000 trees, before any undergrowth. Plants have to be grown from rules around the camera, in the studio and in Unity alike.
 - **A fanless machine.** Only measurements taken warm count. `--bench 600` runs for ten minutes and records the thermal state.
 - **8 GB shared with everything else.** This Mac swaps heavily, so builds use two jobs, and measurements run with nothing else going.
 - **Believable waterfalls.** Several effects have to work together, so they get their own stage after rivers work.

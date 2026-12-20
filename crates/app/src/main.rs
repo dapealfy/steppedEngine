@@ -7,6 +7,7 @@ mod ground;
 mod headless;
 mod macos;
 mod map;
+mod models;
 mod navigate;
 mod perf;
 mod studio;

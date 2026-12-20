@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use glam::{Vec2, Vec3, vec2};
 use studio_core::{
-    Canvas, Command, CommandError, Document, Gpu, HeightField, Id, Layer, LayerKind, Raster,
+    Canvas, Command, CommandError, Document, Gpu, Group, HeightField, Id, Layer, LayerKind, Raster,
     Sculpt, Stamp, Stroke, Terrain, Touch,
 };
 use studio_render::Ring;
 
 use crate::ground::Ground;
+use crate::ui::handles::Held;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -18,10 +19,12 @@ pub enum Tool {
     Smooth,
     Flatten,
     Stamp,
-    /// Paints where the selected layer applies.
+    /// Paints where the selected layer applies, or where the selected plants grow.
     Mask,
     /// Fills a hollow with water, with a single click.
     Lake,
+    /// Places an object with every click.
+    Place,
 }
 
 impl Tool {
@@ -43,6 +46,7 @@ impl Tool {
             Self::Stamp => "Stamp",
             Self::Mask => "Mask",
             Self::Lake => "Lake",
+            Self::Place => "Place",
         }
     }
 }
@@ -62,6 +66,11 @@ pub struct Brush {
     pub height: f32,
     /// How far a stamp is turned clockwise, in degrees.
     pub turn: f32,
+    /// What is placed, and the group of assets that is on show.
+    pub asset: String,
+    pub shelf: Group,
+    /// The handle of an object that is being dragged.
+    pub held: Option<Held>,
 }
 
 impl Brush {
@@ -83,6 +92,9 @@ impl Default for Brush {
             stamp: Stamp::Peak,
             height: 80.0,
             turn: 0.0,
+            asset: String::new(),
+            shelf: Group::Trees,
+            held: None,
         }
     }
 }
@@ -138,7 +150,8 @@ impl Hand {
         seconds: f32,
     ) -> Result<Option<Id>, CommandError> {
         let pressed = pointer.filter(|pointer| pointer.pressed);
-        let painting = brush.tool.filter(|&tool| tool != Tool::Lake);
+        let clicks = |tool: &Tool| matches!(tool, Tool::Lake | Tool::Place);
+        let painting = brush.tool.filter(|tool| !clicks(tool));
         let (Some(tool), Some(pointer)) = (painting, pressed) else {
             self.stroke = None;
             return Ok(None);
@@ -188,7 +201,7 @@ impl Hand {
                     Tool::Lower => sculpting.lift(ground, &touch, -sign * lift),
                     Tool::Smooth => sculpting.smooth(ground, &touch, share),
                     Tool::Flatten => sculpting.flatten(ground, &touch, stroke.level, share),
-                    Tool::Stamp | Tool::Mask | Tool::Lake => {
+                    Tool::Stamp | Tool::Mask | Tool::Lake | Tool::Place => {
                         let here = Touch {
                             path: &path[1..],
                             ..touch
@@ -238,9 +251,8 @@ fn begin(
 ) -> Option<Current> {
     let scene = document.scene();
     let (work, layer) = if tool == Tool::Mask {
-        let layer = scene.layer(selected?)?;
-        let map = layer.map(Canvas::Mask)?;
-        (Work::Mask((**map).clone()), Some(layer.id))
+        let map = scene.map(selected?, Canvas::Mask)?;
+        (Work::Mask((**map).clone()), selected)
     } else {
         let layer = sculpting_layer(document, selected);
         let blank = Raster::new(scene.resolution() as usize);
@@ -274,6 +286,7 @@ pub fn ring(brush: &Brush, pointer: Option<Pointer>) -> Option<Ring> {
     let at = pointer?.at?;
     let (radius, inner) = match brush.tool? {
         Tool::Lake => (12.0, 0.0),
+        Tool::Place => (1.5, 0.0),
         _ => (brush.radius, brush.radius * (1.0 - brush.softness)),
     };
     Some(Ring {

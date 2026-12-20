@@ -9,7 +9,7 @@ use std::thread;
 use glam::{Vec3, vec2, vec3};
 
 use crate::Image;
-use crate::image::linear;
+use crate::image::{linear, srgb};
 use crate::mesh::{Corner, Mesh};
 use crate::paint::{Canvas, Dab};
 
@@ -88,6 +88,26 @@ pub fn sheet(mesh: &Mesh, textures: &[Image], side: usize) -> Sheet {
         centre,
         radius,
     }
+}
+
+/// A small picture of something for the interface, lit from the upper left.
+pub fn portrait(mesh: &Mesh, textures: &[Image], side: usize) -> Image {
+    let (low, high) = mesh.bounds();
+    let centre = 0.5 * (low + high);
+    let places = mesh.corners.iter();
+    let radius = places.fold(1e-3_f32, |far, it| far.max(it.position.distance(centre)));
+    let from = vec3(0.55, 0.35, 0.75).normalize();
+    let [mut colours, normals] = picture(mesh, textures, (centre, radius), from, side);
+    let sun = vec3(-0.5, 0.65, 0.6).normalize();
+    for (pixel, normal) in colours.pixels.iter_mut().zip(&normals.pixels) {
+        let [x, y] = [normal[0], normal[1]].map(|part| f32::from(part) / 127.5 - 1.0);
+        let normal = vec3(x, y, (1.0 - x * x - y * y).max(0.0).sqrt());
+        let light = 0.9 + 2.2 * normal.dot(sun).max(0.0);
+        for channel in &mut pixel[..3] {
+            *channel = srgb(linear(*channel) * light);
+        }
+    }
+    colours
 }
 
 fn picture(

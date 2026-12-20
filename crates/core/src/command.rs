@@ -707,6 +707,7 @@ impl Document {
 mod tests {
     use super::*;
     use crate::{Crater, LayerKind, MaskBy, MaskRule, Mountain, Smoothing, Terraces};
+    use glam::{vec2, vec3};
 
     fn mountain() -> Layer {
         Layer::new(LayerKind::Mountain(Mountain::default()))
@@ -784,6 +785,19 @@ mod tests {
         let mut document = Document::new(Scene::valley());
         let mut scenes = vec![document.scene().clone()];
         let first = scenes[0].layers[0].clone();
+        // The layer gets the first new ID, and then come the others in turn.
+        let new = |count: u32| Id(scenes[0].last_id + 1 + count);
+        let (lake_id, planting_id, object_id) = (new(1), new(2), new(3));
+        let object = |turn: f32| Object {
+            id: object_id,
+            name: "Gate".into(),
+            asset: "boulder".into(),
+            form: 0,
+            place: vec2(10.0, 20.0),
+            above: 0.0,
+            turn: vec3(0.0, turn, 0.0),
+            scale: 1.0,
+        };
         for command in [
             Command::SetSea(Some(40.0)),
             Command::AddLayer {
@@ -805,10 +819,19 @@ mod tests {
             }),
             Command::AddLake(lake(1.0)),
             Command::SetLake(Lake {
-                id: Id(first.id.0 + 5),
+                id: lake_id,
                 ..lake(2.0)
             }),
-            Command::RemoveLake(Id(first.id.0 + 5)),
+            Command::RemoveLake(lake_id),
+            Command::AddPlanting(Planting::new("fern", "Ferns")),
+            Command::SetPlanting(Planting {
+                id: planting_id,
+                ..Planting::new("taro", "Elephant ears")
+            }),
+            Command::RemovePlanting(planting_id),
+            Command::AddObject(object(0.0)),
+            Command::SetObject(object(90.0)),
+            Command::RemoveObject(object_id),
         ] {
             document.apply(command).unwrap();
             assert_ne!(Some(document.scene()), scenes.last());

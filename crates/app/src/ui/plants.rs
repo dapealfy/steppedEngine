@@ -2,13 +2,15 @@
 //! properties of the selected one, and the shelf of assets at the bottom.
 
 use egui::{
-    Align, Button, Color32, DragValue, Image, Label, Layout, Margin, RichText, ScrollArea, Sense,
-    Slider, Stroke, StrokeKind, TextEdit, Ui, vec2,
+    Align, Color32, DragValue, Image, Label, Layout, Margin, RichText, ScrollArea, Sense, Slider,
+    Stroke, StrokeKind, TextEdit, Ui, vec2,
 };
-use studio_core::{BUILT_IN, Command, Group, Id, Object, Planting, Scene, Share, find_built_in};
+use studio_core::{BUILT_IN, Command, Group, Object, Planting, Scene, Share, find_built_in};
 
 use super::layers::{list_row, mask, setting_slider};
-use super::{ACCENT, Action, CONTROL, CONTROL_LIT, QUIET, Workbench, empty, numbers, row, slider, title};
+use super::{
+    ACCENT, Action, CONTROL, CONTROL_LIT, QUIET, Workbench, empty, numbers, row, slider, title,
+};
 use crate::brush::Tool;
 use crate::files::FileAction;
 
@@ -250,7 +252,10 @@ fn object_properties(ui: &mut Ui, bench: &mut Workbench<'_>, before: Object) {
     ui.horizontal(|ui| {
         if ui.button("Duplicate").clicked() {
             let place = before.place + glam::vec2(3.0, 3.0);
-            let copy = Object { place, ..before.clone() };
+            let copy = Object {
+                place,
+                ..before.clone()
+            };
             bench.commands.push(Command::AddObject(copy));
         }
         if ui.button("Delete").clicked() {
@@ -265,13 +270,16 @@ fn object_properties(ui: &mut Ui, bench: &mut Workbench<'_>, before: Object) {
 
 /// Pictures of everything that can be placed.
 pub fn shelf(ui: &mut Ui, bench: &mut Workbench<'_>) {
-    ui.horizontal(|ui| {
-        title(ui, "Assets");
-        ui.add_space(8.0);
-        for group in Group::ALL {
-            ui.selectable_value(&mut bench.brush.shelf, group, group.label());
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    // In a small window the row scrolls, or it would push the panel wider.
+    let top = ScrollArea::horizontal().id_salt("groups");
+    top.auto_shrink([false, true]).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            title(ui, "Assets");
+            ui.add_space(8.0);
+            for group in Group::ALL {
+                ui.selectable_value(&mut bench.brush.shelf, group, group.label());
+            }
+            ui.add_space(8.0);
             let import = ui.button("Import model…");
             if import.on_hover_text("glTF, GLB or OBJ").clicked() {
                 bench.actions.push(Action::File(FileAction::ImportModel));
@@ -301,7 +309,11 @@ fn card(ui: &mut Ui, bench: &mut Workbench<'_>, key: &str, name: &str) {
         egui::WidgetInfo::selected(egui::accesskit::Role::ListItem, true, held, name)
     });
     let painter = ui.painter_at(rect);
-    let fill = if response.hovered() { CONTROL_LIT } else { CONTROL };
+    let fill = if response.hovered() {
+        CONTROL_LIT
+    } else {
+        CONTROL
+    };
     painter.rect_filled(rect, 6.0, fill);
     let picture = egui::Rect::from_min_size(rect.min + vec2(11.0, 2.0), vec2(70.0, 70.0));
     if let Some(texture) = bench.pictures.get(key) {
@@ -337,9 +349,4 @@ fn card(ui: &mut Ui, bench: &mut Workbench<'_>, key: &str, name: &str) {
             ui.close();
         }
     });
-}
-
-/// What is selected may belong to another panel.
-pub fn is_planting(scene: &Scene, id: Option<Id>) -> bool {
-    id.is_some_and(|id| scene.planting(id).is_some())
 }

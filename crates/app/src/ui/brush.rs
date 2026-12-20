@@ -1,7 +1,7 @@
 //! The brush's tools and settings.
 
 use egui::{ComboBox, CursorIcon, Key, PointerButton, Response, Slider, Ui};
-use studio_core::Stamp;
+use studio_core::{Scene, Stamp};
 
 use super::{Workbench, divider, empty, percent_slider, row, slider, title};
 use crate::brush::{Brush, Pointer, Tool};
@@ -18,7 +18,7 @@ pub fn tools(ui: &mut Ui, brush: &mut Brush) {
                 Tool::Smooth => "Even out bumps",
                 Tool::Flatten => "Make the ground as high as where you begin",
                 Tool::Stamp => "Press a peak, a crater or another shape into the ground",
-                Tool::Mask | Tool::Lake => "",
+                Tool::Mask | Tool::Lake | Tool::Place => "",
             });
         if button.clicked() {
             brush.tool = (!held).then_some(tool);
@@ -43,10 +43,20 @@ pub fn shortcuts(ui: &Ui, brush: &mut Brush) {
     });
 }
 
-pub fn properties(ui: &mut Ui, brush: &mut Brush) {
+pub fn properties(ui: &mut Ui, brush: &mut Brush, scene: &Scene) {
     let Some(tool) = brush.tool else {
         return;
     };
+    if tool == Tool::Place {
+        title(ui, "Place");
+        let name = super::plants::name_of(scene, &brush.asset);
+        empty(
+            ui,
+            &format!("{name}: click in the view, as often as you like. Esc stops."),
+        );
+        ui.add_space(14.0);
+        return;
+    }
     if tool == Tool::Lake {
         title(ui, "Lake");
         empty(
@@ -106,7 +116,9 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush) {
             Tool::Smooth => "Press longer to smooth more.",
             Tool::Flatten => "Hold Shift to smooth.",
             Tool::Stamp => "Press, and drag it into place. Hold Option to press it in upside down.",
-            Tool::Mask | Tool::Lake => "Paints where the layer applies. Hold Option to erase.",
+            Tool::Mask | Tool::Lake | Tool::Place => {
+                "Paints where it applies. Hold Option to erase."
+            }
         },
     );
     ui.add_space(14.0);

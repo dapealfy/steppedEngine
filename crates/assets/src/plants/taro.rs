@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use glam::{Vec3, vec2, vec3};
 
-use super::{BLADE, GOLDEN_ANGLE, leaf_skin};
+use super::{BLADE, GOLDEN_ANGLE, HEART, leaf_skin};
 use crate::mesh::{Corner, Detail, Dice, Mesh, Ring, mix, smoothstep};
 
 pub fn taro(seed: u32, detail: Detail) -> Mesh {
@@ -101,12 +101,16 @@ fn heart(
             mesh.add(Corner {
                 position: top + ahead * (back * length) + side * lateral + face * height,
                 normal: (face - side * slope.x - ahead * slope.y).normalize(),
-                uv: vec2(s * 4.0 + x.abs() * 1.2, x.abs()),
-                colour: fresh * mix(1.15, 0.9, x.abs()) * if x == 0.0 { 1.35 } else { 1.0 },
+                // Away from the edges, where the texture begins anew.
+                uv: vec2(
+                    mix(0.004, 0.996, x.abs()),
+                    mix(0.01, 0.99, (s + 0.32) / 1.32),
+                ),
+                colour: fresh * mix(1.08, 0.94, x.abs()),
                 open: mix(0.95, 0.7, age),
                 sway: vec3(0.0, 1.0, 0.35 * (s.max(0.0) + x.abs() * 0.4)),
                 phase,
-                skin: leaf_skin(BLADE),
+                skin: leaf_skin(HEART),
             });
         }
     }

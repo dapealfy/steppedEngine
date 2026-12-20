@@ -211,6 +211,92 @@ pub fn blade(side: u32) -> [Image; 2] {
     [image(colours.collect()), image(normals)]
 }
 
+/// Half a leaf of taro: side veins leave the middle rib in wide curves, a net of
+/// fine ones lies between them, and the leaf bulges in every mesh.
+pub fn heart(side: u32) -> [Image; 2] {
+    // Where the stalk meets the leaf, between its lobes and its point.
+    const JOINT: f32 = 0.24;
+    let unit = |x: i32, y: i32, salt: u32| {
+        Dice::new(
+            (x as u32).wrapping_mul(7919) ^ (y as u32).wrapping_mul(104_729),
+            salt,
+        )
+        .unit()
+    };
+    // How near the closest seam between scattered points is, from 0 to 1.
+    let net = |p: Vec2, salt: u32| {
+        let cell = p.floor();
+        let (mut first, mut second) = (9.0_f32, 9.0_f32);
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (x, y) = (cell.x as i32 + dx, cell.y as i32 + dy);
+                let middle = vec2(x as f32 + unit(x, y, salt), y as f32 + unit(x, y, salt + 1));
+                let distance = p.distance(middle);
+                if distance < first {
+                    (first, second) = (distance, first);
+                } else {
+                    second = second.min(distance);
+                }
+            }
+        }
+        1.0 - smoothstep(0.0, 0.16, second - first)
+    };
+    // A strong vein, a fine one, and how far the leaf bulges up.
+    let shape = |x: f32, y: f32| {
+        let (ahead, gap, curve) = if y >= JOINT {
+            (y - JOINT - 0.20 * x.powf(1.35), 0.098, 1.0)
+        } else {
+            (JOINT - y - 0.10 * x, 0.085, 0.8)
+        };
+        let t = ahead / gap + 0.35;
+        let off = (t - t.round()).abs() * gap;
+        // The first ones start at the joint. None runs along the edge.
+        let there = smoothstep(-0.6, 0.0, t) * (1.0 - smoothstep(0.90, 0.985, x));
+        let width = mix(0.0065, 0.0022, x) * curve;
+        let vein = (1.0 - smoothstep(width, width * 2.4, off)) * there;
+        let rib = 1.0 - smoothstep(0.016, 0.034, x * mix(1.0, 1.8, y));
+        let edge = smoothstep(0.972, 0.99, x);
+        let strong = vein.max(rib).max(0.6 * edge);
+        let bulge = smoothstep(0.0, 0.5, off / gap).min(smoothstep(0.02, 0.16, x));
+        (strong, net(vec2(x * 11.0, (y + x * 0.2) * 26.0), 3), bulge)
+    };
+    let relief = |x: f32, y: f32| {
+        let (strong, fine, bulge) = shape(x, y);
+        bulge - 0.5 * strong - 0.10 * fine
+    };
+    let image = |pixels| Image {
+        width: side,
+        height: side,
+        pixels,
+    };
+    let mut colours = Vec::with_capacity((side * side) as usize);
+    let mut normals = Vec::with_capacity((side * side) as usize);
+    let step = 1.0 / side as f32;
+    for row in 0..side {
+        for column in 0..side {
+            let (x, y) = ((column as f32 + 0.5) * step, (row as f32 + 0.5) * step);
+            let (strong, fine, bulge) = shape(x, y);
+            let slow = (x * 9.0 + y * 4.0).sin() * (y * 13.0 - x * 5.0).sin();
+            let light = 0.5 * (0.92 + 0.10 * bulge + 0.07 * slow + 0.10 * fine);
+            let green = vec3(0.97, 1.0, 0.95) * light;
+            // Veins are pale, with a hint of yellow.
+            let pale = vec3(0.98, 0.92, 0.78);
+            let colour = green.lerp(pale, 0.62 * strong);
+            let [r, g, b] = colour.to_array().map(|it| crate::srgb(it.min(1.0)));
+            colours.push([r, g, b, 255]);
+            let lean = |ahead: f32, back: f32| ((back - ahead) * 5.0).clamp(-0.6, 0.6);
+            let across = lean(relief(x + 2.0 * step, y), relief(x - 2.0 * step, y));
+            let down = lean(relief(x, y + 2.0 * step), relief(x, y - 2.0 * step));
+            let normal = vec3(across, -down, 1.0).normalize();
+            let [x, y, z] = normal
+                .to_array()
+                .map(|it| ((it * 0.5 + 0.5) * 255.0).round() as u8);
+            normals.push([x, y, z, 255]);
+        }
+    }
+    [image(colours), image(normals)]
+}
+
 /// How much of a picture is solid.
 fn solid(image: &Image, scale: f32) -> f32 {
     let count = image

@@ -5,6 +5,7 @@ mod compress;
 mod foliage;
 pub mod ground;
 mod image;
+pub mod import;
 pub mod library;
 pub mod mesh;
 pub mod model;

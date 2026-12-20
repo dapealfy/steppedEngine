@@ -156,6 +156,9 @@ fn show(it: Instance, views: u32) {
     }
 }
 
+// How far a plant can stand outside its own square, in squares. Matches plants.rs.
+const STRAY = 0.32;
+
 @compute @workgroup_size(16, 16)
 fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u) {
     let tile = tiles[group.x];
@@ -168,7 +171,8 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     let luck = unit(second);
     let more = unit(third);
 
-    let p = (vec2f(cell) + 0.08 + 0.84 * place) * it.cell;
+    // They stray into the squares around their own, or they would stand in rows.
+    let p = (vec2f(cell) + 0.5 + (place - 0.5) * (1.0 + 2.0 * STRAY)) * it.cell;
     if any(abs(p) >= vec2f(frame.half_size)) {
         return;
     }
@@ -225,6 +229,25 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
 fn place(@builtin(global_invocation_id) id: vec3u) {
     if id.x < growth.objects {
         show(objects[id.x], (1u << VIEWS) - 1u);
+    }
+}
+
+// Finds out how much of the world suits each planting, in thousandths of the
+// places that it looks at.
+@compute @workgroup_size(8, 8)
+fn census(@builtin(global_invocation_id) id: vec3u) {
+    const PLACES = 512.0;
+    let p = ((vec2f(id.xy) + 0.5) / PLACES - 0.5) * 2.0 * frame.half_size;
+    let uv = (p + frame.half_size + 0.5 * frame.spacing) / (2.0 * frame.half_size + frame.spacing);
+    let height = height_sample(vec2i(round((p + frame.half_size) / frame.spacing)));
+    let water = textureLoad(lakes, vec2i(uv * vec2f(textureDimensions(lakes))), 0).r;
+    if height < water - 0.1 {
+        return;
+    }
+    for (var i = 0u; i < growth.plantings; i++) {
+        if height >= plantings[i].lowest {
+            atomicAdd(&counters.lists[i], u32(accepted(i, p, height, uv) * 1000.0));
+        }
     }
 }
 

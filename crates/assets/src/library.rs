@@ -21,14 +21,19 @@ pub const FILE: &str = "models.pack";
 const TEXTURE: u32 = 2048;
 const SHEET: u32 = 1536;
 
+/// Pixels along each side of a portrait, which shows an asset in the interface.
+pub const PORTRAIT: u32 = 128;
+
 /// What the pack says about itself. The first block holds all corners, the
 /// second all indices. Then come two for each texture, its colours and its
-/// normals, and two for each sheet.
+/// normals, two for each sheet, and one for each portrait.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct ModelIndex {
     pub textures: Stack,
     pub sheets: Stack,
     pub forms: Vec<Form>,
+    /// The assets in the order of their portraits.
+    pub portraits: Vec<String>,
 }
 
 /// Square pictures of the same size on top of each other.
@@ -77,16 +82,16 @@ pub struct Baker {
     holes: Vec<bool>,
     forms: Vec<(String, Vec<Mesh>, bool)>,
     /// Where compressed pictures are kept, because making them takes long.
-    cache: PathBuf,
+    cache: Option<PathBuf>,
 }
 
 impl Baker {
-    pub fn new(cache: &Path) -> Self {
+    pub fn new(cache: Option<&Path>) -> Self {
         Self {
             textures: Vec::new(),
             holes: Vec::new(),
             forms: Vec::new(),
-            cache: cache.into(),
+            cache: cache.map(PathBuf::from),
         }
     }
 
@@ -137,6 +142,7 @@ impl Baker {
         let mut indices: Vec<u32> = Vec::new();
         let mut forms = Vec::new();
         let mut sheets = Vec::new();
+        let mut portraits: Vec<(String, Image)> = Vec::new();
         let small: Vec<Image> = self
             .textures
             .iter()
@@ -166,6 +172,10 @@ impl Baker {
                 span
             });
             let details_spans: Vec<Span> = spans.collect();
+            if !portraits.iter().any(|(known, _)| known == asset) {
+                let portrait = sheet::portrait(&details[0], &small, PORTRAIT as usize);
+                portraits.push((asset.clone(), portrait));
+            }
             let view = far.then(|| {
                 let made = sheet::sheet(&details[0], &small, SHEET as usize);
                 sheets.push(made.images);
@@ -214,8 +224,14 @@ impl Baker {
             pack.add(&squeeze(&self.cache, &colours, Format::Colour, &mut used)?)?;
             pack.add(&squeeze(&self.cache, &normals, Format::Numbers, &mut used)?)?;
         }
-        forget(&self.cache, &used);
+        for (_, portrait) in &portraits {
+            pack.add(bytemuck::cast_slice(&portrait.pixels))?;
+        }
+        if let Some(cache) = &self.cache {
+            forget(cache, &used);
+        }
         pack.finish(ModelIndex {
+            portraits: portraits.into_iter().map(|(asset, _)| asset).collect(),
             textures: Stack {
                 side: TEXTURE,
                 levels: TEXTURE.ilog2() + 1,
@@ -237,11 +253,15 @@ const SHEET_LEVELS: usize = 6;
 /// Compresses a picture with its smaller versions, or finds the result of an
 /// earlier time.
 fn squeeze(
-    cache: &Path,
+    cache: &Option<PathBuf>,
     levels: &[Image],
     format: Format,
     used: &mut Vec<PathBuf>,
 ) -> Result<Vec<u8>, String> {
+    let make = || levels.iter().flat_map(|it| compress(it, format)).collect();
+    let Some(cache) = cache else {
+        return Ok(make());
+    };
     let mut hasher = DefaultHasher::new();
     hasher.write_u8(format as u8);
     for level in levels {
@@ -253,7 +273,7 @@ fn squeeze(
     if let Ok(blocks) = fs::read(&path) {
         return Ok(blocks);
     }
-    let blocks: Vec<u8> = levels.iter().flat_map(|it| compress(it, format)).collect();
+    let blocks: Vec<u8> = make();
     // Without a cache it only takes longer the next time.
     let _ = fs::create_dir_all(cache).and_then(|()| fs::write(&path, &blocks));
     Ok(blocks)
@@ -398,7 +418,7 @@ pub fn prepare(
     pictures: Option<&Path>,
     mut tell: impl FnMut(&str),
 ) -> Result<(), String> {
-    let mut baker = Baker::new(cache);
+    let mut baker = Baker::new(Some(cache));
     // The first layers are those that plants.rs counts on.
     baker.texture(foliage::blade(TEXTURE / 4), false);
     baker.texture(bark(&downloads.join("palm_tree_bark"))?, false);
@@ -427,6 +447,7 @@ pub fn prepare(
         slim: 0.48,
     };
     baker.texture(foliage::bunches(9, TEXTURE, &small), true);
+    baker.texture(foliage::heart(TEXTURE), false);
 
     type Make = fn(u32, Detail) -> Mesh;
     let grown: [(&str, &[u32], Make, bool); 8] = [

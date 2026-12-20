@@ -9,6 +9,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use studio_core::{Canvas, Layer, LayerKind, MaskBy, MaskRule, Scene, Setting, Unit};
 
+use crate::plants::{AssetShare, ImportAsset, PlaceObject, PlantingSettings, Pose, Scatter};
+
 /// A place on the ground: metres to the east and to the south of the middle.
 pub type Point = [f32; 2];
 
@@ -359,7 +361,7 @@ pub enum StampName {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PaintMask {
-    /// ID of the layer. If its mask has no painted rule yet, it gets one, and then the layer applies only where it is painted.
+    /// ID of the layer or planting. If it has no painted rule yet, it gets one, and then it applies only where it is painted.
     pub layer: u32,
     /// Where the middle of the brush goes, as [x, z].
     #[schemars(length(min = 1, max = 512))]
@@ -409,20 +411,31 @@ pub struct CreateLake {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateObject {
-    /// ID of a lake.
+    /// ID of a lake, a planting or an object.
     pub id: u32,
     pub name: Option<String>,
-    /// As [x, z].
+    /// For lakes and objects: where it is, as [x, z].
     pub place: Option<Point>,
-    /// Height of the water, in metres.
+    /// For lakes: height of the water, in metres.
     #[schemars(range(min = -1000, max = 4000))]
     pub level: Option<f32>,
+    /// For objects: as in `place_object`. What is left out stays as it is.
+    #[schemars(with = "Option<Map<String, Value>>")]
+    pub pose: Option<Pose>,
+    /// For plantings: as in `scatter`. What is left out stays as it is.
+    #[schemars(with = "Option<Map<String, Value>>")]
+    pub settings: Option<PlantingSettings>,
+    /// For plantings: replaces what grows there.
+    #[schemars(length(min = 1, max = 8))]
+    pub assets: Option<Vec<AssetShare>>,
+    /// For plantings.
+    pub visible: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteObject {
-    /// ID of a lake. Layers are removed with `edit_layers`.
+    /// ID of a lake, a planting, an object or an imported model. Layers are removed with `edit_layers`.
     pub id: u32,
 }
 
@@ -518,6 +531,8 @@ pub enum BatchTool {
     UpdateObject,
     DeleteObject,
     SetEnvironment,
+    Scatter,
+    PlaceObject,
 }
 
 /// A change to the scene.
@@ -531,6 +546,8 @@ pub enum Edit {
     UpdateObject(UpdateObject),
     DeleteObject(DeleteObject),
     Environment(SetEnvironment),
+    Scatter(Scatter),
+    PlaceObject(PlaceObject),
 }
 
 /// Anything an AI can ask for.
@@ -545,6 +562,8 @@ pub enum Call {
     Batch(Vec<Edit>),
     Undo(u32),
     Redo(u32),
+    ListAssets,
+    ImportAsset(ImportAsset),
     ListProjects,
     NewProject(NewProject),
     OpenProject(OpenProject),
@@ -570,6 +589,10 @@ impl Call {
             "update_object" => Self::Edit(Edit::UpdateObject(read(arguments)?)),
             "delete_object" => Self::Edit(Edit::DeleteObject(read(arguments)?)),
             "set_environment" => Self::Edit(Edit::Environment(read(arguments)?)),
+            "scatter" => Self::Edit(Edit::Scatter(read(arguments)?)),
+            "place_object" => Self::Edit(Edit::PlaceObject(read(arguments)?)),
+            "list_assets" => read(arguments).map(|Nothing {}| Self::ListAssets)?,
+            "import_asset" => Self::ImportAsset(read(arguments)?),
             "batch" => {
                 let batch: Batch = read(arguments)?;
                 let edits = batch.calls.into_iter().enumerate().map(|(index, call)| {
@@ -604,6 +627,8 @@ fn batch_tool_name(tool: BatchTool) -> &'static str {
         BatchTool::UpdateObject => "update_object",
         BatchTool::DeleteObject => "delete_object",
         BatchTool::SetEnvironment => "set_environment",
+        BatchTool::Scatter => "scatter",
+        BatchTool::PlaceObject => "place_object",
     }
 }
 
@@ -740,7 +765,7 @@ fn change_common(
 }
 
 impl Rule {
-    fn to_rule(&self) -> MaskRule {
+    pub(crate) fn to_rule(&self) -> MaskRule {
         let mut rule = MaskRule::new(match self.by {
             RuleName::Height => MaskBy::Height,
             RuleName::Slope => MaskBy::Slope,

@@ -152,7 +152,11 @@ impl ApplicationHandler<Message> for Shell {
                     asking: self.asking,
                 };
                 // If nobody waits for it any more, it is done all the same.
-                let _ = reply.send(desk.answer(*call));
+                match *call {
+                    // This takes a while, so the reply comes later.
+                    Call::ImportAsset(wanted) => desk.import(&wanted, reply),
+                    call => drop(reply.send(desk.answer(call))),
+                }
                 main.wake();
                 self.follow_files();
             }
@@ -183,7 +187,11 @@ impl ApplicationHandler<Message> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(main) = &self.main else { return };
+        let Some(main) = &mut self.main else { return };
+        // Models are finished even while the window is hidden.
+        if main.studio.finish_imports(&self.gpu) {
+            main.wake();
+        }
         let now = Instant::now();
         if now < main.awake_until || now >= main.next_tick {
             main.window.request_redraw();
@@ -308,6 +316,17 @@ impl Shell {
                 reply(Box::pin(async move {
                     let folder = folder.await;
                     folder.map_or(Answer::NeverMind, |it| Answer::Open(it.path().into()))
+                }));
+            }
+            Question::ImportModelWhich => {
+                let file = AsyncFileDialog::new()
+                    .set_parent(window)
+                    .add_filter("Models", &["glb", "gltf", "obj"])
+                    .pick_file();
+                reply(Box::pin(async move {
+                    let file = file.await;
+                    let chosen = file.map(|it| Answer::ImportModel(it.path().into()));
+                    chosen.unwrap_or(Answer::NeverMind)
                 }));
             }
             Question::ImportWhich => {

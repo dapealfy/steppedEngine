@@ -7,6 +7,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde_json::{Map, Value};
 
 use crate::calls::*;
+use crate::plants::{ImportAsset, PlaceObject, Scatter};
 
 const INSTRUCTIONS: &str = "\
 Terrain Studio is an app that builds landscapes. You work in the running app while a person watches.
@@ -16,6 +17,8 @@ Axes: X points east, Y up and Z south. Places on the ground are written [x, z], 
 Work in a loop: look, change, look again. Begin with get_scene, which gives the size of the world and the IDs of everything in it. Every change returns what it did and warns about problems. Then check it with capture_view: a map shows where things are, and a camera close to the ground shows what a visitor sees.
 
 The ground is a stack of layers. Each one changes what the layers below it made. Put large forms first (island, mountains, canyons), then noise for detail, with masks to keep it off beaches and building sites, then sculpting on top. Coordinates on a captured map are exact enough to place things with.
+
+Plants and rocks come after the ground. `scatter` lets thousands grow by rules of height, slope and patches, and they follow the ground when it changes. `place_object` puts single things where you want them. Look at a planted area from close to the ground, because a map does not show whether it feels right.
 
 The person may change the scene as well, so look again before you rely on what you saw earlier. Do not remove or undo what you did not make unless you are asked to. Use batch for changes that only make sense together. Save only when asked to, or when the project already has a name.";
 
@@ -45,7 +48,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<Nothing>(
             "get_scene",
             "Look at the scene",
-            "Returns the project, the size of the world, the sun, the sea, all layers from bottom to top with their settings, and the lakes. Begin with this.",
+            "Returns the project, the size of the world, the sun, the sea, all layers from bottom to top with their settings, the lakes, what grows, and what was placed. Begin with this.",
             Looks,
         ),
         tool::<QueryTerrain>(
@@ -81,7 +84,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<PaintMask>(
             "paint_mask",
             "Paint a mask",
-            "Paints by hand where a layer applies.",
+            "Paints by hand where a layer applies, or where a planting grows.",
             Changes,
         ),
         tool::<ImportHeightmap>(
@@ -96,16 +99,40 @@ pub fn tools() -> Vec<Tool> {
             "Fills a hollow of the ground with water. It never stands higher than the rim. `find_sites` with kind `hollow` finds places.",
             Changes,
         ),
+        tool::<Nothing>(
+            "list_assets",
+            "List plants, rocks and models",
+            "Returns everything that can be scattered or placed, with its key, its size, and how many there usually are on a hectare.",
+            Looks,
+        ),
+        tool::<Scatter>(
+            "scatter",
+            "Let plants or rocks grow by rules",
+            "Covers the ground with one or several assets wherever rules of height, slope, curvature, patches or painting allow. Returns about how many there are. They stay out of the sea and of lakes.",
+            Changes,
+        ),
+        tool::<PlaceObject>(
+            "place_object",
+            "Place single objects",
+            "Puts plants, rocks or imported models exactly where you say. They stand on the ground and follow it when it changes.",
+            Changes,
+        ),
+        tool::<ImportAsset>(
+            "import_asset",
+            "Import a model",
+            "Brings a glTF, GLB or OBJ model into the project, to be used like any other asset. It takes some seconds.",
+            Changes,
+        ),
         tool::<UpdateObject>(
             "update_object",
-            "Change a lake",
-            "Changes the name, the place or the level of a lake.",
+            "Change a lake, a planting or an object",
+            "Changes a lake, something that `scatter` made, or something that `place_object` made.",
             Changes,
         ),
         tool::<DeleteObject>(
             "delete_object",
-            "Delete a lake",
-            "Deletes a lake by its ID.",
+            "Delete something",
+            "Deletes a lake, a planting, an object or an imported model by its ID.",
             Changes,
         ),
         tool::<SetEnvironment>(
@@ -211,8 +238,13 @@ mod tests {
 
     #[test]
     fn schemas_stay_small_enough_to_read() {
-        let all = serde_json::to_string(&tools()).unwrap();
-        println!("{} characters of tools", all.len());
-        assert!(all.len() < 33_000, "{} characters", all.len());
+        let size = |tool: &Tool| serde_json::to_string(tool).unwrap().len();
+        let mut sizes: Vec<_> = tools()
+            .iter()
+            .map(|it| (size(it), it.name.clone()))
+            .collect();
+        sizes.sort_by(|a, b| b.cmp(a));
+        let all: usize = sizes.iter().map(|it| it.0).sum();
+        assert!(all < 41_000, "{all} characters: {sizes:?}");
     }
 }

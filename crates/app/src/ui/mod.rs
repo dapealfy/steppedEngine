@@ -2,16 +2,19 @@
 //! something it hands back a command.
 
 mod brush;
+pub mod handles;
 mod lakes;
 mod layers;
+mod plants;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{
     Align, Align2, Button, CentralPanel, Color32, Context, DragValue, FontData, FontDefinitions,
     FontFamily, FontId, Frame, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Painter,
-    Panel, Rect, Response, RichText, ScrollArea, Sense, Separator, Slider, Stroke, TextStyle,
-    Theme, Ui, vec2,
+    Panel, PointerButton, Rect, Response, RichText, ScrollArea, Sense, Separator, Slider, Stroke,
+    TextStyle, TextureHandle, Theme, Ui, vec2,
 };
 use glam::Vec3;
 use studio_core::{Command, Document, HeightField, Id, Pool, Scene};
@@ -22,6 +25,8 @@ use crate::files::FileAction;
 use crate::navigate::{self, Mode, ViewState};
 use crate::perf::{FPS_FLOOR, MEMORY_LIMIT, MEMORY_NORMAL, Reading};
 use crate::studio::Setup;
+
+pub use plants::name_of;
 
 const BAR: Color32 = Color32::from_rgb(0x2a, 0x2c, 0x2f);
 const PANEL: Color32 = Color32::from_rgb(0x21, 0x22, 0x25);
@@ -105,10 +110,22 @@ pub struct Workbench<'a> {
     /// Something the user should know right now, and whether it is only news.
     pub message: Option<(&'a str, bool)>,
     pub setup: Option<&'a Setup>,
+    /// A picture of every asset, and how many forms it has.
+    pub pictures: &'a HashMap<String, TextureHandle>,
+    pub counts: &'a HashMap<String, u32>,
+    /// Which way the user has clicked in the view, without a tool in hand.
+    pub clicked: &'a mut Option<Vec3>,
     /// Changes to the scene that the user asked for.
     pub commands: &'a mut Vec<Command>,
     /// What else the user asked for.
     pub actions: &'a mut Vec<Action>,
+}
+
+impl Workbench<'_> {
+    /// How many forms an asset has.
+    pub fn forms(&self, asset: &str) -> u32 {
+        self.counts.get(asset).copied().unwrap_or(1)
+    }
 }
 
 /// What the interface needs to know about the ground.
@@ -157,6 +174,8 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
                 layers::list(ui, bench);
                 ui.add_space(14.0);
                 lakes::list(ui, bench);
+                ui.add_space(14.0);
+                plants::list(ui, bench);
             });
         });
     Panel::right("properties")
@@ -165,29 +184,26 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
         .frame(panel)
         .show(ui, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                brush::properties(ui, bench.brush);
+                brush::properties(ui, bench.brush, bench.scene);
                 layers::properties(ui, bench);
                 lakes::properties(ui, bench);
+                plants::properties(ui, bench);
                 properties(ui, bench.scene, bench.view, bench.commands);
             });
         });
     Panel::bottom("assets")
-        .default_size(110.0)
+        .default_size(150.0)
         .size_range(70.0..=360.0)
         .resizable(true)
         .frame(panel)
-        .show(ui, |ui| {
-            title(ui, "Assets");
-            empty(
-                ui,
-                "No assets yet. Rocks, plants and imports arrive in milestone 5.",
-            );
-        });
+        .show(ui, |ui| plants::shelf(ui, bench));
     CentralPanel::no_frame()
         .show(ui, |ui| {
             let viewport = ui.allocate_rect(ui.max_rect(), Sense::drag());
             brush::shortcuts(ui, bench.brush);
-            let brush_in_hand = bench.brush.tool.is_some();
+            // A tool or a handle takes the main button, which otherwise moves the view.
+            let on_handle = handles::show(ui, &viewport, bench);
+            let brush_in_hand = bench.brush.tool.is_some() || on_handle;
             bench.view.navigate(
                 ui,
                 &viewport,
@@ -196,6 +212,9 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
                 brush_in_hand,
             );
             *bench.pointer = brush::point(ui, &viewport, bench);
+            if !brush_in_hand {
+                *bench.clicked = click(ui, &viewport, bench.view);
+            }
             axes(
                 &ui.painter_at(viewport.rect),
                 viewport.rect,
@@ -204,6 +223,23 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
             viewport.rect
         })
         .inner
+}
+
+/// Which way a click went, if the pointer stayed where it was pressed.
+fn click(ui: &Ui, viewport: &Response, view: &ViewState) -> Option<Vec3> {
+    const STILL: f32 = 4.0;
+    if !viewport.drag_stopped_by(PointerButton::Primary) {
+        return None;
+    }
+    let (from, at) = ui.input(|input| {
+        let pointer = &input.pointer;
+        (pointer.press_origin(), pointer.latest_pos())
+    });
+    // egui forgets where the button went down once it is up.
+    let from =
+        from.or_else(|| at.map(|at| at - viewport.total_drag_delta().unwrap_or_default()))?;
+    let at = at.filter(|at| at.distance(from) < STILL && viewport.rect.contains(*at))?;
+    Some(view.ray(at, viewport.rect))
 }
 
 fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
@@ -310,6 +346,7 @@ fn file_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.separator();
     let import = FileAction::ImportHeightmap;
     choose(ui, "Import heightmap…", None, import);
+    choose(ui, "Import model…", None, FileAction::ImportModel);
 }
 
 /// How to let an AI work in the app.
@@ -465,6 +502,7 @@ fn status(ui: &mut Ui, bench: &Workbench<'_>) {
             .on_hover_text("Frames each second. Drawing pauses when nothing changes.");
 
         let hint = match (bench.brush.tool, bench.view.mode) {
+            (Some(crate::brush::Tool::Place), _) => "Click to place it, two fingers or the right button to look around, Esc to stop",
             (Some(_), _) => "Drag to paint, two fingers or the right button to look around, [ and ] for the size, Esc to stop",
             (None, Mode::Orbit) => "Drag or use two fingers to orbit, add Shift to pan, pinch to zoom",
             (None, Mode::Fly) => "W A S D to move, Q E to turn, R F to tilt, two fingers or Z X to zoom, drag to look around, Shift to hurry",
@@ -600,7 +638,7 @@ mod tests {
         TouchPhase, Vec2, pos2,
     };
     use std::sync::LazyLock;
-    use studio_core::Sun;
+    use studio_core::{Object, Sun};
 
     impl Land for HeightField {
         fn heights(&self) -> &HeightField {
@@ -623,6 +661,7 @@ mod tests {
         selected: Option<Id>,
         brush: Brush,
         pointer: Option<Pointer>,
+        clicked: Option<Vec3>,
         time: f64,
         viewport: Rect,
         commands: Vec<Command>,
@@ -646,6 +685,7 @@ mod tests {
                 selected: None,
                 brush: Brush::default(),
                 pointer: None,
+                clicked: None,
                 scene,
                 time: 0.0,
                 viewport: Rect::NOTHING,
@@ -680,6 +720,9 @@ mod tests {
                     reading: Reading::default(),
                     message: None,
                     setup: None,
+                    pictures: &HashMap::new(),
+                    counts: &HashMap::new(),
+                    clicked: &mut self.clicked,
                     commands: &mut self.commands,
                     actions: &mut self.actions,
                 };
@@ -1007,6 +1050,76 @@ mod tests {
         };
         assert_eq!(layer.mask.len(), 1);
         assert_eq!(rig.brush.tool, Some(Tool::Mask));
+    }
+
+    #[test]
+    fn handles_move_lift_turn_and_resize_an_object() {
+        let id = Id(7);
+        let mut scene = Scene::default();
+        scene.objects.push(Object {
+            id,
+            name: "Gate".into(),
+            asset: "boulder".into(),
+            form: 0,
+            place: glam::Vec2::ZERO,
+            above: 0.0,
+            turn: Vec3::ZERO,
+            scale: 1.0,
+        });
+        let mut rig = Rig::with(scene);
+        rig.selected = Some(id);
+        rig.frame(vec![]);
+        let camera = rig.view.camera;
+        let lens = handles::Lens {
+            camera: &camera,
+            rect: rig.viewport,
+        };
+        let metres = lens.metres(Vec3::ZERO);
+        let centre = lens.on_screen(Vec3::ZERO).unwrap();
+        let tip = lens.on_screen(Vec3::Y * handles::ARROW * metres).unwrap();
+        let north = lens.on_screen(-Vec3::Z * handles::RING * metres).unwrap();
+        let east = lens.on_screen(Vec3::X * handles::RING * metres).unwrap();
+        let square = centre + vec2(handles::SQUARE, 0.0);
+        let mut drag = |from: Pos2, by: Vec2| {
+            rig.drag(from, by);
+            let commands: Vec<Command> = rig.commands.drain(..).collect();
+            let [Command::SetObject(object)] = &commands[..] else {
+                panic!("one change expected, not {commands:?}");
+            };
+            assert_eq!(rig.view.camera, camera, "a handle leaves the view alone");
+            object.clone()
+        };
+        let moved = drag(centre, east - centre);
+        assert!(moved.place.x > 40.0 * metres, "{}", moved.place);
+        assert!(moved.place.y.abs() < 0.1 * moved.place.x);
+        let lifted = drag(tip, vec2(0.0, -30.0));
+        assert!((lifted.above - 30.0 * metres).abs() < metres);
+        let turned = drag(north, east - north);
+        assert!((turned.turn.y - 90.0).abs() < 2.0, "{}", turned.turn);
+        let larger = drag(square, vec2(handles::SQUARE, 0.0));
+        assert!((larger.scale - 2.0).abs() < 0.02, "{}", larger.scale);
+        // Beside the handles a drag still turns the view.
+        rig.drag(centre + vec2(-200.0, 120.0), vec2(50.0, 0.0));
+        assert!(rig.commands.is_empty() && rig.view.camera != camera);
+    }
+
+    #[test]
+    fn plants_are_added_from_the_menu_and_assets_taken_from_the_shelf() {
+        let mut rig = Rig::new();
+        rig.click("Coconut palm");
+        assert_eq!(rig.brush.tool, Some(Tool::Place));
+        assert_eq!(rig.brush.asset, "coconut_palm");
+        rig.click("Rocks");
+        rig.click("Boulder");
+        assert_eq!(rig.brush.asset, "boulder");
+        rig.click("Boulder");
+        assert_eq!(rig.brush.tool, None, "a second click puts it away");
+        rig.click("Import model…");
+        assert!(matches!(
+            rig.actions[..],
+            [Action::File(FileAction::ImportModel)]
+        ));
+        assert!(rig.commands.is_empty());
     }
 
     #[test]

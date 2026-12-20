@@ -14,7 +14,8 @@ pub struct Scatter {
     pub assets: Vec<AssetShare>,
     /// What to call it, so that people recognise it.
     pub name: Option<String>,
-    #[serde(flatten)]
+    /// What is left out starts at what suits the first asset.
+    #[serde(default)]
     pub settings: PlantingSettings,
 }
 
@@ -28,9 +29,9 @@ pub struct AssetShare {
     pub share: Option<f32>,
 }
 
-/// The numbers of a planting. Those left out stay as they are, or start at what
-/// suits the first asset.
+/// The numbers of a planting.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PlantingSettings {
     /// How many there are on a hectare (100 m by 100 m) where every rule accepts the ground.
     #[schemars(range(min = 0.1, max = 200_000))]
@@ -117,13 +118,14 @@ pub struct NewObject {
     /// As [x, z].
     pub place: Point,
     pub name: Option<String>,
-    #[serde(flatten)]
+    /// What is left out starts upright on the ground, in the usual size.
+    #[serde(default)]
     pub pose: Pose,
 }
 
-/// How an object stands. What is left out stays as it is, or starts upright on
-/// the ground in its usual size.
+/// How an object stands.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Pose {
     /// Metres above the ground. It moves with the ground when that changes.
     #[schemars(range(min = -1000, max = 4000))]

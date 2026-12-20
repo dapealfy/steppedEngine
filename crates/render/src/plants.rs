@@ -10,7 +10,7 @@ use studio_assets::library::{self, Form, ModelIndex, Stack};
 use studio_assets::mesh::Packed;
 use studio_assets::{Format, Pack};
 use studio_core::{
-    Atlas, Gpu, Group, HeightField, MaskBy, Object, Planting, Pool, Raster, Scene, Terrain,
+    Atlas, Gpu, Group, HeightField, Id, MaskBy, Object, Planting, Pool, Raster, Scene, Terrain,
     find_built_in,
 };
 use wgpu::util::DeviceExt;
@@ -28,12 +28,16 @@ const CELLS: f32 = 16.0;
 /// Stands for "no version" in a model's shadows.
 const NONE: u32 = 9;
 
+/// How far a plant can stand outside its own square, in squares. Matches grow.wgsl.
+const STRAY: f32 = 0.32;
 /// How many plants, and how many uses of them in all views, a frame has room for.
 const MOST_INSTANCES: u32 = 260_000;
 const MOST_USES: u32 = 420_000;
 const MOST_TILES: usize = 16_384;
 /// Texels along each side of the map that says where trees cover the ground.
 const COVER: u32 = 1024;
+/// Places along each side of the world that the census looks at. Matches grow.wgsl.
+const CENSUS: u32 = 512;
 
 /// Versions with holes come this many draws after the solid ones, and pictures
 /// from all sides as many after those.
@@ -138,9 +142,18 @@ struct Growth {
     _pad: [u32; 3],
 }
 
+/// A small picture of an asset for the interface.
+pub struct Portrait {
+    pub asset: String,
+    /// Pixels along each side, and four bytes for each of them.
+    pub side: u32,
+    pub pixels: Vec<u8>,
+}
+
 /// Models on the GPU: those of the library, and those of the project.
 struct Models {
     forms: Vec<Form>,
+    portraits: Vec<Portrait>,
     corners: wgpu::Buffer,
     indices: wgpu::Buffer,
     table: wgpu::Buffer,
@@ -194,6 +207,7 @@ pub struct Plants {
 }
 
 struct Shown {
+    id: Id,
     data: PlantingData,
     /// The heights that its rules leave over.
     heights: (f32, f32),
@@ -207,6 +221,7 @@ struct Passes {
     grow: wgpu::ComputePipeline,
     place: wgpu::ComputePipeline,
     cover: wgpu::ComputePipeline,
+    census: wgpu::ComputePipeline,
     arrange: wgpu::ComputePipeline,
     sort: wgpu::ComputePipeline,
     arrange_group: Option<wgpu::BindGroup>,
@@ -390,13 +405,30 @@ impl Plants {
         &self.models.forms
     }
 
-    /// Takes the models of the library, and those of a project from their own files.
-    pub fn load(&mut self, gpu: &Gpu, library: &Path, project: &[PathBuf]) -> Result<(), String> {
-        let path = library.join(library::FILE);
-        let paths = std::iter::once(&path).chain(project);
-        let packs = paths
-            .map(|path| Pack::open(path))
-            .collect::<Result<Vec<_>, _>>()?;
+    /// A picture of every asset.
+    pub fn portraits(&self) -> &[Portrait] {
+        &self.models.portraits
+    }
+
+    /// Takes the models of the library, and those of a project from their own
+    /// files. The latter come with what the project calls them.
+    pub fn load(
+        &mut self,
+        gpu: &Gpu,
+        library: &Path,
+        project: &[(String, PathBuf)],
+    ) -> Result<(), String> {
+        let mut packs: Vec<Pack<ModelIndex>> = vec![Pack::open(&library.join(library::FILE))?];
+        for (key, path) in project {
+            let mut pack: Pack<ModelIndex> = Pack::open(path)?;
+            for form in &mut pack.about.forms {
+                form.asset.clone_from(key);
+            }
+            for portrait in &mut pack.about.portraits {
+                portrait.clone_from(key);
+            }
+            packs.push(pack);
+        }
         self.models = Models::load(gpu, packs)?;
         let device = &gpu.device;
         self.group = draw_group(
@@ -432,28 +464,7 @@ impl Plants {
         }
         let mut tiles = self.tiles(world.heights, eye, &sides);
         tiles.truncate(MOST_TILES);
-        let maps = self.shown.iter().find(|it| it.data.painted != u32::MAX);
-        let side = world.scene.resolution();
-        let growth = Growth {
-            sides,
-            pixels,
-            models: self.models.forms.len() as u32,
-            objects: self.objects,
-            map_tiles: if maps.is_some() {
-                side.div_ceil(Raster::TILE as u32)
-            } else {
-                1
-            },
-            // A draft of the terrain has fewer samples than the map.
-            map_step: (world.terrain.spacing() * (side - 1) as f32 / world.scene.size)
-                .round()
-                .max(1.0) as u32,
-            most_instances: MOST_INSTANCES,
-            most_uses: MOST_USES,
-            square: self.models.square,
-            plantings: self.shown.len() as u32,
-            _pad: [0; 3],
-        };
+        let growth = self.growth(world, sides, pixels);
         let queue = &gpu.queue;
         queue.write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
         queue.write_buffer(&self.buffers.tiles, 0, bytemuck::cast_slice(&tiles));
@@ -499,6 +510,50 @@ impl Plants {
         pass.dispatch_workgroups_indirect(&self.buffers.groups, 0);
     }
 
+    /// About how many of each planting there are in the whole world, at
+    /// several hundred thousand places looked up. Expects the frame to know
+    /// the world.
+    pub fn census(&mut self, gpu: &Gpu, world: &World<'_>) -> Vec<(Id, u64)> {
+        self.follow(gpu, world);
+        self.prepare_groups(gpu, world.terrain);
+        let growth = self.growth(world, [[Vec4::W; 6]; VIEWS], 1.0);
+        gpu.queue
+            .write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
+        let size = (self.shown.len().max(1) * 4) as u64;
+        let copy = buffer(
+            &gpu.device,
+            "census",
+            size,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        );
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.clear_buffer(&self.buffers.counters, 0, None);
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&self.grow.census);
+        pass.set_bind_group(0, &self.grow.frame, &[]);
+        pass.set_bind_group(1, &self.maps, &[]);
+        pass.set_bind_group(2, &self.rules, &[]);
+        pass.dispatch_workgroups(CENSUS / 8, CENSUS / 8, 1);
+        drop(pass);
+        encoder.copy_buffer_to_buffer(&self.buffers.counters, 16, &copy, 0, size);
+        encoder.map_buffer_on_submit(&copy, wgpu::MapMode::Read, .., |result| {
+            result.expect("a new buffer can be mapped");
+        });
+        gpu.queue.submit([encoder.finish()]);
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("the GPU finishes");
+        let bytes = copy.get_mapped_range(..).expect("it was mapped above");
+        let sums: Vec<u32> = bytemuck::pod_collect_to_vec(&bytes);
+        let squares = world.scene.size.powi(2);
+        let count = |(shown, sum): (&Shown, u32)| {
+            let share = f64::from(sum) / 1000.0 / f64::from(CENSUS).powi(2);
+            let cells = f64::from(squares) / f64::from(shown.data.cell).powi(2);
+            (shown.id, (share * cells).round() as u64)
+        };
+        self.shown.iter().zip(sums).map(count).collect()
+    }
+
     /// The bind group for drawing. Every pipeline in a pass expects it.
     pub fn group(&self) -> &wgpu::BindGroup {
         &self.group
@@ -541,6 +596,32 @@ impl Plants {
             let offset = (view * DRAWS + first) * 20;
             pass.set_pipeline(pipeline);
             pass.multi_draw_indexed_indirect(&self.buffers.draws, offset as u64, count);
+        }
+    }
+
+    /// The numbers that growing needs besides the rules.
+    fn growth(&self, world: &World<'_>, sides: [[Vec4; 6]; VIEWS], pixels: f32) -> Growth {
+        let maps = self.shown.iter().find(|it| it.data.painted != u32::MAX);
+        let side = world.scene.resolution();
+        Growth {
+            sides,
+            pixels,
+            models: self.models.forms.len() as u32,
+            objects: self.objects,
+            map_tiles: if maps.is_some() {
+                side.div_ceil(Raster::TILE as u32)
+            } else {
+                1
+            },
+            // A draft of the terrain has fewer samples than the map.
+            map_step: (world.terrain.spacing() * (side - 1) as f32 / world.scene.size)
+                .round()
+                .max(1.0) as u32,
+            most_instances: MOST_INSTANCES,
+            most_uses: MOST_USES,
+            square: self.models.square,
+            plantings: self.shown.len() as u32,
+            _pad: [0; 3],
         }
     }
 
@@ -634,6 +715,7 @@ impl Plants {
                 }
             }
             self.shown.push(Shown {
+                id: planting.id,
                 data,
                 heights,
                 tallest,
@@ -751,11 +833,12 @@ impl Plants {
                     if eye_at.distance(eye_at.clamp(from, to)) > data.reach {
                         continue;
                     }
-                    let (floor, top) = heights.range_between(from, to);
+                    let stray = STRAY * data.cell;
+                    let (floor, top) = heights.range_between(from - stray, to + stray);
                     if top < shown.heights.0 || floor > shown.heights.1 {
                         continue;
                     }
-                    let spread = shown.tallest * 0.6;
+                    let spread = shown.tallest * 0.6 + stray;
                     let low = vec3(from.x - spread, floor - 1.0, from.y - spread);
                     let high = vec3(to.x + spread, top + shown.tallest, to.y + spread);
                     if eye.distance(eye.clamp(low, high)) > data.reach {
@@ -933,13 +1016,8 @@ impl Models {
             layers: 1,
         };
         let texture = || stacked(gpu, "nothing", wgpu::TextureFormat::Rgba8Unorm, stack);
-        Self::new(
-            gpu,
-            Vec::new(),
-            &[0; 64],
-            &[0; 6],
-            [texture(), texture(), texture(), texture()],
-        )
+        let textures = [texture(), texture(), texture(), texture()];
+        Self::new(gpu, (Vec::new(), Vec::new()), &[0; 64], &[0; 6], textures)
     }
 
     fn load(gpu: &Gpu, mut packs: Vec<Pack<ModelIndex>>) -> Result<Self, String> {
@@ -978,6 +1056,7 @@ impl Models {
         ];
         let (mut forms, mut corners, mut indices) = (Vec::new(), Vec::new(), Vec::new());
         let (mut layer, mut sheet) = (0, 0);
+        let mut portraits = Vec::new();
         for pack in &mut packs {
             let about = pack.about.clone();
             let (corner, index) = (corners.len() / size_of::<Packed>(), indices.len() / 4);
@@ -1029,16 +1108,37 @@ impl Models {
                         .map_err(|error| error.to_string())?;
                 }
             }
+            for asset in about.portraits {
+                portraits.push(Portrait {
+                    asset,
+                    side: library::PORTRAIT,
+                    pixels: pack.read(block)?,
+                });
+                block += 1;
+            }
             layer += about.textures.layers;
             sheet += about.sheets.layers;
         }
         let indices: Vec<u32> = bytemuck::pod_collect_to_vec(&indices);
-        Ok(Self::new(gpu, forms, &corners, &indices, stacks))
+        let side = library::PORTRAIT as usize;
+        if portraits
+            .iter()
+            .any(|it| it.pixels.len() != side * side * 4)
+        {
+            return Err("the models were prepared by another version of the app".into());
+        }
+        Ok(Self::new(
+            gpu,
+            (forms, portraits),
+            &corners,
+            &indices,
+            stacks,
+        ))
     }
 
     fn new(
         gpu: &Gpu,
-        forms: Vec<Form>,
+        (forms, portraits): (Vec<Form>, Vec<Portrait>),
         corners: &[u8],
         indices: &[u32],
         textures: [wgpu::Texture; 4],
@@ -1084,6 +1184,7 @@ impl Models {
                 })
             }),
             forms,
+            portraits,
             square,
         }
     }
@@ -1167,7 +1268,12 @@ impl Buffers {
             objects: storage("objects", 64, size_of::<Instance>()),
             instances: storage("plants", MOST_INSTANCES as usize, size_of::<Instance>()),
             uses: storage("uses of plants", MOST_USES as usize, 8),
-            counters: storage("counters", 4 + LISTS, 4),
+            counters: buffer(
+                device,
+                "counters",
+                ((4 + LISTS) * 4) as u64,
+                Usage::STORAGE | Usage::COPY_DST | Usage::COPY_SRC,
+            ),
             order: storage("order", 2 * LISTS, 4),
             sorted: storage("sorted plants", MOST_USES as usize, 4),
             draws: buffer(
@@ -1308,6 +1414,7 @@ impl Passes {
             grow: pipeline(&grow, "grow", Some(&grow_layout)),
             place: pipeline(&grow, "place", Some(&grow_layout)),
             cover: pipeline(&grow, "cover", Some(&cover_layout)),
+            census: pipeline(&grow, "census", Some(&grow_layout)),
             arrange: pipeline(&arrange, "arrange", None),
             sort: pipeline(&arrange, "sort", None),
             arrange_group: None,

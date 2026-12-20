@@ -27,6 +27,9 @@ pub const TREE_BARK: u8 = 2;
 pub const LEAVES: u8 = 3;
 /// The same with small leaves.
 pub const SMALL_LEAVES: u8 = 4;
+/// Half a leaf like a heart, from its middle rib on the left to its edge, and
+/// from its lobes at the top to its point.
+pub const HEART: u8 = 5;
 
 /// Turning by this much never puts two leaves on top of each other.
 const GOLDEN_ANGLE: f32 = 2.399_963;

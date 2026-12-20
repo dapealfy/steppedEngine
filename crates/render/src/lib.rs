@@ -12,7 +12,7 @@ mod water;
 use std::path::{Path, PathBuf};
 
 use glam::{UVec2, Vec2, Vec4, vec4};
-use studio_core::{Gpu, HeightField, Pool, Scene, Terrain, read_texture};
+use studio_core::{Gpu, HeightField, Id, Pool, Scene, Terrain, read_texture};
 
 use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
 use ground::{Ground, Selection, texture_entry};
@@ -21,7 +21,7 @@ use sky::Sky;
 use water::Water;
 
 pub use camera::Camera;
-pub use plants::turn;
+pub use plants::{Portrait, turn};
 pub use studio_assets::library::Form;
 pub use timer::GpuTimer;
 
@@ -251,9 +251,32 @@ impl Renderer {
     /// Takes the prepared textures and models from a folder, and those that a
     /// project brings along. Until then, and if that fails, the ground has plain
     /// colours and nothing grows on it.
-    pub fn load(&mut self, gpu: &Gpu, library: &Path, project: &[PathBuf]) -> Result<(), String> {
+    pub fn load(
+        &mut self,
+        gpu: &Gpu,
+        library: &Path,
+        project: &[(String, PathBuf)],
+    ) -> Result<(), String> {
         self.ground.load(gpu, library)?;
         self.plants.load(gpu, library, project)
+    }
+
+    /// A picture of every asset, for the interface.
+    pub fn portraits(&self) -> &[Portrait] {
+        self.plants.portraits()
+    }
+
+    /// About how many there are of each planting that is shown, in the whole world.
+    pub fn census(&mut self, gpu: &Gpu, world: World<'_>) -> Vec<(Id, u64)> {
+        // All that growing has to know of the frame. The next picture replaces it.
+        let uniforms = FrameUniforms {
+            half_size: world.heights.size() * 0.5,
+            spacing: world.terrain.spacing(),
+            ..bytemuck::Zeroable::zeroed()
+        };
+        gpu.queue
+            .write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
+        self.plants.census(gpu, &world)
     }
 
     /// The forms of every plant, rock and model that was loaded.

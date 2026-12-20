@@ -18,6 +18,7 @@ pub enum FileAction {
     Save,
     SaveAs,
     ImportHeightmap,
+    ImportModel,
     Quit,
 }
 
@@ -30,6 +31,7 @@ pub enum Question {
     SaveWhere(Option<FileAction>),
     OpenWhich,
     ImportWhich,
+    ImportModelWhich,
 }
 
 #[derive(Debug)]
@@ -41,6 +43,7 @@ pub enum Answer {
     SaveTo(PathBuf, Option<FileAction>),
     Open(PathBuf),
     Import(PathBuf),
+    ImportModel(PathBuf),
     NeverMind,
 }
 
@@ -130,6 +133,7 @@ impl Files {
             FileAction::Save => self.save_and(gpu, studio, None),
             FileAction::SaveAs => Next::Ask(Question::SaveWhere(None)),
             FileAction::ImportHeightmap => Next::Ask(Question::ImportWhich),
+            FileAction::ImportModel => Next::Ask(Question::ImportModelWhich),
             // These replace the scene.
             FileAction::New(_) | FileAction::Open | FileAction::Quit => {
                 if self.is_modified(studio.scene()) {
@@ -152,6 +156,10 @@ impl Files {
             },
             Answer::Open(folder) => self.open(gpu, studio, &folder),
             Answer::Import(path) => import(studio, &path),
+            Answer::ImportModel(path) => {
+                studio.import_model(&path, None, None);
+                Ok(())
+            }
         };
         if let Err(problem) = result {
             studio.tell(problem);
@@ -266,6 +274,21 @@ fn import(studio: &mut Studio, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Where imported models wait until their project is saved.
+#[cfg(not(test))]
+pub fn models_folder() -> PathBuf {
+    let support = studio_mcp::support_folder();
+    support
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Imported models")
+}
+
+#[cfg(test)]
+pub fn models_folder() -> PathBuf {
+    let folder = format!("terrain-studio-models-{}", std::process::id());
+    std::env::temp_dir().join(folder)
+}
+
 /// Where projects go unless the user chooses another place.
 #[cfg(not(test))]
 pub fn projects_folder() -> Option<PathBuf> {
@@ -315,7 +338,16 @@ impl Safety {
     }
 
     fn recover(&self) -> Option<(Scene, Option<PathBuf>)> {
-        let scene = project::load(&self.copy()).ok()?;
+        let mut scene = project::load(&self.copy()).ok()?;
+        // The copy goes away once everything is saved, so its models move out.
+        for import in &mut scene.imports {
+            let to = models_folder().join(&import.file);
+            let moved =
+                fs::create_dir_all(models_folder()).and_then(|()| fs::copy(&import.path, &to));
+            if moved.is_ok() {
+                import.path = to;
+            }
+        }
         let folder = fs::read_to_string(self.origin()).ok().map(PathBuf::from);
         Some((scene, folder.filter(|folder| project::is_project(folder))))
     }

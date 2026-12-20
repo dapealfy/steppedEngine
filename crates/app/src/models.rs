@@ -69,7 +69,11 @@ fn prepare(
 ) -> Result<Import, String> {
     let problem = |error: std::io::Error| format!("{}: {error}", keep.display());
     fs::create_dir_all(keep).map_err(problem)?;
-    let draft = keep.join(format!("{}-{:?}.part", std::process::id(), thread::current().id()));
+    let draft = keep.join(format!(
+        "{}-{:?}.part",
+        std::process::id(),
+        thread::current().id()
+    ));
     let made = studio_assets::import::prepare(from, &draft, tell);
     let made = made.inspect_err(|_| {
         let _ = fs::remove_file(&draft);
@@ -102,7 +106,10 @@ mod tests {
         let scene = Scene::new(1024.0);
         let importing = Importing::start(&from, None, folder.join("models"));
         let import = importing.finish(&scene).unwrap();
-        assert_eq!((import.key.as_str(), import.name.as_str()), ("temple_gate", "Temple Gate"));
+        assert_eq!(
+            (import.key.as_str(), import.name.as_str()),
+            ("temple_gate", "Temple Gate")
+        );
         assert!(import.path.is_file() && import.size.y == 2.0);
 
         fs::write(&from, "v 0 0\n").unwrap();
