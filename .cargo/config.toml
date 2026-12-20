@@ -1,0 +1,3 @@
+[build]
+# 8 GB machine: eight parallel rustc processes push it into swap.
+jobs = 4

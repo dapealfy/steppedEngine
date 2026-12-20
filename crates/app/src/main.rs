@@ -1,0 +1,38 @@
+//! Terrain Studio: the window, the interface and the command line.
+
+mod cli;
+mod headless;
+mod navigate;
+mod perf;
+mod studio;
+mod ui;
+mod window;
+
+use std::process::ExitCode;
+
+use cli::Request;
+
+fn main() -> ExitCode {
+    let request = match cli::parse(std::env::args().skip(1)) {
+        Ok(request) => request,
+        Err(message) => {
+            eprintln!("{message}\n\n{}", cli::HELP);
+            return ExitCode::from(2);
+        }
+    };
+    let result = match request {
+        Request::Help => {
+            print!("{}", cli::HELP);
+            Ok(())
+        }
+        Request::Window { bench } => window::run(bench),
+        Request::Screenshot(shot) => headless::screenshot(&shot),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}

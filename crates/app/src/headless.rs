@@ -1,0 +1,105 @@
+//! `--screenshot`: draws a picture without opening a window.
+
+use std::error::Error;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::Path;
+
+use egui::{Pos2, Rect, ViewportId};
+use glam::{UVec2, Vec3};
+use studio_core::Scene;
+use studio_render::{Camera, Gpu, Renderer, View, read_texture};
+
+use crate::cli::Shot;
+use crate::navigate;
+use crate::studio::Studio;
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Retina, like the screen this app is made for.
+const PIXELS_PER_POINT: f32 = 2.0;
+
+pub fn screenshot(shot: &Shot) -> Result<(), Box<dyn Error>> {
+    let gpu = Gpu::open()?;
+    let pixels = if shot.ui {
+        interface(&gpu, shot)
+    } else {
+        let scene = Scene::default();
+        let camera = camera(shot, &scene, shot.size);
+        let view = View { camera, grid: true };
+        Renderer::new(&gpu, FORMAT).picture(&gpu, &scene, &view, shot.size)
+    };
+    write_png(&shot.file, shot.size, &pixels)
+        .map_err(|error| format!("can't write {}: {error}", shot.file.display()))?;
+    println!("{} ({}x{})", shot.file.display(), shot.size.x, shot.size.y);
+    Ok(())
+}
+
+/// The camera that was asked for, or one that has the whole world in a picture of `size`.
+fn camera(shot: &Shot, scene: &Scene, size: UVec2) -> Camera {
+    let aspect = size.x as f32 / size.y as f32;
+    let fov = Camera::default().fov;
+    let overview = navigate::overview(scene.size, navigate::SOUTH_EAST, fov, aspect);
+    if shot.eye.is_none() && shot.target.is_none() {
+        return overview;
+    }
+    let eye = shot.eye.unwrap_or(overview.eye);
+    Camera::looking_at(eye, shot.target.unwrap_or(Vec3::ZERO))
+}
+
+fn interface(gpu: &Gpu, shot: &Shot) -> Vec<u8> {
+    let size = shot.size;
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("screenshot"),
+        size: wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let mut studio = Studio::new(gpu, FORMAT);
+
+    // Panels, and so the viewport, only have their final size after the first layouts.
+    for frame in 0..4 {
+        if frame == 2 {
+            studio.view.camera = camera(shot, studio.scene(), studio.view.drawn);
+        }
+        let extent = size.as_vec2() / PIXELS_PER_POINT;
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(extent.x, extent.y),
+            )),
+            time: Some(f64::from(frame) / 60.0),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(PIXELS_PER_POINT);
+        studio.frame(gpu, input, &target, size, None);
+    }
+    read_texture(gpu, &texture)
+}
+
+fn write_png(file: &Path, size: UVec2, rgba: &[u8]) -> Result<(), Box<dyn Error>> {
+    let mut encoder = png::Encoder::new(BufWriter::new(File::create(file)?), size.x, size.y);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    let rgb: Vec<u8> = rgba
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect();
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&rgb)?;
+    writer.finish()?;
+    Ok(())
+}

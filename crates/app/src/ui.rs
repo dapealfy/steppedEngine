@@ -1,0 +1,589 @@
+//! The interface around the viewport. It only reads the scene: to change
+//! something it hands back a command.
+
+use std::sync::Arc;
+
+use egui::{
+    Align, Align2, CentralPanel, Color32, Context, DragValue, FontData, FontDefinitions,
+    FontFamily, FontId, Frame, Label, Layout, Margin, Painter, Panel, Rect, Response, RichText,
+    Sense, Separator, Slider, Stroke, TextStyle, Theme, Ui, vec2,
+};
+use glam::Vec3;
+use studio_core::{Command, Scene};
+use studio_render::Camera;
+
+use crate::navigate::{self, Mode, ViewState};
+use crate::perf::{FPS_FLOOR, MEMORY_LIMIT, MEMORY_NORMAL, Reading};
+
+const BAR: Color32 = Color32::from_rgb(0x2a, 0x2c, 0x2f);
+const PANEL: Color32 = Color32::from_rgb(0x21, 0x22, 0x25);
+const WELL: Color32 = Color32::from_rgb(0x15, 0x16, 0x18);
+const CONTROL: Color32 = Color32::from_rgb(0x38, 0x3b, 0x3f);
+const CONTROL_LIT: Color32 = Color32::from_rgb(0x46, 0x4a, 0x4f);
+const TEXT: Color32 = Color32::from_rgb(0xdc, 0xde, 0xe1);
+const QUIET: Color32 = Color32::from_rgb(0x9a, 0x9f, 0xa6);
+const ACCENT: Color32 = Color32::from_rgb(0x2f, 0x7d, 0x6d);
+const CAUTION: Color32 = Color32::from_rgb(0xe6, 0xb4, 0x50);
+const ALARM: Color32 = Color32::from_rgb(0xf0, 0x7a, 0x6a);
+
+const LABEL_WIDTH: f32 = 70.0;
+/// Number fields have narrow sides, so that the longest numbers still fit.
+/// One that doesn't would push its panel wider for good.
+const NUMBER_PADDING: f32 = 4.0;
+
+pub fn set_style(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    // Use the Mac's own typeface where there is one; egui's stay as the fallback.
+    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/SFNS.ttf") {
+        let font = Arc::new(FontData::from_owned(bytes));
+        fonts.font_data.insert("system".into(), font);
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "system".into());
+    }
+    ctx.set_fonts(fonts);
+
+    ctx.set_theme(Theme::Dark);
+    ctx.style_mut_of(Theme::Dark, |style| {
+        for (name, size) in [
+            (TextStyle::Body, 13.0),
+            (TextStyle::Button, 13.0),
+            (TextStyle::Small, 11.0),
+        ] {
+            style.text_styles.insert(name, FontId::proportional(size));
+        }
+        style.spacing.item_spacing = vec2(8.0, 6.0);
+        style.spacing.button_padding = vec2(9.0, 3.0);
+        style.spacing.interact_size.y = 22.0;
+
+        let visuals = &mut style.visuals;
+        visuals.panel_fill = PANEL;
+        visuals.window_fill = PANEL;
+        visuals.extreme_bg_color = WELL;
+        visuals.weak_text_color = Some(QUIET);
+        visuals.selection.bg_fill = ACCENT;
+        visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+        visuals.slider_trailing_fill = true;
+        let widgets = &mut visuals.widgets;
+        widgets.noninteractive.bg_stroke = Stroke::new(1.0, WELL);
+        widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+        for (state, fill) in [
+            (&mut widgets.inactive, CONTROL),
+            (&mut widgets.hovered, CONTROL_LIT),
+            (&mut widgets.active, CONTROL_LIT),
+        ] {
+            state.bg_fill = fill;
+            state.weak_bg_fill = fill;
+            state.bg_stroke = Stroke::NONE;
+            state.fg_stroke = Stroke::new(1.0, TEXT);
+            state.expansion = 0.0;
+        }
+    });
+}
+
+/// Lays out the whole window and returns the part that shows the scene.
+pub fn show(
+    ui: &mut Ui,
+    scene: &Scene,
+    view: &mut ViewState,
+    reading: &Reading,
+    commands: &mut Vec<Command>,
+) -> Rect {
+    let bar = Frame::new()
+        .fill(BAR)
+        .inner_margin(Margin::symmetric(12, 0));
+    let panel = Frame::new().fill(PANEL).inner_margin(Margin::same(12));
+
+    Panel::top("tools")
+        .exact_size(40.0)
+        .frame(bar)
+        .show(ui, |ui| tools(ui, scene, view));
+    Panel::bottom("status")
+        .exact_size(26.0)
+        .frame(bar)
+        .show(ui, |ui| status(ui, view, reading));
+    Panel::left("layers")
+        .default_size(210.0)
+        .size_range(170.0..=400.0)
+        .frame(panel)
+        .show(ui, |ui| {
+            title(ui, "Layers");
+            empty(ui, "No terrain yet. Layers arrive in milestone 1.");
+        });
+    Panel::right("properties")
+        .default_size(270.0)
+        .size_range(270.0..=420.0)
+        .frame(panel)
+        .show(ui, |ui| properties(ui, scene, view, commands));
+    Panel::bottom("assets")
+        .default_size(110.0)
+        .size_range(70.0..=360.0)
+        .resizable(true)
+        .frame(panel)
+        .show(ui, |ui| {
+            title(ui, "Assets");
+            empty(
+                ui,
+                "No assets yet. Rocks, plants and imports arrive in milestone 5.",
+            );
+        });
+    CentralPanel::no_frame()
+        .show(ui, |ui| {
+            let viewport = ui.allocate_rect(ui.max_rect(), Sense::drag());
+            view.navigate(ui, &viewport);
+            axes(&ui.painter_at(viewport.rect), viewport.rect, &view.camera);
+            viewport.rect
+        })
+        .inner
+}
+
+fn tools(ui: &mut Ui, scene: &Scene, view: &mut ViewState) {
+    ui.horizontal_centered(|ui| {
+        ui.selectable_value(&mut view.mode, Mode::Orbit, "Orbit")
+            .on_hover_text("Circle the spot in the middle of the view");
+        ui.selectable_value(&mut view.mode, Mode::Fly, "Fly")
+            .on_hover_text("Move freely through the scene");
+        divider(ui);
+        if ui
+            .button("Whole world")
+            .on_hover_text("See everything from the south-east")
+            .clicked()
+        {
+            view.show_world(scene.size, navigate::SOUTH_EAST);
+        }
+        if ui
+            .button("From above")
+            .on_hover_text("Look straight down, north at the top")
+            .clicked()
+        {
+            view.show_world(scene.size, navigate::ABOVE);
+        }
+        divider(ui);
+        ui.toggle_value(&mut view.grid, "Grid").on_hover_text(
+            "Lines every 10 m, stronger every 100 m. Red runs east, blue runs south.",
+        );
+    });
+}
+
+fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut Vec<Command>) {
+    title(ui, "Sun");
+    let mut sun = scene.sun;
+    let turned = slider(
+        ui,
+        "Direction",
+        Slider::new(&mut sun.azimuth, 0.0..=360.0)
+            .fixed_decimals(0)
+            .suffix("°"),
+    )
+    .on_hover_text("Compass bearing: 0° is north, 90° is east");
+    let raised = slider(
+        ui,
+        "Height",
+        Slider::new(&mut sun.elevation, 0.0..=90.0)
+            .fixed_decimals(0)
+            .suffix("°"),
+    )
+    .on_hover_text("Angle above the horizon");
+    if turned.changed() || raised.changed() {
+        commands.push(Command::SetSun(sun));
+    }
+
+    ui.add_space(14.0);
+    title(ui, "Camera");
+    row(ui, "Position", |ui| {
+        const GAP: f32 = 4.0;
+        ui.spacing_mut().item_spacing.x = GAP;
+        ui.spacing_mut().button_padding.x = NUMBER_PADDING;
+        let width = ((ui.available_width() - 2.0 * GAP) / 3.0).floor();
+        let eye = &mut view.camera.eye;
+        for (value, axis) in [
+            (&mut eye.x, "East"),
+            (&mut eye.y, "Up"),
+            (&mut eye.z, "South"),
+        ] {
+            ui.add_sized(
+                [width, ui.spacing().interact_size.y],
+                DragValue::new(value).speed(1.0).fixed_decimals(0),
+            )
+            .on_hover_text(format!("{axis}, in metres"));
+        }
+    });
+    let mut degrees = view.camera.fov.to_degrees();
+    if slider(
+        ui,
+        "Lens",
+        Slider::new(&mut degrees, 15.0..=90.0)
+            .fixed_decimals(0)
+            .suffix("°"),
+    )
+    .on_hover_text("Vertical field of view")
+    .changed()
+    {
+        view.camera.fov = degrees.to_radians();
+    }
+    slider(
+        ui,
+        "Fly speed",
+        Slider::new(&mut view.fly_speed, 1.0..=500.0)
+            .logarithmic(true)
+            .fixed_decimals(0)
+            .suffix(" m/s"),
+    );
+
+    ui.add_space(14.0);
+    title(ui, "Viewport");
+    let mut percent = view.resolution * 100.0;
+    if slider(
+        ui,
+        "Resolution",
+        Slider::new(&mut percent, 25.0..=100.0)
+            .fixed_decimals(0)
+            .suffix("%"),
+    )
+    .on_hover_text("Lower is faster. The scene is drawn smaller and scaled up.")
+    .changed()
+    {
+        view.resolution = percent / 100.0;
+    }
+    row(ui, "Drawn at", |ui| {
+        ui.label(format!("{} × {}", view.drawn.x, view.drawn.y));
+    });
+}
+
+fn status(ui: &mut Ui, view: &ViewState, reading: &Reading) {
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let megabytes = reading.memory as f32 / 1e6;
+        let memory = if megabytes < 1000.0 {
+            format!("{megabytes:.0} MB")
+        } else {
+            format!("{:.2} GB", megabytes / 1000.0)
+        };
+        let color = match reading.memory {
+            MEMORY_LIMIT.. => ALARM,
+            MEMORY_NORMAL.. => CAUTION,
+            _ => QUIET,
+        };
+        metric(ui, 56.0, memory, color)
+            .on_hover_text("Memory used. The budget is 2.5 GB, never above 3.5 GB.");
+        // An idle processor runs slowly, so frame times would mislead then.
+        let busy = reading.fps.is_some();
+        if let Some(gpu) = reading.gpu_ms.filter(|_| busy) {
+            metric(ui, 72.0, format!("GPU {gpu:.1} ms"), QUIET)
+                .on_hover_text("Time the graphics processor needs for a frame");
+        }
+        if let Some(cpu) = reading.cpu_ms.filter(|_| busy) {
+            metric(ui, 72.0, format!("CPU {cpu:.1} ms"), QUIET)
+                .on_hover_text("Time the processor needs for a frame");
+        }
+        let (rate, color) = match reading.fps {
+            None => ("Idle".into(), QUIET),
+            Some(fps) if fps < FPS_FLOOR => (format!("{fps:.0} fps"), CAUTION),
+            Some(fps) => (format!("{fps:.0} fps"), TEXT),
+        };
+        metric(ui, 48.0, rate, color)
+            .on_hover_text("Frames each second. Drawing pauses when nothing changes.");
+
+        let hint = match view.mode {
+            Mode::Orbit => "Drag or use two fingers to orbit, add Shift to pan, pinch to zoom",
+            Mode::Fly => "W A S D to move, Q and E for down and up, Shift to hurry, drag to look",
+        };
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.add(Label::new(RichText::new(hint).small().color(QUIET)).truncate());
+        });
+    });
+}
+
+/// A figure with a fixed width, so its neighbours hold still while it changes.
+fn metric(ui: &mut Ui, width: f32, text: String, color: Color32) -> Response {
+    let size = vec2(width, ui.available_height());
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_width(width);
+        ui.label(RichText::new(text).small().color(color))
+    })
+    .inner
+}
+
+fn divider(ui: &mut Ui) {
+    ui.add(Separator::default().vertical().shrink(11.0));
+}
+
+fn title(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).variation(b"wght", 600.0));
+    ui.add_space(2.0);
+}
+
+fn empty(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(QUIET));
+}
+
+/// A label with its control beside it, lined up with the rows around it.
+fn row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let size = vec2(LABEL_WIDTH, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_width(LABEL_WIDTH);
+            ui.label(RichText::new(label).color(QUIET));
+        });
+        control(ui)
+    })
+    .inner
+}
+
+fn slider(ui: &mut Ui, label: &str, slider: Slider<'_>) -> Response {
+    const VALUE_WIDTH: f32 = 58.0;
+    row(ui, label, |ui| {
+        ui.spacing_mut().interact_size.x = VALUE_WIDTH;
+        ui.spacing_mut().button_padding.x = NUMBER_PADDING;
+        ui.spacing_mut().slider_width =
+            ui.available_width() - VALUE_WIDTH - ui.spacing().item_spacing.x;
+        ui.add(slider)
+    })
+}
+
+/// Shows which way the axes point, with north marked.
+fn axes(painter: &Painter, viewport: Rect, camera: &Camera) {
+    let centre = viewport.right_top() + vec2(-48.0, 48.0);
+    painter.circle_filled(centre, 38.0, Color32::from_black_alpha(70));
+    let mut arms = [
+        (Vec3::X, "X", Color32::from_rgb(0xe8, 0x5d, 0x55)),
+        (Vec3::Y, "Y", Color32::from_rgb(0x86, 0xc4, 0x5a)),
+        (Vec3::Z, "Z", Color32::from_rgb(0x5b, 0x93, 0xe8)),
+        (Vec3::NEG_Z, "N", Color32::from_rgb(0xe4, 0xe6, 0xe8)),
+    ];
+    // Far arms first, so that near ones cover them.
+    let depth = |axis: Vec3| axis.dot(camera.forward());
+    arms.sort_by(|a, b| depth(b.0).total_cmp(&depth(a.0)));
+    for (axis, name, color) in arms {
+        let tip = centre + vec2(axis.dot(camera.right()), -axis.dot(camera.up())) * 27.0;
+        painter.line_segment([centre, tip], Stroke::new(2.0, color));
+        painter.circle_filled(tip, 8.0, color);
+        painter.text(
+            tip,
+            Align2::CENTER_CENTER,
+            name,
+            FontId::proportional(10.5),
+            Color32::BLACK,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::accesskit::Role;
+    use egui::{
+        Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput,
+        TouchPhase, Vec2, pos2,
+    };
+    use studio_core::Sun;
+
+    /// The interface without a window or a GPU, driven by made-up input.
+    struct Rig {
+        ctx: Context,
+        scene: Scene,
+        view: ViewState,
+        time: f64,
+        viewport: Rect,
+        commands: Vec<Command>,
+        /// Where the sliders are, from top to bottom.
+        sliders: Vec<Rect>,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let ctx = Context::default();
+            set_style(&ctx);
+            ctx.enable_accesskit();
+            let scene = Scene::default();
+            let mut rig = Self {
+                ctx,
+                view: ViewState::new(scene.size),
+                scene,
+                time: 0.0,
+                viewport: Rect::NOTHING,
+                commands: Vec::new(),
+                sliders: Vec::new(),
+            };
+            // Panels only know their final size after they have been laid out once.
+            rig.frame(vec![]);
+            rig.frame(vec![]);
+            rig
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                time: Some(self.time),
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| {
+                let reading = Reading::default();
+                self.viewport = show(
+                    ui,
+                    &self.scene,
+                    &mut self.view,
+                    &reading,
+                    &mut self.commands,
+                );
+            });
+            output.textures_delta.clear();
+            let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+            self.sliders = nodes
+                .iter()
+                .filter(|(_, node)| node.role() == Role::Slider)
+                .filter_map(|(_, node)| node.bounds())
+                .map(|b| {
+                    Rect::from_min_max(
+                        pos2(b.x0 as f32, b.y0 as f32),
+                        pos2(b.x1 as f32, b.y1 as f32),
+                    )
+                })
+                .collect();
+            self.sliders.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        }
+
+        fn drag(&mut self, from: Pos2, by: Vec2) {
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(from)]);
+            self.frame(vec![button(from, true)]);
+            self.frame(vec![Event::PointerMoved(from + by)]);
+            self.frame(vec![button(from + by, false)]);
+        }
+
+        fn scroll(&mut self, unit: MouseWheelUnit, delta: Vec2) {
+            let wheel = Event::MouseWheel {
+                unit,
+                delta,
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(self.viewport.center())]);
+            self.frame(vec![wheel]);
+        }
+    }
+
+    #[test]
+    fn long_numbers_do_not_push_the_panels_wider() {
+        let mut rig = Rig::new();
+        let before = rig.viewport;
+        rig.view.camera.eye = glam::vec3(-20000.0, 20000.0, -20000.0);
+        rig.view.fly_speed = 500.0;
+        rig.scene.sun.azimuth = 360.0;
+        for _ in 0..100 {
+            rig.frame(vec![]);
+        }
+        assert_eq!(rig.viewport, before);
+    }
+
+    #[test]
+    fn dragging_the_viewport_orbits() {
+        let mut rig = Rig::new();
+        let before = rig.view.camera;
+        rig.drag(rig.viewport.center(), vec2(100.0, 0.0));
+        let after = rig.view.camera;
+        assert!((after.heading - before.heading).abs() > 0.4);
+        assert!(after.pivot().abs_diff_eq(before.pivot(), 0.1));
+    }
+
+    #[test]
+    fn dragging_a_panel_leaves_the_camera_alone() {
+        let mut rig = Rig::new();
+        let before = rig.view.camera;
+        for panel in [pos2(80.0, 400.0), pos2(1150.0, 600.0), pos2(600.0, 750.0)] {
+            assert!(!rig.viewport.contains(panel));
+            rig.drag(panel, vec2(30.0, 10.0));
+        }
+        assert_eq!(rig.view.camera, before);
+    }
+
+    #[test]
+    fn taking_hold_of_the_view_from_above_does_not_spin_it() {
+        let mut rig = Rig::new();
+        rig.view.show_world(rig.scene.size, navigate::ABOVE);
+        rig.drag(rig.viewport.center(), Vec2::ZERO);
+        assert_eq!(rig.view.camera.heading, 0.0);
+    }
+
+    #[test]
+    fn the_camera_never_goes_underground() {
+        let mut rig = Rig::new();
+        rig.drag(rig.viewport.center(), vec2(0.0, -380.0));
+        assert!(rig.view.camera.eye.y >= 1.0);
+        // It still faces what it orbits.
+        assert!(rig.view.camera.pivot().length() < 2.0);
+    }
+
+    #[test]
+    fn two_fingers_orbit_and_a_wheel_zooms() {
+        let mut rig = Rig::new();
+        let before = rig.view.camera;
+        rig.scroll(MouseWheelUnit::Point, vec2(60.0, 0.0));
+        assert!((rig.view.camera.heading - before.heading).abs() > 0.2);
+        assert!((rig.view.camera.distance - before.distance).abs() < 0.5);
+
+        rig.scroll(MouseWheelUnit::Line, vec2(0.0, 2.0));
+        assert!(rig.view.camera.distance < 0.8 * before.distance);
+    }
+
+    #[test]
+    fn keys_fly_only_in_fly_mode() {
+        let mut rig = Rig::new();
+        let press = |pressed| Event::Key {
+            key: Key::W,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let before = rig.view.camera;
+        rig.frame(vec![press(true)]);
+        rig.frame(vec![]);
+        assert_eq!(rig.view.camera, before);
+
+        rig.view.mode = Mode::Fly;
+        for _ in 0..60 {
+            rig.frame(vec![]);
+        }
+        let moved = rig.view.camera.eye - before.eye;
+        // A second at 60 m/s, less the moment it takes to get going.
+        assert!(
+            (48.0..60.0).contains(&moved.dot(before.forward())),
+            "{moved}"
+        );
+
+        rig.frame(vec![press(false)]);
+        for _ in 0..60 {
+            rig.frame(vec![]);
+        }
+        let stopped = rig.view.camera;
+        rig.frame(vec![]);
+        assert_eq!(rig.view.camera, stopped);
+    }
+
+    #[test]
+    fn the_sun_slider_asks_for_a_command() {
+        let mut rig = Rig::new();
+        rig.drag(
+            rig.sliders[0].left_center() + vec2(4.0, 0.0),
+            vec2(30.0, 0.0),
+        );
+        // The scene is only read here, so it can't have changed yet.
+        assert_eq!(rig.scene, Scene::default());
+        let Some(Command::SetSun(Sun { azimuth, elevation })) = rig.commands.last() else {
+            panic!("the slider asked for nothing");
+        };
+        assert!((1.0..359.0).contains(azimuth) && *azimuth != rig.scene.sun.azimuth);
+        assert_eq!(*elevation, rig.scene.sun.elevation);
+    }
+}
