@@ -301,7 +301,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         let on_map = in.world.xz / (2.0 * frame.half_size) + 0.5;
         let cover = textureSampleLevel(cover_map, plant_sampler, on_map, 0.0).r;
         let here = Place(in.world, dx, dy, normal, away, cover);
-        let road = roads_at(in.world.xz, BRIDGE);
+        let road = roads_at(in.world.xz, BRIDGE | RIVER);
         // Seen from afar a road is narrower than a pixel, and only covers a part of it.
         let right = right_of(road.ahead);
         let pixel = abs(dot(dx.xz, right)) + abs(dot(dy.xz, right));
@@ -329,6 +329,14 @@ fn shade(in: Varyings) -> @location(0) vec4f {
             let rise = road.ahead * road.grade - right * side;
             let level = normalize(vec3f(-rise.x, 1.0, -rise.y));
             normal = normalize(mix(normal, level, paved * smoothstep(0.0, -0.6, road.edge)));
+        }
+        // Near a waterfall the rock is wet and dark, with moss on it.
+        let spray = spray_at(in.world);
+        if spray > 0.0 {
+            let moss = materials[MOSSY].colour * (0.6 + 0.8 * patches(in.world.xz / 1.7));
+            it.colour = mix(it.colour, moss, 0.35 * spray * smoothstep(0.3, 0.7, normal.y + 0.3));
+            it.colour *= 1.0 - 0.5 * spray;
+            it.roughness = mix(it.roughness, 0.3, spray);
         }
         let slow = patches(in.world.xz / 210.0 + 5.1) * 0.6 + patches(in.world.xz / 61.0) * 0.4;
         colour = it.colour * mix(0.82 + 0.36 * slow, 1.0, 0.7 * paved);

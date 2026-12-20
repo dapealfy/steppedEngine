@@ -10,13 +10,14 @@ use studio_core::route::{self, Land, Wishes};
 use studio_core::sites::{self, Site, bearing, find_sites};
 use studio_core::{
     BUILT_IN, Canvas, Command, Document, Gpu, HeightField, Heightmap, Id, Lake, Layer, LayerKind,
-    MaskBy, MaskRule, Network, Object, Picture, Planting, Raster, Road, RoadKind, Scene, Stamp,
-    Stroke, Sun, Touch,
+    MaskBy, MaskRule, Network, Object, Picture, Planting, Raster, River, Road, RoadKind, Scene,
+    Stamp, Stroke, Sun, Touch, Waterfall,
 };
 use studio_mcp::{
-    Bounds, Call, CaptureView, CreateRoad, Edit, FindSites, ImportAsset, LayerChange, PaintMask,
-    Point, QueryTerrain, Reply, RouteName, Scatter, SculptTool, SiteKind, Spot, StampName,
-    UpdateObject, ViewKind, WorldName, layer_to_json, oneshot, replace_assets,
+    Bounds, Call, CaptureView, CreateRiver, CreateRoad, CreateWaterfall, Edit, FindSites,
+    ImportAsset, LayerChange, PaintMask, Point, QueryTerrain, Reply, RouteName, Scatter,
+    SculptTool, SiteKind, Spot, StampName, UpdateObject, ViewKind, WorldName, layer_to_json,
+    oneshot, replace_assets,
 };
 use studio_render::{Camera, Form, Renderer, View, World};
 
@@ -237,6 +238,8 @@ impl Desk<'_> {
             "layers_from_bottom_to_top": layers,
             "lakes": lakes,
             "roads": scene.roads.iter().map(describe_road).collect::<Vec<_>>(),
+            "rivers": scene.rivers.iter().map(describe_river).collect::<Vec<_>>(),
+            "waterfalls": scene.waterfalls.iter().map(describe_waterfall).collect::<Vec<_>>(),
             "plantings": scene.plantings.iter().map(describe_planting).collect::<Vec<_>>(),
             "objects": describe_objects(scene),
             "next_undo": studio.document.can_undo(),
@@ -703,11 +706,19 @@ impl Maker<'_> {
                 Ok(value)
             }
             Edit::CreateRoad(create) => self.create_road(create),
+            Edit::CreateRiver(create) => self.create_river(create),
+            Edit::CreateWaterfall(create) => self.create_waterfall(create),
             Edit::UpdateObject(update) => {
                 let id = Id(update.id);
                 let scene = self.document.scene();
                 if let Some(road) = scene.road(id).cloned() {
                     return self.update_road(road, update);
+                }
+                if let Some(river) = scene.river(id).cloned() {
+                    return self.update_river(river, update);
+                }
+                if let Some(fall) = scene.waterfall(id).cloned() {
+                    return self.update_waterfall(fall, update);
                 }
                 if let Some(planting) = scene.planting(id).cloned() {
                     return self.update_planting(planting, update);
@@ -734,6 +745,10 @@ impl Maker<'_> {
                 let (id, scene) = (Id(delete.id), self.document.scene());
                 let command = if scene.road(id).is_some() {
                     Command::RemoveRoad(id)
+                } else if scene.river(id).is_some() {
+                    Command::RemoveRiver(id)
+                } else if scene.waterfall(id).is_some() {
+                    Command::RemoveWaterfall(id)
                 } else if scene.planting(id).is_some() {
                     Command::RemovePlanting(id)
                 } else if scene.object(id).is_some() {
@@ -877,6 +892,139 @@ impl Maker<'_> {
             .into();
         }
         Ok(value)
+    }
+
+    fn create_river(&mut self, create: &CreateRiver) -> Result<Value, String> {
+        count("through", create.through.len(), 1..=64)?;
+        let through: Vec<Vec2> = create.through.iter().map(|&it| it.into()).collect();
+        for &place in &through {
+            inside(self.document.scene(), place)?;
+        }
+        let land = self.land();
+        let points = match through[..] {
+            [source] => route::trace_river(&land, source)?,
+            _ => route::river_through(&land, &through)?,
+        };
+        let mut river = River::new(points);
+        if let Some(widths) = create.widths {
+            river.widths = widths;
+        }
+        river.depth = create.depth.unwrap_or(0.5 + 0.08 * river.widths[1]);
+        let count = self.document.scene().rivers.len();
+        river.name = create.name.clone().unwrap_or_else(|| match count {
+            0 => "River".into(),
+            _ => format!("River {}", count + 1),
+        });
+        let id = self.apply(Command::AddRiver(river))?.unwrap_or_default();
+        let river = self.document.scene().river(id).expect("it was just made");
+        Ok(json!({ "river": describe_river(river) }))
+    }
+
+    fn create_waterfall(&mut self, create: &CreateWaterfall) -> Result<Value, String> {
+        let place = Vec2::from(create.place);
+        inside(self.document.scene(), place)?;
+        let land = self.land();
+        let top = land.heights.height(place.x, place.y);
+        // Downhill if nobody says otherwise.
+        let down = -land.heights.rise(place.x, place.y);
+        let bearing = create
+            .bearing
+            .unwrap_or_else(|| down.x.atan2(-down.y).to_degrees().rem_euclid(360.0));
+        let mut fall = Waterfall::new(place, top, bearing);
+        fall.height = create.height.unwrap_or(fall.height);
+        fall.width = create.width.unwrap_or(fall.width);
+        fall.flow = create.flow.unwrap_or(fall.flow);
+        fall.turbulence = create.turbulence.unwrap_or(fall.turbulence);
+        let count = self.document.scene().waterfalls.len();
+        fall.name = create.name.clone().unwrap_or_else(|| match count {
+            0 => "Waterfall".into(),
+            _ => format!("Waterfall {}", count + 1),
+        });
+        let (pool, radius) = fall.pool();
+        let ahead = fall.ahead();
+        let river_below = create.river_below != Some(false);
+        let below = if river_below {
+            let start = pool + ahead * (radius + 2.0);
+            inside(self.document.scene(), start)?;
+            let points = route::trace_river(&self.land(), start)?;
+            let mut river = River::new(points);
+            river.widths = [0.6 * fall.width, 1.5 * fall.width];
+            river.name = format!("Below {}", fall.name);
+            Some(river)
+        } else {
+            None
+        };
+        let id = self.apply(Command::AddWaterfall(fall))?.unwrap_or_default();
+        let mut value = json!({});
+        if let Some(river) = below {
+            let river = self.apply(Command::AddRiver(river))?.unwrap_or_default();
+            let river = self
+                .document
+                .scene()
+                .river(river)
+                .expect("it was just made");
+            value["river_below"] = describe_river(river);
+        }
+        let fall = self
+            .document
+            .scene()
+            .waterfall(id)
+            .expect("it was just made");
+        value["waterfall"] = describe_waterfall(fall);
+        Ok(value)
+    }
+
+    fn update_river(&mut self, mut river: River, update: &UpdateObject) -> Result<Value, String> {
+        if update.place.is_some() || update.pose.is_some() || update.assets.is_some() {
+            return Err(format!(
+                "{} is a river. It has a name, visible, and water with widths and depth",
+                river.id.0
+            ));
+        }
+        if let Some(name) = &update.name {
+            river.name.clone_from(name);
+        }
+        river.visible = update.visible.unwrap_or(river.visible);
+        if let Some(water) = &update.water {
+            river.widths = water.widths.unwrap_or(river.widths);
+            river.depth = water.depth.unwrap_or(river.depth);
+        }
+        let id = river.id;
+        self.apply(Command::SetRiver(river))?;
+        let river = self.document.scene().river(id).expect("it is there");
+        Ok(json!({ "river": describe_river(river) }))
+    }
+
+    fn update_waterfall(
+        &mut self,
+        mut fall: Waterfall,
+        update: &UpdateObject,
+    ) -> Result<Value, String> {
+        if update.pose.is_some() || update.assets.is_some() || update.settings.is_some() {
+            return Err(format!(
+                "{} is a waterfall. It has a name, a place, visible, and water with height, width, flow, turbulence and bearing",
+                fall.id.0
+            ));
+        }
+        if let Some(name) = &update.name {
+            fall.name.clone_from(name);
+        }
+        if let Some(place) = update.place {
+            fall.lip = place.into();
+            fall.top = self.land().heights.height(fall.lip.x, fall.lip.y);
+        }
+        fall.visible = update.visible.unwrap_or(fall.visible);
+        if let Some(water) = &update.water {
+            fall.height = water.height.unwrap_or(fall.height);
+            fall.width = water.width.unwrap_or(fall.width);
+            fall.flow = water.flow.unwrap_or(fall.flow);
+            fall.turbulence = water.turbulence.unwrap_or(fall.turbulence);
+            fall.bearing = water.bearing.unwrap_or(fall.bearing);
+        }
+        let id = fall.id;
+        self.apply(Command::SetWaterfall(fall))?;
+        let fall = self.document.scene().waterfall(id).expect("it is there");
+        Ok(json!({ "waterfall": describe_waterfall(fall) }))
     }
 
     fn update_road(&mut self, mut road: Road, update: &UpdateObject) -> Result<Value, String> {
@@ -1191,6 +1339,8 @@ fn name_of(edit: &Edit) -> &'static str {
         Edit::ImportHeightmap(_) => "Import a heightmap by AI",
         Edit::CreateLake(_) => "Add a lake by AI",
         Edit::CreateRoad(_) => "Build a road by AI",
+        Edit::CreateRiver(_) => "Add a river by AI",
+        Edit::CreateWaterfall(_) => "Add a waterfall by AI",
         Edit::UpdateObject(_) => "Change something by AI",
         Edit::DeleteObject(_) => "Delete something by AI",
         Edit::Scatter(_) => "Add plants or rocks by AI",
@@ -1217,6 +1367,7 @@ pub fn news(call: &Call) -> &'static str {
         Call::Edit(Edit::ImportHeightmap(_)) => "AI: importing a heightmap",
         Call::Edit(Edit::CreateLake(_)) => "AI: filling a lake",
         Call::Edit(Edit::CreateRoad(_)) => "AI: building a road",
+        Call::Edit(Edit::CreateRiver(_) | Edit::CreateWaterfall(_)) => "AI: making water flow",
         Call::Edit(Edit::UpdateObject(_) | Edit::DeleteObject(_)) => "AI: changing something",
         Call::Edit(Edit::Environment(_)) => "AI: changing sun and sea",
         Call::Batch(_) => "AI: making several changes",
@@ -1330,6 +1481,37 @@ fn describe_road(road: &Road) -> Value {
         value["on_pillars_after_points"] = bridges.into();
     }
     value
+}
+
+fn describe_river(river: &River) -> Value {
+    let course = river.course();
+    let ends = |index: usize| river.points[index].place.to_array().map(tenth);
+    let last = river.points.len() - 1;
+    json!({
+        "id": river.id,
+        "name": river.name,
+        "widths": river.widths,
+        "depth": river.depth,
+        "length": course.length.round(),
+        "from": ends(0),
+        "to": ends(last),
+        "falls_from": tenth(river.points[0].height),
+        "to_height": tenth(river.points[last].height),
+    })
+}
+
+fn describe_waterfall(fall: &Waterfall) -> Value {
+    json!({
+        "id": fall.id,
+        "name": fall.name,
+        "place": fall.lip.to_array().map(tenth),
+        "top": tenth(fall.top),
+        "bearing": tenth(fall.bearing),
+        "height": fall.height,
+        "width": fall.width,
+        "flow": fall.flow,
+        "turbulence": fall.turbulence,
+    })
 }
 
 fn describe_plan(plan: &route::Plan) -> Value {
@@ -1910,6 +2092,52 @@ mod tests {
         assert_eq!(rig.studio.scene().roads.len(), 1);
         rig.ok("undo", json!({ "steps": 4 }));
         assert!(rig.studio.scene().roads.is_empty());
+    }
+
+    #[test]
+    fn rivers_run_downhill_and_waterfalls_cut_cliffs() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        // A slope down to the south, into the sea.
+        let slope = json!({ "changes": [{ "add": {
+            "kind": "ridge",
+            "settings": { "start": [-500, -500], "end": [500, -500], "width": 900, "height": 60, "ruggedness": 0 },
+        }}]});
+        rig.ok("edit_layers", slope);
+        rig.ok("set_environment", json!({ "sea_level": 2 }));
+        let made = rig.ok(
+            "create_river",
+            json!({ "through": [[0, -420]], "name": "Ayung" }),
+        );
+        let river = &made["river"];
+        assert_eq!(river["name"], "Ayung");
+        assert!(river["falls_from"].as_f64().unwrap() > river["to_height"].as_f64().unwrap());
+        let fall = json!({ "place": [200, -350], "height": 12, "width": 6 });
+        let made = rig.ok("create_waterfall", fall);
+        let id = made["waterfall"]["id"].clone();
+        assert!(
+            made["river_below"]["length"].as_f64().unwrap() > 50.0,
+            "{made}"
+        );
+        // The ground falls away below the lip.
+        let bearing = made["waterfall"]["bearing"].as_f64().unwrap() as f32;
+        let ahead = vec2(bearing.to_radians().sin(), -bearing.to_radians().cos());
+        let lip = vec2(200.0, -350.0);
+        let below = lip + ahead * 9.0;
+        // Measured a little behind the lip, which stands on the edge of the cliff.
+        let behind = lip - ahead * 3.0;
+        let drop = rig.height(behind.x, behind.y) - rig.height(below.x, below.y);
+        assert!(drop > 10.0, "{drop}");
+        let changed = rig.ok(
+            "update_object",
+            json!({ "id": id, "water": { "height": 20, "flow": 0.9 } }),
+        );
+        assert_eq!(changed["waterfall"]["height"], 20.0);
+        let scene = rig.ok("get_scene", json!({}));
+        assert_eq!(scene["rivers"].as_array().unwrap().len(), 2);
+        rig.ok("delete_object", json!({ "id": id }));
+        assert!(rig.studio.scene().waterfalls.is_empty());
+        rig.ok("undo", json!({ "steps": 3 }));
+        assert!(rig.studio.scene().rivers.len() == 1);
     }
 
     #[test]

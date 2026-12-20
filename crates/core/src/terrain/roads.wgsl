@@ -20,6 +20,7 @@ struct Part {
 // For every square of the world, where its list of pieces begins and how long
 // it is. The lists follow behind.
 @group(0) @binding(4) var<storage, read> tiles: array<u32>;
+@group(0) @binding(5) var<storage, read> falls: array<Fall>;
 
 // Side of those squares. Matches network.rs.
 const TILE = 32.0;
@@ -42,6 +43,71 @@ fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
     return min(a, b) - h * h * k * 0.25;
 }
 
+// How low and how high the ground may be next to a river: below the water it
+// is a rounded bed, and its banks rise just above the water.
+fn river_bounds(piece: Piece, here: vec4f, p: vec2f) -> vec2f {
+    let surface = crown(piece, here.y);
+    let depth = piece.wear;
+    // Beyond its ends it has no banks: it flows into the sea, a lake or over a lip.
+    let along = locate(piece, p).x;
+    if along < 0.0 || along > piece.length {
+        return vec2f(-1e9, select(1e9, surface - 0.05, here.x < 0.0));
+    }
+    if here.x < 0.0 {
+        let middle = 1.0 - abs(here.z) / piece.half;
+        let bed = surface - depth * sqrt(clamp(middle, 0.0, 1.0)) - 0.05;
+        return vec2f(-1e9, bed);
+    }
+    let bank = here.x;
+    // Low banks keep it in. Further out the ground can do as it likes.
+    let least = select(-1e9, surface + 0.3 - 0.5 * max(bank - 1.5, 0.0), bank < 4.0);
+    return vec2f(least, surface + 0.25 + 0.5 * bank + 0.02 * bank * bank);
+}
+
+// The cliff of a waterfall, the gorge below it and the pool at its foot. It only
+// ever takes ground away, so a cliff that is there already stays as it is.
+fn waterfalls(p: vec2f, ground: f32) -> f32 {
+    var height = ground;
+    for (var i = 0u; i < arrayLength(&falls); i++) {
+        let fall = falls[i];
+        if fall.height <= 0.0 {
+            continue;
+        }
+        let offset = p - fall.lip;
+        let reach = fall.reach + 2.5 * fall.pool + 0.5 * fall.height + 20.0;
+        if dot(offset, offset) > reach * reach {
+            continue;
+        }
+        let right = right_of(fall.ahead);
+        let along = dot(offset, fall.ahead);
+        let side = abs(dot(offset, right));
+        let lip = 0.5 * fall.width;
+        let bottom = fall.top - fall.height;
+        let uneven = (fract(sin(dot(floor(p / 3.0), vec2f(12.9, 78.2)) + f32(fall.seed)) * 43758.5) - 0.5) * 0.6;
+        var most = 1e9;
+        if along < 0.0 {
+            // Behind the lip the water runs in a channel.
+            let channel = fall.top - 0.6 * (1.0 - smoothstep(lip - 1.0, lip + 1.0, side));
+            most = channel + max(-along - 30.0, 0.0) * 2.0;
+        } else {
+            // The gorge widens from the lip to the pool, and its walls are steep.
+            let pool = pool_middle(fall);
+            let wide = mix(lip + 1.0, fall.pool, smoothstep(0.0, fall.reach + 0.3 * fall.pool, along));
+            let wall = max(side - wide, 0.0);
+            let into_pool = distance(p, pool) / fall.pool;
+            let depth = min(0.22 * fall.height, 6.0) + 1.0;
+            let bowl = bottom - depth * (1.0 - smoothstep(0.0, 1.0, into_pool));
+            // Below the pool the water runs on in a channel.
+            let beyond = along - (fall.reach + 1.45 * fall.pool);
+            let outflow = bottom - 0.5 + max(beyond, 0.0) * 0.12;
+            let floor = min(bowl, select(bottom, outflow, beyond > 0.0));
+            most = floor + uneven + wall * 2.4 + 0.08 * wall * wall;
+        }
+        height = min(height, most);
+    }
+    return height;
+}
+
 @compute @workgroup_size(8, 8)
 fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
     let at = vec2i(id.xy);
@@ -55,8 +121,9 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
     let entry = tiles[cell.y * across + cell.x];
     let first = entry & 0xffffffu;
     let count = entry >> 24u;
+    let shaped = waterfalls(p, natural);
     if count == 0u {
-        textureStore(result, at, vec4f(natural, 0.0, 0.0, 0.0));
+        textureStore(result, at, vec4f(shaped, 0.0, 0.0, 0.0));
         return;
     }
 
@@ -68,7 +135,7 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
     var known = 0u;
     for (var i = 0u; i < count; i++) {
         let piece = pieces[tiles[first + i]];
-        if (piece.flags & BRIDGE) != 0u {
+        if (piece.flags & (BRIDGE | RIVER)) != 0u {
             continue;
         }
         let here = reach_of(piece, p, ENDS);
@@ -130,6 +197,18 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
         if here.w == 0.0 {
             continue;
         }
+        if (piece.flags & RIVER) != 0u {
+            let bounds = river_bounds(piece, here, p);
+            if bounds.x > low {
+                low = bounds.x;
+                from_low = max(here.x, 0.0);
+            }
+            if bounds.y < high {
+                high = bounds.y;
+                from_high = max(here.x, 0.0);
+            }
+            continue;
+        }
         var height = crown(piece, here.y) - camber(min(abs(here.z), piece.half));
         let away = max(here.x - flat, 0.0);
         // Slopes begin gently and get steeper, then flare out towards the top.
@@ -162,14 +241,14 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
             from_high = away;
         }
     }
-    var height = natural;
+    var height = shaped;
     if low > high {
         // Two roads close together, one far above the other.
         height = mix(high, low, from_high / max(from_low + from_high, 1e-3));
     } else {
         // The tops and the feet of slopes are round.
         let soft = 1.2 * min(from_low + 0.02, from_high + 0.02) / (2.0 + min(from_low, from_high));
-        height = -smooth_min(-natural, -low, soft);
+        height = -smooth_min(-shaped, -low, soft);
         height = clamp(smooth_min(height, high, soft), low, high);
     }
     textureStore(result, at, vec4f(height, 0.0, 0.0, 0.0));

@@ -228,3 +228,37 @@ fn a_changed_road_is_rebuilt_on_its_own() {
     let bare = terrain.heights_now(&GPU).heights();
     assert_eq!(bare, before.heights());
 }
+
+#[test]
+fn a_waterfall_cuts_a_cliff_with_a_pool() {
+    let level = [Layer::new(LayerKind::Plateau(Plateau {
+        centre: vec2(0.0, 0.0),
+        radius: 1500.0,
+        height: 50.0,
+        edge: 0.1,
+        ruggedness: 0.0,
+    }))];
+    let fall = Waterfall {
+        id: Id(1),
+        height: 12.0,
+        width: 6.0,
+        ..Waterfall::new(vec2(100.0, 50.0), 50.0, 180.0)
+    };
+    let network = Network::with_water(&[], &[], std::slice::from_ref(&fall), SIZE);
+    let mut terrain = Terrain::new(&GPU, SIZE, 1025);
+    terrain.lay(&Arc::new(network));
+    terrain.build(&GPU, &level);
+    let ground = terrain.heights_now(&GPU);
+    let at = |along: f32| {
+        let place = fall.lip + fall.ahead() * along;
+        ground.height(place.x, place.y)
+    };
+    // Level behind the lip, a cliff in front of it, and a pool deeper than the foot.
+    assert!((at(-10.0) - 50.0).abs() < 0.8, "{}", at(-10.0));
+    let (pool, _) = fall.pool();
+    let floor = ground.height(pool.x, pool.y);
+    assert!(floor < 50.0 - 12.0 - 1.0, "{floor}");
+    assert!(at(3.0) < 40.0, "{}", at(3.0));
+    // Off to the side it is as it was.
+    assert!((ground.height(300.0, 50.0) - 50.0).abs() < 0.01);
+}

@@ -8,7 +8,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, vec2};
 
-use crate::{Course, Id, Piece, Road, RoadKind, Station};
+use crate::{Course, Id, Piece, River, Road, RoadKind, Scene, Station, Waterfall};
 
 /// One piece of a road for the GPU. Matches `Piece` in pieces.wgsl.
 #[repr(C)]
@@ -40,6 +40,49 @@ impl PackedPiece {
     /// It lies on the ground, and a bridge ends at its start or begins at its end.
     pub const AFTER_BRIDGE: u32 = 32;
     pub const BEFORE_BRIDGE: u32 = 64;
+    /// Water, not a road. Its heights are those of the water, and `wear` is its depth.
+    pub const RIVER: u32 = 128;
+}
+
+/// A waterfall for the GPU. Matches `Fall` in pieces.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct PackedFall {
+    pub lip: [f32; 2],
+    pub ahead: [f32; 2],
+    pub top: f32,
+    pub height: f32,
+    pub width: f32,
+    pub flow: f32,
+    pub turbulence: f32,
+    /// The radius of the pool at its foot.
+    pub pool: f32,
+    /// How far from the lip the water lands.
+    pub reach: f32,
+    pub seed: u32,
+}
+
+impl PackedFall {
+    pub fn new(fall: &Waterfall) -> Self {
+        let (_, pool) = fall.pool();
+        Self {
+            lip: fall.lip.to_array(),
+            ahead: fall.ahead().to_array(),
+            top: fall.top,
+            height: fall.height,
+            width: fall.width,
+            flow: fall.flow,
+            turbulence: fall.turbulence,
+            pool,
+            reach: fall.reach(),
+            seed: fall.id.0,
+        }
+    }
+
+    /// How far around its lip it changes the ground.
+    pub fn radius(&self) -> f32 {
+        self.reach + 2.5 * self.pool + 0.5 * self.height + 20.0
+    }
 }
 
 /// What is painted on one metre of a road, as bits.
@@ -67,6 +110,8 @@ pub struct Way {
     pub marks: Range<usize>,
     /// The stretches on pillars, in metres from its beginning.
     pub bridges: Vec<Range<f32>>,
+    /// Water, not a road.
+    pub river: bool,
 }
 
 /// Lists which pieces lie near each square of the world. It starts with one
@@ -104,6 +149,7 @@ pub struct Network {
     pub wide: Tiles,
     /// One number for each metre of every road. See [`mark`].
     pub marks: Vec<u32>,
+    pub falls: Vec<PackedFall>,
 }
 
 /// Where the edges of two roads meet, they are joined by a circle this large.
@@ -118,6 +164,15 @@ impl Network {
     pub const WIDE_REACH: f32 = 46.0;
 
     pub fn new(roads: &[Road], size: f32) -> Self {
+        Self::with_water(roads, &[], &[], size)
+    }
+
+    /// Everything in a scene that shapes the ground besides its layers.
+    pub fn of(scene: &Scene) -> Self {
+        Self::with_water(&scene.roads, &scene.rivers, &scene.waterfalls, scene.size)
+    }
+
+    pub fn with_water(roads: &[Road], rivers: &[River], falls: &[Waterfall], size: f32) -> Self {
         let mut network = Self {
             size,
             ..Self::default()
@@ -125,6 +180,11 @@ impl Network {
         for road in roads.iter().filter(|road| road.visible) {
             network.add(road);
         }
+        for river in rivers.iter().filter(|river| river.visible) {
+            network.add_river(river);
+        }
+        let shown = falls.iter().filter(|fall| fall.visible);
+        network.falls = shown.map(PackedFall::new).collect();
         let halves = |piece: &PackedPiece| piece.half;
         network.near = network.tiles(Self::NEAR_TILE, &|it| halves(it) + Self::NEAR_REACH);
         network.wide = network.tiles(Self::WIDE_TILE, &|it| halves(it) + Self::WIDE_REACH);
@@ -133,7 +193,7 @@ impl Network {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ways.is_empty()
+        self.ways.is_empty() && self.falls.is_empty()
     }
 
     fn add(&mut self, road: &Road) {
@@ -195,7 +255,69 @@ impl Network {
             pieces: first..self.pieces.len(),
             marks: marks..marks + metres,
             bridges,
+            river: false,
         });
+    }
+
+    fn add_river(&mut self, river: &River) {
+        let course = river.course();
+        if course.length < 0.5 {
+            return;
+        }
+        let first = self.pieces.len();
+        let last = course.pieces.len() - 1;
+        for (index, piece) in course.pieces.iter().enumerate() {
+            let middle = piece.from + 0.5 * piece.length;
+            let mut flags = PackedPiece::RIVER;
+            flags |= if index == 0 { PackedPiece::FIRST } else { 0 };
+            flags |= if index == last { PackedPiece::LAST } else { 0 };
+            self.pieces.push(PackedPiece {
+                start: piece.start.to_array(),
+                ahead: piece.ahead.to_array(),
+                bend: piece.bend,
+                length: piece.length,
+                from: piece.from,
+                half: 0.5 * river.width_at(middle, course.length),
+                heights: piece.heights,
+                grades: piece.grades,
+                way: self.ways.len() as u32,
+                flags,
+                marks: self.marks.len() as u32,
+                wear: river.depth,
+            });
+        }
+        self.marks.push(0);
+        self.ways.push(Way {
+            id: river.id,
+            kind: RoadKind::Lane,
+            half: 0.5 * river.widths[0].max(river.widths[1]),
+            course,
+            pieces: first..self.pieces.len(),
+            marks: self.marks.len() - 1..self.marks.len(),
+            bridges: Vec::new(),
+            river: true,
+        });
+    }
+
+    /// The water of a river at a place: its height, and how far inside it the
+    /// place lies.
+    pub fn river_at(&self, place: Vec2) -> Option<(f32, f32)> {
+        let mut best: Option<(f32, f32)> = None;
+        for &index in self.around(place) {
+            let packed = &self.pieces[index as usize];
+            if packed.flags & PackedPiece::RIVER == 0 {
+                continue;
+            }
+            let way = &self.ways[packed.way as usize];
+            let piece = &way.course.pieces[index as usize - way.pieces.start];
+            let Some((edge, along, _)) = reach(piece, packed, place) else {
+                continue;
+            };
+            if edge < best.map_or(0.5, |it| -it.1) {
+                best = Some((piece.at(along).height, -edge));
+            }
+        }
+        best
     }
 
     /// Sorts the pieces into squares, by how far around themselves they matter.
@@ -259,6 +381,10 @@ impl Network {
         let mut found: Vec<(f32, usize, f32, f32)> = Vec::new();
         for &index in self.around(place) {
             let packed = &self.pieces[index as usize];
+            // Rivers are no roads.
+            if packed.flags & PackedPiece::RIVER != 0 {
+                continue;
+            }
             let way = packed.way as usize;
             let piece = &self.ways[way].course.pieces[index as usize - self.ways[way].pieces.start];
             let Some((edge, along, across)) = reach(piece, packed, place) else {
@@ -324,6 +450,9 @@ impl Network {
     fn painted(&self, index: usize) -> Vec<u32> {
         let way = &self.ways[index];
         let metres = way.marks.len();
+        if way.river {
+            return vec![0; metres];
+        }
         let usual = match way.kind {
             RoadKind::Lane => 0,
             // A street needs room for two lanes before they are marked.
@@ -453,7 +582,15 @@ impl Network {
                 (low - reach, high + reach)
             })
         });
-        boxes.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        let mine = self.falls.iter().filter(|fall| !other.falls.contains(fall));
+        let theirs = other.falls.iter().filter(|fall| !self.falls.contains(fall));
+        let falls = mine.chain(theirs).map(|fall| {
+            let lip = Vec2::from(fall.lip);
+            (lip - fall.radius(), lip + fall.radius())
+        });
+        boxes
+            .chain(falls)
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 }
 

@@ -11,6 +11,7 @@ pub struct Lists {
     pub pieces: wgpu::Buffer,
     pub tiles: wgpu::Buffer,
     pub marks: wgpu::Buffer,
+    pub falls: wgpu::Buffer,
 }
 
 impl Lists {
@@ -40,6 +41,7 @@ impl Lists {
                 },
             ),
             marks: list("marks on roads", bytemuck::cast_slice(&network.marks), 4),
+            falls: list("waterfalls", bytemuck::cast_slice(&network.falls), 48),
         }
     }
 }

@@ -893,6 +893,7 @@ impl Plants {
                     TextureView(&pages),
                     roads.pieces.as_entire_binding(),
                     roads.tiles.as_entire_binding(),
+                    roads.falls.as_entire_binding(),
                 ],
             ));
         }
@@ -1344,6 +1345,7 @@ impl Passes {
                 texture(4, false, D2Array),
                 buffer(5, read),
                 buffer(6, read),
+                buffer(7, read),
             ],
         );
         let rules_layout = layout(

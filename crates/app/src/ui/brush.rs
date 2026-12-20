@@ -18,7 +18,7 @@ pub fn tools(ui: &mut Ui, brush: &mut Brush) {
                 Tool::Smooth => "Even out bumps",
                 Tool::Flatten => "Make the ground as high as where you begin",
                 Tool::Stamp => "Press a peak, a crater or another shape into the ground",
-                Tool::Mask | Tool::Lake | Tool::Place | Tool::Road => "",
+                _ => "",
             });
         if button.clicked() {
             brush.tool = (!held).then_some(tool);
@@ -85,6 +85,19 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush, scene: &Scene) {
         ui.add_space(14.0);
         return;
     }
+    if matches!(tool, Tool::River | Tool::Waterfall) {
+        title(ui, tool.label());
+        empty(
+            ui,
+            if tool == Tool::River {
+                "Click where it rises. It finds its way down to the sea, a lake or another river."
+            } else {
+                "Click where its lip should be, on the edge of a slope. It falls downhill."
+            },
+        );
+        ui.add_space(14.0);
+        return;
+    }
     if tool == Tool::Lake {
         title(ui, "Lake");
         empty(
@@ -144,9 +157,7 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush, scene: &Scene) {
             Tool::Smooth => "Press longer to smooth more.",
             Tool::Flatten => "Hold Shift to smooth.",
             Tool::Stamp => "Press, and drag it into place. Hold Option to press it in upside down.",
-            Tool::Mask | Tool::Lake | Tool::Place | Tool::Road => {
-                "Paints where it applies. Hold Option to erase."
-            }
+            _ => "Paints where it applies. Hold Option to erase.",
         },
     );
     ui.add_space(14.0);

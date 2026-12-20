@@ -7,7 +7,8 @@ use glam::{UVec2, Vec3, uvec2, vec2, vec3};
 use serde_json::json;
 use studio_core::route::{self, Land, Wishes};
 use studio_core::{
-    Command, CommandError, Document, Gpu, HeightField, Id, Lake, Network, Object, Pool, Road, Scene,
+    Command, CommandError, Document, Gpu, HeightField, Id, Lake, Network, Object, Pool, River,
+    Road, Scene, Waterfall,
 };
 use studio_mcp::{Reply, oneshot};
 use studio_render::{GpuTimer, Renderer, View, World};
@@ -437,6 +438,68 @@ impl Studio {
         }
     }
 
+    /// Lets a river run down from where the user clicked, or makes a waterfall
+    /// there with a river below it.
+    fn make_water(&mut self, pointer: Option<Pointer>) {
+        let pressed = self.ctx.input(|input| input.pointer.primary_pressed());
+        let at = pointer
+            .filter(|it| it.pressed && pressed)
+            .and_then(|it| it.at);
+        let Some(at) = at else { return };
+        let here = vec2(at.x, at.z);
+        let waterfall = self.brush.tool == Some(Tool::Waterfall);
+        self.brush.tool = None;
+        let scene = self.document.scene();
+        let land = Land {
+            heights: self.ground.heights(),
+            sea: scene.sea,
+            pools: self.ground.pools(),
+            roads: self.ground.network(),
+        };
+        let mut fall = None;
+        let source = if waterfall {
+            let down = -land.heights.rise(here.x, here.y);
+            let bearing = down.x.atan2(-down.y).to_degrees().rem_euclid(360.0);
+            let made = Waterfall::new(here, land.heights.height(here.x, here.y), bearing);
+            let (pool, radius) = made.pool();
+            let start = pool + made.ahead() * (radius + 2.0);
+            fall = Some(made);
+            start
+        } else {
+            here
+        };
+        let river = match route::trace_river(&land, source) {
+            Ok(points) => River::new(points),
+            Err(problem) => return self.tell(format!("No river can run from there: {problem}.")),
+        };
+        let count = scene.rivers.len();
+        let river = River {
+            name: match count {
+                0 => "River".into(),
+                _ => format!("River {}", count + 1),
+            },
+            ..river
+        };
+        let done = self.document.group(
+            if waterfall {
+                "Add a waterfall"
+            } else {
+                "Add a river"
+            },
+            |document| {
+                let river = document.apply(Command::AddRiver(river))?.id;
+                match fall {
+                    Some(fall) => document.apply(Command::AddWaterfall(fall)).map(|it| it.id),
+                    None => Ok(river),
+                }
+            },
+        );
+        match done {
+            Ok(id) => self.selected = id,
+            Err(error) => self.tell(error.to_string()),
+        }
+    }
+
     /// Gives a road new heights that suit the ground as it is now.
     fn follow_ground(&mut self, gpu: &Gpu, id: Id) {
         let scene = self.document.scene();
@@ -554,6 +617,9 @@ impl Studio {
         if self.brush.tool == Some(Tool::Road) {
             return self.lay_road(pointer);
         }
+        if matches!(self.brush.tool, Some(Tool::River | Tool::Waterfall)) {
+            return self.make_water(pointer);
+        }
         self.brush.laying = None;
         let seconds = self.ctx.input(|input| input.stable_dt.min(0.1));
         let made = self.hand.work(
@@ -595,6 +661,8 @@ impl Studio {
                 && scene.planting(*id).is_none()
                 && scene.object(*id).is_none()
                 && scene.road(*id).is_none()
+                && scene.river(*id).is_none()
+                && scene.waterfall(*id).is_none()
         });
     }
 

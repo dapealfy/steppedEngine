@@ -7,7 +7,7 @@ use std::collections::BinaryHeap;
 
 use glam::{Vec2, vec2};
 
-use crate::{Course, HeightField, Network, Pool, Road, RoadKind, RoadPoint, right_of};
+use crate::{Course, HeightField, Network, Pool, RiverPoint, Road, RoadKind, RoadPoint, right_of};
 
 /// The ground that a road has to deal with.
 #[derive(Clone, Copy)]
@@ -78,7 +78,11 @@ impl Land<'_> {
         let pools = pools.filter(|pool| ground < pool.surface && pool.covers(place));
         let lake = pools.map(|pool| pool.surface).fold(f32::MIN, f32::max);
         let level = lake.max(self.sea.unwrap_or(f32::MIN));
-        (ground < level).then_some(level)
+        if ground < level {
+            return Some(level);
+        }
+        // A road over a river needs a bridge, even where its bed is shallow.
+        self.roads.river_at(place).map(|(surface, _)| surface)
     }
 
     /// Where a road begins or ends: on another road if there is one, or else
@@ -888,5 +892,184 @@ mod tests {
             assert!(find(&land, &through, &wishes).is_err(), "{through:?}");
             assert!(direct(&land, &through, &wishes).is_err(), "{through:?}");
         }
+    }
+}
+
+/// Where a river from a source runs: always the way that has to climb least,
+/// which fills hollows until they spill over, until it reaches the sea, a lake,
+/// another river or the edge of the world (Barnes, Lehman and Mulla, 2014).
+pub fn trace_river(land: &Land<'_>, source: Vec2) -> Result<Vec<RiverPoint>, String> {
+    const STEP: f32 = 8.0;
+    let size = land.heights.size();
+    let half = 0.5 * size;
+    if source.abs().max_element() >= half {
+        return Err("a river can't begin outside the world".into());
+    }
+    let side = (size / STEP) as usize + 1;
+    let place = |node: usize| vec2((node % side) as f32, (node / side) as f32) * STEP - half;
+    let height = |node: usize| {
+        let at = place(node);
+        land.heights.height(at.x, at.y)
+    };
+    let cell = ((source + half) / STEP).round().as_usizevec2();
+    let start = cell.y * side + cell.x;
+    let mut before = vec![u32::MAX; side * side];
+    let mut open = BinaryHeap::new();
+    before[start] = start as u32;
+    open.push(Open {
+        estimate: height(start),
+        state: start,
+    });
+    let ends = |node: usize| {
+        let at = place(node);
+        let (x, y) = (node % side, node / side);
+        let edge = x == 0 || y == 0 || x == side - 1 || y == side - 1;
+        let far = at.distance(source) > 40.0;
+        edge || (far && land.water(at).is_some())
+    };
+    let mut mouth = None;
+    let mut steps = 0;
+    while let Some(Open { state, .. }) = open.pop() {
+        if ends(state) {
+            mouth = Some(state);
+            break;
+        }
+        steps += 1;
+        if steps > side * side / 2 {
+            break;
+        }
+        let (x, y) = ((state % side) as i64, (state / side) as i64);
+        for (dx, dy) in [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ] {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= side as i64 || ny >= side as i64 {
+                continue;
+            }
+            let next = ny as usize * side + nx as usize;
+            if before[next] != u32::MAX {
+                continue;
+            }
+            before[next] = state as u32;
+            // The lowest place that the water has reached goes under next.
+            open.push(Open {
+                estimate: height(next),
+                state: next,
+            });
+        }
+    }
+    let mouth = mouth.ok_or("the water finds no way out of here")?;
+    let mut line = vec![place(mouth)];
+    let mut node = mouth;
+    while node != start {
+        node = before[node] as usize;
+        line.push(place(node));
+    }
+    line.reverse();
+    line[0] = source;
+    river_through(land, &line)
+}
+
+/// A river through places in turn, in a smooth curve. Its water only runs
+/// downhill: where the ground rises, it cuts a deeper bed.
+pub fn river_through(land: &Land<'_>, through: &[Vec2]) -> Result<Vec<RiverPoint>, String> {
+    if through.len() < 2 || through.iter().any(|it| !it.is_finite()) {
+        return Err("a river needs at least two places".into());
+    }
+    let half = 0.5 * land.heights.size();
+    if through.iter().any(|at| at.abs().max_element() > half) {
+        return Err("a river can't run outside the world".into());
+    }
+    // Corners of the grid smoothed away, as for roads.
+    let wishes = Wishes::of(RoadKind::Lane);
+    let line = smoothed(
+        &resampled(through, SAMPLE),
+        &[through[0], through[through.len() - 1]],
+        &wishes,
+    );
+    let count = line.len();
+    let ground: Vec<f32> = line
+        .iter()
+        .map(|at| {
+            let height = land.heights.height(at.x, at.y) - 0.15;
+            // Where it meets the sea or a lake, at its level.
+            land.water(*at).map_or(height, |level| height.max(level))
+        })
+        .collect();
+    // Water never runs uphill. Through a hollow it could cut its bed into the
+    // rise behind, or fill the hollow up to where it spills over. It does half
+    // of each.
+    let mut carved = ground.clone();
+    for index in 1..count {
+        carved[index] = carved[index].min(carved[index - 1]);
+    }
+    let mut filled = ground.clone();
+    for index in (0..count - 1).rev() {
+        filled[index] = filled[index].max(filled[index + 1]);
+    }
+    let middle: Vec<f32> = carved
+        .iter()
+        .zip(&filled)
+        .map(|(a, b)| 0.5 * (a + b))
+        .collect();
+    let mut smooth = blurred(&middle, 3);
+    for index in 1..count {
+        smooth[index] = smooth[index].min(smooth[index - 1]);
+    }
+    let bridge = vec![false; count];
+    let points = thinned(&line, &smooth, &bridge);
+    Ok(points
+        .into_iter()
+        .map(|point| RiverPoint {
+            place: point.place,
+            height: point.height,
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod rivers {
+    use super::*;
+
+    #[test]
+    fn a_river_runs_down_to_the_sea_and_never_uphill() {
+        // A slope down to the sea in the south, with a hollow on the way.
+        const SIDE: usize = 1025;
+        let at = |index: usize| (index as f32 - 512.0) * 2.0;
+        let heights = (0..SIDE * SIDE).map(|it| {
+            let (x, z) = (at(it % SIDE), at(it / SIDE));
+            let hollow = 6.0 * (-((x - 30.0).powi(2) + (z + 100.0).powi(2)) / 4000.0).exp();
+            40.0 - 0.05 * (z + 1024.0) - hollow + 0.01 * x.abs()
+        });
+        let heights = HeightField::new(2048.0, SIDE, heights.collect());
+        let roads = Network::default();
+        let land = Land {
+            heights: &heights,
+            sea: Some(0.0),
+            pools: &[],
+            roads: &roads,
+        };
+        let river = trace_river(&land, vec2(0.0, -800.0)).unwrap();
+        let last = river[river.len() - 1];
+        // The coast lies where the ground falls below the sea, at z = -224.
+        assert!(last.height < 0.6 && last.place.y > -260.0, "{last:?}");
+        for pair in river.windows(2) {
+            assert!(pair[1].height <= pair[0].height + 1e-3, "{pair:?}");
+        }
+        // It stays close to the ground: it neither floats nor cuts a canyon.
+        let ground = |point: &RiverPoint| heights.height(point.place.x, point.place.y);
+        let off = river
+            .iter()
+            .map(|point| (point.height - ground(point)).abs());
+        let off = off.fold(0.0, f32::max);
+        assert!(off < 4.0, "{off} {river:?}");
+        assert!(trace_river(&land, vec2(5000.0, 0.0)).is_err());
     }
 }

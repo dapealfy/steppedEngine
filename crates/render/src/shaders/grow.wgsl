@@ -14,6 +14,7 @@
 @group(1) @binding(4) var pages: texture_2d_array<f32>;
 @group(1) @binding(5) var<storage, read> pieces: array<Piece>;
 @group(1) @binding(6) var<storage, read> road_tiles: array<u32>;
+@group(1) @binding(7) var<storage, read> falls: array<Fall>;
 
 @group(2) @binding(0) var<uniform> growth: Growth;
 @group(2) @binding(1) var<storage, read> plantings: array<Planting>;
@@ -212,6 +213,21 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     let room = room_beside_roads(p);
     if room.x < beside * (0.6 + 0.8 * odds.x) || (tall > 1.5 && room.y < beside + 1.0) {
         return;
+    }
+    // Nothing grows in the pool below a waterfall, nor where its water falls.
+    for (var i = 0u; i < arrayLength(&falls); i++) {
+        let fall = falls[i];
+        let along = dot(p - fall.lip, fall.ahead);
+        let side = abs(dot(p - fall.lip, right_of(fall.ahead)));
+        let below = along > -1.0 && along < fall.reach + 0.6 * fall.pool && side < 0.5 * fall.width + 1.5;
+        if distance(p, pool_middle(fall)) < fall.pool + 0.5 || below {
+            return;
+        }
+        // Nothing tall stands in the gorge, where it would hide the falls.
+        let gorge = along > -6.0 && along < fall.reach + 2.0 * fall.pool && side < fall.pool + 4.0;
+        if gorge && tall > 1.2 {
+            return;
+        }
     }
     let height = exact_height(p);
     // Nothing grows in water that is deeper than a step.

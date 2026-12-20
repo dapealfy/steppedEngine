@@ -128,7 +128,11 @@ fn room_beside_roads(p: vec2f) -> vec2f {
         let piece = pieces[road_tiles[first + i]];
         let here = reach_of(piece, p, vec2u(FIRST, LAST));
         let kind = piece.flags & 3u;
-        let beside = select(0.1, 2.0, kind == STREET);
+        var beside = select(0.1, 2.0, kind == STREET);
+        if (piece.flags & RIVER) != 0u {
+            // Plants grow right up to the water.
+            beside = -0.3;
+        }
         if (piece.flags & BRIDGE) != 0u {
             room.y = min(room.y, here.x);
         } else {

@@ -18,7 +18,7 @@ const SCENE: &str = "scene.json";
 const MAPS: &str = "maps";
 const MODELS: &str = "models";
 /// Goes up when older versions of the app can't read what this one writes.
-const FORMAT: u64 = 3;
+const FORMAT: u64 = 4;
 /// As many samples a side as the largest world has.
 const MAX_SIDE: usize = 4097;
 /// How a file with a painted map begins.
@@ -148,7 +148,7 @@ pub fn load(folder: &Path) -> Result<Scene, ProjectError> {
     let broken = |problem: String| ProjectError::Broken(path.clone(), problem);
     let whole: Value = serde_json::from_str(&text).map_err(|error| broken(error.to_string()))?;
     match whole["format"].as_u64() {
-        // The first format had no plants, and the second had no roads.
+        // The first format had no plants, the second no roads, the third no rivers.
         Some(1..=FORMAT) => {}
         Some(later) if later > FORMAT => return Err(ProjectError::TooNew),
         _ => return Err(broken("it does not say which format it has".into())),
@@ -430,8 +430,8 @@ mod tests {
             .find(|name| name.ends_with(".map"));
         let map = map.unwrap();
         for (from, to) in [
-            ("\"format\": 3", "\"format\": 999"),
-            ("\"format\": 3", "\"fromat\": 3"),
+            ("\"format\": 4", "\"format\": 999"),
+            ("\"format\": 4", "\"fromat\": 4"),
             ("\"size\": 2048.0", "\"size\": 2000.0"),
             ("\"size\": 2048.0", "\"size\": 1024.0"),
             ("\"ruggedness\": 0.55", "\"ruggedness\": 55"),

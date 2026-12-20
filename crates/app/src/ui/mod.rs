@@ -7,6 +7,7 @@ mod lakes;
 mod layers;
 mod plants;
 mod roads;
+mod water;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -180,6 +181,8 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
                 ui.add_space(14.0);
                 roads::list(ui, bench);
                 ui.add_space(14.0);
+                water::list(ui, bench);
+                ui.add_space(14.0);
                 plants::list(ui, bench);
             });
         });
@@ -193,6 +196,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
                 layers::properties(ui, bench);
                 lakes::properties(ui, bench);
                 roads::properties(ui, bench);
+                water::properties(ui, bench);
                 plants::properties(ui, bench);
                 properties(ui, bench.scene, bench.view, bench.commands);
             });

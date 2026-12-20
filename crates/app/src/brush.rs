@@ -27,6 +27,10 @@ pub enum Tool {
     Place,
     /// Lays a road from click to click.
     Road,
+    /// Lets a river find its way down from where it is clicked.
+    River,
+    /// Makes a waterfall where it is clicked.
+    Waterfall,
 }
 
 impl Tool {
@@ -50,6 +54,8 @@ impl Tool {
             Self::Lake => "Lake",
             Self::Place => "Place",
             Self::Road => "Road",
+            Self::River => "River",
+            Self::Waterfall => "Waterfall",
         }
     }
 }
@@ -224,7 +230,13 @@ impl Hand {
                     Tool::Lower => sculpting.lift(ground, &touch, -sign * lift),
                     Tool::Smooth => sculpting.smooth(ground, &touch, share),
                     Tool::Flatten => sculpting.flatten(ground, &touch, stroke.level, share),
-                    Tool::Stamp | Tool::Mask | Tool::Lake | Tool::Place | Tool::Road => {
+                    Tool::Stamp
+                    | Tool::Mask
+                    | Tool::Lake
+                    | Tool::Place
+                    | Tool::Road
+                    | Tool::River
+                    | Tool::Waterfall => {
                         let here = Touch {
                             path: &path[1..],
                             ..touch

@@ -1,6 +1,6 @@
-//! Drafts the roads of the island: a city, seven small towns, the roads between
-//! them and a highway across the bay. The island has them built in, from the
-//! file that this writes:
+//! Drafts the rivers and roads of the island: three rivers with a waterfall, a
+//! city, seven small towns, the roads between them and a highway across the
+//! bay. The island has them built in, from the file that this writes:
 //! `cargo run --release -p studio-core --example draft_roads`
 //! Run it again after the ground of the island has changed.
 
@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use glam::{Vec2, vec2};
 use serde_json::{Value, json};
-use studio_core::route::{Land, Plan, Wishes, direct, find};
+use studio_core::route::{Land, Plan, Wishes, direct, find, trace_river};
 use studio_core::*;
 
-const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/island_roads.json");
+const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/island_works.json");
 
 /// A town is a bent grid of streets inside an uneven oval.
 struct Town {
@@ -199,6 +199,8 @@ struct Draft {
     sea: Option<f32>,
     pools: Vec<Pool>,
     roads: Vec<Road>,
+    rivers: Vec<River>,
+    falls: Vec<Waterfall>,
     network: Network,
 }
 
@@ -245,10 +247,155 @@ impl Draft {
         self.heights.height(place.x, place.y)
     }
 
-    fn add(&mut self, road: Road) {
-        let id = Id(self.roads.len() as u32 + 1);
-        self.roads.push(Road { id, ..road });
-        self.network = Network::new(&self.roads, self.size);
+    fn add(&mut self, mut road: Road) {
+        road.id = Id(self.roads.len() as u32 + 1);
+        self.bridge_rivers(&mut road);
+        self.roads.push(road);
+        self.renew();
+    }
+
+    fn renew(&mut self) {
+        let (roads, rivers, falls) = (&self.roads, &self.rivers, &self.falls);
+        self.network = Network::with_water(roads, rivers, falls, self.size);
+    }
+
+    fn land(&self) -> Land<'_> {
+        Land {
+            heights: &self.heights,
+            sea: self.sea,
+            pools: &self.pools,
+            roads: &self.network,
+        }
+    }
+
+    /// A street that crosses a river goes over it on a short bridge.
+    fn bridge_rivers(&self, road: &mut Road) {
+        let wet = |at: Vec2| self.network.river_at(at).map(|(surface, _)| surface);
+        let mut points: Vec<RoadPoint> = Vec::new();
+        for (index, point) in road.points.iter().enumerate() {
+            points.push(*point);
+            let Some(next) = road.points.get(index + 1) else {
+                break;
+            };
+            let long = point.place.distance(next.place);
+            let steps = (long / 2.0).ceil() as usize;
+            let at = |step: usize| point.place.lerp(next.place, step as f32 / steps as f32);
+            let crossing: Vec<(usize, f32)> = (1..steps)
+                .filter_map(|step| wet(at(step)).map(|surface| (step, surface)))
+                .collect();
+            let (Some(first), Some(last)) = (crossing.first(), crossing.last()) else {
+                continue;
+            };
+            if point.bridge {
+                continue;
+            }
+            let surface = crossing.iter().map(|it| it.1).fold(f32::MIN, f32::max);
+            let margin = (6.0 / long * steps as f32).ceil() as usize;
+            let (from, to) = (
+                first.0.saturating_sub(margin).max(1),
+                (last.0 + margin).min(steps - 1),
+            );
+            let deck = |step: usize| {
+                let ground =
+                    point.height + (next.height - point.height) * step as f32 / steps as f32;
+                ground.max(surface + 2.5)
+            };
+            points.push(RoadPoint {
+                place: at(from),
+                height: deck(from),
+                bridge: true,
+            });
+            points.push(RoadPoint {
+                place: at(to),
+                height: deck(to),
+                bridge: false,
+            });
+        }
+        road.points = points;
+    }
+
+    /// A river from a source down to the sea. If a waterfall is named, it falls
+    /// where the water drops most steeply, and the river goes on below its pool.
+    fn river(&mut self, name: &str, source: (f32, f32), widths: [f32; 2], fall: Option<&str>) {
+        let points = trace_river(&self.land(), source.into())
+            .unwrap_or_else(|problem| panic!("{name}: {problem}"));
+        let mut river = River::new(points);
+        river.name = name.into();
+        river.widths = widths;
+        river.depth = 0.5 + 0.08 * widths[1];
+        let course = river.course();
+        println!(
+            "{name:32} {:>5.2} km, from {:.0} m down to {:.0} m",
+            course.length / 1000.0,
+            river.points[0].height,
+            river.points[river.points.len() - 1].height
+        );
+        let Some(fall_name) = fall else {
+            self.add_river(river);
+            return;
+        };
+        // Where the water drops most over 40 m, on dry land.
+        const OVER: f32 = 40.0;
+        let mut best = (0.0, 0.0);
+        let mut along = 60.0;
+        while along + OVER < course.length - 200.0 {
+            let drop = course.at(along).height - course.at(along + OVER).height;
+            if drop > best.1 {
+                best = (along, drop);
+            }
+            along += 4.0;
+        }
+        let (lip_along, drop) = best;
+        let lip = course.at(lip_along);
+        let bearing = lip
+            .ahead
+            .x
+            .atan2(-lip.ahead.y)
+            .to_degrees()
+            .rem_euclid(360.0);
+        let mut waterfall = Waterfall::new(lip.place, lip.height, bearing);
+        waterfall.name = fall_name.into();
+        waterfall.height = drop.clamp(10.0, 40.0);
+        waterfall.width = widths[0] + 0.6 * (widths[1] - widths[0]) * 0.4 + 2.0;
+        waterfall.flow = 0.6;
+        waterfall.turbulence = 0.55;
+        println!(
+            "{fall_name:32} {:.0} m high at [{:.0}, {:.0}]",
+            waterfall.height, lip.place.x, lip.place.y
+        );
+        let (pool, radius) = waterfall.pool();
+        // Above the lip, and below the pool.
+        let mut upper = river.clone();
+        upper.points.retain(|point| {
+            course
+                .nearest(point.place)
+                .is_some_and(|(it, _)| it < lip_along - 4.0)
+        });
+        upper.points.push(RiverPoint {
+            place: lip.place,
+            height: lip.height,
+        });
+        upper.widths = [widths[0], widths[0] + 0.4 * (widths[1] - widths[0])];
+        self.falls.push(Waterfall {
+            id: Id(1000 + self.falls.len() as u32),
+            ..waterfall.clone()
+        });
+        self.add_river(upper);
+        self.renew();
+        let start = pool + waterfall.ahead() * (radius + 2.0);
+        let points =
+            trace_river(&self.land(), start).unwrap_or_else(|problem| panic!("{name}: {problem}"));
+        let mut lower = River::new(points);
+        lower.name = name.into();
+        lower.widths = [widths[0] + 0.4 * (widths[1] - widths[0]), widths[1]];
+        lower.depth = river.depth;
+        self.add_river(lower);
+    }
+
+    fn add_river(&mut self, mut river: River) {
+        river.id = Id(500 + self.rivers.len() as u32);
+        self.rivers.push(river);
+        self.renew();
     }
 
     fn town(&mut self, town: &Town) -> Gates {
@@ -390,13 +537,7 @@ impl Draft {
             .chain(lead(ends[1]))
             .chain([ends[1].place])
             .collect();
-        let land = Land {
-            heights: &self.heights,
-            sea: self.sea,
-            pools: &self.pools,
-            roads: &self.network,
-        };
-        let plan = find(&land, &places, &Wishes::of(kind));
+        let plan = find(&self.land(), &places, &Wishes::of(kind));
         self.build(name, kind, plan);
     }
 
@@ -467,8 +608,20 @@ fn main() {
         pools: pools.collect(),
         heights,
         roads: Vec::new(),
+        rivers: Vec::new(),
+        falls: Vec::new(),
         network: Network::default(),
     };
+
+    // Rivers first, so that roads go over them on bridges.
+    draft.river(
+        "Tukad Ayung",
+        (-420.0, -260.0),
+        [3.0, 16.0],
+        Some("Air Terjun Tegenungan"),
+    );
+    draft.river("Tukad Unda", (1450.0, -250.0), [3.0, 14.0], None);
+    draft.river("Tukad Buleleng", (-900.0, -1650.0), [2.5, 10.0], None);
 
     let gates: Vec<Gates> = TOWNS.iter().map(|town| draft.town(town)).collect();
     let streets: f32 = draft.network.ways.iter().map(|way| way.course.length).sum();
@@ -615,12 +768,7 @@ fn main() {
     let mut wishes = Wishes::of(RoadKind::Highway);
     wishes.raised = true;
     wishes.clearance = 6.5;
-    let land = Land {
-        heights: &draft.heights,
-        sea: draft.sea,
-        pools: &draft.pools,
-        roads: &draft.network,
-    };
+    let land = draft.land();
     let through: Vec<Vec2> = [
         (560.0, 1330.0),
         (700.0, 1400.0),
@@ -661,9 +809,39 @@ fn main() {
             "points": points.collect::<Vec<Value>>(),
         })
     });
+    let rivers = draft.rivers.iter().map(|river| {
+        let points = river
+            .points
+            .iter()
+            .map(|point| json!([tidy(point.place.x), tidy(point.place.y), tidy(point.height)]));
+        json!({
+            "name": river.name,
+            "widths": river.widths.map(tidy),
+            "depth": tidy(river.depth),
+            "points": points.collect::<Vec<Value>>(),
+        })
+    });
+    let falls = draft.falls.iter().map(|fall| {
+        json!({
+            "name": fall.name,
+            "lip": [tidy(fall.lip.x), tidy(fall.lip.y)],
+            "top": tidy(fall.top),
+            "bearing": tidy(fall.bearing),
+            "height": tidy(fall.height),
+            "width": tidy(fall.width),
+            "flow": fall.flow,
+            "turbulence": fall.turbulence,
+        })
+    });
     // One road on each line, so that changes can be read.
-    let lines: Vec<String> = roads.map(|road| road.to_string()).collect();
-    let text = format!("[\n{}\n]\n", lines.join(",\n"));
+    let line = |value: Value| value.to_string();
+    let lines = |values: Vec<String>| values.join(",\n");
+    let text = format!(
+        "{{\n\"rivers\": [\n{}\n],\n\"waterfalls\": [\n{}\n],\n\"roads\": [\n{}\n]\n}}\n",
+        lines(rivers.map(line).collect()),
+        lines(falls.map(line).collect()),
+        lines(roads.map(line).collect()),
+    );
     std::fs::write(FILE, &text).expect("the file can be written");
     println!("{FILE}: {} KB", text.len() / 1000);
 }

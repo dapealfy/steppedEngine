@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Blend, Canvas, Canyon, Crater, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule,
-    Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, Road, RoadKind, RoadPoint,
-    Share, Tile,
+    Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, River, RiverPoint, Road,
+    RoadKind, RoadPoint, Share, Tile, Waterfall,
 };
 
 /// Everything a project contains, as plain data.
@@ -25,6 +25,10 @@ pub struct Scene {
     pub lakes: Vec<Lake>,
     #[serde(default)]
     pub roads: Vec<Road>,
+    #[serde(default)]
+    pub rivers: Vec<River>,
+    #[serde(default)]
+    pub waterfalls: Vec<Waterfall>,
     /// What grows and lies on the ground by rules.
     #[serde(default)]
     pub plantings: Vec<Planting>,
@@ -50,6 +54,8 @@ impl Scene {
     pub const MAX_LAYERS: usize = 64;
     pub const MAX_LAKES: usize = 64;
     pub const MAX_ROADS: usize = 1000;
+    pub const MAX_RIVERS: usize = 64;
+    pub const MAX_WATERFALLS: usize = 32;
     /// All roads together, in metres.
     pub const MAX_ROAD_LENGTH: f32 = 400_000.0;
     pub const MAX_PLANTINGS: usize = 24;
@@ -73,6 +79,8 @@ impl Scene {
             layers: Vec::new(),
             lakes: Vec::new(),
             roads: Vec::new(),
+            rivers: Vec::new(),
+            waterfalls: Vec::new(),
             plantings: Vec::new(),
             objects: Vec::new(),
             imports: Vec::new(),
@@ -104,6 +112,14 @@ impl Scene {
 
     pub fn road(&self, id: Id) -> Option<&Road> {
         self.roads.iter().find(|road| road.id == id)
+    }
+
+    pub fn river(&self, id: Id) -> Option<&River> {
+        self.rivers.iter().find(|river| river.id == id)
+    }
+
+    pub fn waterfall(&self, id: Id) -> Option<&Waterfall> {
+        self.waterfalls.iter().find(|fall| fall.id == id)
     }
 
     pub fn planting(&self, id: Id) -> Option<&Planting> {
@@ -498,7 +514,8 @@ impl Scene {
         }
     }
 
-    /// The roads of the island. `examples/draft_roads.rs` has planned them.
+    /// The rivers, waterfalls and roads of the island. `examples/draft_roads.rs`
+    /// has planned them.
     fn build_roads(&mut self) {
         #[derive(Deserialize)]
         struct Drafted {
@@ -509,9 +526,60 @@ impl Scene {
             /// East, south, height, and perhaps a 1 for a bridge.
             points: Vec<Vec<f32>>,
         }
-        let drafted: Vec<Drafted> =
-            serde_json::from_str(include_str!("island_roads.json")).expect("the draft is whole");
-        for it in drafted {
+        #[derive(Deserialize)]
+        struct DraftedRiver {
+            name: String,
+            widths: [f32; 2],
+            depth: f32,
+            /// East, south and the height of the water.
+            points: Vec<[f32; 3]>,
+        }
+        #[derive(Deserialize)]
+        struct DraftedFall {
+            name: String,
+            lip: [f32; 2],
+            top: f32,
+            bearing: f32,
+            height: f32,
+            width: f32,
+            flow: f32,
+            turbulence: f32,
+        }
+        #[derive(Deserialize)]
+        struct Works {
+            rivers: Vec<DraftedRiver>,
+            waterfalls: Vec<DraftedFall>,
+            roads: Vec<Drafted>,
+        }
+        let works: Works =
+            serde_json::from_str(include_str!("island_works.json")).expect("the draft is whole");
+        for it in works.rivers {
+            let points = it.points.iter().map(|&[x, z, height]| RiverPoint {
+                place: vec2(x, z),
+                height,
+            });
+            let id = self.next_id();
+            self.rivers.push(River {
+                id,
+                name: it.name,
+                widths: it.widths,
+                depth: it.depth,
+                ..River::new(points.collect())
+            });
+        }
+        for it in works.waterfalls {
+            let id = self.next_id();
+            self.waterfalls.push(Waterfall {
+                id,
+                name: it.name,
+                height: it.height,
+                width: it.width,
+                flow: it.flow,
+                turbulence: it.turbulence,
+                ..Waterfall::new(it.lip.into(), it.top, it.bearing)
+            });
+        }
+        for it in works.roads {
             let points = it.points.iter().map(|numbers| RoadPoint {
                 place: vec2(numbers[0], numbers[1]),
                 height: numbers[2],

@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use studio_core::{Gpu, HeightField, Id, Lake, Network, Pool, Road, Scene, Terrain};
+use studio_core::{
+    Gpu, HeightField, Id, Lake, Network, Pool, River, Road, Scene, Terrain, Waterfall,
+};
 
 /// Height samples along each side of a draft. Few enough to follow a slider.
 const DRAFT_RESOLUTION: u32 = 1025;
@@ -21,8 +23,8 @@ pub struct Ground {
     /// Goes up whenever other heights become the newest.
     revision: u64,
     lakes: Lakes,
-    /// The roads of the scene, and what follows from them.
-    roads: Vec<Road>,
+    /// The roads and the water of the scene, and what follows from them.
+    roads: (Vec<Road>, Vec<River>, Vec<Waterfall>),
     network: Arc<Network>,
 }
 
@@ -46,7 +48,7 @@ impl Ground {
             drafted: false,
             revision: 0,
             lakes: Lakes::default(),
-            roads: Vec::new(),
+            roads: Default::default(),
             network: Arc::default(),
         };
         ground.finish(gpu, scene);
@@ -83,13 +85,23 @@ impl Ground {
 
     /// Brings the roads up to date with the scene.
     fn follow_roads(&mut self, scene: &Scene) {
-        if self.roads == scene.roads && self.network.size == scene.size {
+        if self.current(scene) && self.network.size == scene.size {
             return;
         }
-        self.roads.clone_from(&scene.roads);
-        self.network = Arc::new(Network::new(&scene.roads, scene.size));
+        self.roads = (
+            scene.roads.clone(),
+            scene.rivers.clone(),
+            scene.waterfalls.clone(),
+        );
+        self.network = Arc::new(Network::of(scene));
         self.terrain.lay(&self.network);
         self.draft.lay(&self.network);
+    }
+
+    /// Whether the network shows the roads and the water of a scene.
+    fn current(&self, scene: &Scene) -> bool {
+        let (roads, rivers, falls) = &self.roads;
+        *roads == scene.roads && *rivers == scene.rivers && *falls == scene.waterfalls
     }
 
     /// The water in the lakes.
@@ -125,7 +137,7 @@ impl Ground {
     /// The full terrain, if it is up to date in every way.
     pub fn finished(&self, scene: &Scene) -> Option<&Terrain> {
         let current = self.terrain.shows(&scene.layers)
-            && self.roads == scene.roads
+            && self.current(scene)
             && !self.terrain.heights_pending();
         current.then_some(&self.terrain)
     }

@@ -73,6 +73,7 @@ struct Laid {
     network: Arc<Network>,
     pieces: wgpu::Buffer,
     tiles: wgpu::Buffer,
+    falls: wgpu::Buffer,
 }
 
 /// Heights on their way back from the GPU.
@@ -272,10 +273,13 @@ impl Terrain {
             && self.laid.is_none()
         {
             let list = |label, contents: &[u8]| {
+                // A list can't be empty.
+                let mut contents = contents.to_vec();
+                contents.resize(contents.len().max(64), 0);
                 gpu.device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some(label),
-                        contents,
+                        contents: &contents,
                         usage: wgpu::BufferUsages::STORAGE,
                     })
             };
@@ -283,6 +287,7 @@ impl Terrain {
                 network: network.clone(),
                 pieces: list("roads", bytemuck::cast_slice(&network.pieces)),
                 tiles: list("where roads are", bytemuck::cast_slice(&network.wide.words)),
+                falls: list("waterfalls", bytemuck::cast_slice(&network.falls)),
             });
         }
 
@@ -353,7 +358,7 @@ impl Terrain {
                     gpu,
                     &self.parameters,
                     [&below, &above],
-                    [&laid.pieces, &laid.tiles],
+                    [&laid.pieces, &laid.tiles, &laid.falls],
                 );
                 pass.set_bind_group(0, &group, &[(index * STRIDE) as u32]);
                 pass.dispatch_workgroups(groups[0], groups[1], 1);

@@ -7,7 +7,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
 
-use crate::{CORNER, HeightField, Network, RoadKind, Way, right_of};
+use crate::{CORNER, HeightField, Network, PackedFall, RoadKind, Way, right_of};
 
 /// A corner of a triangle. Matches structures.wgsl.
 #[repr(C)]
@@ -41,11 +41,50 @@ pub struct Part {
     pub reach: f32,
 }
 
+/// A corner of flowing water. Matches `Flowing` in rivers.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Flow {
+    pub position: [f32; 3],
+    /// How far downstream, in metres.
+    pub along: f32,
+    /// Which way the water flows, as east and south, times its speed in metres a second.
+    pub velocity: [f32; 2],
+    /// From -1 at the left bank to 1 at the right one.
+    pub across: f32,
+    /// How much white water there is, from 0 to 1.
+    pub foam: f32,
+}
+
+/// A corner of a falling sheet of water. Matches `Sheet` in falls.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Sheet {
+    pub position: [f32; 3],
+    /// How far it has fallen, in metres.
+    pub fallen: f32,
+    /// From 0 on the left to 1 on the right.
+    pub across: f32,
+    /// 0 for the sheet in front, more for those behind it.
+    pub layer: f32,
+    /// Which waterfall it belongs to.
+    pub fall: u32,
+    pub height: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Structures {
     pub corners: Vec<Corner>,
     pub indices: Vec<u32>,
     pub parts: Vec<Part>,
+    /// Rivers and the pools below waterfalls.
+    pub water: Vec<Flow>,
+    pub water_indices: Vec<u32>,
+    /// The sheets of water that fall.
+    pub sheets: Vec<Sheet>,
+    pub sheet_indices: Vec<u32>,
+    /// How many waterfalls there are.
+    pub falls: u32,
 }
 
 /// How high a kerb stands above the road, and how wide the pavement behind it is.
@@ -65,7 +104,140 @@ impl Structures {
             }
         }
         made.kerbs(network, ground);
+        for way in network.ways.iter().filter(|way| way.river) {
+            made.river(network, way);
+        }
+        for (index, fall) in network.falls.iter().enumerate() {
+            made.pool(fall);
+            made.falling(fall, index as u32);
+        }
+        made.falls = network.falls.len() as u32;
         made
+    }
+
+    /// The surface of a river, from a little under one bank to the other.
+    fn river(&mut self, network: &Network, way: &Way) {
+        const ACROSS: usize = 6;
+        let first = self.water.len() as u32;
+        let stations = frames(way, 0.0..way.course.length);
+        for frame in &stations {
+            let at = way.course.at(frame.along);
+            let piece = way
+                .course
+                .pieces
+                .partition_point(|it| it.from <= frame.along);
+            let packed = &network.pieces[way.pieces.start + piece.saturating_sub(1)];
+            let half = packed.half + 1.2;
+            // Steep stretches flow fast and turn white.
+            let fall = (-at.grade).max(0.0);
+            let speed = (0.5 + 10.0 * fall.sqrt()).min(7.0);
+            let near_fall = network.falls.iter().map(|it| {
+                let lip = Vec2::from(it.lip);
+                1.0 - ((at.place.distance(lip) - 0.5 * it.width) / 25.0).clamp(0.0, 1.0)
+            });
+            let lip = near_fall.fold(0.0, f32::max);
+            let foam = (0.55 * ((fall - 0.05) / 0.15).clamp(0.0, 1.0)).max(lip);
+            for step in 0..=ACROSS {
+                let across = 2.0 * step as f32 / ACROSS as f32 - 1.0;
+                let place = frame.place + frame.right * across * half;
+                self.water.push(Flow {
+                    position: place.to_array(),
+                    along: frame.along,
+                    velocity: (at.ahead * speed).to_array(),
+                    across: across * half / packed.half,
+                    foam,
+                });
+            }
+        }
+        let row = ACROSS as u32 + 1;
+        for station in 0..stations.len() as u32 - 1 {
+            for step in 0..ACROSS as u32 {
+                let a = first + station * row + step;
+                let (b, c, d) = (a + 1, a + row, a + row + 1);
+                self.water_indices.extend([a, c, b, b, c, d]);
+            }
+        }
+    }
+
+    /// The pool at the foot of a waterfall, white where the water lands.
+    fn pool(&mut self, fall: &PackedFall) {
+        const RINGS: usize = 8;
+        const SPOKES: usize = 32;
+        let ahead = Vec2::from(fall.ahead);
+        let middle = Vec2::from(fall.lip) + ahead * (fall.reach + 0.45 * fall.pool);
+        let landing = Vec2::from(fall.lip) + ahead * fall.reach;
+        let level = pool_level(fall);
+        let first = self.water.len() as u32;
+        for ring in 0..=RINGS {
+            let radius = (fall.pool + 1.5) * ring as f32 / RINGS as f32;
+            for spoke in 0..SPOKES {
+                let angle = spoke as f32 / SPOKES as f32 * std::f32::consts::TAU;
+                let place = middle + Vec2::from_angle(angle) * radius;
+                let out = (place - landing).normalize_or(ahead);
+                let close = place.distance(landing) / (0.5 * fall.width + 0.35 * fall.pool + 2.0);
+                self.water.push(Flow {
+                    position: [place.x, level, place.y],
+                    along: place.distance(landing),
+                    velocity: (out * (0.6 + 1.5 * fall.flow)).to_array(),
+                    across: 0.0,
+                    foam: (1.0 - close).clamp(0.0, 1.0),
+                });
+            }
+        }
+        let spokes = SPOKES as u32;
+        for ring in 0..RINGS as u32 {
+            for spoke in 0..spokes {
+                let next = (spoke + 1) % spokes;
+                let (a, b) = (first + ring * spokes + spoke, first + ring * spokes + next);
+                let (c, d) = (a + spokes, b + spokes);
+                self.water_indices.extend([a, c, b, b, c, d]);
+            }
+        }
+    }
+
+    /// Sheets of water from the lip down to the pool, one behind the other, each
+    /// on the arc that its own speed gives it.
+    fn falling(&mut self, fall: &PackedFall, index: u32) {
+        const ACROSS: u32 = 14;
+        const DOWN: u32 = 28;
+        let ahead = Vec2::from(fall.ahead);
+        let right = right_of(ahead);
+        let lip = Vec2::from(fall.lip);
+        let speed = fall.reach / (2.0 * fall.height / 9.81).sqrt();
+        let drop = fall.top - pool_level(fall);
+        for layer in 0..3 {
+            let first = self.sheets.len() as u32;
+            let (fast, wide, back) =
+                [(1.0, 1.0, 0.0), (0.82, 0.9, 0.35), (1.15, 0.78, -0.25)][layer];
+            for row in 0..=DOWN {
+                let share = row as f32 / DOWN as f32;
+                let fallen = drop * share;
+                let time = (2.0 * fallen / 9.81).sqrt();
+                let out = speed * fast * time + back;
+                // It spreads as it falls, more so when it breaks up.
+                let width = fall.width * wide * (1.0 + share * (0.15 + 0.35 * fall.turbulence));
+                for column in 0..=ACROSS {
+                    let across = column as f32 / ACROSS as f32;
+                    let place = lip + ahead * out + right * (across - 0.5) * width;
+                    self.sheets.push(Sheet {
+                        position: [place.x, fall.top + 0.05 - fallen, place.y],
+                        fallen,
+                        across,
+                        layer: layer as f32,
+                        fall: index,
+                        height: drop,
+                    });
+                }
+            }
+            let row = ACROSS + 1;
+            for down in 0..DOWN {
+                for column in 0..ACROSS {
+                    let a = first + down * row + column;
+                    let (b, c, d) = (a + 1, a + row, a + row + 1);
+                    self.sheet_indices.extend([a, c, b, b, c, d]);
+                }
+            }
+        }
     }
 
     fn add(&mut self, corners: &[Corner], triangles: &[[u32; 3]]) {
@@ -429,6 +601,11 @@ impl Structures {
         });
         self.sweep(&stations, &outline, false);
     }
+}
+
+/// The water in the pool below a waterfall stands this high.
+pub fn pool_level(fall: &PackedFall) -> f32 {
+    fall.top - fall.height + 0.6
 }
 
 /// A place along a road with the way to its right.

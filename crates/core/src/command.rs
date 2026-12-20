@@ -4,8 +4,8 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use crate::{
-    Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Object, Planting, Raster, Road,
-    Scene, Setting, Sun, Tile,
+    Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Object, Planting, Raster, River,
+    Road, Scene, Setting, Sun, Tile, Waterfall,
 };
 
 /// One change to a scene. Buttons, brush strokes and AI requests all become commands.
@@ -44,6 +44,14 @@ pub enum Command {
     /// Replaces the road that has the same ID.
     SetRoad(Road),
     RemoveRoad(Id),
+    /// Lets a river carve its bed. The scene chooses the ID.
+    AddRiver(River),
+    SetRiver(River),
+    RemoveRiver(Id),
+    /// Cuts a cliff with a pool at its foot, and lets water fall. The scene chooses the ID.
+    AddWaterfall(Waterfall),
+    SetWaterfall(Waterfall),
+    RemoveWaterfall(Id),
     /// Lets something grow by rules. The scene chooses the ID.
     AddPlanting(Planting),
     /// Replaces the planting that has the same ID.
@@ -91,6 +99,12 @@ impl Command {
             Self::AddRoad(_) => "Build a road",
             Self::SetRoad(_) => "Change a road",
             Self::RemoveRoad(_) => "Delete a road",
+            Self::AddRiver(_) => "Add a river",
+            Self::SetRiver(_) => "Change a river",
+            Self::RemoveRiver(_) => "Delete a river",
+            Self::AddWaterfall(_) => "Add a waterfall",
+            Self::SetWaterfall(_) => "Change a waterfall",
+            Self::RemoveWaterfall(_) => "Delete a waterfall",
             Self::AddPlanting(_) => "Add plants or rocks",
             Self::SetPlanting(_) => "Change plants or rocks",
             Self::RemovePlanting(_) => "Delete plants or rocks",
@@ -110,6 +124,8 @@ impl Command {
             (Self::SetLayer(a), Self::SetLayer(b)) => a.id == b.id,
             (Self::SetLake(a), Self::SetLake(b)) => a.id == b.id,
             (Self::SetRoad(a), Self::SetRoad(b)) => a.id == b.id,
+            (Self::SetRiver(a), Self::SetRiver(b)) => a.id == b.id,
+            (Self::SetWaterfall(a), Self::SetWaterfall(b)) => a.id == b.id,
             (Self::SetPlanting(a), Self::SetPlanting(b)) => a.id == b.id,
             (Self::SetObject(a), Self::SetObject(b)) => a.id == b.id,
             _ => false,
@@ -218,6 +234,48 @@ impl Command {
             }
             Self::RemoveRoad(id) => {
                 scene.roads.remove(find_road(scene, id)?);
+                None
+            }
+            Self::AddRiver(mut river) => {
+                check_river(&mut river)?;
+                if scene.rivers.len() >= Scene::MAX_RIVERS {
+                    return Err(CommandError::TooMany("rivers", Scene::MAX_RIVERS));
+                }
+                river.id = scene.next_id();
+                let id = river.id;
+                scene.rivers.push(river);
+                Some(id)
+            }
+            Self::SetRiver(mut river) => {
+                check_river(&mut river)?;
+                let index = find_river(scene, river.id)?;
+                let id = river.id;
+                scene.rivers[index] = river;
+                Some(id)
+            }
+            Self::RemoveRiver(id) => {
+                scene.rivers.remove(find_river(scene, id)?);
+                None
+            }
+            Self::AddWaterfall(mut fall) => {
+                check_waterfall(&mut fall)?;
+                if scene.waterfalls.len() >= Scene::MAX_WATERFALLS {
+                    return Err(CommandError::TooMany("waterfalls", Scene::MAX_WATERFALLS));
+                }
+                fall.id = scene.next_id();
+                let id = fall.id;
+                scene.waterfalls.push(fall);
+                Some(id)
+            }
+            Self::SetWaterfall(mut fall) => {
+                check_waterfall(&mut fall)?;
+                let index = find_waterfall(scene, fall.id)?;
+                let id = fall.id;
+                scene.waterfalls[index] = fall;
+                Some(id)
+            }
+            Self::RemoveWaterfall(id) => {
+                scene.waterfalls.remove(find_waterfall(scene, id)?);
                 None
             }
             Self::AddPlanting(mut planting) => {
@@ -437,6 +495,8 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
     scene.lakes.iter().try_for_each(check_lake)?;
     for (what, count, most) in [
         ("roads", scene.roads.len(), Scene::MAX_ROADS),
+        ("rivers", scene.rivers.len(), Scene::MAX_RIVERS),
+        ("waterfalls", scene.waterfalls.len(), Scene::MAX_WATERFALLS),
         ("plantings", scene.plantings.len(), Scene::MAX_PLANTINGS),
         ("objects", scene.objects.len(), Scene::MAX_OBJECTS),
         ("imported models", scene.imports.len(), Scene::MAX_IMPORTS),
@@ -446,6 +506,8 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
         }
     }
     scene.roads.iter_mut().try_for_each(check_road)?;
+    scene.rivers.iter_mut().try_for_each(check_river)?;
+    scene.waterfalls.iter_mut().try_for_each(check_waterfall)?;
     check_lengths(scene)?;
     let mut keys = HashSet::new();
     for key in scene.imports.iter().map(|import| &import.key) {
@@ -465,6 +527,8 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
     let ids: Vec<Id> = (scene.layers.iter().map(|it| it.id))
         .chain(scene.lakes.iter().map(|it| it.id))
         .chain(scene.roads.iter().map(|it| it.id))
+        .chain(scene.rivers.iter().map(|it| it.id))
+        .chain(scene.waterfalls.iter().map(|it| it.id))
         .chain(scene.plantings.iter().map(|it| it.id))
         .chain(scene.objects.iter().map(|it| it.id))
         .chain(scene.imports.iter().map(|it| it.id))
@@ -507,10 +571,57 @@ fn check_road(road: &mut Road) -> Result<(), CommandError> {
     Ok(())
 }
 
+fn find_river(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut rivers = scene.rivers.iter();
+    let found = rivers.position(|river| river.id == id);
+    found.ok_or(CommandError::NoSuch("river", id))
+}
+
+fn find_waterfall(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut falls = scene.waterfalls.iter();
+    let found = falls.position(|fall| fall.id == id);
+    found.ok_or(CommandError::NoSuch("waterfall", id))
+}
+
+fn check_river(river: &mut River) -> Result<(), CommandError> {
+    let name = river.name.clone();
+    if !(2..=River::MAX_POINTS).contains(&river.points.len()) {
+        return Err(CommandError::WrongPoints(name));
+    }
+    for point in &river.points {
+        for at in point.place.to_array() {
+            check(format!("{name}: place"), at, -Scene::REACH..=Scene::REACH)?;
+        }
+        check(format!("{name}: height"), point.height, Road::HEIGHTS)?;
+    }
+    for setting in river.settings() {
+        check_setting(&name, setting)?;
+    }
+    Ok(())
+}
+
+fn check_waterfall(fall: &mut Waterfall) -> Result<(), CommandError> {
+    let name = fall.name.clone();
+    for at in fall.lip.to_array() {
+        check(format!("{name}: place"), at, -Scene::REACH..=Scene::REACH)?;
+    }
+    check(format!("{name}: top"), fall.top, Road::HEIGHTS)?;
+    for setting in fall.settings() {
+        check_setting(&name, setting)?;
+    }
+    Ok(())
+}
+
 /// Keeps what follows from the roads within bounds.
 fn check_lengths(scene: &Scene) -> Result<(), CommandError> {
     let spans = scene.roads.iter().flat_map(|road| road.points.windows(2));
-    let whole: f32 = spans.map(|it| it[0].place.distance(it[1].place)).sum();
+    let roads = spans.map(|it| it[0].place.distance(it[1].place));
+    let spans = scene
+        .rivers
+        .iter()
+        .flat_map(|river| river.points.windows(2));
+    let rivers = spans.map(|it| it[0].place.distance(it[1].place));
+    let whole: f32 = roads.chain(rivers).sum();
     if whole <= Scene::MAX_ROAD_LENGTH {
         Ok(())
     } else {
@@ -788,7 +899,8 @@ impl Document {
 mod tests {
     use super::*;
     use crate::{
-        Crater, LayerKind, MaskBy, MaskRule, Mountain, RoadKind, RoadPoint, Smoothing, Terraces,
+        Crater, LayerKind, MaskBy, MaskRule, Mountain, RiverPoint, RoadKind, RoadPoint, Smoothing,
+        Terraces,
     };
     use glam::{vec2, vec3};
 
@@ -871,6 +983,17 @@ mod tests {
         // The layer gets the first new ID, and then come the others in turn.
         let new = |count: u32| Id(scenes[0].last_id + 1 + count);
         let (lake_id, planting_id, object_id, road_id) = (new(1), new(2), new(3), new(4));
+        let (river_id, fall_id) = (new(5), new(6));
+        let river = |depth: f32| {
+            let point = |x: f32, height: f32| RiverPoint {
+                place: vec2(x, 0.3 * x),
+                height,
+            };
+            River {
+                depth,
+                ..River::new(vec![point(0.0, 9.0), point(90.0, 4.0)])
+            }
+        };
         let road = |height: f32| {
             let point = |x: f32| RoadPoint {
                 place: vec2(x, 0.0),
@@ -929,6 +1052,19 @@ mod tests {
             Command::AddRoad(road(3.0)),
             Command::SetRoad(road(4.0)),
             Command::RemoveRoad(road_id),
+            Command::AddRiver(river(1.6)),
+            Command::SetRiver(River {
+                id: river_id,
+                ..river(2.5)
+            }),
+            Command::RemoveRiver(river_id),
+            Command::AddWaterfall(Waterfall::new(vec2(10.0, 10.0), 40.0, 90.0)),
+            Command::SetWaterfall(Waterfall {
+                id: fall_id,
+                height: 12.0,
+                ..Waterfall::new(vec2(10.0, 10.0), 40.0, 90.0)
+            }),
+            Command::RemoveWaterfall(fall_id),
         ] {
             document.apply(command).unwrap();
             assert_ne!(Some(document.scene()), scenes.last());

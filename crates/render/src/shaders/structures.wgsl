@@ -69,7 +69,7 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
     var open = 0.55 + 0.4 * max(normal.y, 0.0);
     switch in.material {
         case DECK: {
-            let road = roads_at(in.world.xz, 0u);
+            let road = roads_at(in.world.xz, RIVER);
             it = road_surface(here, road);
             open = 0.95;
         }

@@ -117,6 +117,7 @@ impl Passes {
                 storage(2, Terrain::HEIGHT_FORMAT),
                 list(3),
                 list(4),
+                list(5),
             ],
         });
         let surface_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -213,7 +214,7 @@ impl Passes {
         gpu: &Gpu,
         parameters: &wgpu::Buffer,
         [below, result]: [&wgpu::TextureView; 2],
-        [pieces, tiles]: [&wgpu::Buffer; 2],
+        [pieces, tiles, falls]: [&wgpu::Buffer; 3],
     ) -> wgpu::BindGroup {
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("roads"),
@@ -229,6 +230,10 @@ impl Passes {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: tiles.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: falls.as_entire_binding(),
                 },
             ],
         })

@@ -439,6 +439,7 @@ impl Renderer {
         self.built.draw(&mut pass, camera.eye, &visible);
         self.plants.draw(&mut pass);
         self.water.draw(&mut pass, world.scene.sea.is_some());
+        self.built.draw_water(&mut pass);
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
     }

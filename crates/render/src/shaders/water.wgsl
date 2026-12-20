@@ -131,6 +131,19 @@ fn shade_water(in: Varyings) -> @location(0) vec4f {
     let haze = sky_light(sky_map, smooth_sampler, -view);
     colour = mix(colour, haze, smoothstep(5000.0, 12000.0, metres) * frame.haze);
 
+    // Waves break on the shore of the sea, in bands that run up the beach.
+    if in.fresh == 0.0 {
+        let shallow = 1.0 - smoothstep(0.0, 1.8, depth);
+        if shallow > 0.0 {
+            let wobble = patches(world.xz / 9.0) * 2.5 + patches(world.xz / 2.3) * 0.8;
+            let band = sin(depth * 5.0 - frame.time * 1.1 + wobble);
+            let froth = patches(world.xz / 0.6 + vec2f(frame.time * 0.2, 0.0));
+            let foam = shallow * smoothstep(0.35, 0.9, band + 0.6 * froth - 0.3)
+                + smoothstep(0.35, 0.0, depth) * smoothstep(0.3, 0.7, froth);
+            let white = arriving / PI * vec3f(0.85, 0.87, 0.86);
+            colour = mix(colour, through_air(white, screen, metres), clamp(foam, 0.0, 0.95));
+        }
+    }
     // Thins out where it meets the land.
     let solid = smoothstep(0.0, 0.5, depth);
     colour = with_brush(min(colour * light.exposure, vec3f(6.0e4)), world.xz);

@@ -34,6 +34,30 @@ const LAST = 8u;
 const BRIDGE = 16u;
 const AFTER_BRIDGE = 32u;
 const BEFORE_BRIDGE = 64u;
+// Water, not a road. Its heights are those of the water, and `wear` its depth.
+const RIVER = 128u;
+
+// A waterfall. Matches `PackedFall` in network.rs.
+struct Fall {
+    lip: vec2f,
+    // Which way the water leaves the lip.
+    ahead: vec2f,
+    // Height of the water at the lip, and how far it falls.
+    top: f32,
+    height: f32,
+    width: f32,
+    flow: f32,
+    turbulence: f32,
+    // The radius of the pool at its foot.
+    pool: f32,
+    // How far from the lip the water lands.
+    reach: f32,
+    seed: u32,
+}
+
+fn pool_middle(fall: Fall) -> vec2f {
+    return fall.lip + fall.ahead * (fall.reach + 0.45 * fall.pool);
+}
 
 fn right_of(ahead: vec2f) -> vec2f {
     return vec2f(-ahead.y, ahead.x);

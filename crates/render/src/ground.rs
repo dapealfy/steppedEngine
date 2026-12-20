@@ -216,6 +216,11 @@ impl Ground {
                 list(7),
                 list(8),
                 list(9),
+                // The sheets and the mist of waterfalls find their place with it.
+                wgpu::BindGroupLayoutEntry {
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ..list(10)
+                },
             ],
         });
         let source = concat!(
@@ -227,6 +232,7 @@ impl Ground {
             include_str!("shaders/surfaces.wgsl"),
             include_str!("shaders/lookup.wgsl"),
             include_str!("shaders/roads.wgsl"),
+            include_str!("shaders/falls.wgsl"),
             include_str!("shaders/ground.wgsl"),
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -382,6 +388,10 @@ impl Ground {
                 wgpu::BindGroupEntry {
                     binding: 9,
                     resource: roads.marks.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: roads.falls.as_entire_binding(),
                 },
             ],
         });
