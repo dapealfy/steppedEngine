@@ -2,7 +2,25 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach is in [PLAN.md](PLAN.md).
 
-**Now:** milestone 1 is done. Milestone 2 starts with worlds up to 8 km (see the plan for why) and waits for the go-ahead.
+**Now:** milestone 2 is under way and paused since 2026-12-20. `main` runs. It has worlds up to 8 km, the sea, the island, and undo. Brushes, saving and AI control are still missing.
+
+## Where to continue
+
+The user will say when. The unfinished brush work is on the branch `brushes-in-progress`, one commit on top of a4551be. There `studio-core` compiles but nothing is tested, and the app, the examples and the tests still call the old `heights_now` and `take_heights`. It holds:
+
+- `raster.rs`: painted maps in shared tiles of 128 samples a side.
+- `Terrain::touch_up`: rebuilds only the part where paint changed, so brushes can follow the pointer at 8 km. It still needs a test that the result is identical to a full build.
+- Layer kinds `Sculpt` and `Heightmap`, and a `Painted` mask rule.
+- `Terrain::heights`: the terrain now owns its copy of the heights.
+
+Next, in this order:
+
+1. A `Paint` command, maps fitted to the scene's resolution, and one undo step for each stroke.
+2. Brushes: raise, lower, smooth, flatten, stamp. A ring on the ground shows where they work.
+3. Painted masks and heightmap import (16-bit PNG and RAW).
+4. Save and load: a project folder with `scene.json` and binary maps, and a question before unsaved changes are lost.
+5. The MCP server in the app, its tools, `capture_view`, the stdio bridge, and the setup for Claude Code.
+6. Measurements in the real window at 8 km, pictures, then stop for the go-ahead.
 
 ## Commands
 
@@ -56,7 +74,8 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 
 ## Known problems
 
-- Nothing can be saved or undone before milestone 2. Closing the app loses the changes.
+- Nothing can be saved yet. Closing the app loses the changes without asking.
+- The frame rate of the 8 km island has not been measured in the real window yet. Without a window, a frame takes 6.9 ms low over the ground, and 9.7 ms for the slowest tenth.
 - The ground only has plain colours by slope and height, so it looks smooth up close. Textures come in milestone 3.
 - No sustained measurement on a warm machine yet for milestone 1.
 - Below 100% resolution the picture is scaled up with plain filtering, which looks soft. Temporal upscaling comes in milestone 8.
