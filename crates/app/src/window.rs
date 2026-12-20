@@ -111,7 +111,14 @@ impl Shell {
                     let seconds = frame.interval.unwrap_or_default();
                     main.studio.view.camera.orbit(vec2(0.15 * seconds, 0.0));
                     main.wake();
-                    if bench.add(frame) {
+                    let (window, scene) = (&main.config, main.studio.view.drawn);
+                    let setting = || {
+                        format!(
+                            "window {}x{}, scene {}x{}",
+                            window.width, window.height, scene.x, scene.y
+                        )
+                    };
+                    if bench.add(frame, setting) {
                         event_loop.exit();
                     }
                 }

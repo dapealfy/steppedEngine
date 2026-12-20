@@ -92,9 +92,10 @@ impl Bench {
         }
     }
 
-    /// Returns true once the run is over.
-    pub fn add(&mut self, frame: Frame) -> bool {
+    /// Returns true once the run is over. `setting` says what is being drawn.
+    pub fn add(&mut self, frame: Frame, setting: impl FnOnce() -> String) -> bool {
         if self.minute == 0 {
+            println!("{}", setting());
             println!("minute  frames    fps  slowest 1%  GPU ms  CPU ms  memory MB  thermal state");
             self.minute = 1;
             self.started = Instant::now();

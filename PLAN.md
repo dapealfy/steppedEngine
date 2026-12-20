@@ -55,7 +55,7 @@ A first allocation, to be corrected by measurement:
 2. **Commands and MCP.** Undo, save and load, server inside the app, stdio bridge, `capture_view`.
 3. **Erosion and materials.** Hydraulic and thermal erosion, flow and wear maps, rule-based PBR materials, painting.
 4. **Unity export.** Terrain, materials, importer script, orientation test. Needs a Unity Editor, which you install.
-5. **Rocks, trees, grass, scattering, import.** Models come from [Poly Haven's nature collection](https://polyhaven.com/models/nature) first (CC0, fetched through its API, asking before anything over 500 MB). What it lacks, or what stays too heavy for 8 GB after making lower levels of detail, we build ourselves.
+5. **Rocks, trees, grass, scattering, import.** Models come from [Poly Haven's nature collection](https://polyhaven.com/models/nature) first (CC0, fetched through its API, asking before anything over 500 MB). What it lacks, or what stays too heavy for 8 GB after making lower levels of detail, we build ourselves. Checked on 2026-12-20: 110 models. Rocks, cliffs, ferns and stumps are mostly under 350,000 polygons and usable. The full-grown pine (17.4 million) and fir (7.9 million) are not, so those trees will be our own, with bark and needles from scans.
 6. **Roads.**
 7. **Rivers, lakes, waterfalls.**
 8. **Finish.** Atmosphere, upscaling, photo mode, other formats, presets, performance.
