@@ -383,8 +383,7 @@ impl Renderer {
         self.plants.grow(
             gpu,
             encoder,
-            &world,
-            &self.roads.lists,
+            (&world, &self.roads.lists),
             camera.eye,
             volumes,
             pixels,
@@ -468,7 +467,7 @@ impl Renderer {
         // A picture shows everything as it is.
         let view = View {
             settled: true,
-            ..view.clone()
+            ..*view
         };
         self.draw(gpu, &mut encoder, world, &view, size, None);
         self.show(&mut encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

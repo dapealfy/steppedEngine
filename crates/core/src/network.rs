@@ -335,10 +335,10 @@ impl Network {
             let Junction {
                 from, to, yields, ..
             } = junction;
-            for metre in from..=to.min(metres - 1) {
-                marks[metre] |= mark::JUNCTION;
+            for mark in &mut marks[from..=to.min(metres - 1)] {
+                *mark |= mark::JUNCTION;
                 if yields || junction.crossed {
-                    marks[metre] &= !(mark::DASHED | mark::SOLID);
+                    *mark &= !(mark::DASHED | mark::SOLID);
                 }
             }
             if usual == 0 {

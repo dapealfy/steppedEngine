@@ -2,11 +2,11 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach is in [PLAN.md](PLAN.md).
 
-**Now:** milestone 6, roads, on the branch `milestone-6`. The order is 5, 6, 7, 8, then 3 and 4, without waiting for a go-ahead in between (the user, 2026-12-21). What they want of the roads is in [PLAN.md](PLAN.md). Nothing is merged into `main` yet: it stands at milestone 2.
+**Now:** milestone 7, rivers, lakes and waterfalls, on the branch `milestone-7`. The order is 5, 6, 7, 8, then 3 and 4, without waiting for a go-ahead in between (the user, 2026-12-21). Nothing is merged into `main` yet: it stands at milestone 2.
 
 ## Where to continue
 
-1. Milestone 6: see "Milestone 6" under "Done" for what is there and what is missing.
+1. Milestone 7: rivers that carve their bed, lakes, and waterfalls. See the brief's section on water.
 2. Run all tests and lint once when a milestone is finished, not after each step (the user's wish). In between, build and look at pictures.
 3. `crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
 4. Set `CARGO_INCREMENTAL=0` for tests. Without it `target/` grows by some 3 GB, and the project folder has to stay below 10 GB.
@@ -69,6 +69,31 @@ Sculpting brushes, painted masks, lakes, heightmaps, undo, saving with recovery 
 - glTF, GLB and OBJ models can be imported. They get coarser versions for further away and are saved with the project.
 - MCP tools: `list_assets`, `scatter`, `place_object`, `import_asset`. `update_object` and `delete_object` work for all of it.
 
+### Milestone 6: roads (2026-12-21)
+
+![The city from above](docs/milestone-6-city.jpg)
+
+![A street with kerbs and a zebra crossing](docs/milestone-6-street.jpg)
+
+![The toll road across the bay](docs/milestone-6-toll.jpg)
+
+![Its pillars](docs/milestone-6-bridge.jpg)
+
+![A main road](docs/milestone-6-country.jpg)
+
+![The climb to the crater lake](docs/milestone-6-climb.jpg)
+
+![All roads of the island](docs/milestone-6-map.jpg)
+
+- Roads run through their points as arcs of circles, so their edges stay exact up close. The ground comes to meet them: a compute pass after all layers cuts it away above a road and fills it up below, with slopes that start gently and flare out. A changed road only rebuilds the ground around it.
+- The ground shader draws them, with no mesh that could flicker or float: worn asphalt from scans, older and cracked in places, wheel tracks, patches cut square and trenches, potholes with water in some, pebbles and leaves along the edges, sand where the beach is near, and earth washed onto the verges.
+- Indonesian markings: traffic keeps left. White dashed centre lines, solid edge lines on main roads, a double line and four lanes on avenues, solid lines before junctions, stop lines, zebra crossings in towns. Junctions get round corners, and their centre lines stop.
+- Kerbs painted black and white, pavements of interlocking concrete blocks, gutters. Bridges and viaducts on pillars down to the ground or the sea floor, with parapets, and a barrier between the carriageways of the highway.
+- Plants keep their distance: grass grows up to the edge, trees stay a few metres back, and nothing tall stands under a bridge.
+- A route finder knows how steep and how tightly a road of each kind may turn, keeps out of water if it can, and puts the road on a bridge over water and deep gullies. Profiles balance cutting and filling.
+- The island: Denpasar with avenues and 30 streets, Kuta, Canggu, Bedugul, Ubud, Singaraja, Nusa Dua and Uluwatu on levelled ground, 54 km of roads in all, a climb to the crater lake, and the toll road Bali Mandara on 1.5 km of pillars across the bay. `cargo run --release -p studio-core --example draft_roads` drafts them again, for example after the ground has changed.
+- In the window: a Road tool (kind, and whether to find a way), roads listed by name, a panel for the selected one with Follow the ground, and handles on its points. Over MCP: `create_road`, and roads in `get_scene`, `update_object` and `delete_object`.
+
 ## Measurements
 
 Release build, default window (2560×1600 pixels), camera moving throughout.
@@ -78,9 +103,11 @@ Release build, default window (2560×1600 pixels), camera moving throughout.
 | 0 | 1649×1248 | 60.0 (display limit) | 1.5 | 1.6 | 115 MB, 128 MB | 2.1 GB |
 | 1 | 1600×1248 | 60.0 after 1 min; the long run was stopped early, as good enough | 10.3 | 2.9 | 355 MB, 381 MB | 3.0 GB |
 
-### The jungle of milestone 5
+### The jungle of milestone 5, and its roads
 
 `frame_timing island`, without a window, on a cool machine: 22.3 ms low over the forest at 1600×1248, 27.3 ms for the slowest tenth, and 7.5 ms high up. The limit is 33 ms. Single parts, measured a day earlier: bare island 14.4, grass 14.9, undergrowth 16.2, trees 18.9.
+
+With the roads of milestone 6: 24.2 ms in the middle and 30.0 ms for the slowest tenth. Making kerbs and bridges for the whole island takes 0.14 s on all cores, beside the drawing.
 
 The GPU figure in the window is too high, because macOS slows the GPU down while it has time to spare. Without a window, a frame of milestone 1 takes 4.8 ms, and 6.8 ms for the slowest tenth, flying low over the ground.
 
@@ -93,6 +120,8 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 - The island with its jungle has not been measured in the real window and on a warm machine yet. That comes at the end of milestone 8.
 - The handles, the shelf and importing are tested with simulated input, not yet by hand.
 - From more than 2 km away forests are a pattern on the ground. From high up one can see where the trees end.
+- Roads have no street lights, signs or power poles yet, and towns have no buildings, which no milestone includes.
+- Kerbs and pavements are drawn up to 420 m away. Further away the ground shows them flat.
 - Below 100% resolution the picture is scaled up with plain filtering, which looks soft. Temporal upscaling comes in milestone 8.
 - Pinching and two-finger gestures are tested with simulated input only, not yet on the trackpad itself.
 - No app icon yet.

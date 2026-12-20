@@ -313,7 +313,9 @@ fn search(
         .map(|(a, b)| {
             let angle = a.angle_to(b).abs();
             let chord = 0.5 * (a.length() + b.length());
-            let most = 2.0 * (chord / (2.0 * radius)).min(1.0).asin();
+            // Long steps would allow a U-turn at once, so no step turns more than
+            // this, and a hairpin takes several.
+            let most = (2.0 * (chord / (2.0 * radius)).min(1.0).asin()).min(0.9);
             if angle <= most + 0.02 {
                 9.0 * angle * angle
             } else {

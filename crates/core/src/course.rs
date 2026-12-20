@@ -254,11 +254,11 @@ fn headings(places: &[Vec2]) -> Vec<Vec2> {
     let last = places.len() - 1;
     let step = |from: usize, to: usize| places[to] - places[from];
     let mut headings = vec![Vec2::X; places.len()];
-    for index in 1..last {
+    for (index, heading) in headings.iter_mut().enumerate().take(last).skip(1) {
         let (before, after) = (step(index - 1, index), step(index, index + 1));
         let sum = before / before.length_squared() + after / after.length_squared();
         // Straight back the way it came there is no such circle.
-        headings[index] = sum.normalize_or(before.normalize().perp());
+        *heading = sum.normalize_or(before.normalize().perp());
     }
     // The first and the last span are parts of a single circle each.
     let mirrored = |way: Vec2, chord: Vec2| 2.0 * way.dot(chord) * chord - way;

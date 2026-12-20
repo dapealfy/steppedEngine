@@ -517,7 +517,7 @@ mod tests {
         let network = Network::new(&roads, 1024.0);
         let level = HeightField::level(1024.0, 1025);
         let made = Structures::new(&network, &level);
-        assert!(!made.parts.is_empty() && made.indices.len() % 3 == 0);
+        assert!(!made.parts.is_empty() && made.indices.len().is_multiple_of(3));
         let tops: Vec<Vec2> = made
             .corners
             .iter()

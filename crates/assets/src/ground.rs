@@ -156,7 +156,7 @@ pub const MATERIALS: [Material; 15] = [
     },
     Material {
         name: "Concrete",
-        colour: [0.330, 0.318, 0.292],
+        colour: [0.330, 0.316, 0.292],
         unity: 0.45,
         roughness: 0.85,
         near: scan("dirty_concrete", 3.0),
