@@ -1,3 +1,3 @@
 [build]
-# 8 GB machine: eight parallel rustc processes push it into swap.
-jobs = 4
+# 8 GB machine that is already swapping: more parallel rustc processes make it worse.
+jobs = 2
