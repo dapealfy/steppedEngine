@@ -1,9 +1,13 @@
 //! The layers a terrain is built from, bottom to top, as plain data.
 
+use std::fmt;
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
 use glam::{Vec2, vec2};
 use serde::{Deserialize, Serialize};
+
+use crate::Raster;
 
 /// Names a layer for as long as its project exists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -38,7 +42,7 @@ impl Layer {
             visible: true,
             strength: 1.0,
             blend: match kind {
-                LayerKind::Plateau(_) => Blend::Level,
+                LayerKind::Plateau(_) | LayerKind::Heightmap(_) => Blend::Level,
                 _ => Blend::Add,
             },
             seed: 1,
@@ -48,8 +52,7 @@ impl Layer {
     }
 }
 
-/// How a layer's heights join the terrain below it. Filters have none, because
-/// they change the terrain itself.
+/// How a layer's heights join the terrain below it. See [`LayerKind::blends`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Blend {
@@ -88,6 +91,57 @@ pub enum LayerKind {
     Crater(Crater),
     Terraces(Terraces),
     Smoothing(Smoothing),
+    Sculpt(Sculpt),
+    Heightmap(Heightmap),
+}
+
+/// Ground shaped by hand.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sculpt {
+    /// Metres added at every height sample. It is saved in a file of its own.
+    #[serde(skip)]
+    pub map: Arc<Raster>,
+}
+
+/// Heights from a picture.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Heightmap {
+    pub centre: Vec2,
+    /// How much ground the picture covers from west to east.
+    pub width: f32,
+    /// Height where it is black.
+    pub lowest: f32,
+    /// Height where it is white.
+    pub highest: f32,
+    /// It is saved in a file of its own.
+    #[serde(skip)]
+    pub picture: Arc<Picture>,
+}
+
+/// A picture whose brightness stands for height, from 0 to 65535. Rows run
+/// from north to south.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub values: Vec<u16>,
+}
+
+impl Default for Picture {
+    /// A single black spot.
+    fn default() -> Self {
+        Self {
+            width: 1,
+            height: 1,
+            values: vec![0],
+        }
+    }
+}
+
+impl fmt::Debug for Picture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Picture {}x{}", self.width, self.height)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,6 +377,10 @@ pub struct MaskRule {
     pub invert: bool,
     /// Width of the patches. Only noise rules use it.
     pub size: f32,
+    /// How far each place counts, from 0 to 1, for painted rules. It is saved
+    /// in a file of its own.
+    #[serde(skip)]
+    pub map: Arc<Raster>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,10 +394,18 @@ pub enum MaskBy {
     Curvature,
     /// Random patches, from 0 to 1.
     Noise,
+    /// Wherever someone has painted.
+    Painted,
 }
 
 impl MaskBy {
-    pub const ALL: [Self; 4] = [Self::Height, Self::Slope, Self::Curvature, Self::Noise];
+    pub const ALL: [Self; 5] = [
+        Self::Height,
+        Self::Slope,
+        Self::Curvature,
+        Self::Noise,
+        Self::Painted,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -347,6 +413,7 @@ impl MaskBy {
             Self::Slope => "Slope",
             Self::Curvature => "Curvature",
             Self::Noise => "Noise",
+            Self::Painted => "Painted",
         }
     }
 }
@@ -358,6 +425,7 @@ impl MaskRule {
             MaskBy::Slope => (0.0, 30.0, 8.0),
             MaskBy::Curvature => (0.0, 1.0, 0.2),
             MaskBy::Noise => (0.5, 1.0, 0.1),
+            MaskBy::Painted => (0.0, 1.0, 0.0),
         };
         Self {
             by,
@@ -366,6 +434,7 @@ impl MaskRule {
             fade,
             invert: false,
             size: 250.0,
+            map: Arc::default(),
         }
     }
 
@@ -375,6 +444,7 @@ impl MaskRule {
             MaskBy::Slope => (Unit::Degrees, 0.0..=90.0, 45.0),
             MaskBy::Curvature => (Unit::None, -1.0..=1.0, 1.0),
             MaskBy::Noise => (Unit::None, 0.0..=1.0, 1.0),
+            MaskBy::Painted => return vec![],
         };
         let mut settings = vec![
             Setting::new(
@@ -446,7 +516,7 @@ impl<'a> Setting<'a> {
 const RUGGEDNESS: &str = "How far it departs from a perfect shape";
 
 impl LayerKind {
-    /// One of each, with settings to start from.
+    /// One of each that needs nothing but settings.
     pub fn examples() -> [Self; 10] {
         [
             Self::Island(Island::default()),
@@ -476,6 +546,8 @@ impl LayerKind {
             Self::Crater(_) => "Crater",
             Self::Terraces(_) => "Terraces",
             Self::Smoothing(_) => "Smoothing",
+            Self::Sculpt(_) => "Sculpting",
+            Self::Heightmap(_) => "Heightmap",
         }
     }
 
@@ -484,17 +556,32 @@ impl LayerKind {
         matches!(self, Self::Terraces(_) | Self::Smoothing(_))
     }
 
+    /// Whether its blend means anything. Filters change the terrain itself, and
+    /// sculpting always adds.
+    pub fn blends(&self) -> bool {
+        !self.is_filter() && !matches!(self, Self::Sculpt(_))
+    }
+
+    /// Whether its form follows from the layer's seed.
+    pub fn is_random(&self) -> bool {
+        !matches!(
+            self,
+            Self::Smoothing(_) | Self::Sculpt(_) | Self::Heightmap(_)
+        )
+    }
+
     /// The places on the ground that position the layer.
     pub fn points(&mut self) -> Vec<(&'static str, &mut Vec2)> {
         match self {
             Self::Island(Island { centre, .. })
             | Self::Mountain(Mountain { centre, .. })
             | Self::Plateau(Plateau { centre, .. })
-            | Self::Crater(Crater { centre, .. }) => vec![("Centre", centre)],
+            | Self::Crater(Crater { centre, .. })
+            | Self::Heightmap(Heightmap { centre, .. }) => vec![("Centre", centre)],
             Self::Ridge(Ridge { start, end, .. }) | Self::Canyon(Canyon { start, end, .. }) => {
                 vec![("Start", start), ("End", end)]
             }
-            Self::Noise(_) | Self::Terraces(_) | Self::Smoothing(_) => vec![],
+            Self::Noise(_) | Self::Terraces(_) | Self::Smoothing(_) | Self::Sculpt(_) => vec![],
         }
     }
 
@@ -755,6 +842,30 @@ impl LayerKind {
                     share,
                     &mut terraces.unevenness,
                     "Keeps the steps from following exact contour lines",
+                ),
+            ],
+            Self::Sculpt(_) => vec![],
+            Self::Heightmap(heightmap) => vec![
+                Setting::new(
+                    "Width",
+                    Metres,
+                    10.0..=16384.0,
+                    &mut heightmap.width,
+                    "How much ground the picture covers from west to east",
+                ),
+                Setting::new(
+                    "Lowest",
+                    Metres,
+                    -1000.0..=4000.0,
+                    &mut heightmap.lowest,
+                    "Height where the picture is black",
+                ),
+                Setting::new(
+                    "Highest",
+                    Metres,
+                    -1000.0..=4000.0,
+                    &mut heightmap.highest,
+                    "Height where the picture is white",
                 ),
             ],
             Self::Smoothing(smoothing) => vec![Setting::new(

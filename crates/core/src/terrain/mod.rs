@@ -1,19 +1,30 @@
 //! Builds terrain from layers on the GPU.
 
+mod atlas;
 mod field;
+mod passes;
+mod steps;
 
-use std::sync::mpsc;
+use std::ops::Range;
+use std::sync::{Arc, mpsc};
 
-use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
 
-use crate::{Gpu, Layer, LayerKind, MaskRule, NoiseStyle, Scene, read_texture};
+use crate::{Area, Gpu, Layer, Picture, Raster, Scene};
+use atlas::Atlas;
+use passes::{LayerViews, Parameters, Part, Pass, Passes};
+use steps::{Step, repainted, steps};
 
 pub use field::HeightField;
 
 /// Uniform buffers are read at offsets that are multiples of this.
-const STRIDE: u64 = 256;
+const STRIDE: usize = 256;
 /// Level ground first, then at most two passes for each layer.
-const MAX_STEPS: u64 = 1 + 2 * Scene::MAX_LAYERS as u64;
+const MAX_STEPS: usize = 1 + 2 * Scene::MAX_LAYERS;
+/// Samples a side of the largest part that is rebuilt on its own.
+const PART: u32 = 1280;
+/// How far around a place the sky it sees is measured, in metres. See surface.wgsl.
+const HORIZON: f32 = 172.0;
 
 /// The maps that describe a terrain, and what it takes to build them.
 pub struct Terrain {
@@ -22,78 +33,44 @@ pub struct Terrain {
     /// What the maps show, once nothing is left to do.
     built: Vec<Step>,
     /// Steps of a terrain under construction that have not run yet.
-    to_do: std::ops::Range<usize>,
+    to_do: Range<usize>,
     passes: Passes,
+    atlas: Atlas,
+    /// Heightmap pictures in use.
+    pictures: Vec<(Arc<Picture>, wgpu::TextureView)>,
     parameters: wgpu::Buffer,
-    /// Each layer reads one of these and writes the other. The last one always
-    /// writes the first.
-    heights: [wgpu::Texture; 2],
-    /// Between the two passes of a blur. Most terrains never need it.
-    halfway: Option<wgpu::Texture>,
+    parts: wgpu::Buffer,
+    /// The same texture as the first version in `work`.
+    heights: wgpu::Texture,
+    work: Work,
+    /// Where parts are built, so that the rest of the terrain stays intact.
+    bench: Option<Work>,
     surface: wgpu::Texture,
     /// For each mip level of the surface map, its pass.
     surface_groups: Vec<wgpu::BindGroup>,
-    copy: wgpu::Buffer,
-    copying: Option<mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
-    copy_is_old: bool,
+    /// A copy of the heights for the processor.
+    field: HeightField,
+    /// Where newer heights have not been copied yet.
+    outdated: Option<Area>,
+    copying: Option<Copying>,
 }
 
-struct Passes {
-    layout: wgpu::BindGroupLayout,
-    level_ground: wgpu::ComputePipeline,
-    noise: wgpu::ComputePipeline,
-    shape: wgpu::ComputePipeline,
-    terraces: wgpu::ComputePipeline,
-    smooth_across: wgpu::ComputePipeline,
-    smooth_down: wgpu::ComputePipeline,
-    measure: wgpu::ComputePipeline,
-    shrink: wgpu::ComputePipeline,
+/// Where layers are put on top of each other. Each one reads one version of the
+/// heights and writes the other, and the last one always writes the first.
+struct Work {
+    side: u32,
+    versions: [wgpu::Texture; 2],
+    /// Between the two passes of a blur. Most terrains never need it.
+    halfway: Option<wgpu::Texture>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Pass {
-    LevelGround,
-    Noise,
-    Shape,
-    Terraces,
-    SmoothAcross,
-    SmoothDown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Step {
-    pass: Pass,
-    parameters: Parameters,
-}
-
-/// Matches `Layer` in layers.wgsl.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-struct Parameters {
-    style: u32,
-    blend: u32,
-    seed: u32,
-    rules: u32,
-    strength: f32,
-    spacing: f32,
-    corner: f32,
-    _pad: f32,
-    a: [f32; 4],
-    b: [f32; 4],
-    mask: [Rule; Layer::MAX_RULES],
-}
-
-/// Matches `Rule` in layers.wgsl.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-struct Rule {
-    by: u32,
-    invert: u32,
-    low: f32,
-    high: f32,
-    fade: f32,
-    size: f32,
-    _pad: [f32; 2],
+/// Heights on their way back from the GPU.
+struct Copying {
+    area: Area,
+    /// Bytes from one row to the next.
+    row: u32,
+    buffer: wgpu::Buffer,
+    done: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
 }
 
 impl Terrain {
@@ -105,45 +82,46 @@ impl Terrain {
     pub fn new(gpu: &Gpu, size: f32, resolution: u32) -> Self {
         let device = &gpu.device;
         let passes = Passes::new(device);
-        let height_map = |label| {
-            let usage = wgpu::TextureUsages::COPY_SRC;
-            map(device, label, resolution, 1, Self::HEIGHT_FORMAT, usage)
-        };
-        let heights = [height_map("heights"), height_map("heights, other")];
+        let work = Work::new(device, resolution);
+        let heights = work.versions[0].clone();
         let surface = map(
             device,
             "surface",
             resolution,
             resolution.ilog2() + 1,
             Self::SURFACE_FORMAT,
-            wgpu::TextureUsages::empty(),
         );
-        let spacing = size / (resolution - 1) as f32;
-        let surface_groups = passes.surface_groups(gpu, &heights[0], &surface, spacing);
+        let uniforms = |label, count: usize| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (count * STRIDE) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let parts = uniforms(
+            "parts of the surface",
+            surface.mip_level_count() as usize,
+        );
+        let heights_view = heights.create_view(&Default::default());
         Self {
             size,
             resolution,
             built: Vec::new(),
             to_do: 0..0,
-            parameters: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("layer parameters"),
-                size: MAX_STEPS * STRIDE,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            atlas: Atlas::new(gpu),
+            pictures: Vec::new(),
+            parameters: uniforms("layer parameters", MAX_STEPS),
+            surface_groups: passes.surface_groups(gpu, &heights_view, &surface, &parts),
+            parts,
             passes,
             heights,
-            halfway: None,
+            work,
+            bench: None,
             surface,
-            surface_groups,
-            copy: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("heights for the processor"),
-                size: u64::from(padded_row(resolution)) * u64::from(resolution),
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            field: HeightField::level(size, resolution as usize),
+            outdated: None,
             copying: None,
-            copy_is_old: false,
         }
     }
 
@@ -156,14 +134,9 @@ impl Terrain {
         self.size / (self.resolution - 1) as f32
     }
 
-    /// Whether the maps are up to date with these layers.
-    pub fn shows(&self, layers: &[Layer]) -> bool {
-        self.to_do.is_empty() && self.steps(layers) == self.built
-    }
-
     /// Height in metres at every sample.
     pub fn height_map(&self) -> &wgpu::Texture {
-        &self.heights[0]
+        &self.heights
     }
 
     /// Rise per metre to the east and to the south, curvature, and how open
@@ -172,502 +145,449 @@ impl Terrain {
         &self.surface
     }
 
+    /// Whether the maps are up to date with these layers.
+    pub fn shows(&self, layers: &[Layer]) -> bool {
+        self.to_do.is_empty() && self.steps(layers) == self.built
+    }
+
     /// Brings the maps up to date with the layers. Returns false if they already were.
     pub fn build(&mut self, gpu: &Gpu, layers: &[Layer]) -> bool {
         self.build_some(gpu, layers, usize::MAX)
     }
 
-    /// Does at most `steps` steps of [`Terrain::build`], about one for each
+    /// Does at most `count` steps of [`Terrain::build`], about one for each
     /// layer. While [`Terrain::shows`] is false the maps hold nothing useful.
     /// Returns false if there was nothing to do.
-    pub fn build_some(&mut self, gpu: &Gpu, layers: &[Layer], steps: usize) -> bool {
+    pub fn build_some(&mut self, gpu: &Gpu, layers: &[Layer], count: usize) -> bool {
         if self.shows(layers) {
             return false;
+        }
+        if self.touch_up(gpu, layers) {
+            return true;
         }
         let wanted = self.steps(layers);
         if wanted != self.built {
             self.start(gpu, wanted);
         }
-        let end = self.to_do.start.saturating_add(steps).min(self.to_do.end);
+
+        let end = self.to_do.start.saturating_add(count).min(self.to_do.end);
         let now = self.to_do.start..end;
         self.to_do.start = end;
-
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("build terrain"),
-                timestamp_writes: None,
-            });
-            for index in now {
-                self.run_step(gpu, &mut pass, index);
-            }
-            if self.to_do.is_empty() {
-                self.measure(&mut pass);
-                self.copy_is_old = true;
-            }
+        let whole = [self.resolution; 2];
+        self.run(gpu, &mut encoder, &self.built, now, &self.work, whole);
+        if self.to_do.is_empty() {
+            self.measure(gpu, &mut encoder, self.everything());
+            self.outdated = Some(self.everything());
         }
         gpu.queue.submit([encoder.finish()]);
         true
     }
 
+    /// If nothing but painted ground is different, brings that part of the maps
+    /// up to date at once. Returns whether they show these layers now.
+    pub fn touch_up(&mut self, gpu: &Gpu, layers: &[Layer]) -> bool {
+        if !self.to_do.is_empty() {
+            return false;
+        }
+        let wanted = self.steps(layers);
+        if wanted == self.built {
+            return true;
+        }
+        let Some(areas) = repainted(&self.built, &wanted) else {
+            return false;
+        };
+        if let Some(area) = areas.into_iter().reduce(Area::join)
+            && !self.build_part(gpu, &wanted, area)
+        {
+            return false;
+        }
+        self.built = wanted;
+        true
+    }
+
+    fn steps(&self, layers: &[Layer]) -> Vec<Step> {
+        steps(layers, self.size, self.resolution)
+    }
+
+    fn everything(&self) -> Area {
+        Area {
+            low: [0; 2],
+            high: [self.resolution as usize; 2],
+        }
+    }
+
     /// Prepares to build something new, whatever was under way before.
     fn start(&mut self, gpu: &Gpu, steps: Vec<Step>) {
-        let mut parameters = vec![0; steps.len() * STRIDE as usize];
-        for (step, slot) in steps.iter().zip(parameters.chunks_mut(STRIDE as usize)) {
-            slot[..size_of::<Parameters>()].copy_from_slice(bytemuck::bytes_of(&step.parameters));
-        }
-        gpu.queue.write_buffer(&self.parameters, 0, &parameters);
-        if self.halfway.is_none() && steps.iter().any(|step| step.pass == Pass::SmoothAcross) {
-            self.halfway = Some(map(
-                &gpu.device,
-                "halfway through a blur",
-                self.resolution,
-                1,
-                Self::HEIGHT_FORMAT,
-                wgpu::TextureUsages::empty(),
-            ));
-        }
+        self.work.prepare(&gpu.device, &steps);
+        self.upload(gpu, &steps, self.everything());
         self.to_do = 0..steps.len();
         self.built = steps;
+        // The maps are about to hold half-built ground, which nobody should copy.
+        self.outdated = None;
     }
 
-    fn run_step(&self, gpu: &Gpu, pass: &mut wgpu::ComputePass<'_>, index: usize) {
-        let step = &self.built[index];
-        // Counted from the end, so that the last step writes the first texture.
-        let writes = |step: &&Step| step.pass != Pass::SmoothAcross;
-        let target = self.built[index + 1..].iter().filter(writes).count() % 2;
-        let below = &self.heights[if step.pass == Pass::SmoothAcross {
-            // The other half of the blur writes next, and reads what this one reads.
-            target
-        } else {
-            1 - target
-        }];
-        let halfway = self.halfway.as_ref().unwrap_or(below);
-        let (halfway, result) = match step.pass {
-            Pass::SmoothAcross => (below, halfway),
-            Pass::SmoothDown => (halfway, &self.heights[target]),
-            _ => (below, &self.heights[target]),
-        };
-        let group = self
-            .passes
-            .layer_group(gpu, &self.parameters, [below, halfway, result]);
-        let groups = self.resolution.div_ceil(8);
-        pass.set_pipeline(self.passes.pipeline(step.pass));
-        pass.set_bind_group(0, &group, &[index as u32 * STRIDE as u32]);
-        pass.dispatch_workgroups(groups, groups, 1);
+    /// Sends everything that the steps need to know about a part of the terrain.
+    fn upload(&mut self, gpu: &Gpu, steps: &[Step], part: Area) {
+        let maps: Vec<&Raster> = steps
+            .iter()
+            .flat_map(|step| [&step.own_map, &step.painted_mask])
+            .filter_map(Option::as_deref)
+            .collect();
+        self.atlas.hold(gpu, &maps);
+
+        let pictures = || steps.iter().filter_map(|step| step.picture.as_ref());
+        self.pictures
+            .retain(|(held, _)| pictures().any(|picture| Arc::ptr_eq(picture, held)));
+        for picture in pictures() {
+            if self.picture(picture).is_none() {
+                let view = picture_view(gpu, picture);
+                self.pictures.push((picture.clone(), view));
+            }
+        }
+
+        let mut bytes = vec![0; steps.len() * STRIDE];
+        for (step, slot) in steps.iter().zip(bytes.chunks_mut(STRIDE)) {
+            let parameters = Parameters {
+                origin: part.low.map(|at| at as u32),
+                extent: part.size().map(|size| size as u32),
+                ..step.parameters
+            };
+            slot[..size_of::<Parameters>()].copy_from_slice(bytemuck::bytes_of(&parameters));
+        }
+        gpu.queue.write_buffer(&self.parameters, 0, &bytes);
     }
 
-    /// Fills the surface map from the finished heights.
-    fn measure(&self, pass: &mut wgpu::ComputePass<'_>) {
-        for (level, group) in self.surface_groups.iter().enumerate() {
+    fn picture(&self, picture: &Arc<Picture>) -> Option<&wgpu::TextureView> {
+        let mut pictures = self.pictures.iter();
+        let found = pictures.find(|(held, _)| Arc::ptr_eq(picture, held));
+        found.map(|(_, view)| view)
+    }
+
+    /// Runs some of the steps that were uploaded last, for `extent` samples.
+    fn run(
+        &self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        steps: &[Step],
+        range: Range<usize>,
+        work: &Work,
+        extent: [u32; 2],
+    ) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("build terrain"),
+            timestamp_writes: None,
+        });
+        let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
+        let pages = self.atlas.view();
+        let blank = picture_view(gpu, &Picture::default());
+        for index in range {
+            let step = &steps[index];
+            // Counted from the end, so that the last step writes the first version.
+            let writes = |step: &&Step| step.pass != Pass::SmoothAcross;
+            let target = steps[index + 1..].iter().filter(writes).count() % 2;
+            // The other half of a blur writes next, and reads what this one reads.
+            let source = if step.pass == Pass::SmoothAcross {
+                target
+            } else {
+                1 - target
+            };
+            let below = view(&work.versions[source]);
+            let above = view(&work.versions[target]);
+            let halfway = work.halfway.as_ref().map(view);
+            // Nothing can be read and written at once, so `halfway` only shows
+            // up where it is needed.
+            let (between, result) = match (step.pass, &halfway) {
+                (Pass::SmoothAcross, Some(halfway)) => (&below, halfway),
+                (Pass::SmoothDown, Some(halfway)) => (halfway, &above),
+                _ => (&below, &above),
+            };
+            let picture = step.picture.as_ref().and_then(|held| self.picture(held));
+            let group = self.passes.layer_group(
+                gpu,
+                &self.parameters,
+                &LayerViews {
+                    below: &below,
+                    halfway: between,
+                    result,
+                    pages: &pages,
+                    own_map: &self.atlas.index(gpu, step.own_map.as_deref()),
+                    painted_mask: &self.atlas.index(gpu, step.painted_mask.as_deref()),
+                    picture: picture.unwrap_or(&blank),
+                },
+            );
+            let groups = extent.map(|side| side.div_ceil(8));
+            pass.set_pipeline(self.passes.pipeline(step.pass));
+            pass.set_bind_group(0, &group, &[(index * STRIDE) as u32]);
+            pass.dispatch_workgroups(groups[0], groups[1], 1);
+        }
+    }
+
+    /// Brings the surface map up to date where the heights have changed.
+    fn measure(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, changed: Area) {
+        let margin = (HORIZON / self.spacing()).ceil() as usize;
+        let area = changed.grow(margin, self.resolution as usize);
+        // Each mip level covers the same ground with half the samples.
+        let areas: Vec<Area> = (0..self.surface_groups.len())
+            .map(|level| {
+                let side = (self.resolution as usize >> level).max(1);
+                Area {
+                    low: area.low.map(|at| (at >> level).min(side - 1)),
+                    high: area.high.map(|at| ((at >> level) + 1).min(side)),
+                }
+            })
+            .collect();
+        let mut bytes = vec![0; areas.len() * STRIDE];
+        for (area, slot) in areas.iter().zip(bytes.chunks_mut(STRIDE)) {
+            let part = Part {
+                spacing: self.spacing(),
+                _pad: 0,
+                origin: area.low.map(|at| at as u32),
+            };
+            slot[..size_of::<Part>()].copy_from_slice(bytemuck::bytes_of(&part));
+        }
+        gpu.queue.write_buffer(&self.parts, 0, &bytes);
+
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("measure terrain"),
+            timestamp_writes: None,
+        });
+        for (level, (group, area)) in self.surface_groups.iter().zip(&areas).enumerate() {
             let pipeline = if level == 0 {
                 &self.passes.measure
             } else {
                 &self.passes.shrink
             };
-            let groups = (self.resolution >> level).max(1).div_ceil(8);
+            let groups = area.size().map(|size| size.div_ceil(8) as u32);
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, group, &[]);
-            pass.dispatch_workgroups(groups, groups, 1);
+            pass.set_bind_group(0, group, &[(level * STRIDE) as u32]);
+            pass.dispatch_workgroups(groups[0], groups[1], 1);
         }
     }
 
-    /// The heights of the latest terrain, once, as soon as they have come back
-    /// from the GPU. Call it every frame.
-    pub fn take_heights(&mut self, gpu: &Gpu) -> Option<HeightField> {
+    /// Rebuilds the part of the terrain that follows from a change in an area.
+    /// Returns false if that part is too large to be worth it.
+    fn build_part(&mut self, gpu: &Gpu, steps: &[Step], changed: Area) -> bool {
+        let side = self.resolution as usize;
+        let spacing = self.spacing();
+        let margin = steps
+            .iter()
+            .filter(|step| step.margin > 0.0)
+            .map(|step| (step.margin / spacing).ceil() as usize + 1)
+            .sum();
+        // A change spreads as far as the steps look around, and to know a
+        // place they need to see that much around it.
+        let result = changed.grow(margin, side);
+        let needed = result.grow(margin, side);
+        if needed.size().into_iter().max() > Some(PART as usize) {
+            return false;
+        }
+        let mut bench = self
+            .bench
+            .take()
+            .unwrap_or_else(|| Work::new(&gpu.device, PART.min(self.resolution)));
+        bench.prepare(&gpu.device, steps);
+        self.upload(gpu, steps, needed);
+
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let extent = needed.size().map(|size| size as u32);
+        self.run(gpu, &mut encoder, steps, 0..steps.len(), &bench, extent);
+        let origin = |[x, y]: [usize; 2]| wgpu::Origin3d {
+            x: x as u32,
+            y: y as u32,
+            z: 0,
+        };
+        let [width, height] = result.size();
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin: origin([0, 1].map(|axis| result.low[axis] - needed.low[axis])),
+                ..bench.versions[0].as_image_copy()
+            },
+            wgpu::TexelCopyTextureInfo {
+                origin: origin(result.low),
+                ..self.heights.as_image_copy()
+            },
+            wgpu::Extent3d {
+                width: width as u32,
+                height: height as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.measure(gpu, &mut encoder, result);
+        gpu.queue.submit([encoder.finish()]);
+        self.bench = Some(bench);
+        self.outdated = Some(self.outdated.map_or(result, |area| area.join(result)));
+        true
+    }
+
+    /// The heights as the processor knows them. They follow the maps a frame or
+    /// two behind, as [`Terrain::take_heights`] brings them in.
+    pub fn heights(&self) -> &HeightField {
+        &self.field
+    }
+
+    /// Whether newer heights are on their way.
+    pub fn heights_pending(&self) -> bool {
+        self.outdated.is_some() || self.copying.is_some()
+    }
+
+    /// Takes in the heights that have come back from the GPU and sends for newer
+    /// ones. Returns whether any came. Call it every frame.
+    pub fn take_heights(&mut self, gpu: &Gpu) -> bool {
         // A lost device is reported by the calls that draw.
         let _ = gpu.device.poll(wgpu::PollType::Poll);
-        let arrived = match &self.copying {
-            Some(copying) => Some(copying.try_recv().ok()?),
-            None => None,
-        };
-        let mut field = None;
-        if let Some(mapped) = arrived {
-            self.copying = None;
-            mapped.ok()?;
-            field = self.copy.get_mapped_range(..).ok().map(|bytes| {
-                let row = self.resolution as usize * size_of::<f32>();
-                let rows = bytes.chunks(padded_row(self.resolution) as usize);
-                let mut heights = Vec::with_capacity(self.resolution.pow(2) as usize);
-                for line in rows {
-                    heights.extend(line[..row].chunks_exact(4).map(|bytes| {
-                        f32::from_le_bytes(bytes.try_into().expect("chunks of four bytes"))
-                    }));
+        let mut came = false;
+        if let Some(copying) = self.copying.take() {
+            match copying.done.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.copying = Some(copying);
+                    return false;
                 }
-                HeightField::new(self.size, self.resolution as usize, heights)
-            });
-            self.copy.unmap();
+                Ok(Ok(())) => {
+                    if let Ok(bytes) = copying.buffer.get_mapped_range(..) {
+                        self.field
+                            .replace(copying.area, &bytes, copying.row as usize);
+                        came = true;
+                    }
+                }
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => {}
+            }
         }
-        if self.copy_is_old {
-            self.start_copy(gpu);
+        if let Some(area) = self.outdated.take() {
+            self.copying = Some(self.copy(gpu, area));
         }
-        field
+        came
     }
 
-    /// Whether newer heights are on their way to [`Terrain::take_heights`].
-    pub fn heights_pending(&self) -> bool {
-        self.copy_is_old || self.copying.is_some()
+    /// Waits until the heights of everything built so far have come back.
+    pub fn heights_now(&mut self, gpu: &Gpu) -> &HeightField {
+        while self.heights_pending() {
+            self.take_heights(gpu);
+            if self.copying.is_some() {
+                gpu.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .expect("the GPU finishes the copy");
+            }
+        }
+        &self.field
     }
 
-    /// The heights right now. Waits for the GPU.
-    pub fn heights_now(&self, gpu: &Gpu) -> HeightField {
-        let bytes = read_texture(gpu, self.height_map());
-        let heights = bytemuck::pod_collect_to_vec(&bytes);
-        HeightField::new(self.size, self.resolution as usize, heights)
-    }
-
-    fn start_copy(&mut self, gpu: &Gpu) {
+    fn copy(&self, gpu: &Gpu, area: Area) -> Copying {
+        let [width, height] = area.size().map(|size| size as u32);
+        let row =
+            (width * size_of::<f32>() as u32).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("heights for the processor"),
+            size: u64::from(row) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
-            self.heights[0].as_image_copy(),
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d {
+                    x: area.low[0] as u32,
+                    y: area.low[1] as u32,
+                    z: 0,
+                },
+                ..self.heights.as_image_copy()
+            },
             wgpu::TexelCopyBufferInfo {
-                buffer: &self.copy,
+                buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(padded_row(self.resolution)),
+                    bytes_per_row: Some(row),
                     rows_per_image: None,
                 },
             },
-            self.heights[0].size(),
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
-        let (sender, receiver) = mpsc::channel();
-        encoder.map_buffer_on_submit(&self.copy, wgpu::MapMode::Read, .., move |result| {
+        let (sender, done) = mpsc::channel();
+        encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., move |result| {
             // The receiver is gone if the terrain was dropped meanwhile.
             let _ = sender.send(result);
         });
         gpu.queue.submit([encoder.finish()]);
-        self.copying = Some(receiver);
-        self.copy_is_old = false;
-    }
-
-    fn steps(&self, layers: &[Layer]) -> Vec<Step> {
-        let base = Parameters {
-            spacing: self.spacing(),
-            corner: -0.5 * self.size,
-            ..Default::default()
-        };
-        let mut steps = vec![Step {
-            pass: Pass::LevelGround,
-            parameters: base,
-        }];
-        for layer in layers.iter().filter(|layer| layer.visible) {
-            let mut parameters = Parameters {
-                blend: layer.blend as u32,
-                seed: layer.seed,
-                rules: layer.mask.len() as u32,
-                strength: layer.strength,
-                ..base
-            };
-            for (slot, rule) in parameters.mask.iter_mut().zip(&layer.mask) {
-                *slot = Rule::new(rule);
-            }
-            let pass = parameters.describe(&layer.kind);
-            if pass == Pass::SmoothDown {
-                steps.push(Step {
-                    pass: Pass::SmoothAcross,
-                    parameters,
-                });
-            }
-            steps.push(Step { pass, parameters });
+        Copying {
+            area,
+            row,
+            buffer,
+            done,
         }
-        steps
     }
 }
 
-impl Parameters {
-    /// Fills in what is particular to a kind of layer, and says which pass draws it.
-    fn describe(&mut self, kind: &LayerKind) -> Pass {
-        let (style, pass, a, b) = match kind {
-            LayerKind::Island(it) => (
-                5,
-                Pass::Shape,
-                [
-                    it.centre.x,
-                    it.centre.y,
-                    it.stretch,
-                    it.direction.to_radians(),
-                ],
-                [it.radius, it.height, it.depth, it.ruggedness],
-            ),
-            LayerKind::Noise(noise) => (
-                match noise.style {
-                    NoiseStyle::Hills => 0,
-                    NoiseStyle::Ridges => 1,
-                },
-                Pass::Noise,
-                [
-                    noise.height,
-                    noise.size,
-                    noise.detail,
-                    // At 0.5 every octave would be as steep as the last, which looks like
-                    // rubble. Real ground gets smoother towards small features.
-                    0.2 + 0.4 * noise.roughness,
-                ],
-                [noise.weathering, noise.warp, 0.0, 0.0],
-            ),
-            LayerKind::Mountain(it) => (
-                0,
-                Pass::Shape,
-                [it.centre.x, it.centre.y, 0.0, 0.0],
-                [it.radius, it.height, it.steepness, it.ruggedness],
-            ),
-            LayerKind::Ridge(it) => (
-                1,
-                Pass::Shape,
-                [it.start.x, it.start.y, it.end.x, it.end.y],
-                [it.width, it.height, it.ruggedness, 0.0],
-            ),
-            LayerKind::Canyon(it) => (
-                2,
-                Pass::Shape,
-                [it.start.x, it.start.y, it.end.x, it.end.y],
-                [it.width, it.depth, it.floor, it.winding],
-            ),
-            LayerKind::Plateau(it) => (
-                3,
-                Pass::Shape,
-                [it.centre.x, it.centre.y, 0.0, 0.0],
-                [it.radius, it.height, it.edge, it.ruggedness],
-            ),
-            LayerKind::Crater(it) => (
-                4,
-                Pass::Shape,
-                [it.centre.x, it.centre.y, 0.0, 0.0],
-                [it.radius, it.depth, it.rim, it.ruggedness],
-            ),
-            LayerKind::Terraces(it) => (
-                0,
-                Pass::Terraces,
-                [it.step, it.sharpness, it.unevenness, 0.0],
-                [0.0; 4],
-            ),
-            LayerKind::Smoothing(it) => (0, Pass::SmoothDown, [it.radius, 0.0, 0.0, 0.0], [0.0; 4]),
-        };
-        (self.style, self.a, self.b) = (style, a, b);
-        pass
-    }
-}
-
-impl Rule {
-    fn new(rule: &MaskRule) -> Self {
+impl Work {
+    fn new(device: &wgpu::Device, side: u32) -> Self {
+        let version = |label| map(device, label, side, 1, Terrain::HEIGHT_FORMAT);
         Self {
-            by: rule.by as u32,
-            invert: rule.invert.into(),
-            low: rule.from,
-            high: rule.to,
-            fade: rule.fade,
-            size: rule.size,
-            _pad: [0.0; 2],
-        }
-    }
-}
-
-impl Passes {
-    fn new(device: &wgpu::Device) -> Self {
-        let read = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("layer"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: true,
-                        min_binding_size: wgpu::BufferSize::new(size_of::<Parameters>() as u64),
-                    },
-                    count: None,
-                },
-                read(1),
-                read(2),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: Terrain::HEIGHT_FORMAT,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let shared = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("layer"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let layers = device.create_shader_module(wgpu::include_wgsl!("layers.wgsl"));
-        let surface = device.create_shader_module(wgpu::include_wgsl!("surface.wgsl"));
-        let pipeline = |module, layout, entry| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout,
-                module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
-        Self {
-            level_ground: pipeline(&layers, Some(&shared), "level_ground"),
-            noise: pipeline(&layers, Some(&shared), "noise"),
-            shape: pipeline(&layers, Some(&shared), "shape"),
-            terraces: pipeline(&layers, Some(&shared), "terraces"),
-            smooth_across: pipeline(&layers, Some(&shared), "smooth_across"),
-            smooth_down: pipeline(&layers, Some(&shared), "smooth_down"),
-            measure: pipeline(&surface, None, "measure"),
-            shrink: pipeline(&surface, None, "shrink"),
-            layout,
+            side,
+            versions: [version("heights"), version("heights, other")],
+            halfway: None,
         }
     }
 
-    fn pipeline(&self, pass: Pass) -> &wgpu::ComputePipeline {
-        match pass {
-            Pass::LevelGround => &self.level_ground,
-            Pass::Noise => &self.noise,
-            Pass::Shape => &self.shape,
-            Pass::Terraces => &self.terraces,
-            Pass::SmoothAcross => &self.smooth_across,
-            Pass::SmoothDown => &self.smooth_down,
+    /// Makes sure there is everything that the steps write to.
+    fn prepare(&mut self, device: &wgpu::Device, steps: &[Step]) {
+        if steps.iter().any(|step| step.pass == Pass::SmoothAcross) {
+            self.halfway.get_or_insert_with(|| {
+                let label = "halfway through a blur";
+                map(device, label, self.side, 1, Terrain::HEIGHT_FORMAT)
+            });
         }
     }
-
-    fn layer_group(
-        &self,
-        gpu: &Gpu,
-        parameters: &wgpu::Buffer,
-        textures: [&wgpu::Texture; 3],
-    ) -> wgpu::BindGroup {
-        let [below, halfway, result] =
-            textures.map(|texture| texture.create_view(&Default::default()));
-        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("layer"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: parameters,
-                        offset: 0,
-                        size: wgpu::BufferSize::new(size_of::<Parameters>() as u64),
-                    }),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&below),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&halfway),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&result),
-                },
-            ],
-        })
-    }
-
-    fn surface_groups(
-        &self,
-        gpu: &Gpu,
-        heights: &wgpu::Texture,
-        surface: &wgpu::Texture,
-        spacing: f32,
-    ) -> Vec<wgpu::BindGroup> {
-        let constants = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("spacing"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        gpu.queue
-            .write_buffer(&constants, 0, bytemuck::bytes_of(&spacing));
-        let level = |level| {
-            surface.create_view(&wgpu::TextureViewDescriptor {
-                base_mip_level: level,
-                mip_level_count: Some(1),
-                ..Default::default()
-            })
-        };
-        let heights = heights.create_view(&Default::default());
-        let mut groups = vec![surface_group(
-            gpu,
-            &self.measure,
-            [&heights, &level(0)],
-            Some(&constants),
-        )];
-        for smaller in 1..surface.mip_level_count() {
-            let views = [&level(smaller - 1), &level(smaller)];
-            groups.push(surface_group(gpu, &self.shrink, views, None));
-        }
-        groups
-    }
-}
-
-fn surface_group(
-    gpu: &Gpu,
-    pipeline: &wgpu::ComputePipeline,
-    [read, write]: [&wgpu::TextureView; 2],
-    spacing: Option<&wgpu::Buffer>,
-) -> wgpu::BindGroup {
-    let mut entries = vec![
-        wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(read),
-        },
-        wgpu::BindGroupEntry {
-            binding: 1,
-            resource: wgpu::BindingResource::TextureView(write),
-        },
-    ];
-    entries.extend(spacing.map(|buffer| wgpu::BindGroupEntry {
-        binding: 2,
-        resource: buffer.as_entire_binding(),
-    }));
-    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("surface"),
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &entries,
-    })
 }
 
 /// A square map that passes can write and everything else can read.
 fn map(
     device: &wgpu::Device,
     label: &str,
-    resolution: u32,
+    side: u32,
     mip_level_count: u32,
     format: wgpu::TextureFormat,
-    usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
-            width: resolution,
-            height: resolution,
+            width: side,
+            height: side,
             depth_or_array_layers: 1,
         },
         mip_level_count,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: usage | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
 }
 
-/// Bytes a row of heights takes in a buffer, where rows start on fixed boundaries.
-fn padded_row(resolution: u32) -> u32 {
-    (resolution * size_of::<f32>() as u32).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+fn picture_view(gpu: &Gpu, picture: &Picture) -> wgpu::TextureView {
+    let texture = gpu.device.create_texture_with_data(
+        &gpu.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("heightmap picture"),
+            size: wgpu::Extent3d {
+                width: picture.width as u32,
+                height: picture.height as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        Default::default(),
+        bytemuck::cast_slice(&picture.values),
+    );
+    texture.create_view(&Default::default())
 }

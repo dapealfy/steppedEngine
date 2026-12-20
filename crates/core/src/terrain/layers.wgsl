@@ -23,7 +23,11 @@ struct Layer {
     spacing: f32,
     // World position of the first sample, along both axes.
     corner: f32,
-    pad: f32,
+    // Samples of a painted map for each sample of the terrain.
+    map_step: u32,
+    // The part of the terrain that is built: its first sample, and its size.
+    origin: vec2i,
+    extent: vec2i,
     // Their meaning depends on the pass.
     a: vec4f,
     b: vec4f,
@@ -34,18 +38,36 @@ struct Layer {
 @group(0) @binding(1) var below: texture_2d<f32>;
 @group(0) @binding(2) var halfway: texture_2d<f32>;
 @group(0) @binding(3) var result: texture_storage_2d<r32float, write>;
+// Painted maps: pages full of tiles, and for each map the places of its tiles.
+@group(0) @binding(4) var pages: texture_2d_array<f32>;
+@group(0) @binding(5) var own_map: texture_2d<u32>;
+@group(0) @binding(6) var painted_mask: texture_2d<u32>;
+// An imported heightmap, with 16 bits for each height.
+@group(0) @binding(7) var picture_map: texture_2d<u32>;
 
 const TAU = 6.28318530718;
 
 // The terrain below
 
 fn position(at: vec2i) -> vec2f {
-    return vec2f(at) * layer.spacing + layer.corner;
+    return vec2f(at + layer.origin) * layer.spacing + layer.corner;
 }
 
 fn height(at: vec2i) -> f32 {
-    let last = vec2i(textureDimensions(below)) - 1;
-    return textureLoad(below, clamp(at, vec2i(0), last), 0).r;
+    return textureLoad(below, clamp(at, vec2i(0), layer.extent - 1), 0).r;
+}
+
+// What was painted at a sample. Place 0 stands for nothing.
+fn painted(map: texture_2d<u32>, at: vec2i) -> f32 {
+    const TILE = 128u;
+    const ACROSS = 8u;
+    let sample = vec2u(at + layer.origin) * layer.map_step;
+    let place = textureLoad(map, sample / TILE, 0).r;
+    if place == 0u {
+        return 0.0;
+    }
+    let corner = vec2u(place % ACROSS, place / ACROSS % ACROSS) * TILE;
+    return textureLoad(pages, corner + sample % TILE, place / (ACROSS * ACROSS), 0).r;
 }
 
 fn samples(metres: f32) -> i32 {
@@ -232,6 +254,11 @@ fn mask(at: vec2i) -> f32 {
     var weight = 1.0;
     for (var i = 0u; i < layer.rules; i++) {
         let rule = layer.mask[i];
+        if rule.by == 4u {
+            let here = clamp(painted(painted_mask, at), 0.0, 1.0);
+            weight *= select(here, 1.0 - here, rule.invert != 0u);
+            continue;
+        }
         var value = 0.0;
         switch rule.by {
             case 0u: { value = height(at); }
@@ -263,6 +290,18 @@ fn join(at: vec2i, value: f32, level: f32, claim: f32) {
         default: { joined = mix(ground, level, amount * claim); }
     }
     textureStore(result, at, vec4f(joined, 0.0, 0.0, 0.0));
+}
+
+// How much the four samples around a place count (a Catmull-Rom spline).
+fn spline(t: f32) -> vec4f {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return 0.5 * vec4f(
+        -t3 + 2.0 * t2 - t,
+        3.0 * t3 - 5.0 * t2 + 2.0,
+        -3.0 * t3 + 4.0 * t2 + t,
+        t3 - t2,
+    );
 }
 
 // Passes
@@ -412,6 +451,45 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
 }
 
 @compute @workgroup_size(8, 8)
+fn sculpt(@builtin(global_invocation_id) id: vec3u) {
+    let at = vec2i(id.xy);
+    let joined = height(at) + painted(own_map, at) * layer.strength * mask(at);
+    textureStore(result, at, vec4f(joined, 0.0, 0.0, 0.0));
+}
+
+fn picture_sample(at: vec2i) -> f32 {
+    let last = vec2i(textureDimensions(picture_map)) - 1;
+    return f32(textureLoad(picture_map, clamp(at, vec2i(0), last), 0).r) / 65535.0;
+}
+
+@compute @workgroup_size(8, 8)
+fn picture(@builtin(global_invocation_id) id: vec3u) {
+    let at = vec2i(id.xy);
+    let size = vec2f(textureDimensions(picture_map));
+    let lowest = layer.a.w;
+    let highest = layer.b.x;
+    // Pixels are samples, so the outermost ones lie on the edge of the ground it covers.
+    let pixel = layer.a.z / max(size.x - 1.0, 1.0);
+    let p = (position(at) - layer.a.xy) / pixel + 0.5 * (size - 1.0);
+    let cell = vec2i(floor(p));
+    let across = spline(fract(p.x));
+    let down = spline(fract(p.y));
+    var value = 0.0;
+    for (var y = 0; y < 4; y++) {
+        let row = vec4f(
+            picture_sample(cell + vec2i(-1, y - 1)),
+            picture_sample(cell + vec2i(0, y - 1)),
+            picture_sample(cell + vec2i(1, y - 1)),
+            picture_sample(cell + vec2i(2, y - 1)),
+        );
+        value += down[y] * dot(across, row);
+    }
+    let covered = all(p >= vec2f(0.0)) && all(p <= size - 1.0);
+    let metres = mix(lowest, highest, value);
+    join(at, select(0.0, metres, covered), metres, select(0.0, 1.0, covered));
+}
+
+@compute @workgroup_size(8, 8)
 fn terraces(@builtin(global_invocation_id) id: vec3u) {
     let at = vec2i(id.xy);
     let ground = height(at);
@@ -452,7 +530,7 @@ fn smooth_across(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(8, 8)
 fn smooth_down(@builtin(global_invocation_id) id: vec3u) {
     let at = vec2i(id.xy);
-    let last = vec2i(textureDimensions(below)) - 1;
+    let last = layer.extent - 1;
     var total = 0.0;
     var whole = 0.0;
     for (var i = -blur_reach(); i <= blur_reach(); i++) {

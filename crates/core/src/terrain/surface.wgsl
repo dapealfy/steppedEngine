@@ -4,8 +4,13 @@
 @group(0) @binding(0) var heights: texture_2d<f32>;
 // Rise per metre to the east and to the south, curvature, and open sky.
 @group(0) @binding(1) var measured: texture_storage_2d<rgba16float, write>;
-// Metres between samples.
-@group(0) @binding(2) var<uniform> spacing: f32;
+// The part of the map that is measured.
+struct Part {
+    // Metres between samples.
+    spacing: f32,
+    origin: vec2u,
+}
+@group(0) @binding(2) var<uniform> part: Part;
 
 fn height(at: vec2i) -> f32 {
     let last = vec2i(textureDimensions(heights)) - 1;
@@ -13,7 +18,7 @@ fn height(at: vec2i) -> f32 {
 }
 
 fn samples(metres: f32) -> i32 {
-    return max(i32(round(metres / spacing)), 1);
+    return max(i32(round(metres / part.spacing)), 1);
 }
 
 fn rise(at: vec2i, k: i32) -> vec2f {
@@ -23,7 +28,7 @@ fn rise(at: vec2i, k: i32) -> vec2f {
     return vec2f(
         height(vec2i(high.x, at.y)) - height(vec2i(low.x, at.y)),
         height(vec2i(at.x, high.y)) - height(vec2i(at.x, low.y)),
-    ) / (vec2f(high - low) * spacing);
+    ) / (vec2f(high - low) * part.spacing);
 }
 
 fn curvature(at: vec2i) -> f32 {
@@ -31,7 +36,7 @@ fn curvature(at: vec2i) -> f32 {
     let around = height(at + vec2i(k, 0)) + height(at - vec2i(k, 0))
         + height(at + vec2i(0, k)) + height(at - vec2i(0, k));
     let bulge = height(at) - around * 0.25;
-    return clamp(bulge / (f32(k) * spacing) * 4.0, -1.0, 1.0);
+    return clamp(bulge / (f32(k) * part.spacing) * 4.0, -1.0, 1.0);
 }
 
 // How much sky is left when the ground around rises above the local slope:
@@ -48,12 +53,12 @@ fn open_sky(at: vec2i) -> f32 {
         let direction = vec2f(cos(angle), sin(angle));
         var horizon = 0.0;
         for (var j = 0; j < 6; j++) {
-            let offset = vec2i(round(direction * max(reaches[j] / spacing, 1.0)));
+            let offset = vec2i(round(direction * max(reaches[j] / part.spacing, 1.0)));
             let there = at + offset;
             if any(there < vec2i(0)) || any(there >= size) {
                 break;
             }
-            let away = vec2f(offset) * spacing;
+            let away = vec2f(offset) * part.spacing;
             let above = height(there) - here - dot(tilt, away);
             horizon = max(horizon, above / length(away));
         }
@@ -65,7 +70,7 @@ fn open_sky(at: vec2i) -> f32 {
 
 @compute @workgroup_size(8, 8)
 fn measure(@builtin(global_invocation_id) id: vec3u) {
-    let at = vec2i(id.xy);
+    let at = vec2i(id.xy + part.origin);
     let last = vec2i(textureDimensions(heights)) - 1;
     if any(at > last) {
         return;
@@ -79,10 +84,11 @@ fn measure(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(8, 8)
 fn shrink(@builtin(global_invocation_id) id: vec3u) {
     let last = vec2i(textureDimensions(larger)) - 1;
-    let at = vec2i(id.xy) * 2;
+    let to = id.xy + part.origin;
+    let at = vec2i(to) * 2;
     let sum = textureLoad(larger, min(at, last), 0)
         + textureLoad(larger, min(at + vec2i(1, 0), last), 0)
         + textureLoad(larger, min(at + vec2i(0, 1), last), 0)
         + textureLoad(larger, min(at + vec2i(1, 1), last), 0);
-    textureStore(measured, id.xy, sum * 0.25);
+    textureStore(measured, to, sum * 0.25);
 }

@@ -6,6 +6,7 @@
 mod command;
 mod gpu;
 mod layer;
+mod raster;
 mod readback;
 mod scene;
 mod terrain;
@@ -13,6 +14,7 @@ mod terrain;
 pub use command::{Command, CommandError, Document, Outcome};
 pub use gpu::Gpu;
 pub use layer::*;
+pub use raster::{Area, Raster, Tile};
 pub use readback::read_texture;
 pub use scene::{Scene, Sun};
 pub use terrain::{HeightField, Terrain};

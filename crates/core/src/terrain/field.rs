@@ -1,6 +1,9 @@
 use glam::Vec3;
 
+use crate::Area;
+
 /// A copy of the terrain's heights that the processor can read.
+#[derive(Clone)]
 pub struct HeightField {
     size: f32,
     resolution: usize,
@@ -30,10 +33,28 @@ impl HeightField {
                     (low.min(height), high.max(height))
                 })
         });
-        let mut bounds = vec![finest.collect::<Vec<_>>()];
-        let mut side = tiles / 2;
+        let bounds = vec![finest.collect::<Vec<_>>()];
+        let mut field = Self {
+            size,
+            resolution,
+            heights,
+            bounds,
+        };
+        field.join_bounds();
+        field
+    }
+
+    /// Ground at height zero.
+    pub fn level(size: f32, resolution: usize) -> Self {
+        Self::new(size, resolution, vec![0.0; resolution * resolution])
+    }
+
+    /// Works out the bounds of all coarser tiles from the finest ones.
+    fn join_bounds(&mut self) {
+        self.bounds.truncate(1);
+        let mut side = self.bounds[0].len().isqrt() / 2;
         while side > 0 {
-            let finer = &bounds[bounds.len() - 1];
+            let finer = &self.bounds[self.bounds.len() - 1];
             let coarser = (0..side * side).map(|tile| {
                 let (x, z) = (tile % side * 2, tile / side * 2);
                 let quarters = [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)];
@@ -42,15 +63,50 @@ impl HeightField {
                     .into_iter()
                     .fold((f32::MAX, f32::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)))
             });
-            bounds.push(coarser.collect());
+            let coarser = coarser.collect();
+            self.bounds.push(coarser);
             side /= 2;
         }
-        Self {
-            size,
-            resolution,
-            heights,
-            bounds,
+    }
+
+    /// Samples along each side.
+    pub fn resolution(&self) -> usize {
+        self.resolution
+    }
+
+    /// Takes new heights for an area from rows of `row` bytes each.
+    pub(super) fn replace(&mut self, area: Area, bytes: &[u8], row: usize) {
+        let width = area.size()[0];
+        for (line, z) in bytes.chunks(row).zip(area.low[1]..area.high[1]) {
+            let heights = line[..width * size_of::<f32>()].as_chunks::<4>().0;
+            let old = &mut self.heights[z * self.resolution + area.low[0]..][..width];
+            for (old, new) in old.iter_mut().zip(heights) {
+                *old = f32::from_le_bytes(*new);
+            }
         }
+        self.update_bounds(area);
+    }
+
+    /// Adjusts the bounds after heights in an area have changed.
+    fn update_bounds(&mut self, area: Area) {
+        let tiles = self.bounds[0].len().isqrt();
+        let step = (self.resolution - 1) / tiles;
+        // Samples on an edge belong to the tiles on both sides.
+        let range = |axis: usize| {
+            area.low[axis].saturating_sub(1) / step..(area.high[axis] / step + 1).min(tiles)
+        };
+        for tile_z in range(1) {
+            for tile_x in range(0) {
+                let mut bounds = (f32::MAX, f32::MIN);
+                for z in tile_z * step..=(tile_z + 1) * step {
+                    for &height in &self.heights[z * self.resolution + tile_x * step..][..=step] {
+                        bounds = (bounds.0.min(height), bounds.1.max(height));
+                    }
+                }
+                self.bounds[0][tile_z * tiles + tile_x] = bounds;
+            }
+        }
+        self.join_bounds();
     }
 
     pub fn size(&self) -> f32 {
