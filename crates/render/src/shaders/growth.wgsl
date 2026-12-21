@@ -133,9 +133,10 @@ struct Growth {
     // The first index of the square that shows a picture.
     square: u32,
     plantings: u32,
-    pad_a: u32,
-    pad_b: u32,
-    pad_c: u32,
+    // The first model of the turf that lawns are made of, and how many there are.
+    turf: u32,
+    turves: u32,
+    pad: u32,
 }
 
 struct Counters {

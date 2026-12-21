@@ -458,11 +458,13 @@ pub fn prepare(
     baker.texture(foliage::heart(TEXTURE), false);
 
     type Make = fn(u32, Detail) -> Mesh;
-    let grown: [(&str, &[u32], Make, bool); 11] = [
+    let grown: [(&str, &[u32], Make, bool); 13] = [
         ("canopy_tree", &[1, 2, 3], plants::canopy_tree, true),
         ("round_tree", &[4, 5, 6], plants::round_tree, true),
         ("slim_tree", &[7, 8], plants::slim_tree, true),
         ("coconut_palm", &[1, 2, 3, 4], plants::coconut_palm, true),
+        ("column_tree", &[1, 2, 3], plants::column_tree, true),
+        ("frangipani", &[1, 2, 3, 4], plants::frangipani, true),
         ("banana", &[1, 2, 3], plants::banana, true),
         ("taro", &[1, 2, 3], plants::taro, false),
         (

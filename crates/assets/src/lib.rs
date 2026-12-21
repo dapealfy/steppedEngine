@@ -18,8 +18,8 @@ pub mod town;
 
 use std::path::{Path, PathBuf};
 
-pub use compress::{Format, compress};
-pub use image::{Content, Image, srgb};
+pub use compress::{Format, compress, decompress};
+pub use image::{Content, Image, linear, srgb};
 pub use pack::{Pack, PackWriter};
 
 /// Where prepared textures and models lie: inside the app, or in this

@@ -15,11 +15,16 @@ impl Kit<'_> {
     /// The roofed gate of a temple: a tower with a door in it, wings that step
     /// down on both sides, and stairs up to the door.
     pub fn tower_gate(&mut self, tall: f32, masonry: &Masonry, door: Paint) {
+        self.gate_tower(tall, 0.13 * tall, masonry, Some(door));
+    }
+
+    /// The same with a passage of any width. Without a door one walks through it
+    /// on level ground.
+    pub fn gate_tower(&mut self, tall: f32, passage: f32, masonry: &Masonry, door: Option<Paint>) {
         let Masonry { body, trim, foot } = *masonry;
-        let (hw, hd) = (0.17 * tall, 0.12 * tall);
-        let passage = 0.13 * tall;
+        let (hw, hd) = (0.105 * tall + 0.5 * passage, 0.12 * tall);
         let head = 0.36 * tall;
-        let sill = 0.07 * tall;
+        let sill = if door.is_some() { 0.07 * tall } else { 0.0 };
         // Two towers beside the door carry the ones above it.
         for side in [-1.0, 1.0] {
             let half = 0.5 * (hw - 0.5 * passage);
@@ -37,21 +42,23 @@ impl Kit<'_> {
                 kit.guardian(0.2 * tall, masonry);
             }
         }
-        self.block(vec3(-0.5 * passage - 0.02, head * 0.86, -hd * 0.94), vec3(0.5 * passage + 0.02, head + 0.05 * tall, hd * 0.94), body);
-        self.block(vec3(-0.5 * passage, -0.5, -hd * 0.9), vec3(0.5 * passage, sill, hd * 0.9), foot);
-        let across = 0.5 * passage;
-        for (from, to) in [(vec2(-across, -hd * 0.3), vec2(across, -hd * 0.3)), (vec2(across, hd * 0.3), vec2(-across, hd * 0.3))] {
-            let opening = Opening::new(across, passage, 0.0, head * 0.86 - sill, Fill::Door(door));
-            self.wall(&Wall { from, to, low: sill, high: head * 0.86, paint: door, shade: Shade::default(), thick: 0.0 }, &[opening]);
-        }
-        // Stairs between low walls.
-        let count = (sill / 0.17).round().max(2.0);
-        let run = count * 0.3;
-        self.steps(0.0, passage * 1.5, -hd * 0.98, [0.0, sill], trim);
-        if self.sees(0.3) {
-            for side in [-1.0, 1.0] {
-                let x = side * (passage * 0.75 + 0.13);
-                self.block(vec3(x - 0.12, -0.4, -hd - run), vec3(x + 0.12, sill * 0.75, -hd), trim);
+        self.block_shaded(vec3(-0.5 * passage - 0.02, head * 0.86, -hd * 0.94), vec3(0.5 * passage + 0.02, head + 0.05 * tall, hd * 0.94), body, [0.75, 1.0], door.is_none());
+        if let Some(door) = door {
+            self.block(vec3(-0.5 * passage, -0.5, -hd * 0.9), vec3(0.5 * passage, sill, hd * 0.9), foot);
+            let across = 0.5 * passage;
+            for (from, to) in [(vec2(-across, -hd * 0.3), vec2(across, -hd * 0.3)), (vec2(across, hd * 0.3), vec2(-across, hd * 0.3))] {
+                let opening = Opening::new(across, passage, 0.0, head * 0.86 - sill, Fill::Door(door));
+                self.wall(&Wall { from, to, low: sill, high: head * 0.86, paint: door, shade: Shade::default(), thick: 0.0 }, &[opening]);
+            }
+            // Stairs between low walls.
+            let count = (sill / 0.17).round().max(2.0);
+            let run = count * 0.3;
+            self.steps(0.0, passage * 1.5, -hd * 0.98, [0.0, sill], trim);
+            if self.sees(0.3) {
+                for side in [-1.0, 1.0] {
+                    let x = side * (passage * 0.75 + 0.13);
+                    self.block(vec3(x - 0.12, -0.4, -hd - run), vec3(x + 0.12, sill * 0.75, -hd), trim);
+                }
             }
         }
         // The face of a spirit above the door keeps evil out.
@@ -94,11 +101,21 @@ impl Kit<'_> {
                 let mut kit = self.little();
                 for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                     let at = vec3(reach.x * sx, low + high, reach.y * sz);
-                    kit.leaf(at, vec2(sx, sz).normalize(), 0.75 * unit, trim);
+                    let out = vec2(sx, sz).normalize();
+                    if unit > 0.6 {
+                        kit.crest(at - vec3(sx, 0.0, sz) * 0.14 * unit, out, 0.62 * unit, trim);
+                    } else {
+                        kit.leaf(at, out, 0.75 * unit, trim);
+                    }
                 }
                 if kit.near() {
                     for z in [-1.0, 1.0] {
-                        kit.leaf(vec3(0.0, low + high * 0.95, reach.y * z), vec2(0.0, z), 0.9 * unit, trim);
+                        let at = vec3(0.0, low + high * 0.95, reach.y * z);
+                        if unit > 0.6 {
+                            kit.crest(at, vec2(0.0, z), 0.8 * unit, trim);
+                        } else {
+                            kit.leaf(at, vec2(0.0, z), 0.9 * unit, trim);
+                        }
                     }
                 }
             }
@@ -112,7 +129,7 @@ impl Kit<'_> {
     }
 
     /// A stout figure on a pedestal, with a club, a crown and a cloth around it.
-    fn guardian(&mut self, tall: f32, masonry: &Masonry) {
+    pub fn guardian(&mut self, tall: f32, masonry: &Masonry) {
         let trim = masonry.trim;
         let base = 0.38 * tall;
         let half = Vec2::splat(0.17 * tall);
@@ -126,7 +143,9 @@ impl Kit<'_> {
         let squares = Paint::new(look::CLOTH, [236, 234, 228]).with([1, 0, 0]);
         self.lathe(up(0.0), &[(0.24 * s, 0.0), (0.27 * s, 0.10 * s), (0.25 * s, 0.30 * s)], sides, squares);
         self.lathe(up(0.28), &[(0.23 * s, 0.0), (0.26 * s, 0.10 * s), (0.22 * s, 0.24 * s), (0.10 * s, 0.32 * s)], sides, trim);
-        self.lathe(up(0.58), &[(0.09 * s, 0.0), (0.15 * s, 0.06 * s), (0.16 * s, 0.15 * s), (0.12 * s, 0.23 * s), (0.18 * s, 0.25 * s), (0.14 * s, 0.31 * s), (0.07 * s, 0.38 * s), (0.0, 0.46 * s)], sides, trim);
+        self.lathe(up(0.58), &[(0.08, 0.0), (0.12, 0.05), (0.135, 0.12), (0.12, 0.19)].map(|(r, y)| (r * s, y * s)), sides, trim);
+        let crown = [(0.125, 0.0), (0.155, 0.02), (0.155, 0.05), (0.115, 0.07), (0.13, 0.10), (0.085, 0.13), (0.10, 0.16), (0.055, 0.19), (0.065, 0.215), (0.02, 0.25), (0.0, 0.32)];
+        self.lathe(up(0.75), &crown.map(|(r, y)| (r * s, y * s)), sides, trim);
         if self.near() {
             let mut kit = self.little();
             for side in [-1.0, 1.0] {
@@ -138,6 +157,80 @@ impl Kit<'_> {
             }
             let hand = up(0.30) + vec3(0.20 * s, 0.0, -0.26 * s);
             kit.tube(&[hand - Vec3::Y * 0.28 * s, hand + Vec3::Y * 0.34 * s], &[0.03 * s, 0.065 * s], 7, trim);
+            for side in [-1.0, 1.0] {
+                let ball = [(0.0, -0.026), (0.024, -0.012), (0.024, 0.012), (0.0, 0.026)].map(|(r, y)| (r * s, y * s));
+                kit.lathe(up(0.70) + vec3(side * 0.05 * s, 0.0, -0.125 * s), &ball, 6, trim);
+                kit.leaf(up(0.77) + vec3(side * 0.09 * s, 0.0, -0.10 * s), vec2(side * 0.7, -0.7), 0.13 * s, trim);
+            }
+            kit.lathe(up(0.665) + vec3(0.0, 0.0, -0.135 * s), &[(0.0, -0.03 * s), (0.03 * s, -0.01 * s), (0.0, 0.035 * s)], 6, trim);
+        }
+    }
+
+    /// A seated giant with a club and bulging eyes, as they guard the ways to
+    /// palaces and temples. Its pedestal stands on the origin.
+    pub fn giant(&mut self, tall: f32, masonry: &Masonry) {
+        let base = 0.32 * tall;
+        self.pedestal(Vec2::splat(0.27 * tall), base, masonry);
+        if !self.sees(0.4 * tall) {
+            return;
+        }
+        let h = 0.68 * tall;
+        let stone = masonry.trim.shaded(1.1);
+        let sides = self.sides(14);
+        let few = self.sides(10);
+        let at = |x: f32, y: f32, z: f32| vec3(x * h, base + y * h, z * h);
+        let turned = |profile: &[(f32, f32)]| -> Vec<(f32, f32)> { profile.iter().map(|it| (it.0 * h, it.1 * h)).collect() };
+        // Hips in a cloth of black and white squares, a round belly, broad shoulders.
+        let squares = Paint::new(look::CLOTH, [236, 234, 228]).with([1, 0, 0]);
+        self.lathe(at(0.0, 0.0, 0.0), &turned(&[(0.27, 0.0), (0.315, 0.05), (0.30, 0.15), (0.25, 0.23)]), sides, squares);
+        self.lathe(at(0.0, 0.20, -0.01), &turned(&[(0.23, 0.0), (0.275, 0.05), (0.28, 0.12), (0.24, 0.20), (0.245, 0.27), (0.235, 0.33), (0.16, 0.39), (0.09, 0.42)]), sides, stone);
+        // One knee is up, the other leg lies folded.
+        for (line, thick) in [
+            (vec![at(-0.12, 0.11, -0.06), at(-0.21, 0.22, -0.26), at(-0.235, 0.29, -0.36), at(-0.235, 0.22, -0.40), at(-0.225, 0.04, -0.35)], vec![0.115, 0.115, 0.095, 0.085, 0.066]),
+            (vec![at(-0.225, 0.035, -0.28), at(-0.235, 0.035, -0.50)], vec![0.062, 0.045]),
+            (vec![at(0.12, 0.11, -0.05), at(0.24, 0.10, -0.24), at(0.27, 0.085, -0.36), at(0.24, 0.06, -0.30), at(0.10, 0.05, -0.33)], vec![0.12, 0.115, 0.09, 0.075, 0.055]),
+            // Arms: one hand on the knee, the other one holds the club.
+            (vec![at(-0.20, 0.555, 0.0), at(-0.335, 0.47, -0.05), at(-0.36, 0.38, -0.16), at(-0.255, 0.365, -0.33)], vec![0.078, 0.080, 0.062, 0.050]),
+            (vec![at(0.20, 0.555, 0.0), at(0.345, 0.47, -0.04), at(0.385, 0.38, -0.12), at(0.325, 0.43, -0.27)], vec![0.078, 0.080, 0.062, 0.052]),
+            (vec![at(0.33, 0.30, -0.33), at(0.33, 0.60, -0.265), at(0.335, 0.84, -0.21), at(0.335, 0.90, -0.195)], vec![0.026, 0.042, 0.075, 0.03]),
+        ] {
+            let thick: Vec<f32> = thick.iter().map(|it| it * h).collect();
+            self.tube(&line, &thick, few, stone);
+        }
+        let ball = |kit: &mut Self, middle: Vec3, r: f32| {
+            let shape = [(0.0, -1.0), (0.62, -0.78), (0.95, -0.32), (0.95, 0.32), (0.62, 0.78), (0.0, 1.0)];
+            kit.lathe(middle, &shape.map(|(a, b)| (a * r * h, b * r * h)), few, stone);
+        };
+        for (x, y, z, r) in [(-0.21, 0.555, 0.0, 0.088), (0.21, 0.555, 0.0, 0.088), (-0.25, 0.365, -0.34, 0.056), (0.33, 0.43, -0.285, 0.060), (0.0, 0.725, -0.02, 0.142)] {
+            ball(self, at(x, y, z), r);
+        }
+        // Long hair falls down its back.
+        self.tube(&[at(0.0, 0.80, 0.07), at(0.0, 0.64, 0.155), at(0.0, 0.42, 0.20), at(0.0, 0.26, 0.24)], &[0.11 * h, 0.14 * h, 0.12 * h, 0.05 * h], few, stone.shaded(0.9));
+        self.at(at(0.0, 0.645, -0.085), 0.0).face_of_stone(0.50 * h, stone, stone.shaded(1.12));
+        // A crown in tiers, with leaves around it, and a heavy necklace.
+        let crown = [(0.140, 0.0), (0.168, 0.015), (0.168, 0.042), (0.125, 0.055), (0.142, 0.085), (0.095, 0.105), (0.112, 0.132), (0.068, 0.150), (0.080, 0.172), (0.034, 0.195), (0.040, 0.212), (0.0, 0.262)];
+        self.lathe(at(0.0, 0.805, -0.01), &turned(&crown), sides, stone);
+        if self.sees(0.3) {
+            for leaf in 0..9 {
+                let angle = (-190.0 + 25.0 * leaf as f32).to_radians();
+                let way = Vec2::from_angle(angle);
+                let place = at(0.15 * way.x, 0.825, -0.01 + 0.15 * way.y);
+                self.leaf(place, way, (0.13 - 0.004 * (leaf as f32 - 4.0).abs()) * h, stone);
+            }
+            for (y, r, thick) in [(0.585, 0.165, 0.026), (0.545, 0.215, 0.020)] {
+                let ring: Vec<Vec3> = (0..=14).map(|it| {
+                    let way = Vec2::from_angle(it as f32 / 14.0 * std::f32::consts::TAU);
+                    at(way.x * r, y - 0.035 * (0.5 - 0.5 * way.y), -0.01 + way.y * r)
+                }).collect();
+                self.tube(&ring, &[thick * h], self.sides(7), stone.shaded(1.12));
+            }
+            for (x, y, z, r) in [(-0.335, 0.47, -0.05, 0.088), (0.345, 0.47, -0.04, 0.088)] {
+                let ring: Vec<Vec3> = (0..=10).map(|it| {
+                    let way = Vec2::from_angle(it as f32 / 10.0 * std::f32::consts::TAU) * r;
+                    at(x + way.x, y - 0.4 * way.x.abs(), z + way.y)
+                }).collect();
+                self.tube(&ring, &[0.018 * h], self.sides(6), stone.shaded(1.12));
+            }
         }
     }
 
@@ -350,9 +443,11 @@ pub fn hall(kit: &mut Kit<'_>, lot: &Lot) {
     kit.yard(lot, Paint::new(look::PAVERS, [154, 146, 134]).aged(0.5));
     let front = 0.35;
     let gate = 1.6;
-    kit.fence_in(lot, 1.8, masonry);
-    kit.compound_wall(vec2(-half + 0.1, front), vec2(-gate - 1.5, front), 1.1, masonry, true);
-    kit.compound_wall(vec2(gate + 1.5, front), vec2(half - 0.1, front), 1.1, masonry, true);
+    if !lot.in_park {
+        kit.fence_in(lot, 1.8, masonry);
+        kit.compound_wall(vec2(-half + 0.1, front), vec2(-gate - 1.5, front), 1.1, masonry, true);
+        kit.compound_wall(vec2(gate + 1.5, front), vec2(half - 0.1, front), 1.1, masonry, true);
+    }
     kit.at(vec3(0.0, 0.0, front + 0.2), 0.0).split_gate(gate * 2.0, 4.2, masonry);
     kit.ramp(lot, -1.6, 1.6);
     let side = plan.sign();

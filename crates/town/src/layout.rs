@@ -37,6 +37,8 @@ pub struct Lot {
     pub manner: Manner,
     /// It lies at an alley behind other houses.
     pub inner: bool,
+    /// It stands on the lawn of a park, and needs no walls around it.
+    pub in_park: bool,
     /// How far it is from its front to the edge of the road, in metres.
     pub verge: f32,
     /// Counts the signs along its street, so that each lot gets others than those
@@ -230,6 +232,7 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             uphill: (land.summit - building.place).normalize_or(Vec2::NEG_Y),
             manner: Manner { tradition: 0.6, floors: 3.0, urban: 0.5, mess: 0.4, signs: 0.5 },
             inner: false,
+            in_park: false,
             verge: 1.8,
             hand: building.seed.wrapping_mul(31) % 997,
         };
@@ -243,6 +246,11 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             lot.street = front.map_or(lot.level, |near| near.station.height);
         }
         taken.take(lot);
+    }
+    for index in 0..taken.lots.len() {
+        let lot = taken.lots[index];
+        let around = |it: &Lot| it.kind == BuildingKind::Park && it.distance(lot.middle()) < 0.0;
+        taken.lots[index].in_park = !lot.kind.is_green() && taken.lots.iter().any(around);
     }
     if scene.towns.iter().all(|town| !town.visible || town.density <= 0.0) {
         return taken;
@@ -315,6 +323,7 @@ impl Side {
             uphill: Vec2::NEG_Y,
             manner: Manner { tradition: 0.5, floors: 2.0, urban: 0.5, mess: 0.5, signs: 0.5 },
             inner: false,
+            in_park: false,
             verge: setback(way) + behind,
             hand: 0,
         }
@@ -643,7 +652,7 @@ fn fitting(kind: BuildingKind, lot: &Lot) -> BuildingKind {
         Shophouses if fits(8.0, 11.0) => Shophouses,
         House if fits(9.0, 12.5) => House,
         Compound | Villa | Guesthouse | Office | MiniMart if fits(9.0, 12.5) => House,
-        Temple | Hall | TollGate | Billboard | Warung => kind,
+        Temple | Hall | TollGate | Billboard | Warung | Monument | Park | Field | Square => kind,
         Unfinished if fits(9.0, 12.5) => Unfinished,
         _ => Cottage,
     }

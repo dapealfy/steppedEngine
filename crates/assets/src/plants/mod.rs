@@ -2,6 +2,8 @@
 //! of every form for further away.
 
 mod banana;
+mod column;
+mod frangipani;
 mod grass;
 mod palm;
 mod rice;
@@ -12,6 +14,8 @@ mod tree;
 use glam::vec3;
 
 pub use banana::banana;
+pub use column::column_tree;
+pub use frangipani::frangipani;
 pub use grass::{grass, turf};
 pub use palm::coconut_palm;
 pub use rice::rice;

@@ -64,6 +64,11 @@ impl Kit<'_> {
 
     /// A small leaf that bends up and outwards, as on every corner of a temple.
     pub fn leaf(&mut self, from: Vec3, out: Vec2, size: f32, paint: Paint) {
+        self.broad_leaf(from, out, size, 1.0, paint);
+    }
+
+    /// The same, so many times as wide and as thick.
+    fn broad_leaf(&mut self, from: Vec3, out: Vec2, size: f32, broad: f32, paint: Paint) {
         let out = vec3(out.x, 0.0, out.y);
         let aside = vec3(-out.z, 0.0, out.x);
         // Its spine, and how wide and how thick it is there.
@@ -77,8 +82,8 @@ impl Kit<'_> {
             let along = (b - a).normalize_or(Vec3::Y);
             let face = aside.cross(along).normalize_or(out);
             let face = if face.dot(out) < 0.0 { -face } else { face };
-            let (wa, ta) = (spine[index].2 * size, spine[index].3 * size);
-            let (wb, tb) = (spine[index + 1].2 * size, spine[index + 1].3 * size);
+            let (wa, ta) = (spine[index].2 * size * broad, spine[index].3 * size * broad);
+            let (wb, tb) = (spine[index + 1].2 * size * broad, spine[index + 1].3 * size * broad);
             // Two faces that meet in a ridge in front, and a flat back.
             let (fa, fb) = (a + face * ta, b + face * tb);
             for side in [-1.0, 1.0] {
@@ -92,6 +97,24 @@ impl Kit<'_> {
                 b - aside * wb * 0.5,
             ];
             self.face(back, -face, 0.7, paint);
+        }
+    }
+
+    /// A stout ornament of three leaves on a small foot, for the corners of large
+    /// gates.
+    pub fn crest(&mut self, from: Vec3, out: Vec2, size: f32, paint: Paint) {
+        let aside = vec2(-out.y, out.x);
+        self.post(from - Vec3::Y * 0.04 * size, vec3(0.62, 0.22, 0.62) * size, paint);
+        let foot = from + Vec3::Y * 0.14 * size;
+        let lobes: &[(f32, f32, f32)] = if self.near() {
+            &[(0.0, 0.92, 1.9), (0.34, 0.62, 1.6), (-0.34, 0.62, 1.6)]
+        } else {
+            &[(0.0, 0.92, 1.9)]
+        };
+        for &(shift, tall, wide) in lobes {
+            let way = (out + aside * shift * 1.6).normalize();
+            let place = foot + vec3(aside.x, 0.0, aside.y) * shift * 0.5 * size + vec3(out.x, 0.0, out.y) * 0.08 * size;
+            self.broad_leaf(place, way, tall * size, wide, paint);
         }
     }
 

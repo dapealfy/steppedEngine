@@ -572,6 +572,61 @@ impl<'a> Kit<'a> {
         }
     }
 
+    /// A smooth surface: `at` gives a place for every two shares from 0 to 1, over
+    /// so many faces across and along. It is seen from the side that `out` points
+    /// to, and `size` is how large it is in metres, for its picture.
+    pub fn surface(
+        &mut self,
+        [across, along]: [usize; 2],
+        size: Vec2,
+        at: &dyn Fn(f32, f32) -> Vec3,
+        out: &dyn Fn(Vec3) -> Vec3,
+        open: f32,
+        paint: Paint,
+    ) {
+        const NEAR: f32 = 0.01;
+        let first = self.mesh.corners.len() as u32;
+        for row in 0..=along {
+            for column in 0..=across {
+                let (u, v) = (column as f32 / across as f32, row as f32 / along as f32);
+                let place = at(u, v);
+                let sideways = at((u + NEAR).min(1.0), v) - at((u - NEAR).max(0.0), v);
+                let onwards = at(u, (v + NEAR).min(1.0)) - at(u, (v - NEAR).max(0.0));
+                let way = out(place);
+                let normal = sideways.cross(onwards).normalize_or(way);
+                let normal = if normal.dot(way) < 0.0 { -normal } else { normal };
+                self.corner(place, normal, vec2(u, v) * size, open, paint);
+            }
+        }
+        let row = across as u32 + 1;
+        for line in 0..along as u32 {
+            for column in 0..across as u32 {
+                let a = first + line * row + column;
+                let (b, c, d) = (a + 1, a + row, a + row + 1);
+                self.triangle([a, b, d]);
+                self.triangle([a, d, c]);
+            }
+        }
+    }
+
+    /// A flat face with any outline that can be seen whole from its middle.
+    pub fn fan(&mut self, outline: &[Vec3], out: Vec3, open: f32, paint: Paint) {
+        let middle = outline.iter().copied().sum::<Vec3>() / outline.len() as f32;
+        for (index, &from) in outline.iter().enumerate() {
+            self.tri([middle, from, outline[(index + 1) % outline.len()]], out, open, paint);
+        }
+    }
+
+    /// How many sides something large and round needs, if up close it has `near`.
+    pub fn round(&self, near: usize) -> usize {
+        match self.detail {
+            Detail::Near => near,
+            Detail::Middle => (near * 3 / 5).max(8),
+            Detail::Far => (near / 3).max(8),
+            Detail::Distant => (near / 5).max(6),
+        }
+    }
+
     /// A shape turned on a lathe: pairs of a radius and a height, from the bottom up.
     pub fn lathe(&mut self, foot: Vec3, profile: &[(f32, f32)], sides: usize, paint: Paint) {
         let first = self.mesh.corners.len() as u32;

@@ -59,11 +59,13 @@ const fn built_in(key: &'static str, name: &'static str, group: Group, density: 
     }
 }
 
-pub const BUILT_IN: [BuiltIn; 20] = [
+pub const BUILT_IN: [BuiltIn; 22] = [
     built_in("canopy_tree", "Rainforest giant", Group::Trees, 60.0),
     built_in("round_tree", "Round tree", Group::Trees, 110.0),
     built_in("slim_tree", "Young tree", Group::Trees, 200.0),
     built_in("coconut_palm", "Coconut palm", Group::Trees, 80.0),
+    built_in("column_tree", "Mast tree", Group::Trees, 250.0),
+    built_in("frangipani", "Frangipani", Group::Trees, 120.0),
     built_in("banana", "Banana plant", Group::Trees, 250.0),
     built_in("sapling", "Sapling", Group::Plants, 600.0),
     built_in("taro", "Elephant ears", Group::Plants, 900.0),

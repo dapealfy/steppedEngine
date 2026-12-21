@@ -153,7 +153,10 @@ struct Growth {
     most_uses: u32,
     square: u32,
     plantings: u32,
-    _pad: [u32; 3],
+    /// The first form of the turf that lawns are made of, and how many there are.
+    turf: u32,
+    turves: u32,
+    _pad: u32,
 }
 
 /// A small picture of an asset for the interface.
@@ -694,7 +697,9 @@ impl Plants {
             most_uses: MOST_USES,
             square: self.models.square,
             plantings: self.shown.len() as u32,
-            _pad: [0; 3],
+            turf: self.models.forms.iter().position(|it| it.asset == "turf").unwrap_or(0) as u32,
+            turves: self.models.forms.iter().filter(|it| it.asset == "turf").count() as u32,
+            _pad: 0,
         }
     }
 
@@ -1512,6 +1517,7 @@ impl Passes {
                 include_str!("../../core/src/terrain/pieces.wgsl"),
                 include_str!("shaders/growth.wgsl"),
                 include_str!("shaders/lookup.wgsl"),
+                include_str!("shaders/lots.wgsl"),
                 include_str!("shaders/paddies.wgsl"),
                 include_str!("shaders/grow.wgsl"),
             ),

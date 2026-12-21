@@ -2,8 +2,9 @@
 //! city, seven small towns, the roads between them and a highway across the
 //! bay. The island has them built in, from the file that this writes:
 //! `cargo run --release -p studio-core --example draft_roads`
-//! Run it again after the ground of the island has changed. With `-- highway` or
-//! `-- shortcut` it only lays that anew, and leaves everything else as it is.
+//! Run it again after the ground of the island has changed. With `-- highway`,
+//! `-- shortcut` or `-- renon` it only lays that anew, and leaves everything else
+//! as it is.
 //! `-- rivers` gives the rivers new heights, and their bridges with them, and
 //! `-- lift` raises roads above the level land that they cross.
 
@@ -46,13 +47,13 @@ const TOWNS: [Town; 8] = [
         seed: 4,
         streets: &[
             "Jalan Gajah Mada",
-            "Jalan Sudirman",
+            "Jalan Raya Puputan",
             "Jalan Diponegoro",
             "Jalan Teuku Umar",
             "Jalan Hayam Wuruk",
             "Jalan Imam Bonjol",
-            "Jalan Hasanuddin",
-            "Jalan Kartini",
+            "Jalan Kusuma Atmaja",
+            "Jalan Juanda",
             "Jalan Veteran",
             "Jalan Surapati",
             "Jalan Sumatra",
@@ -588,6 +589,39 @@ impl Draft {
 
 const SHORTCUT: &str = "Jalan Shortcut Canggu";
 
+/// The streets of the government's quarter, and the lanes in its park, with
+/// their widths and the places they run through.
+type Laid = (&'static str, RoadKind, f32, &'static [(f32, f32)]);
+const RENON: [Laid; 21] = {
+    use RoadKind::{Lane, Street};
+    [
+        ("Jalan Basuki Rahmat", Street, 16.6, &[(401.5, 702.0), (490.0, 702.0), (578.0, 702.0), (666.0, 702.0), (755.5, 702.0)]),
+        ("Jalan Cok Agung Tresna", Street, 9.0, &[(402.0, 566.0), (490.0, 566.0), (578.0, 566.0), (666.0, 566.0), (756.0, 566.0), (840.0, 567.0), (925.0, 569.0), (1006.0, 572.0)]),
+        ("Jalan Moh. Yamin", Street, 9.0, &[(1006.0, 572.0), (1006.0, 640.0), (1006.0, 720.0), (1006.0, 806.0), (1006.0, 900.0), (1008.0, 978.0)]),
+        ("Jalan Dokter Muwardi", Street, 7.6, &[(755.5, 806.0), (820.0, 806.0), (884.0, 806.0), (945.0, 806.0), (1006.0, 806.0)]),
+        ("Jalan Puputan", Street, 7.0, &[(755.0, 900.0), (820.0, 900.0), (884.0, 900.0), (945.0, 900.0), (1006.0, 900.0)]),
+        ("Gang Puputan 1", Lane, 4.6, &[(884.0, 806.0), (884.0, 853.0), (884.0, 900.0), (883.0, 946.0), (881.0, 992.0)]),
+        ("Gang Puputan 2", Lane, 4.6, &[(945.0, 806.0), (945.0, 853.0), (945.0, 900.0), (944.0, 970.0), (943.0, 1038.0)]),
+        ("Gang Renon", Lane, 4.6, &[(884.0, 567.8), (884.0, 640.0), (884.0, 720.0), (884.0, 806.0)]),
+        // Across the park and around it.
+        ("Jalan Taman Renon", Lane, 5.0, &[(401.0, 868.0), (490.0, 868.0), (578.0, 868.0), (666.0, 868.0), (755.0, 868.0)]),
+        ("Jalan Monumen", Lane, 6.4, &[(578.0, 1093.5), (578.0, 1065.0), (578.0, 1037.0)]),
+        ("Jalan Monumen Barat", Lane, 5.0, &[(400.0, 947.0), (440.0, 947.0), (479.5, 947.0)]),
+        ("Jalan Monumen Timur", Lane, 5.0, &[(755.0, 947.0), (715.0, 947.0), (676.5, 947.0)]),
+        ("Jalan Taman Barat", Lane, 3.0, &[(464.0, 868.0), (464.0, 947.0), (464.0, 1053.0)]),
+        ("Jalan Taman Timur", Lane, 3.0, &[(692.0, 868.0), (692.0, 947.0), (692.0, 1053.0)]),
+        ("Jalan Lapangan Barat", Lane, 3.0, &[(486.0, 716.0), (486.0, 790.0), (486.0, 868.0)]),
+        ("Jalan Lapangan Timur", Lane, 3.0, &[(670.0, 716.0), (670.0, 790.0), (670.0, 868.0)]),
+        ("Lintasan Lari Selatan", Lane, 3.2, &[(425.0, 868.0), (425.0, 950.0), (425.0, 1028.0), (430.0, 1045.0), (447.0, 1052.0), (520.0, 1053.0), (578.0, 1053.5), (636.0, 1053.0), (709.0, 1052.0), (726.0, 1045.0), (731.0, 1028.0), (731.0, 950.0), (731.0, 868.0)]),
+        ("Lintasan Lari Utara", Lane, 3.2, &[(425.0, 868.0), (425.0, 800.0), (425.0, 740.0), (430.0, 723.0), (447.0, 716.0), (520.0, 716.0), (578.0, 716.0), (636.0, 716.0), (709.0, 716.0), (726.0, 723.0), (731.0, 740.0), (731.0, 800.0), (731.0, 868.0)]),
+        // Half a circle in front of the governor's office.
+        ("Jalan Kantor Gubernur", Lane, 6.0, &[(524.0, 702.0), (526.0, 678.0), (537.0, 657.0), (555.0, 643.0), (578.0, 638.0), (601.0, 643.0), (619.0, 657.0), (630.0, 678.0), (632.0, 702.0)]),
+        // The avenues beside the park are straight. South of it they go on as they were.
+        ("Jalan Kusuma Atmaja", Street, 14.0, &[(402.0, 566.0), (402.0, 634.0), (401.5, 702.0), (401.0, 771.0), (401.0, 822.0), (401.0, 875.0), (400.5, 925.0), (400.0, 975.0), (399.5, 1025.0)]),
+        ("Jalan Juanda", Street, 14.0, &[(756.0, 566.0), (756.0, 634.0), (755.5, 702.0), (755.5, 806.0), (755.0, 868.0), (755.0, 947.0), (754.5, 993.0), (754.0, 1039.0)]),
+    ]
+};
+
 /// The names of everything that belongs to the highway, also of what an older
 /// draft of it had.
 const HIGHWAY: [&str; 10] = [
@@ -1010,6 +1044,10 @@ impl Draft {
     /// Raises the roads between towns onto a low embankment wherever the land is
     /// level enough for rice, so that no field floods them.
     fn lift_roads(&mut self) {
+        self.lift(&|_| true);
+    }
+
+    fn lift(&mut self, wanted: &dyn Fn(&str) -> bool) {
         let ease = |low: f32, high: f32, at: f32| {
             let t = ((at - low) / (high - low)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
@@ -1018,10 +1056,13 @@ impl Draft {
             let road = &self.roads[index];
             let above = match road.kind {
                 RoadKind::Main => 1.1,
-                RoadKind::Lane if !road.name.starts_with("Gang") => 0.85,
+                RoadKind::Lane if !in_town(&road.name) => 0.85,
                 RoadKind::Street if road.name == SHORTCUT => 0.6,
                 _ => continue,
             };
+            if !wanted(&road.name) {
+                continue;
+            }
             let course = road.course();
             let mut points = road.points.clone();
             let mut most = 0.0_f32;
@@ -1126,6 +1167,68 @@ impl Draft {
     }
 }
 
+impl Draft {
+    /// The quarter of the government in the east of the capital: a park between
+    /// four avenues, the offices north of it, and small streets beside it.
+    fn renon(&mut self) {
+        fn called<'a>(roads: &'a mut [Road], name: &str) -> Option<&'a mut Road> {
+            roads.iter_mut().find(|it| it.name == name)
+        }
+        // Streets that ran where the park is now end at its avenues.
+        let cut = |roads: &mut Vec<Road>, name: &str, kept: fn(Vec2) -> bool, end: Option<(f32, f32)>| {
+            let road = called(roads, name).unwrap_or_else(|| panic!("there is no {name}"));
+            let first = kept(road.points[0].place);
+            road.points.retain(|it| kept(it.place));
+            if let Some(end) = end {
+                let end = RoadPoint { place: end.into(), height: 0.0, bridge: false };
+                let last = if first { road.points.len() } else { 0 };
+                road.points.insert(last, end);
+            }
+        };
+        cut(&mut self.roads, "Jalan Gajah Mada", |it| it.x < 395.0, Some((401.0, 771.0)));
+        cut(&mut self.roads, "Jalan Surapati", |it| it.x < 395.0, Some((401.5, 692.0)));
+        cut(&mut self.roads, "Gang 1, Denpasar", |it| it.x < 395.0, Some((401.0, 875.0)));
+        cut(&mut self.roads, "Jalan Melati", |it| it.x > 760.0, Some((754.5, 993.0)));
+        cut(&mut self.roads, "Gang 7, Denpasar", |it| it.y > 1088.0, None);
+        self.roads.retain(|it| it.name != "Jalan Nakula");
+        for (name, kind, width, places) in RENON {
+            let points = places.iter().map(|&place| RoadPoint { place: place.into(), height: 0.0, bridge: false });
+            if let Some(old) = called(&mut self.roads, name) {
+                (old.kind, old.width) = (kind, width);
+                // An avenue goes on as it was, south of the park.
+                let south = places.iter().map(|it| it.1).fold(f32::MIN, f32::max) + 20.0;
+                old.points.retain(|it| it.place.y > south);
+                old.points.splice(0..0, points);
+                continue;
+            }
+            let mut road = Road::new(kind, points.collect());
+            (road.name, road.width) = (name.into(), width);
+            road.wear = if kind == RoadKind::Lane { 0.3 } else { 0.35 };
+            self.add(road);
+        }
+        // Everything follows the ground, which was levelled there.
+        const MIDDLE: Vec2 = vec2(590.0, 845.0);
+        const REACH: f32 = 540.0;
+        let mut roads = std::mem::take(&mut self.roads);
+        for road in roads.iter_mut().filter(|it| it.kind != RoadKind::Highway) {
+            let bridges: Vec<bool> = road.points.iter().map(|it| it.bridge).collect();
+            for (index, point) in road.points.iter_mut().enumerate() {
+                let bridge = bridges[index] || (index > 0 && bridges[index - 1]);
+                if !bridge && point.place.distance(MIDDLE) < REACH {
+                    point.height = self.level(point.place);
+                }
+            }
+        }
+        self.roads = roads;
+        self.lift(&|name| name == "Jalan Raya Amlapura");
+    }
+}
+
+/// Whether a lane lies between houses or in the park, where nobody grows rice.
+fn in_town(lane: &str) -> bool {
+    lane.starts_with("Gang") || RENON.iter().any(|it| it.0 == lane)
+}
+
 fn at(x: f32, z: f32) -> Gate {
     Gate {
         place: vec2(x, z),
@@ -1162,6 +1265,7 @@ fn main() {
         let (gone, lay): (&[&str], fn(&mut Draft)) = match part.as_str() {
             "highway" => (&HIGHWAY, Draft::highway),
             "shortcut" => (&[SHORTCUT], Draft::shortcut),
+            "renon" => (&[], Draft::renon),
             "rivers" => (&[], Draft::lower_rivers),
             "lift" => (&[], Draft::lift_roads),
             _ => panic!("there is no part called {part}"),
@@ -1328,6 +1432,7 @@ fn main() {
 
     draft.highway();
     draft.shortcut();
+    draft.renon();
     draft.write();
 }
 

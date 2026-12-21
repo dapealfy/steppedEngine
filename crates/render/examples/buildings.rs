@@ -2,13 +2,16 @@
 //! `cargo run --release -p studio-render --example buildings -- sheet.png`
 //! shows one of each kind. A kind behind that, such as `compound`, shows several
 //! of it, `--seed 5` begins with another number, `--street` stands closer, at the
-//! height of someone walking by, and `--above` looks down on them.
+//! height of someone walking by, and `--above` looks down on them. With one or
+//! more `--from X,Y,Z,X,Y,Z` only the first is shown, from those places, looking
+//! at the places behind them: metres from its middle to the east, up and south.
+//! `--size 60x40` gives them so much land.
 
 use std::fs::File;
 use std::io::BufWriter;
 use std::sync::Arc;
 
-use glam::{uvec2, vec2, vec3};
+use glam::{Vec3, uvec2, vec2, vec3};
 use studio_core::{Building, BuildingKind, Gpu, Id, Network, Scene, Sun, Terrain};
 use studio_render::{Camera, Renderer, View, World};
 
@@ -18,10 +21,24 @@ fn main() {
     let mut arguments = std::env::args().skip(1);
     let file = arguments.next().unwrap_or_else(|| "buildings.png".into());
     let (mut kind, mut seed, mut street, mut above, mut count) = (None, 1, false, false, 6);
+    let mut views: Vec<(Vec3, Vec3)> = Vec::new();
+    let mut land: Option<(f32, f32)> = None;
     while let Some(word) = arguments.next() {
         match word.as_str() {
             "--seed" => seed = arguments.next().and_then(|it| it.parse().ok()).expect("a number"),
             "--count" => count = arguments.next().and_then(|it| it.parse().ok()).expect("a number"),
+            "--from" => {
+                let text = arguments.next().unwrap_or_default();
+                let numbers: Vec<f32> = text.split(',').filter_map(|it| it.trim().parse().ok()).collect();
+                assert_eq!(numbers.len(), 6, "--from needs six numbers");
+                views.push((Vec3::from_slice(&numbers), Vec3::from_slice(&numbers[3..])));
+                count = 1;
+            }
+            "--size" => {
+                let text = arguments.next().unwrap_or_default();
+                let (width, depth) = text.split_once('x').expect("--size needs WIDTHxDEPTH");
+                land = Some((width.parse().expect("a number"), depth.parse().expect("a number")));
+            }
             "--street" => street = true,
             "--above" => above = true,
             name => {
@@ -44,6 +61,7 @@ fn main() {
         let place = vec2(-380.0 + 190.0 * (index % 5) as f32, -300.0 + 190.0 * (index / 5) as f32);
         let mut building = Building::new(kind, place, 180.0, seed + index as u32 * 7919);
         building.id = Id(1000 + index as u32);
+        (building.width, building.depth) = land.unwrap_or((building.width, building.depth));
         shots.push((place, building.width, building.depth));
         scene.buildings.push(building);
     }
@@ -64,6 +82,9 @@ fn main() {
         println!("without textures: {problem}");
     }
     let size = uvec2(960, 640);
+    if !views.is_empty() {
+        shots = vec![shots[0]; views.len()];
+    }
     let across = if shots.len() > 4 { 3 } else { 2 };
     let rows = shots.len().div_ceil(across);
     let (width, height) = (size.x as usize * across, size.y as usize * rows);
@@ -78,6 +99,10 @@ fn main() {
         } else {
             (vec3(place.x - 0.85 * wide, 0.42 * deep + 2.0, front + 0.75 * wide + 4.0), vec3(place.x, 2.2, place.y + 0.18 * deep))
         };
+        let (eye, target) = views.get(index).map_or((eye, target), |it| {
+            let middle = vec3(place.x, 0.0, place.y);
+            (middle + it.0, middle + it.1)
+        });
         let view = View { camera: Camera::looking_at(eye, target), ..Default::default() };
         let pixels = renderer.photo(&gpu, world, &view, size, 6);
         let (column, row) = (index % across, index / across);

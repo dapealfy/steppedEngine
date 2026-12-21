@@ -67,6 +67,42 @@ pub struct TownIndex {
 pub const LAYERS: usize = RELIEFS + SIGN_PAGES + 1;
 pub const RELIEFS: usize = 16;
 
+/// The pictures of a pack, for programs that cannot read it.
+pub struct Pictures(crate::Pack<TownIndex>);
+
+impl Pictures {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let pack = crate::Pack::<TownIndex>::open(path)?;
+        if pack.about.layers.len() != LAYERS {
+            return Err(format!("{} was made by another version of the app", path.display()));
+        }
+        Ok(Self(pack))
+    }
+
+    /// The colours of a layer.
+    pub fn colours(&mut self, layer: usize) -> Result<Image, String> {
+        self.read(layer, Format::Colour)
+    }
+
+    /// The normals of one of the first layers, which have a relief.
+    pub fn normals(&mut self, layer: usize) -> Result<Image, String> {
+        let mut image = self.read(LAYERS + layer, Format::Pair)?;
+        for pixel in &mut image.pixels {
+            let [x, y] = [0, 1].map(|it| f32::from(pixel[it]) / 127.5 - 1.0);
+            let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+            *pixel = [pixel[0], pixel[1], ((z * 0.5 + 0.5) * 255.0).round() as u8, 255];
+        }
+        Ok(image)
+    }
+
+    fn read(&mut self, block: usize, format: Format) -> Result<Image, String> {
+        let side = self.0.about.side;
+        let bytes = self.0.read(block)?;
+        // The finest level comes first.
+        Ok(crate::decompress(&bytes[..format.size(side, side)], format, side, side))
+    }
+}
+
 /// Turns everything into one file that the GPU can read directly. `pictures` is
 /// where the drawn ones lie.
 pub fn prepare(

@@ -2,7 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use studio_core::{Pavement, RoadKind, Surface};
+use studio_core::{Pavement, RoadKind, Surface, Trees};
 
 use crate::calls::Point;
 
@@ -46,6 +46,23 @@ pub struct RoadLook {
     /// Metres of hedges, trees and lamps between both directions, as on a boulevard. 0 for none. It counts towards the width, so make that about 16.
     #[schemars(range(min = 0, max = 8))]
     pub median: Option<f32>,
+    /// Rows of trees on both sides: small round crowns for `shade`, tall dark `columns` as in the parks of Denpasar, or coconut `palms`. Boulevards and patterned streets have `shade` as usual.
+    pub trees: Option<TreesName>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TreesName {
+    None,
+    Shade,
+    Columns,
+    Palms,
+}
+
+impl From<TreesName> for Trees {
+    fn from(name: TreesName) -> Self {
+        Self::ALL[name as usize]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

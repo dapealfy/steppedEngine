@@ -3,6 +3,7 @@
 use std::sync::Mutex;
 use std::thread;
 
+use block_compression::decode::decompress_blocks_as_rgba8;
 use block_compression::encode::compress_rgba8;
 use block_compression::{BC7Settings, CompressionVariant};
 
@@ -92,10 +93,17 @@ fn padded(image: &Image) -> Image {
     }
 }
 
+/// The picture that was compressed, nearly as it was.
+pub fn decompress(blocks: &[u8], format: Format, width: u32, height: u32) -> Image {
+    let mut bytes = vec![0; (width * height * 4) as usize];
+    decompress_blocks_as_rgba8(format.variant(), width, height, blocks, &mut bytes);
+    let pixels = bytes.as_chunks::<4>().0.to_vec();
+    Image { width, height, pixels }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use block_compression::decode::decompress_blocks_as_rgba8;
 
     #[test]
     fn images_look_the_same_after_compression() {

@@ -74,7 +74,6 @@ impl RoadKind {
     }
 }
 
-/// A road runs through its points, in a smooth curve.
 /// What people walk on beside a road.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,6 +139,34 @@ impl Surface {
     }
 }
 
+/// What grows in rows on both sides of a road.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trees {
+    None,
+    /// Small ones with round crowns.
+    Shade,
+    /// Slim, dark columns of hanging leaves, close together, as in the parks of
+    /// the capital.
+    Columns,
+    /// Coconut palms.
+    Palms,
+}
+
+impl Trees {
+    pub const ALL: [Self; 4] = [Self::None, Self::Shade, Self::Columns, Self::Palms];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Shade => "Round crowns",
+            Self::Columns => "Tall columns",
+            Self::Palms => "Palms",
+        }
+    }
+}
+
+/// A road runs through its points, in a smooth curve.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Road {
     pub id: Id,
@@ -162,6 +189,10 @@ pub struct Road {
     /// in metres. It belongs to the width of the road, and 0 stands for none.
     #[serde(default)]
     pub median: f32,
+    /// What grows on both sides of it. Without a choice only boulevards and
+    /// streets with ornaments have trees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trees: Option<Trees>,
     pub points: Vec<RoadPoint>,
 }
 
@@ -203,7 +234,16 @@ impl Road {
             pavement: None,
             surface: Surface::Asphalt,
             median: 0.0,
+            trees: None,
             points,
+        }
+    }
+
+    pub fn trees(&self) -> Trees {
+        let fine = self.middle() > 0.0 || self.pavement() == Pavement::Patterned;
+        match self.kind {
+            RoadKind::Highway => Trees::None,
+            _ => self.trees.unwrap_or(if fine { Trees::Shade } else { Trees::None }),
         }
     }
 

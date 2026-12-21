@@ -6,7 +6,7 @@ use egui::{
     Response, Slider, Stroke, TextEdit, Ui,
 };
 use glam::{Vec3, vec2, vec3};
-use studio_core::{Command, Lines, Pavement, Road, RoadKind, Surface};
+use studio_core::{Command, Lines, Pavement, Road, RoadKind, Surface, Trees};
 
 use super::layers::list_row;
 use super::{Action, Workbench, empty, percent_slider, row, slider, title};
@@ -145,6 +145,22 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
                 .response
         })
         .on_hover_text("What cars drive on");
+        let mut trees = changed.trees();
+        row(ui, "Trees", |ui| {
+            ComboBox::from_id_salt("trees of a road")
+                .selected_text(trees.label())
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for one in Trees::ALL {
+                        ui.selectable_value(&mut trees, one, one.label());
+                    }
+                })
+                .response
+        })
+        .on_hover_text("Rows of them on both sides");
+        if trees != changed.trees() {
+            changed.trees = Some(trees);
+        }
     }
     if matches!(changed.kind, RoadKind::Main | RoadKind::Street) {
         slider(

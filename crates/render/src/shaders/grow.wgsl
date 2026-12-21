@@ -17,7 +17,7 @@
 @group(1) @binding(7) var<storage, read> falls: array<Fall>;
 // Flow, wear and sediment that erosion left behind, with mip levels.
 @group(1) @binding(8) var erosion: texture_2d<f32>;
-// How far every place is from the nearest lot of a town.
+// How far every place is from the nearest lot of a town. See lots.wgsl.
 @group(1) @binding(9) var town_map: texture_2d<f32>;
 // How far the rules of the rice accept every place. See `fields` below.
 @group(1) @binding(10) var field_map: texture_2d<f32>;
@@ -79,13 +79,6 @@ fn painted(first: u32, p: vec2f) -> f32 {
     }
     let corner = vec2u(place % ACROSS, place / ACROSS % ACROSS) * TILE;
     return clamp(textureLoad(pages, corner + at % TILE, place / (ACROSS * ACROSS), 0).r, 0.0, 1.0);
-}
-
-// Metres to the nearest lot, negative on it. Further away than 8 m it stays the
-// same. Matches `Settled::map` in studio-town.
-fn room_beside_lots(p: vec2f) -> f32 {
-    let on_map = p / (2.0 * frame.half_size) + 0.5;
-    return textureSampleLevel(town_map, surface_sampler, on_map, 0.0).r * 12.0 - 4.0;
 }
 
 // How far the rules of the rice accept a place, and the most of that around it.
@@ -234,7 +227,16 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
         }
     }
     let odds = unit(scramble(third));
-    let size = mix(it.smallest, it.largest, odds.x);
+    var size = mix(it.smallest, it.largest, odds.x);
+    // In parks somebody mows the grass, and nothing else comes up by itself.
+    let town = lots_at(p);
+    if town.lawn > 0.5 {
+        if it.habit == RICE || models[chosen].height > 0.6 || growth.turves == 0u || odds.y > 0.62 {
+            return;
+        }
+        chosen = growth.turf + u32(fract(more.x * 7.0) * f32(growth.turves));
+        size = mix(0.95, 1.45, odds.x);
+    }
     if it.habit == RICE {
         // The furthest that any of it is seen.
         if away > models[choices[it.choices + it.count - 1u].model].reach * it.largest {
@@ -274,7 +276,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
         return;
     }
     // Nor does anything wild grow on somebody's land, or right in front of a door.
-    let lots = room_beside_lots(p);
+    let lots = town.room;
     if lots < 0.25 || (tall > 1.5 && lots < 1.2 + 0.45 * min(model.radius * size, 6.0)) || (tall > 0.25 && lots < 1.0) {
         return;
     }
@@ -381,7 +383,8 @@ fn fields(@builtin(global_invocation_id) id: vec3u) {
     let water = textureLoad(lakes, vec2i(uv * vec2f(textureDimensions(lakes))), 0).r;
     var share = 0.0;
     if height > water + 0.4 {
-        share = tillable(p) * smoothstep(-1.0, 4.0, room_beside_lots(p));
+        let town = lots_at(p);
+        share = tillable(p) * smoothstep(-1.0, 4.0, town.room) * (1.0 - town.lawn);
     }
     // Plots reach further than the places that decide about them.
     var around = share;
@@ -424,7 +427,8 @@ fn cover(@builtin(global_invocation_id) id: vec3u) {
             crowns += plantings[i].crowns * accepted(i, p, height, uv);
         }
     }
-    crowns *= smoothstep(1.5, 5.0, room_beside_lots(p));
+    let town = lots_at(p);
+    crowns *= smoothstep(1.5, 5.0, town.room) * (1.0 - town.lawn);
     if crowns > 0.0 && has_fields() && farmed(field_at(p)) {
         crowns = 0.0;
     }

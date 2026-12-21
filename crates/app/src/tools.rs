@@ -1778,6 +1778,9 @@ fn dress(road: &mut Road, look: &RoadLook) -> Result<(), String> {
         road.pavement = Some(sidewalk.into());
     }
     road.surface = look.surface.map_or(road.surface, Into::into);
+    if let Some(trees) = look.trees {
+        road.trees = Some(trees.into());
+    }
     if let Some(median) = look.median {
         within("median", median, 0.0..=8.0)?;
         road.median = median;
@@ -1802,7 +1805,7 @@ fn describe_road(road: &Road) -> Value {
         "kind": kind,
         "width": road.width,
         "lines": road.lines,
-        "look": { "sidewalk": road.pavement(), "surface": road.surface, "median": road.middle() },
+        "look": { "sidewalk": road.pavement(), "surface": road.surface, "median": road.middle(), "trees": road.trees() },
         "length": course.length.round(),
         "from": ends(0),
         "to": ends(road.points.len() - 1),

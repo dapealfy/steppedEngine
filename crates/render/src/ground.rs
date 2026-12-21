@@ -281,6 +281,7 @@ impl Ground {
             include_str!("shaders/lookup.wgsl"),
             include_str!("shaders/roads.wgsl"),
             include_str!("shaders/falls.wgsl"),
+            include_str!("shaders/lots.wgsl"),
             include_str!("shaders/paddies.wgsl"),
             include_str!("shaders/ground.wgsl"),
         );

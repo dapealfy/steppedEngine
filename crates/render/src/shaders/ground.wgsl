@@ -246,28 +246,35 @@ fn covering(at: Place) -> Covering {
 // Between houses
 
 // How far every place is from the nearest lot of a town, and how much of a city
-// it is there. Matches `Settled::map` in studio-town.
+// it is there. See lots.wgsl.
 @group(1) @binding(15) var town_map: texture_2d<f32>;
 
 // Where people walk every day, nothing grows: packed earth in villages, and
-// concrete in cities.
-fn trodden(at: Place, natural: Covering) -> Covering {
-    let on_map = at.world.xz / (2.0 * frame.half_size) + 0.5;
-    let near = textureSampleLevel(town_map, surface_sampler, on_map, 0.0).rg;
-    let metres = near.r * 12.0 - 4.0;
+// concrete in cities. In parks there is a lawn instead of what grows wild.
+fn trodden(at: Place, wild: Covering) -> Covering {
+    let near = lots_at(at.world.xz);
+    let metres = near.room;
+    var natural = wild;
+    if near.lawn > 0.0 {
+        let grass = lay(GRASS, at);
+        natural.colour = mix(wild.colour, mown(at.world.xz, grass.colour), near.lawn);
+        natural.height = mix(wild.height, grass.height, near.lawn);
+        natural.bump = mix(wild.bump, 0.6 * grass.bump, near.lawn);
+        natural.roughness = mix(wild.roughness, grass.roughness, near.lawn);
+    }
     if metres > 3.4 {
         return natural;
     }
     let broad = patches(at.world.xz / 2.7 + 11.0);
     let fine = patches(at.world.xz / 0.5 + 3.0);
     let ragged = 0.9 * (broad - 0.5) + 0.5 * (fine - 0.5);
-    let share = 1.0 - smoothstep(0.7, 2.4, metres + ragged);
+    let share = (1.0 - smoothstep(0.7, 2.4, metres + ragged)) * (1.0 - 0.7 * near.lawn);
     if share <= 0.0 {
         return natural;
     }
     var ground = lay(SOIL, at);
     ground.colour *= 1.25;
-    let poured = smoothstep(0.42, 0.52, near.g + 0.28 * (broad - 0.5));
+    let poured = smoothstep(0.42, 0.52, near.urban + 0.28 * (broad - 0.5));
     if poured > 0.0 {
         var slab = lay(CONCRETE, at);
         slab.colour *= 0.62 + 0.35 * broad;
@@ -291,12 +298,6 @@ fn trodden(at: Place, natural: Covering) -> Covering {
 // How far the rules of the rice accept a place, and the most of that around it.
 fn field_shares(p: vec2f) -> vec2f {
     return textureSampleLevel(field_map, plant_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).rg;
-}
-
-// Metres to the nearest lot, negative on it. Further away than 8 m it stays the
-// same. Matches `Settled::map` in studio-town.
-fn room_beside_lots(p: vec2f) -> f32 {
-    return textureSampleLevel(town_map, surface_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).r * 12.0 - 4.0;
 }
 
 struct Paddy {

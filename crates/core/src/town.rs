@@ -40,10 +40,19 @@ pub enum BuildingKind {
     Billboard,
     /// A building of bare concrete that nobody has finished yet.
     Unfinished,
+    /// The monument of the capital: a tower like the bell of a priest, on a
+    /// terrace in a pond, with a garden behind walls and gates around it.
+    Monument,
+    /// Lawns with trees, and with benches and lamps along the lanes through them.
+    Park,
+    /// A field for games, with courts beside it if there is room.
+    Field,
+    /// A paved square with a mosaic.
+    Square,
 }
 
 impl BuildingKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 19] = [
         Self::Compound,
         Self::House,
         Self::Villa,
@@ -59,6 +68,10 @@ impl BuildingKind {
         Self::TollGate,
         Self::Billboard,
         Self::Unfinished,
+        Self::Monument,
+        Self::Park,
+        Self::Field,
+        Self::Square,
     ];
 
     pub fn label(self) -> &'static str {
@@ -78,6 +91,10 @@ impl BuildingKind {
             Self::TollGate => "Toll gate",
             Self::Billboard => "Billboard",
             Self::Unfinished => "Building site",
+            Self::Monument => "Monument",
+            Self::Park => "Park",
+            Self::Field => "Sports ground",
+            Self::Square => "Square",
         }
     }
 
@@ -99,8 +116,26 @@ impl BuildingKind {
             Self::TollGate => (34.0, 14.0),
             Self::Billboard => (8.0, 9.0),
             Self::Unfinished => (13.0, 17.0),
+            Self::Monument => (132.0, 132.0),
+            Self::Park => (60.0, 60.0),
+            Self::Field => (52.0, 84.0),
+            Self::Square => (24.0, 24.0),
         };
         Vec2::new(width, depth)
+    }
+
+    /// The largest land it can stand on, in metres.
+    pub fn largest(self) -> Vec2 {
+        match self {
+            Self::Monument => Vec2::splat(200.0),
+            Self::Park | Self::Field => Vec2::splat(400.0),
+            _ => Vec2::new(80.0, 100.0),
+        }
+    }
+
+    /// Whether the ground of its land stays as it is, with a lawn on it.
+    pub fn is_green(self) -> bool {
+        matches!(self, Self::Monument | Self::Park | Self::Field)
     }
 }
 
@@ -265,6 +300,7 @@ impl Building {
     }
 
     pub fn settings(&mut self) -> Vec<Setting<'_>> {
+        let most = self.kind.largest();
         vec![
             Setting::new(
                 "Facing",
@@ -276,14 +312,14 @@ impl Building {
             Setting::new(
                 "Width",
                 Unit::Metres,
-                6.0..=80.0,
+                6.0..=most.x,
                 &mut self.width,
                 "Of its land, along the front",
             ),
             Setting::new(
                 "Depth",
                 Unit::Metres,
-                8.0..=100.0,
+                8.0..=most.y,
                 &mut self.depth,
                 "Of its land, from the front to the back",
             ),

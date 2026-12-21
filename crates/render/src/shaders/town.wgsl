@@ -248,7 +248,9 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
         let ripple = patches_and_slope(in.world.xz * 1.9 + frame.time * 0.35).yz * 0.05
             + patches_and_slope(in.world.xz * 4.3 - frame.time * 0.5).yz * 0.03;
         let tiles = fract((in.world.xz + ripple * 3.0) / 0.32);
-        let grout = max(step(tiles.x, 0.06), step(tiles.y, 0.06)) * (1.0 - smoothstep(0.03, 0.09, pixel));
+        // A pond has mud on its ground instead of tiles.
+        let tiled = f32(in.look.y == 0u) * (1.0 - smoothstep(0.03, 0.09, pixel));
+        let grout = max(step(tiles.x, 0.06), step(tiles.y, 0.06)) * tiled;
         it.colour = tint * (1.0 - 0.35 * grout) * 0.8;
         it.roughness = 0.05;
         it.mirror = 0.9;
@@ -263,7 +265,11 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
         }
         let ground = grain(kind, Spot(in.uv, ux, uy), away);
         let usual = materials[kind].colour;
-        it.colour = ground.colour * mix(vec3f(1.0), tint / max(usual, vec3f(0.01)), select(0.75, 0.25, look == LAWN));
+        it.colour = ground.colour * mix(vec3f(1.0), tint / max(usual, vec3f(0.01)), 0.75);
+        if look == LAWN {
+            // Some gardens are greener than others.
+            it.colour = mown(in.world.xz, ground.colour) * mix(vec3f(1.0), tint / vec3f(0.139, 0.212, 0.051), 0.3);
+        }
         it.lean = ground.lean;
         it.roughness = 0.95;
         height = ground.height;

@@ -2,6 +2,7 @@
 //! what each of them looks like, and the poles and cables between them. All of
 //! it follows from the scene, so none of it is stored.
 
+mod bureau;
 mod carving;
 mod dice;
 mod green;
@@ -9,6 +10,8 @@ mod home;
 mod layout;
 mod lines;
 pub mod mesh;
+mod monument;
+mod park;
 mod parts;
 mod roof;
 mod shop;
@@ -25,6 +28,7 @@ use studio_core::{BuildingKind, HeightField, Id, Network, Pool, Scene};
 pub use layout::{Lot, Manner, setback, town_at};
 pub use lines::{Cable, CableKind, Pole, PoleKind, Service};
 pub use mesh::{Corner, Detail, Facts, Mesh, Plant};
+pub use park::{Piece, PieceKind};
 
 use layout::Land;
 use mesh::Kit;
@@ -34,6 +38,7 @@ use mesh::Kit;
 enum Thing {
     Lot(u32),
     Pole(u32),
+    Piece(u32),
 }
 
 /// A square of the world, and what stands in it.
@@ -53,7 +58,9 @@ pub struct Settled {
     pub facts: Vec<Facts>,
     pub poles: Vec<Pole>,
     pub cables: Vec<Cable>,
-    /// What grows between the two directions of boulevards.
+    /// Benches, lamps and pavilions in parks.
+    pub pieces: Vec<Piece>,
+    /// What grows on boulevards, beside roads and in parks.
     pub green: Vec<Plant>,
     /// How many buildings each town has.
     pub counts: HashMap<Id, u32>,
@@ -92,12 +99,15 @@ impl Settled {
         let taken = layout::lots(scene, &land);
         let facts = facts(&taken.lots);
         let made = lines::lines(scene, &land, &taken, &facts);
-        green.extend(green::street_trees(network, heights, &made.poles, &facts));
+        green.extend(green::street_trees(network, heights, &made.poles, &taken.lots, &facts));
+        let (pieces, trees) = park::furnish(&taken.lots, network, heights);
+        green.extend(trees);
         let mut settled = Self {
             lots: taken.lots,
             facts,
             poles: made.poles,
             cables: made.cables,
+            pieces,
             green,
             counts: HashMap::new(),
             squares: Default::default(),
@@ -149,19 +159,16 @@ impl Settled {
             *self.counts.entry(lot.owner).or_default() += 1;
         }
         let mut all: Vec<(Vec2, Thing, Vec3, Vec3)> = Vec::new();
-        for (index, lot) in self.lots.iter().enumerate() {
+        for (index, (lot, facts)) in self.lots.iter().zip(&self.facts).enumerate() {
             let reach = vec2(lot.width, lot.depth).length() * 0.5 + 1.5;
             let middle = lot.middle();
-            let tall = match lot.kind {
-                BuildingKind::Temple => 24.0,
-                BuildingKind::Office | BuildingKind::Hall => 24.0,
-                _ => 19.0,
-            };
+            // From far away the points on its roofs are left out.
+            let top = facts.top + 3.0;
             all.push((
                 middle,
                 Thing::Lot(index as u32),
                 vec3(middle.x - reach, lot.low - 1.0, middle.y - reach),
-                vec3(middle.x + reach, lot.level + tall, middle.y + reach),
+                vec3(middle.x + reach, top, middle.y + reach),
             ));
         }
         for (index, pole) in self.poles.iter().enumerate() {
@@ -171,6 +178,15 @@ impl Settled {
                 Thing::Pole(index as u32),
                 pole.foot - vec3(3.0, 0.5, 3.0),
                 pole.foot + vec3(3.0, pole.tall + 1.0, 3.0),
+            ));
+        }
+        for (index, piece) in self.pieces.iter().enumerate() {
+            let [reach, tall] = piece.kind.size();
+            all.push((
+                vec2(piece.foot.x, piece.foot.z),
+                Thing::Piece(index as u32),
+                piece.foot - vec3(reach, 0.5, reach),
+                piece.foot + vec3(reach, tall, reach),
             ));
         }
         for (squares, detail) in self.squares.iter_mut().zip(Detail::ALL) {
@@ -205,6 +221,10 @@ impl Settled {
                 match *thing {
                     Thing::Lot(index) => build(&mut mesh, detail, &self.lots[index as usize]),
                     Thing::Pole(index) => raise(&mut mesh, detail, &self.poles[index as usize]),
+                    Thing::Piece(index) => {
+                        let piece = &self.pieces[index as usize];
+                        Kit::new(&mut mesh, detail, piece.foot, -piece.ahead).furniture(piece);
+                    }
                 }
             }
         }
@@ -214,12 +234,15 @@ impl Settled {
 
     /// How far every place is from the nearest lot, and how much of a city it is
     /// there, for plants and for the ground. Two bytes for each of `side` by
-    /// `side` places in a world `size` metres wide.
+    /// `side` places in a world `size` metres wide. The land of parks does not
+    /// count as built on: there the second byte is larger by [`Self::LAWN`].
     pub fn map(&self, size: f32, side: usize) -> Vec<[u8; 2]> {
         let mut map = vec![[u8::MAX, 0]; side * side];
         let spacing = size / side as f32;
         let corner = -0.5 * size;
-        for lot in &self.lots {
+        // Parks come last, and add their lawns to what is there.
+        let (parks, built): (Vec<&Lot>, Vec<&Lot>) = self.lots.iter().partition(|it| it.kind.is_green());
+        for lot in built.into_iter().chain(parks) {
             let corners = lot.corners();
             let low = corners.into_iter().fold(Vec2::MAX, Vec2::min) - Self::FURTHEST;
             let high = corners.into_iter().fold(Vec2::MIN, Vec2::max) + Self::FURTHEST;
@@ -228,11 +251,18 @@ impl Settled {
                 for x in cell(low.x)..=cell(high.x) {
                     let place = (vec2(x as f32, z as f32) + 0.5) * spacing + corner;
                     let distance = lot.distance(place);
+                    if lot.kind.is_green() {
+                        let here = &mut map[z * side + x][1];
+                        if distance < 0.0 && *here < Self::LAWN {
+                            *here += Self::LAWN;
+                        }
+                        continue;
+                    }
                     let share = (distance - Self::NEAREST) / (Self::FURTHEST - Self::NEAREST);
                     let byte = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
                     let here = &mut map[z * side + x];
                     if byte < here[0] {
-                        *here = [byte, (lot.manner.urban * 255.0) as u8];
+                        *here = [byte, (lot.manner.urban * f32::from(u8::MAX - Self::LAWN)) as u8];
                     }
                 }
             }
@@ -240,6 +270,9 @@ impl Settled {
         map
     }
 
+    /// The second byte of the map holds how much of a city it is below this, or
+    /// above it where there is a lawn. Matches lots.wgsl.
+    pub const LAWN: u8 = 165;
     /// The distances that the first and the last value of the map stand for.
     pub const NEAREST: f32 = -4.0;
     pub const FURTHEST: f32 = 8.0;
@@ -288,6 +321,7 @@ pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
         BuildingKind::Warung => shop::warung(&mut kit, lot),
         BuildingKind::MiniMart => shop::mini_mart(&mut kit, lot),
         BuildingKind::Guesthouse => shop::guesthouse(&mut kit, lot),
+        BuildingKind::Office if bureau::is_grand(lot) => bureau::bureau(&mut kit, lot),
         BuildingKind::Office => shop::office(&mut kit, lot),
         BuildingKind::Cafe => shop::cafe(&mut kit, lot),
         BuildingKind::Temple => temple::temple(&mut kit, lot),
@@ -295,6 +329,11 @@ pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
         BuildingKind::TollGate => temple::toll_gate(&mut kit, lot),
         BuildingKind::Billboard => signs::billboard(&mut kit, lot),
         BuildingKind::Unfinished => home::unfinished(&mut kit, lot),
+        BuildingKind::Monument => monument::monument(&mut kit, lot),
+        // What stands in it follows from its lanes. See `park::furnish`.
+        BuildingKind::Park => {}
+        BuildingKind::Field => park::field(&mut kit, lot),
+        BuildingKind::Square => park::square(&mut kit, lot),
     }
 }
 
@@ -401,6 +440,7 @@ mod tests {
                     uphill: vec2(0.3, -0.9).normalize(),
                     manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5, signs: 1.0 },
                     inner: seed % 3 == 0,
+                    in_park: seed % 5 == 0,
                     verge: 1.0 + 0.2 * (seed % 5) as f32,
                     hand: seed * 7,
                 };
@@ -411,7 +451,9 @@ mod tests {
                 for detail in Detail::ALL {
                     let mut mesh = Mesh::default();
                     build(&mut mesh, detail, &lot);
-                    assert!(!mesh.is_empty(), "{kind:?} {detail:?}");
+                    // Seen from the other end of town a park has nothing but trees.
+                    let bare = kind == BuildingKind::Park || (kind == BuildingKind::Field && detail > Detail::Middle);
+                    assert!(bare || !mesh.is_empty(), "{kind:?} {detail:?}");
                     assert!(mesh.triangles() <= last, "{kind:?} {detail:?}");
                     last = mesh.triangles();
                     let whole = mesh.corners.iter().all(|it| it.position.iter().chain(&it.uv).all(|it| it.is_finite()));

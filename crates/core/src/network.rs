@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, vec2};
 
 use crate::{
-    Course, Id, Lines, Pavement, Piece, River, Road, RoadKind, Scene, Station, Surface, Waterfall,
+    Course, Id, Lines, Pavement, Piece, River, Road, RoadKind, Scene, Station, Surface, Trees, Waterfall,
 };
 
 /// One piece of a road for the GPU. Matches `Piece` in pieces.wgsl.
@@ -148,6 +148,8 @@ pub struct Way {
     pub surface: Surface,
     /// Half the width of the planted strip in its middle, or 0.
     pub median: f32,
+    /// What grows on both sides of it.
+    pub trees: Trees,
     /// How broken its pavement is, from 0 to 1. Main roads and the finest streets
     /// are looked after.
     pub damage: f32,
@@ -302,6 +304,7 @@ impl Network {
             pavement: road.pavement(),
             surface: road.surface,
             median: 0.5 * road.middle(),
+            trees: road.trees(),
             damage: if cared { 0.0 } else { (1.25 * road.wear).min(1.0) },
         };
         for (index, piece) in way.course.pieces.iter().enumerate() {
@@ -393,6 +396,7 @@ impl Network {
             pavement: Pavement::None,
             surface: Surface::Asphalt,
             median: 0.0,
+            trees: Trees::None,
             damage: 0.0,
         });
     }

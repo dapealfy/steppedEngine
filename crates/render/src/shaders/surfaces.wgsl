@@ -183,3 +183,21 @@ fn lay(kind: u32, at: Place) -> Covering {
     }
     return sum;
 }
+
+// The colour of a lawn that somebody mows once in a while: `scan` is that of the
+// scanned grass there. Only its grain is kept, or its stones would show. Where
+// the sun burns longest it is dry, and in a few spots it is worn away.
+fn mown(p: vec2f, scan: vec3f) -> vec3f {
+    const LUMA = vec3f(0.2126, 0.7152, 0.0722);
+    const GREEN = vec3f(0.088, 0.142, 0.026);
+    const STRAW = vec3f(0.250, 0.212, 0.088);
+    const EARTH = vec3f(0.215, 0.158, 0.098);
+    let broad = patches(p / 27.0 + 4.3);
+    let middle = patches(p / 6.3 + 1.7);
+    let fine = patches(p / 1.1 + 8.8);
+    let grain = dot(scan, LUMA) / max(dot(materials[GRASS].colour, LUMA), 1e-3);
+    let dry = smoothstep(0.40, 0.78, 0.52 * broad + 0.28 * middle + 0.20 * fine);
+    let worn = smoothstep(0.70, 0.84, 0.30 * broad + 0.38 * middle + 0.32 * fine);
+    let colour = mix(mix(GREEN, STRAW, 0.62 * dry), EARTH, 0.55 * worn);
+    return colour * (0.84 + 0.32 * middle) * mix(1.0, clamp(grain, 0.5, 1.5), 0.55);
+}

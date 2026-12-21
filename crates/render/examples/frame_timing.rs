@@ -4,7 +4,8 @@
 //! Behind `--`, `island` measures the large world, and parts of names after that
 //! leave only those plantings: `island Grass`, or `island -` for none. `city`
 //! goes through the streets of the island's city instead, and `shortcut` along
-//! a street between rice fields. `empty` behind them leaves out all houses, and
+//! a street between rice fields, and `renon` around the monument in its park.
+//! `empty` behind them leaves out all houses, and
 //! `no Rice` the plantings with that in their name.
 
 use std::sync::Arc;
@@ -20,12 +21,13 @@ fn main() {
     // "island" as an argument measures the large world.
     let which = std::env::args().nth(1).unwrap_or_default();
     let street = match which.as_str() {
-        "city" => Some("Jalan Sudirman"),
+        "city" => Some("Jalan Raya Puputan"),
         "shortcut" => Some("Jalan Shortcut Canggu"),
+        "renon" => Some("Lintasan Lari Selatan"),
         _ => None,
     };
     let mut scene = match which.as_str() {
-        "island" | "city" | "shortcut" => Scene::island(),
+        "island" | "city" | "shortcut" | "renon" => Scene::island(),
         _ => Scene::valley(),
     };
     // Further words change a town: "empty" takes its houses and lines away,

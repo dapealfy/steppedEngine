@@ -1,13 +1,14 @@
 //! What grows beside and between roads: shrubs on the planted middle of a
 //! boulevard, some of them in flower, with small trees and grass between them,
-//! rows of trees along the pavements of the finest streets, and weeds in the
-//! joints of the others.
+//! rows of trees along the finest streets and the lanes of parks, and weeds in
+//! the joints of other pavements.
 
 use glam::{Vec2, vec2, vec3};
 use studio_core::structures::{MEDIAN, median_lamps};
-use studio_core::{HeightField, Network, Pavement};
+use studio_core::{HeightField, Network, Pavement, RoadKind, Trees, Way};
 
 use crate::dice::Dice;
+use crate::layout::Lot;
 use crate::lines::Pole;
 use crate::mesh::{Facts, Plant};
 
@@ -162,15 +163,26 @@ pub fn weeds(network: &Network, heights: &HeightField) -> Vec<Plant> {
     plants
 }
 
-/// Trees along the pavements of boulevards and of streets with ornaments. They
-/// leave room for gates, poles and corners.
-pub fn street_trees(network: &Network, heights: &HeightField, poles: &[Pole], facts: &[Facts]) -> Vec<Plant> {
-    /// From the edge of the road to the trunks.
-    const ASIDE: f32 = 0.62;
+/// How far from the edge of a road its trees stand, how far apart they are, and
+/// how much that differs, in metres.
+fn row(way: &Way) -> (f32, f32, f32) {
+    // On a pavement they stand close to the kerb, where there is a gap in it.
+    let aside = if way.pavement == Pavement::None { 1.9 } else { 0.62 };
+    match way.trees {
+        Trees::Columns if way.kind == RoadKind::Lane => (aside, 4.0, 0.0),
+        Trees::Columns => (aside, 7.0, 0.0),
+        Trees::Palms => (aside + 0.3, 9.0, 0.6),
+        _ => (aside, 9.0, 6.0),
+    }
+}
+
+/// Trees along the roads that have any. They leave room for gates, poles and corners.
+pub fn street_trees(network: &Network, heights: &HeightField, poles: &[Pole], lots: &[Lot], facts: &[Facts]) -> Vec<Plant> {
     let flat = |at: glam::Vec3| vec2(at.x, at.z);
     let mut plants = Vec::new();
-    let lined = |it: &studio_core::Way| it.pavement != Pavement::None && (it.median > 0.0 || it.pavement == Pavement::Patterned);
-    for (index, way) in network.ways.iter().enumerate().filter(|(_, way)| !way.river && lined(way)) {
+    for (index, way) in network.ways.iter().enumerate().filter(|(_, way)| !way.river && way.trees != Trees::None) {
+        let (aside, apart, loose) = row(way);
+        let paved = way.pavement != Pavement::None;
         // Whatever is near this road, so that not every pole of the world is asked.
         let (low, high) = way.course.pieces.iter().map(|it| it.bounds()).fold(
             (Vec2::MAX, Vec2::MIN),
@@ -179,28 +191,38 @@ pub fn street_trees(network: &Network, heights: &HeightField, poles: &[Pole], fa
         let close = |at: &Vec2| at.cmpgt(low - 14.0).all() && at.cmplt(high + 14.0).all();
         let poles: Vec<Vec2> = poles.iter().map(|it| flat(it.foot)).filter(close).collect();
         let gates: Vec<[Vec2; 2]> = facts.iter().flat_map(|it| &it.ways_in).map(|it| it.map(flat)).filter(|it| close(&it[0])).collect();
+        let around = |it: &&Lot| it.middle().cmpgt(low - 60.0).all() && it.middle().cmplt(high + 60.0).all();
+        let lots: Vec<&Lot> = lots.iter().filter(|it| !it.kind.is_green()).filter(around).collect();
+        let ends = if paved { 9.0 } else { 0.5 * apart };
         for side in [-1.0, 1.0] {
             let mut dice = Dice::new(way.id.0.wrapping_mul(31) ^ if side > 0.0 { 0x7ee5 } else { 0x0ee7 });
-            let mut along = 9.0;
-            while along < way.course.length - 9.0 {
+            let mut along = ends;
+            while along < way.course.length - ends {
                 let station = way.course.at(along);
-                let place = station.place + station.right() * side * (way.half_at(along) + ASIDE);
-                along += dice.range(9.0, 15.0);
+                let place = station.place + station.right() * side * (way.half_at(along) + aside);
+                along += apart + dice.range(0.0, 1.0) * loose;
                 let bridge = way.bridges.iter().any(|it| (it.start - 3.0..it.end + 3.0).contains(&along));
-                let corner = network.at_without(place, index).is_some_and(|near| near.edge < 6.5);
+                let room = if paved { 6.5 } else { 1.9 };
+                let corner = network.at_without(place, index).is_some_and(|near| near.edge < room);
+                let built = lots.iter().any(|it| it.distance(place) < 0.9);
                 let pole = poles.iter().any(|it| it.distance(place) < 2.4);
                 let gate = gates.iter().any(|[a, b]| {
                     let t = ((place - *a).dot(*b - *a) / a.distance_squared(*b).max(1e-3)).clamp(0.0, 1.0);
                     a.lerp(*b, t).distance(place) < 2.6
                 });
-                if bridge || corner || pole || gate || dice.chance(0.12) {
+                if bridge || corner || built || pole || gate || dice.chance(if loose > 1.0 { 0.12 } else { 0.0 }) {
                     continue;
                 }
                 let level = heights.height(place.x, place.y) + way.kerb();
-                let (tree, scale) = if dice.chance(0.7) { ("slim_tree", dice.range(0.62, 0.86)) } else { ("round_tree", dice.range(0.38, 0.50)) };
+                let (tree, scale) = match way.trees {
+                    Trees::Columns => ("column_tree", dice.range(0.86, 1.08)),
+                    Trees::Palms => ("coconut_palm", dice.range(0.72, 0.92)),
+                    _ if dice.chance(0.7) => ("slim_tree", dice.range(0.62, 0.86)),
+                    _ => ("round_tree", dice.range(0.38, 0.50)),
+                };
                 plants.push(Plant { asset: tree, form: dice.next() % 8, place: vec3(place.x, level - 0.03, place.y), scale, turn: dice.range(0.0, 6.28) });
                 // A few leaves hide where it comes out of the pavement.
-                for turn in 0..3 {
+                for turn in 0..if paved { 3 } else { 0 } {
                     let foot = place + Vec2::from_angle(turn as f32 * 2.1 + dice.unit()) * dice.range(0.10, 0.22);
                     plants.push(Plant {
                         asset: dice.pick(&["calathea", "weed", "grass"]),

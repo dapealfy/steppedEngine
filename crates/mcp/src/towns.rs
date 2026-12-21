@@ -89,11 +89,11 @@ pub struct BuildingPose {
     /// Compass bearing that its front faces, in degrees. Towards the closest road if left out.
     #[schemars(range(min = 0, max = 360))]
     pub facing: Option<f32>,
-    /// Of its land along the front, in metres.
-    #[schemars(range(min = 6, max = 80))]
+    /// Of its land along the front, in metres. At most 80, but 200 for a monument and 400 for a park or a field. An office that is wider than 32 becomes one of the government.
+    #[schemars(range(min = 6, max = 400))]
     pub width: Option<f32>,
-    /// Of its land from the front to the back, in metres.
-    #[schemars(range(min = 8, max = 100))]
+    /// Of its land from the front to the back, in metres. At most 100, but 200 for a monument and 400 for a park or a field.
+    #[schemars(range(min = 8, max = 400))]
     pub depth: Option<f32>,
     /// Another number gives it another look.
     pub seed: Option<u32>,
@@ -126,6 +126,14 @@ pub enum BuildingKindName {
     TollGate,
     Billboard,
     Unfinished,
+    /// A tower like the bell of a priest on a terrace in a pond, after that of Bajra Sandhi in Denpasar.
+    Monument,
+    /// Lawns with trees, and benches and lamps along the lanes that run through it.
+    Park,
+    /// A football field, or one for parades with courts on both sides if it is 240 by 120 m or more.
+    Field,
+    /// Paved, with a mosaic, and with two stone giants if it is 18 m or more on both sides.
+    Square,
 }
 
 impl From<BuildingKindName> for BuildingKind {

@@ -4,7 +4,7 @@ use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::structures::LAMPS;
-use crate::{Blend, Building, BuildingKind, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Raster, Ridge, River, RiverPoint, Pavement, Road, RoadKind, RoadPoint, Share, Surface, Tile, Touch, Town, Waterfall};
+use crate::{Blend, Building, BuildingKind, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, Lines, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Raster, Ridge, River, RiverPoint, Pavement, Road, RoadKind, RoadPoint, Share, Surface, Tile, Touch, Town, Trees, Waterfall};
 
 /// Everything a project contains, as plain data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -609,6 +609,8 @@ impl Scene {
         // banners there are, and how much is built behind its streets.
         for (name, seed, x, z, radius, [density, shops, tradition, floors, mess, signs, alleys]) in [
             ("Denpasar", 1, 80.0, 1050.0, 960.0, [0.96, 0.62, 0.42, 4.0, 0.75, 0.5, 1.0]),
+            // The quarter of the government is tidier than the rest of the capital.
+            ("Renon", 15, 740.0, 800.0, 430.0, [0.95, 0.34, 0.5, 3.0, 0.35, 0.25, 1.0]),
             ("Kuta", 2, -880.0, 1425.0, 330.0, [0.95, 0.72, 0.30, 3.0, 1.0, 0.95, 1.0]),
             ("Canggu", 3, -1640.0, 690.0, 340.0, [0.86, 0.55, 0.25, 2.0, 0.85, 0.75, 0.9]),
             ("Bedugul", 4, -2010.0, 0.0, 320.0, [0.78, 0.35, 0.7, 2.0, 0.3, 0.15, 0.9]),
@@ -664,6 +666,48 @@ impl Scene {
             let temple = Building::new(BuildingKind::Temple, vec2(x, z), facing, 5);
             self.put(name, temple);
         }
+        self.settle_renon();
+    }
+
+    /// The park of the capital with its monument, and the offices of the
+    /// government around it, laid out like those in Renon.
+    fn settle_renon(&mut self) {
+        use BuildingKind::{Field, Hall, Monument, Office, Park, Square};
+        const NORTH: f32 = 0.0;
+        const EAST: f32 = 90.0;
+        const SOUTH: f32 = 180.0;
+        const WEST: f32 = 270.0;
+        // What it is, where its middle lies, which way it looks, how wide its
+        // front is, and how deep it is.
+        for (seed, (name, kind, x, z, facing, width, depth)) in (1..).zip([
+            ("Monumen Bajra Sandhi", Monument, 578.0, 947.0, SOUTH, 132.0, 132.0),
+            // Where one arrives from each side.
+            ("Pelataran Selatan", Square, 578.0, 1026.5, SOUTH, 44.0, 20.0),
+            ("Pelataran Timur", Square, 661.5, 947.0, EAST, 22.0, 29.0),
+            ("Pelataran Barat", Square, 494.5, 947.0, WEST, 22.0, 29.0),
+            ("Pelataran Utara", Square, 578.0, 875.5, NORTH, 7.0, 9.5),
+            ("Taman Puputan Margarana", Park, 578.0, 977.0, SOUTH, 350.0, 214.0),
+            ("Lapangan Renon", Field, 578.0, 785.0, NORTH, 350.0, 162.0),
+            // North of the park sits the governor.
+            ("Taman Kantor Gubernur", Park, 578.0, 632.0, SOUTH, 344.0, 118.0),
+            ("Kantor Gubernur Bali", Office, 578.0, 594.0, SOUTH, 66.0, 36.0),
+            ("Sekretariat Daerah", Office, 505.0, 634.0, EAST, 46.0, 30.0),
+            ("Bappeda", Office, 651.0, 634.0, WEST, 46.0, 30.0),
+            ("Gedung Wiswa Sabha", Hall, 440.0, 612.0, SOUTH, 38.0, 25.0),
+            ("Inspektorat", Office, 716.0, 616.0, SOUTH, 44.0, 38.0),
+            ("Tugu Kantor Gubernur", Square, 578.0, 670.0, SOUTH, 17.0, 17.0),
+            // Offices look at the park from the other side of its avenues.
+            ("Dinas Kebudayaan", Office, 783.5, 606.0, WEST, 48.0, 38.0),
+            ("Stasiun Televisi", Office, 784.5, 662.0, WEST, 50.0, 40.0),
+            ("Dinas Kehutanan", Office, 782.5, 722.0, WEST, 44.0, 36.0),
+            ("Dinas Kesehatan", Office, 782.5, 770.0, WEST, 40.0, 36.0),
+            ("Kantor Pos Renon", Office, 374.0, 908.0, EAST, 42.0, 34.0),
+            ("Dinas Pariwisata", Office, 374.0, 954.0, EAST, 44.0, 34.0),
+            ("Balai Lingkungan Hidup", Office, 374.0, 1000.0, EAST, 42.0, 34.0),
+        ]) {
+            let building = Building::new(kind, vec2(x, z), facing, seed);
+            self.put(name, Building { width, depth, ..building });
+        }
     }
 
     fn put(&mut self, name: &str, building: Building) {
@@ -715,6 +759,27 @@ impl Scene {
                         radius,
                         height,
                         edge: 0.45,
+                        ruggedness: 0.0,
+                    }),
+                )
+            });
+        }
+        // The quarter of the government is nearly level, and its park is even.
+        for (name, x, z, radius, height, edge, strength) in [
+            ("Ground of Renon", 590.0, 845.0, 500.0, 15.2, 0.45, 0.88),
+            ("Ground of the park", 578.0, 892.0, 330.0, 15.25, 0.2, 1.0),
+        ] {
+            self.push(Layer {
+                blend: Blend::Level,
+                strength,
+                ..named(
+                    name,
+                    1,
+                    LayerKind::Plateau(Plateau {
+                        centre: vec2(x, z),
+                        radius,
+                        height,
+                        edge,
                         ruggedness: 0.0,
                     }),
                 )
@@ -813,10 +878,28 @@ impl Scene {
                 }
                 // Boulevards: the way from the toll road into town, and the
                 // avenues of the capital.
-                "Jalan Bypass Ngurah Rai" | "Jalan Sudirman" | "Jalan Teuku Umar" | "Jalan Diponegoro"
+                "Jalan Bypass Ngurah Rai" | "Jalan Raya Puputan" | "Jalan Teuku Umar" | "Jalan Diponegoro"
                 | "Jalan Tol Nusa Dua" | "Jalan Bandara Ngurah Rai" | "Jalan Pelabuhan Benoa" => {
                     (road.width, road.median) = (16.6, 2.4);
                     road.pavement = Some(Pavement::Bricks);
+                }
+                "Jalan Basuki Rahmat" => {
+                    (road.width, road.median) = (16.6, 2.4);
+                    (road.pavement, road.lines) = (Some(Pavement::Bricks), Lines::None);
+                }
+                "Jalan Kusuma Atmaja" | "Jalan Juanda" => road.trees = Some(Trees::Shade),
+                // Those in the park are for walkers.
+                "Jalan Taman Renon" | "Jalan Taman Barat" | "Jalan Taman Timur" | "Jalan Monumen Barat"
+                | "Jalan Monumen Timur" => {
+                    (road.surface, road.lines) = (Surface::Blocks, Lines::None);
+                    road.trees = Some(Trees::Columns);
+                }
+                "Jalan Monumen" | "Jalan Kantor Gubernur" => {
+                    (road.surface, road.lines) = (Surface::Blocks, Lines::None);
+                    road.trees = Some(Trees::Palms);
+                }
+                "Lintasan Lari Utara" | "Lintasan Lari Selatan" | "Jalan Lapangan Barat" | "Jalan Lapangan Timur" => {
+                    (road.surface, road.lines) = (Surface::Blocks, Lines::None);
                 }
                 "Jalan Shortcut Canggu" | "Jalan Gajah Mada" | "Jalan Hayam Wuruk" => {
                     road.pavement = Some(Pavement::Blocks);
