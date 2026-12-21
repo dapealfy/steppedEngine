@@ -100,12 +100,16 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                 let round = (along - run.start).min(run.end - along).min(way.median) / way.median;
                 let reach = earth * (1.0 - (1.0 - round) * (1.0 - round)).sqrt();
                 let bridge = way.bridges.iter().any(|it| (it.start - 1.0..it.end + 1.0).contains(&along));
-                for _ in 0..if bridge { 0 } else { 8 } {
-                    let aside = turf.range(-1.0, 1.0);
-                    let kind = turf.weigh(&[("grass", 5.0), ("tall_grass", 0.9), ("weed", 0.18), ("fern", 0.12)]);
+                for number in 0..if bridge { 0 } else { 6 } {
+                    // Four patches of the lawn side by side, and what else comes up.
+                    let lawn = number < 4;
+                    let aside = if lawn { (number as f32 - 1.5) / 1.75 + turf.range(-0.12, 0.12) } else { turf.range(-1.0, 1.0) };
+                    let other = turf.weigh(&[("grass", 3.0), ("tall_grass", 0.9), ("weed", 0.2), ("fern", 0.12)]);
+                    let kind = if lawn { "turf" } else { other };
                     let scale = match kind {
-                        "grass" => turf.range(0.55, 1.0),
-                        "tall_grass" => turf.range(0.32, 0.55),
+                        "turf" => turf.range(0.80, 1.20),
+                        "grass" => turf.range(0.45, 0.85),
+                        "tall_grass" => turf.range(0.30, 0.50),
                         _ => turf.range(0.25, 0.45),
                     };
                     plants.push(Plant {
@@ -116,7 +120,7 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                         turn: turf.range(0.0, 6.28),
                     });
                 }
-                along += 0.36;
+                along += 0.40;
             }
         }
     }

@@ -127,6 +127,8 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
         }
         case EARTH: {
             it = blended(lay(SOIL, here), lay(GRASS, here), smoothstep(0.18, 0.40, patches(in.world.xz / 1.7 + 4.0)));
+            // It lies in the shade of the blades.
+            it.colour *= mix(0.55, 1.0, smoothstep(25.0, 80.0, away));
             // Far away one only sees the shrubs that grow on it.
             it.colour = mix(it.colour, vec3f(0.030, 0.062, 0.014), smoothstep(120.0, 220.0, away));
             open = 0.6;

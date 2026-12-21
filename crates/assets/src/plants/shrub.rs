@@ -34,8 +34,20 @@ pub fn shrub(seed: u32, detail: Detail) -> Mesh {
         (vec3(0.036, 0.054, 0.010), vec3(0.240, 0.138, 0.034)),
         (vec3(0.034, 0.074, 0.014), vec3(0.150, 0.245, 0.040)),
     ][kind.min(3) as usize];
-    inside(&mut mesh, &domes, tall, dark.lerp(bright, 0.12), detail);
     let layer = if kind == 3 { LEAVES } else { SMALL_LEAVES };
+    // The shade between the leaves is made of leaves, too.
+    let shade = Look { tall: 4.0 * tall, dark: dark * 0.42, bright: dark, layer };
+    for index in 0..detail.pick(90, 52, 16) {
+        let mut dice = Dice::new(seed, 20_000 + index);
+        let (centre, size) = domes[(dice.unit() * domes.len() as f32) as usize % domes.len()];
+        let turn = dice.range(0.0, TAU);
+        let way = vec3(turn.cos(), dice.range(-0.4, 1.0), turn.sin()).normalize();
+        let place = centre + way * size * dice.range(0.10, 0.72);
+        let front = (way + vec3(dice.around(0.0, 1.2), dice.around(0.0, 1.2), dice.around(0.0, 1.2))).normalize_or(way);
+        let up = Quat::from_axis_angle(front, dice.range(0.0, TAU)) * front.any_orthonormal_vector();
+        let size = detail.pick(0.42, 0.55, 0.95) * dice.range(0.85, 1.2);
+        spray(&mut mesh, &shade, place, front, up, way, size, detail.max(Detail::Medium), &mut dice);
+    }
     let look = Look { tall, dark, bright, layer };
     let (count, size) = detail.pick((210, 0.37), (104, 0.52), (30, 0.92));
     for index in 0..count {
@@ -128,43 +140,6 @@ fn spray(mesh: &mut Mesh, look: &Look, centre: Vec3, front: Vec3, up: Vec3, out:
     } else {
         let [a, b, c, d] = edge;
         mesh.cutout.extend([a, b, c, a, c, d]);
-    }
-}
-
-/// The shade between the leaves, so that one does not see through.
-fn inside(mesh: &mut Mesh, domes: &[Dome], tall: f32, colour: Vec3, detail: Detail) {
-    let (rows, sides) = detail.pick((5, 9), (4, 7), (3, 6));
-    let share = detail.pick(0.54, 0.60, 0.84);
-    let bright = detail.pick(0.26, 0.36, 1.05);
-    for &(centre, size) in &domes[..detail.pick(7, 5, 3)] {
-        let first = mesh.corners.len() as u32;
-        for row in 0..=rows {
-            let slope = mix(-1.35, 1.571, row as f32 / rows as f32);
-            for side in 0..=sides {
-                let turn = side as f32 / sides as f32 * TAU;
-                let way = vec3(turn.cos() * slope.cos(), slope.sin(), turn.sin() * slope.cos());
-                let place = (centre + way * size * share).max(vec3(f32::MIN, -0.02, f32::MIN));
-                let high = smoothstep(0.0, 0.9, place.y / tall);
-                mesh.add(Corner {
-                    position: place,
-                    normal: way,
-                    uv: vec2(turn, slope),
-                    colour: colour * bright * mix(0.5, 1.0, high),
-                    open: mix(0.10, detail.pick(0.25, 0.35, 0.85), high),
-                    sway: Vec3::ZERO,
-                    phase: 0.0,
-                    skin: Skin { layer: BLADE, glow: 0.0, roughness: 0.9 },
-                });
-            }
-        }
-        let width = sides + 1;
-        for row in 0..rows {
-            for side in 0..sides {
-                let a = first + row * width + side;
-                let (b, c, d) = (a + 1, a + width, a + width + 1);
-                mesh.solid.extend([a, c, b, b, c, d]);
-            }
-        }
     }
 }
 

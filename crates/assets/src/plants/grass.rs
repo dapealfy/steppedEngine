@@ -1,4 +1,5 @@
-//! Tufts of grass. Each blade is a narrow strip that bends over.
+//! Tufts of grass, and patches of a lawn. Each blade is a narrow strip that
+//! bends over.
 
 use std::f32::consts::TAU;
 
@@ -9,15 +10,26 @@ use crate::mesh::{Corner, Detail, Dice, Mesh, mix, smoothstep};
 
 /// `tall` is the height of the longest blades, in metres.
 pub fn grass(seed: u32, tall: f32, detail: Detail) -> Mesh {
-    let mut mesh = Mesh::default();
     let blades = detail.pick(26, 13, 6);
     let wide = detail.pick(1.0, 1.5, 2.6);
-    let segments = detail.pick(4, 2, 1);
+    grown(seed, tall, 0.2, blades, wide, detail.pick(4, 2, 1))
+}
+
+/// A patch of a lawn that was mown some weeks ago.
+pub fn turf(seed: u32, detail: Detail) -> Mesh {
+    let blades = detail.pick(230, 100, 40);
+    let wide = detail.pick(1.15, 1.9, 3.6);
+    grown(seed, 0.19, 0.36, blades, wide, detail.pick(2, 1, 1))
+}
+
+/// So many blades on a disc that reaches `reach` metres from its middle.
+fn grown(seed: u32, tall: f32, reach: f32, blades: u32, wide: f32, segments: u32) -> Mesh {
+    let mut mesh = Mesh::default();
     for index in 0..blades {
         let mut dice = Dice::new(seed, index);
         let turn = dice.range(0.0, TAU);
         let out = vec3(turn.cos(), 0.0, turn.sin());
-        let foot = out * dice.unit().sqrt() * 0.2;
+        let foot = out * dice.unit().sqrt() * reach;
         let facing = turn + dice.around(0.0, 1.2);
         let lean = vec3(facing.cos(), 0.0, facing.sin());
         let across = lean.cross(Vec3::Y);

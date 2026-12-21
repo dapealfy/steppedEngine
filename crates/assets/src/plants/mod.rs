@@ -12,7 +12,7 @@ mod tree;
 use glam::vec3;
 
 pub use banana::banana;
-pub use grass::grass;
+pub use grass::{grass, turf};
 pub use palm::coconut_palm;
 pub use rice::rice;
 pub use shrub::shrub;
