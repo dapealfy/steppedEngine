@@ -19,9 +19,19 @@ pub struct Step {
     pub roads: Option<Arc<Network>>,
 }
 
+/// Stands for "no sea" where erosion needs to know where the sea is.
+pub const NO_SEA: f32 = -1e9;
+
 /// What it takes to build these layers in a world `size` metres wide with
-/// `resolution` samples a side, and the roads on top of them.
-pub fn steps(layers: &[Layer], roads: &Arc<Network>, size: f32, resolution: u32) -> Vec<Step> {
+/// `resolution` samples a side, and the roads on top of them. Erosion needs to
+/// know where the sea is.
+pub fn steps(
+    layers: &[Layer],
+    roads: &Arc<Network>,
+    sea: Option<f32>,
+    size: f32,
+    resolution: u32,
+) -> Vec<Step> {
     let base = Parameters {
         spacing: size / (resolution - 1) as f32,
         corner: -0.5 * size,
@@ -44,6 +54,9 @@ pub fn steps(layers: &[Layer], roads: &Arc<Network>, size: f32, resolution: u32)
             // Maps are as fine as the full terrain, so a draft skips some samples.
             let skip = (map.side() - 1) / (resolution as usize - 1);
             step.parameters.map_step = skip.max(1) as u32;
+        }
+        if step.pass == Pass::Erode {
+            step.parameters.b[0] = sea.unwrap_or(NO_SEA);
         }
         if step.pass == Pass::SmoothDown {
             steps.push(Step {
@@ -69,7 +82,7 @@ pub fn steps(layers: &[Layer], roads: &Arc<Network>, size: f32, resolution: u32)
 /// to it than that.
 pub fn repainted(old: &[Step], new: &[Step]) -> Option<Vec<Area>> {
     let mut areas = Vec::new();
-    let mut mark = |step: &Step, area: Option<Area>| {
+    let mark = |areas: &mut Vec<Area>, step: &Step, area: Option<Area>| {
         // From samples of the map to samples of the terrain.
         let skip = step.parameters.map_step as usize;
         areas.extend(area.map(|area| Area {
@@ -82,11 +95,15 @@ pub fn repainted(old: &[Step], new: &[Step]) -> Option<Vec<Area>> {
         match (old.peek(), new.peek()) {
             (None, None) => return Some(areas),
             (Some(a), Some(b)) if a.matches(b) => {
+                // Erosion depends on everything below it, everywhere.
+                if b.pass == Pass::Erode && !areas.is_empty() {
+                    return None;
+                }
                 for maps in [(&a.own_map, &b.own_map), (&a.painted_mask, &b.painted_mask)] {
                     match maps {
                         (None, None) => {}
                         (Some(old), Some(new)) if old.side() == new.side() => {
-                            mark(a, old.difference(new));
+                            mark(&mut areas, a, old.difference(new));
                         }
                         _ => return None,
                     }
@@ -94,27 +111,27 @@ pub fn repainted(old: &[Step], new: &[Step]) -> Option<Vec<Area>> {
                 if let (Some(old), Some(new)) = (&a.roads, &b.roads)
                     && !Arc::ptr_eq(old, new)
                 {
-                    mark(b, b.around(old.changed(new)));
+                    mark(&mut areas, b, b.around(old.changed(new)));
                 }
                 old.next();
                 new.next();
             }
             // Sculpting that comes or goes only matters where something was sculpted.
             (_, Some(step)) if step.pass == Pass::Sculpt => {
-                mark(step, step.sculpted());
+                mark(&mut areas, step, step.sculpted());
                 new.next();
             }
             (Some(step), _) if step.pass == Pass::Sculpt => {
-                mark(step, step.sculpted());
+                mark(&mut areas, step, step.sculpted());
                 old.next();
             }
             // The same goes for roads.
             (_, Some(step)) if step.pass == Pass::Roads => {
-                mark(step, step.paved());
+                mark(&mut areas, step, step.paved());
                 new.next();
             }
             (Some(step), _) if step.pass == Pass::Roads => {
-                mark(step, step.paved());
+                mark(&mut areas, step, step.paved());
                 old.next();
             }
             _ => return None,
@@ -259,6 +276,17 @@ impl Step {
                 margin = margin.max(it.radius);
                 (0, Pass::SmoothDown, [it.radius, 0.0, 0.0, 0.0], [0.0; 4])
             }
+            LayerKind::Erosion(it) => (
+                0,
+                Pass::Erode,
+                [
+                    it.amount,
+                    it.deposition,
+                    it.talus.to_radians().tan(),
+                    it.crumbling,
+                ],
+                [0.0; 4],
+            ),
             LayerKind::Sculpt(it) => {
                 own_map = Some(it.map.clone()).filter(|map| map.side() > 0);
                 (0, Pass::Sculpt, [0.0; 4], [0.0; 4])

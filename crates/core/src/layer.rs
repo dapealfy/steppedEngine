@@ -136,6 +136,7 @@ pub enum LayerKind {
     Crater(Crater),
     Terraces(Terraces),
     Smoothing(Smoothing),
+    Erosion(Erosion),
     Sculpt(Sculpt),
     Heightmap(Heightmap),
 }
@@ -415,6 +416,32 @@ impl Default for Smoothing {
     }
 }
 
+/// Rain and gravity wearing the ground down. Water gathers from everywhere
+/// upstream and carves valleys where it runs steep, and what it carries settles
+/// where it slows down. Loose ground slides down slopes it can't hold.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Erosion {
+    /// How long water works on the ground, from 0 to 1.
+    pub amount: f32,
+    /// How much of what water carries settles where the ground levels out.
+    pub deposition: f32,
+    /// The steepest slope that loose ground holds, in degrees.
+    pub talus: f32,
+    /// How readily ground steeper than that crumbles.
+    pub crumbling: f32,
+}
+
+impl Default for Erosion {
+    fn default() -> Self {
+        Self {
+            amount: 0.5,
+            deposition: 0.5,
+            talus: 38.0,
+            crumbling: 0.5,
+        }
+    }
+}
+
 /// Accepts the places where one property of the terrain below lies in a range.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaskRule {
@@ -569,7 +596,7 @@ const RUGGEDNESS: &str = "How far it departs from a perfect shape";
 
 impl LayerKind {
     /// One of each that needs nothing but settings.
-    pub fn examples() -> [Self; 10] {
+    pub fn examples() -> [Self; 11] {
         [
             Self::Island(Island::default()),
             Self::Noise(Noise::new(NoiseStyle::Hills)),
@@ -581,6 +608,7 @@ impl LayerKind {
             Self::Crater(Crater::default()),
             Self::Terraces(Terraces::default()),
             Self::Smoothing(Smoothing::default()),
+            Self::Erosion(Erosion::default()),
         ]
     }
 
@@ -598,6 +626,7 @@ impl LayerKind {
             Self::Crater(_) => "Crater",
             Self::Terraces(_) => "Terraces",
             Self::Smoothing(_) => "Smoothing",
+            Self::Erosion(_) => "Erosion",
             Self::Sculpt(_) => "Sculpting",
             Self::Heightmap(_) => "Heightmap",
         }
@@ -605,7 +634,10 @@ impl LayerKind {
 
     /// Filters change the terrain below instead of adding heights of their own.
     pub fn is_filter(&self) -> bool {
-        matches!(self, Self::Terraces(_) | Self::Smoothing(_))
+        matches!(
+            self,
+            Self::Terraces(_) | Self::Smoothing(_) | Self::Erosion(_)
+        )
     }
 
     /// Whether its blend means anything. Filters change the terrain itself, and
@@ -618,7 +650,7 @@ impl LayerKind {
     pub fn is_random(&self) -> bool {
         !matches!(
             self,
-            Self::Smoothing(_) | Self::Sculpt(_) | Self::Heightmap(_)
+            Self::Smoothing(_) | Self::Erosion(_) | Self::Sculpt(_) | Self::Heightmap(_)
         )
     }
 
@@ -633,7 +665,11 @@ impl LayerKind {
             Self::Ridge(Ridge { start, end, .. }) | Self::Canyon(Canyon { start, end, .. }) => {
                 vec![("Start", start), ("End", end)]
             }
-            Self::Noise(_) | Self::Terraces(_) | Self::Smoothing(_) | Self::Sculpt(_) => vec![],
+            Self::Noise(_)
+            | Self::Terraces(_)
+            | Self::Smoothing(_)
+            | Self::Erosion(_)
+            | Self::Sculpt(_) => vec![],
         }
     }
 
@@ -934,6 +970,36 @@ impl LayerKind {
                 &mut smoothing.radius,
                 "Features smaller than this disappear",
             )],
+            Self::Erosion(erosion) => vec![
+                Setting::new(
+                    "Amount",
+                    Share,
+                    share.clone(),
+                    &mut erosion.amount,
+                    "How long water works on the ground: how deep it carves its valleys",
+                ),
+                Setting::new(
+                    "Deposition",
+                    Share,
+                    share.clone(),
+                    &mut erosion.deposition,
+                    "How much of what water carries settles where the ground levels out",
+                ),
+                Setting::new(
+                    "Talus",
+                    Unit::Degrees,
+                    20.0..=70.0,
+                    &mut erosion.talus,
+                    "The steepest slope that loose ground holds",
+                ),
+                Setting::new(
+                    "Crumbling",
+                    Share,
+                    share,
+                    &mut erosion.crumbling,
+                    "How readily ground steeper than that crumbles",
+                ),
+            ],
         }
     }
 }

@@ -17,6 +17,8 @@ pub enum Pass {
     SmoothDown,
     Sculpt,
     Picture,
+    /// Applies an erosion that was worked out beforehand.
+    Erode,
     /// Comes after all layers.
     Roads,
 }
@@ -65,6 +67,7 @@ pub struct Part {
 
 pub struct Passes {
     layer_layout: wgpu::BindGroupLayout,
+    eroded_layout: wgpu::BindGroupLayout,
     road_layout: wgpu::BindGroupLayout,
     surface_layout: wgpu::BindGroupLayout,
     level_ground: wgpu::ComputePipeline,
@@ -76,6 +79,8 @@ pub struct Passes {
     sculpt: wgpu::ComputePipeline,
     picture: wgpu::ComputePipeline,
     roads: wgpu::ComputePipeline,
+    apply_erosion: wgpu::ComputePipeline,
+    pub erosion_mask: wgpu::ComputePipeline,
     pub measure: wgpu::ComputePipeline,
     pub shrink: wgpu::ComputePipeline,
 }
@@ -109,6 +114,13 @@ impl Passes {
                 texture(7, Uint, D2),
             ],
         });
+        let eroded_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("eroded"),
+            entries: &[
+                texture(0, numbers, D2),
+                storage(1, wgpu::TextureFormat::R32Float),
+            ],
+        });
         let road_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("roads"),
             entries: &[
@@ -140,10 +152,10 @@ impl Passes {
             ),
         });
         let surface = device.create_shader_module(wgpu::include_wgsl!("surface.wgsl"));
-        let pipeline = |module, layout, entry| {
+        let pipeline = |module, layouts: &[Option<&wgpu::BindGroupLayout>], entry| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(entry),
-                bind_group_layouts: &[Some(layout)],
+                bind_group_layouts: layouts,
                 immediate_size: 0,
             });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -155,19 +167,24 @@ impl Passes {
                 cache: None,
             })
         };
+        let layer = [Some(&layer_layout)];
+        let eroded = [Some(&layer_layout), Some(&eroded_layout)];
         Self {
-            level_ground: pipeline(&layers, &layer_layout, "level_ground"),
-            noise: pipeline(&layers, &layer_layout, "noise"),
-            shape: pipeline(&layers, &layer_layout, "shape"),
-            terraces: pipeline(&layers, &layer_layout, "terraces"),
-            smooth_across: pipeline(&layers, &layer_layout, "smooth_across"),
-            smooth_down: pipeline(&layers, &layer_layout, "smooth_down"),
-            sculpt: pipeline(&layers, &layer_layout, "sculpt"),
-            picture: pipeline(&layers, &layer_layout, "picture"),
-            roads: pipeline(&roads, &road_layout, "lay_roads"),
-            measure: pipeline(&surface, &surface_layout, "measure"),
-            shrink: pipeline(&surface, &surface_layout, "shrink"),
+            level_ground: pipeline(&layers, &layer, "level_ground"),
+            noise: pipeline(&layers, &layer, "noise"),
+            shape: pipeline(&layers, &layer, "shape"),
+            terraces: pipeline(&layers, &layer, "terraces"),
+            smooth_across: pipeline(&layers, &layer, "smooth_across"),
+            smooth_down: pipeline(&layers, &layer, "smooth_down"),
+            sculpt: pipeline(&layers, &layer, "sculpt"),
+            picture: pipeline(&layers, &layer, "picture"),
+            apply_erosion: pipeline(&layers, &eroded, "apply_erosion"),
+            erosion_mask: pipeline(&layers, &eroded, "erosion_mask"),
+            roads: pipeline(&roads, &[Some(&road_layout)], "lay_roads"),
+            measure: pipeline(&surface, &[Some(&surface_layout)], "measure"),
+            shrink: pipeline(&surface, &[Some(&surface_layout)], "shrink"),
             layer_layout,
+            eroded_layout,
             road_layout,
             surface_layout,
         }
@@ -183,8 +200,24 @@ impl Passes {
             Pass::SmoothDown => &self.smooth_down,
             Pass::Sculpt => &self.sculpt,
             Pass::Picture => &self.picture,
+            Pass::Erode => &self.apply_erosion,
             Pass::Roads => &self.roads,
         }
+    }
+
+    /// What applying an erosion reads besides a layer's group: the erosion,
+    /// and where to note how much of it applies.
+    pub fn eroded_group(
+        &self,
+        gpu: &Gpu,
+        eroded: &wgpu::TextureView,
+        applied: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("eroded"),
+            layout: &self.eroded_layout,
+            entries: &[view(0, eroded), view(1, applied)],
+        })
     }
 
     pub fn layer_group(
@@ -282,12 +315,28 @@ fn layout_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEnt
 }
 
 fn uniform(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
+    layout_uniform(binding, size, true)
+}
+
+pub(super) fn layout_uniform(binding: u32, size: usize, dynamic: bool) -> wgpu::BindGroupLayoutEntry {
     let ty = wgpu::BindingType::Buffer {
         ty: wgpu::BufferBindingType::Uniform,
-        has_dynamic_offset: true,
+        has_dynamic_offset: dynamic,
         min_binding_size: wgpu::BufferSize::new(size as u64),
     };
     layout_entry(binding, ty)
+}
+
+/// A flat texture.
+pub(super) fn layout_texture(
+    binding: u32,
+    sample_type: wgpu::TextureSampleType,
+) -> wgpu::BindGroupLayoutEntry {
+    texture(binding, sample_type, wgpu::TextureViewDimension::D2)
+}
+
+pub(super) fn layout_storage(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEntry {
+    storage(binding, format)
 }
 
 fn texture(
@@ -330,7 +379,7 @@ fn view(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
 }
 
 /// One of many structs in a buffer, chosen by a dynamic offset.
-fn slot(binding: u32, buffer: &wgpu::Buffer, size: usize) -> wgpu::BindGroupEntry<'_> {
+pub(super) fn slot(binding: u32, buffer: &wgpu::Buffer, size: usize) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding,
         resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {

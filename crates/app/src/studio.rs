@@ -903,6 +903,10 @@ impl ui::Land for Ground {
     fn pool(&self, lake: Id) -> Option<&Pool> {
         self.pool(lake)
     }
+
+    fn eroding(&self) -> Option<f32> {
+        self.eroding()
+    }
 }
 
 #[cfg(test)]

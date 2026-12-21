@@ -280,6 +280,11 @@ pub enum KindName {
     Terraces,
     /// Evens out small features. It changes the layers below it.
     Smoothing,
+    /// Rain wears down the layers below it: streams carve valleys, sediment
+    /// settles where the ground levels out, and slopes steeper than the talus
+    /// crumble. It takes a second or two; get_scene shows its progress. Put it
+    /// below layers that must stay exactly as they are, such as flat town sites.
+    Erosion,
     /// An empty layer to sculpt on.
     Sculpt,
 }
@@ -780,6 +785,7 @@ fn name_of(kind: &LayerKind) -> Option<KindName> {
         LayerKind::Crater(_) => KindName::Crater,
         LayerKind::Terraces(_) => KindName::Terraces,
         LayerKind::Smoothing(_) => KindName::Smoothing,
+        LayerKind::Erosion(_) => KindName::Erosion,
         LayerKind::Sculpt(_) => KindName::Sculpt,
         // It needs a file, so it has a tool of its own.
         LayerKind::Heightmap(_) => return None,

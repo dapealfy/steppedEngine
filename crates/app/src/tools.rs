@@ -271,6 +271,11 @@ impl Desk<'_> {
             value["ground"]["land_square_km"] =
                 json!(tenth(dry.sum::<f32>() * square * 10.0) / 10.0);
         }
+        if let Some(done) = studio.ground.eroding() {
+            value["ground"]["eroding_percent"] = json!((done * 100.0).round());
+            value["ground"]["note"] =
+                "Erosion is under way; heights may still change. Tools that read the ground wait for it.".into();
+        }
         value
     }
 

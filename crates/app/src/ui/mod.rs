@@ -19,7 +19,7 @@ use egui::{
     TextStyle, TextureHandle, Theme, Ui, vec2,
 };
 use glam::Vec3;
-use studio_core::{Command, Document, HeightField, Id, Pool, Scene};
+use studio_core::{Command, Document, HeightField, Id, Layer, LayerKind, Pool, Scene};
 use studio_render::Camera;
 
 use crate::brush::{Brush, Pointer};
@@ -135,6 +135,10 @@ pub trait Land {
     fn heights(&self) -> &HeightField;
     /// The water of a lake, unless it is dry.
     fn pool(&self, lake: Id) -> Option<&Pool>;
+    /// How far the erosion that the terrain waits for has got, from 0 to 1.
+    fn eroding(&self) -> Option<f32> {
+        None
+    }
 }
 
 /// Something that is not a change within the scene.
@@ -493,7 +497,7 @@ fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut V
     });
 }
 
-fn status(ui: &mut Ui, bench: &Workbench<'_>) {
+fn status(ui: &mut Ui, bench: &mut Workbench<'_>) {
     let reading = &bench.reading;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let megabytes = reading.memory as f32 / 1e6;
@@ -526,6 +530,24 @@ fn status(ui: &mut Ui, bench: &Workbench<'_>) {
         };
         metric(ui, 48.0, rate, color)
             .on_hover_text("Frames each second. Drawing pauses when nothing changes.");
+        if let Some(done) = bench.ground.eroding() {
+            divider(ui);
+            let stop = ui
+                .small_button("Stop")
+                .on_hover_text("Turns erosion off. Turning it on again starts over.");
+            if stop.clicked() {
+                let eroding = |layer: &&Layer| layer.visible && matches!(layer.kind, LayerKind::Erosion(_));
+                for layer in bench.scene.layers.iter().filter(eroding) {
+                    let hidden = Layer {
+                        visible: false,
+                        ..layer.clone()
+                    };
+                    bench.commands.push(Command::SetLayer(hidden));
+                }
+            }
+            metric(ui, 84.0, format!("Eroding {:.0}%", done * 100.0), TEXT)
+                .on_hover_text("Water is wearing the ground down. The draft shows a quick version meanwhile.");
+        }
 
         let hint = match (bench.brush.tool, bench.view.mode) {
             (Some(crate::brush::Tool::Place), _) => "Click to place it, two fingers or the right button to look around, Esc to stop",

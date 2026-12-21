@@ -83,8 +83,16 @@ impl Ground {
         &self.network
     }
 
-    /// Brings the roads up to date with the scene.
+    /// How far the erosion that the full terrain waits for has got, from 0 to 1.
+    pub fn eroding(&self) -> Option<f32> {
+        self.terrain.eroding()
+    }
+
+    /// Brings the roads and the sea, which erosion needs to know, up to date
+    /// with the scene.
     fn follow_roads(&mut self, scene: &Scene) {
+        self.terrain.flood(scene.sea);
+        self.draft.flood(scene.sea);
         if self.current(scene) && self.network.size == scene.size {
             return;
         }

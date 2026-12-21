@@ -1,6 +1,7 @@
 //! Builds terrain from layers on the GPU.
 
 mod atlas;
+mod erosion;
 mod field;
 mod passes;
 mod steps;
@@ -11,10 +12,12 @@ use std::sync::{Arc, mpsc};
 use wgpu::util::DeviceExt;
 
 use crate::{Area, Gpu, Layer, Network, Picture, Raster, Scene};
+use erosion::Erosion;
 use passes::{LayerViews, Parameters, Part, Pass, Passes};
 use steps::{Step, repainted, steps};
 
 pub use atlas::Atlas;
+pub use erosion::{FACTOR as EROSION_FACTOR, MAP_FORMAT as EROSION_FORMAT};
 pub use field::HeightField;
 pub use passes::PIECES;
 
@@ -38,6 +41,9 @@ pub struct Terrain {
     /// The roads that the ground has to meet.
     roads: Arc<Network>,
     laid: Option<Laid>,
+    /// Where the sea is, for erosion.
+    sea: Option<f32>,
+    erosion: Erosion,
     passes: Passes,
     atlas: Atlas,
     /// Heightmap pictures in use.
@@ -120,6 +126,8 @@ impl Terrain {
             to_do: 0..0,
             roads: Arc::default(),
             laid: None,
+            sea: None,
+            erosion: Erosion::new(gpu, size, resolution),
             atlas: Atlas::new(gpu),
             pictures: Vec::new(),
             parameters: uniforms("layer parameters", MAX_STEPS),
@@ -165,6 +173,34 @@ impl Terrain {
         }
     }
 
+    /// Tells erosion where the sea is. The maps follow when the terrain is
+    /// built the next time.
+    pub fn flood(&mut self, sea: Option<f32>) {
+        self.sea = sea;
+    }
+
+    /// What erosion leaves behind: how much water runs at each place from 0 to
+    /// 1, and how many metres of ground it took away and left there. It has
+    /// [`EROSION_FACTOR`] times fewer samples a side than the heights, and mip
+    /// levels. It holds zeros without erosion.
+    pub fn erosion_maps(&self) -> &wgpu::Texture {
+        self.erosion.maps()
+    }
+
+    /// How far the erosion that the terrain waits for has got, from 0 to 1.
+    pub fn eroding(&self) -> Option<f32> {
+        let index = self.to_do.start;
+        if self.to_do.is_empty() || self.built[index].pass != Pass::Erode {
+            return None;
+        }
+        let done = self.erosion.eroded(&self.built, index).is_some();
+        Some(if done {
+            1.0
+        } else {
+            self.erosion.progress().unwrap_or(0.0)
+        })
+    }
+
     /// Whether the maps are up to date with these layers.
     pub fn shows(&self, layers: &[Layer]) -> bool {
         self.to_do.is_empty() && self.steps(layers) == self.built
@@ -190,14 +226,38 @@ impl Terrain {
             self.start(gpu, wanted);
         }
 
-        let end = self.to_do.start.saturating_add(count).min(self.to_do.end);
-        let now = self.to_do.start..end;
-        self.to_do.start = end;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let whole = [self.resolution; 2];
-        self.run(gpu, &mut encoder, &self.built, now, &self.work, whole);
+        let mut budget = count;
+        while budget > 0 && !self.to_do.is_empty() {
+            let index = self.to_do.start;
+            // Erosion is worked out in chunks before its step can run.
+            if self.built[index].pass == Pass::Erode
+                && self.erosion.eroded(&self.built, index).is_none()
+            {
+                let (source, _) = versions(&self.built, index);
+                let below = self.work.versions[source].create_view(&Default::default());
+                let finished = self
+                    .erosion
+                    .work(gpu, &mut encoder, &self.built, index, &below);
+                budget -= 1;
+                // Long work is handed over in parts, so that no command buffer
+                // grows too long.
+                gpu.queue.submit([encoder.finish()]);
+                encoder = gpu.device.create_command_encoder(&Default::default());
+                if !finished || budget == 0 {
+                    continue;
+                }
+            }
+            self.run(gpu, &mut encoder, &self.built, index..index + 1, &self.work, whole);
+            self.to_do.start += 1;
+            budget -= 1;
+        }
         if self.to_do.is_empty() {
             self.measure(gpu, &mut encoder, self.everything());
+            let heights = self.heights.create_view(&Default::default());
+            self.erosion
+                .gather(gpu, &mut encoder, &self.built, &heights);
             self.outdated = Some(self.everything());
         }
         gpu.queue.submit([encoder.finish()]);
@@ -227,7 +287,7 @@ impl Terrain {
     }
 
     fn steps(&self, layers: &[Layer]) -> Vec<Step> {
-        steps(layers, &self.roads, self.size, self.resolution)
+        steps(layers, &self.roads, self.sea, self.size, self.resolution)
     }
 
     fn everything(&self) -> Area {
@@ -240,6 +300,7 @@ impl Terrain {
     /// Prepares to build something new, whatever was under way before.
     fn start(&mut self, gpu: &Gpu, steps: Vec<Step>) {
         self.work.prepare(&gpu.device, &steps);
+        self.erosion.keep(&steps);
         self.upload(gpu, &steps, self.everything());
         self.to_do = 0..steps.len();
         self.built = steps;
@@ -328,15 +389,7 @@ impl Terrain {
         let blank = picture_view(gpu, &Picture::default());
         for index in range {
             let step = &steps[index];
-            // Counted from the end, so that the last step writes the first version.
-            let writes = |step: &&Step| step.pass != Pass::SmoothAcross;
-            let target = steps[index + 1..].iter().filter(writes).count() % 2;
-            // The other half of a blur writes next, and reads what this one reads.
-            let source = if step.pass == Pass::SmoothAcross {
-                target
-            } else {
-                1 - target
-            };
+            let (source, target) = versions(steps, index);
             let below = view(&work.versions[source]);
             let above = view(&work.versions[target]);
             let halfway = work.halfway.as_ref().map(view);
@@ -379,6 +432,24 @@ impl Terrain {
                 },
             );
             pass.set_bind_group(0, &group, &[(index * STRIDE) as u32]);
+            if step.pass == Pass::Erode {
+                let eroded = self
+                    .erosion
+                    .eroded(steps, index)
+                    .expect("erosion is worked out before its step runs");
+                let extra =
+                    self.passes
+                        .eroded_group(gpu, &view(&eroded.result), &view(&eroded.applied));
+                pass.set_bind_group(1, &extra, &[]);
+                pass.dispatch_workgroups(groups[0], groups[1], 1);
+                // Only the whole terrain shows how much of the erosion applies.
+                if extent == [self.resolution; 2] {
+                    let side = eroded.applied.width().div_ceil(8);
+                    pass.set_pipeline(&self.passes.erosion_mask);
+                    pass.dispatch_workgroups(side, side, 1);
+                }
+                continue;
+            }
             pass.dispatch_workgroups(groups[0], groups[1], 1);
         }
     }
@@ -474,6 +545,8 @@ impl Terrain {
             },
         );
         self.measure(gpu, &mut encoder, result);
+        let heights = self.heights.create_view(&Default::default());
+        self.erosion.gather(gpu, &mut encoder, steps, &heights);
         gpu.queue.submit([encoder.finish()]);
         self.bench = Some(bench);
         self.outdated = Some(self.outdated.map_or(result, |area| area.join(result)));
@@ -578,6 +651,19 @@ impl Terrain {
             buffer,
             done,
         }
+    }
+}
+
+/// Which version of the heights a step reads, and which it writes.
+fn versions(steps: &[Step], index: usize) -> (usize, usize) {
+    // Counted from the end, so that the last step writes the first version.
+    let writes = |step: &&Step| step.pass != Pass::SmoothAcross;
+    let target = steps[index + 1..].iter().filter(writes).count() % 2;
+    // The other half of a blur writes next, and reads what this one reads.
+    if steps[index].pass == Pass::SmoothAcross {
+        (target, target)
+    } else {
+        (1 - target, target)
     }
 }
 

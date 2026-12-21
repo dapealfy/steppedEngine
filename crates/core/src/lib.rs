@@ -39,5 +39,5 @@ pub use raster::{Area, Raster, Tile};
 pub use readback::read_texture;
 pub use road::{Road, RoadKind, RoadPoint};
 pub use scene::{Scene, Sun};
-pub use terrain::{Atlas, HeightField, PIECES, Terrain};
+pub use terrain::{Atlas, EROSION_FACTOR, EROSION_FORMAT, HeightField, PIECES, Terrain};
 pub use water::{River, RiverPoint, Waterfall};

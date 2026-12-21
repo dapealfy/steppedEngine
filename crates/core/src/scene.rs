@@ -4,7 +4,7 @@ use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Blend, Canvas, Canyon, Crater, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule,
+    Blend, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule,
     Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, River, RiverPoint, Road,
     RoadKind, RoadPoint, Share, Tile, Waterfall,
 };
@@ -225,6 +225,7 @@ impl Scene {
                 }),
             )
         });
+        scene.push(named("Rain", 1, LayerKind::Erosion(Erosion::default())));
         let rule = range_rule;
         scene.plant(Planting {
             density: 70_000.0,
@@ -445,6 +446,9 @@ impl Scene {
                 }),
             )
         });
+        // Rain wears down what is there so far. Craters, lakes and towns come
+        // after it, so that they stay as they are drawn.
+        scene.push(named("Rain", 1, LayerKind::Erosion(Erosion::default())));
         // An old crater at the foot of the volcano, with a lake in it.
         scene.push(named(
             "Old crater",
@@ -695,6 +699,7 @@ impl Scene {
                 }),
             )
         });
+        scene.push(named("Rain", 1, LayerKind::Erosion(Erosion::default())));
         scene.plant_jungle();
         scene
     }

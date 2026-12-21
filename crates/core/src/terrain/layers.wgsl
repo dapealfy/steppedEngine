@@ -445,3 +445,53 @@ fn smooth_down(@builtin(global_invocation_id) id: vec3u) {
     let joined = mix(height(at), total / whole, layer.strength * mask(at));
     textureStore(result, at, vec4f(joined, 0.0, 0.0, 0.0));
 }
+
+// Erosion is worked out beforehand on a coarser grid (erosion.wgsl). Here it
+// is applied as far as the layer's strength and mask allow.
+
+// What erosion changed, and how much ground drains through each sample.
+@group(1) @binding(0) var eroded: texture_2d<f32>;
+// How much of it applies, at each sample of the erosion grid.
+@group(1) @binding(1) var applied: texture_storage_2d<r32float, write>;
+
+fn eroded_change(at: vec2i) -> f32 {
+    let last = vec2i(textureDimensions(eroded)) - 1;
+    return textureLoad(eroded, clamp(at, vec2i(0), last), 0).r;
+}
+
+@compute @workgroup_size(8, 8)
+fn apply_erosion(@builtin(global_invocation_id) id: vec3u) {
+    let at = vec2i(id.xy);
+    // Samples of the erosion grid are further apart, and the world is as wide
+    // as twice the distance from its corner to the middle.
+    let spacing = -2.0 * layer.corner / f32(textureDimensions(eroded).x - 1u);
+    let p = (position(at) - layer.corner) / spacing;
+    let cell = vec2i(floor(p));
+    let across = spline(fract(p.x));
+    let down = spline(fract(p.y));
+    var change = 0.0;
+    for (var y = 0; y < 4; y++) {
+        let row = vec4f(
+            eroded_change(cell + vec2i(-1, y - 1)),
+            eroded_change(cell + vec2i(0, y - 1)),
+            eroded_change(cell + vec2i(1, y - 1)),
+            eroded_change(cell + vec2i(2, y - 1)),
+        );
+        change += down[y] * dot(across, row);
+    }
+    let joined = height(at) + change * layer.strength * mask(at);
+    textureStore(result, at, vec4f(joined, 0.0, 0.0, 0.0));
+}
+
+// Notes how much of the erosion applies at each sample of its grid, for the
+// maps that it leaves behind.
+@compute @workgroup_size(8, 8)
+fn erosion_mask(@builtin(global_invocation_id) id: vec3u) {
+    let cell = vec2i(id.xy);
+    let side = vec2i(textureDimensions(applied));
+    if any(cell >= side) {
+        return;
+    }
+    let factor = (layer.extent.x - 1) / (side.x - 1);
+    textureStore(applied, cell, vec4f(layer.strength * mask(cell * factor), 0.0, 0.0, 0.0));
+}
