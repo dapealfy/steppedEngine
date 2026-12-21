@@ -4,7 +4,7 @@ use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::structures::LAMPS;
-use crate::{Blend, Building, BuildingKind, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, River, RiverPoint, Road, RoadKind, RoadPoint, Share, Tile, Town, Waterfall};
+use crate::{Blend, Building, BuildingKind, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Raster, Ridge, River, RiverPoint, Road, RoadKind, RoadPoint, Share, Tile, Touch, Town, Waterfall};
 
 /// Everything a project contains, as plain data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1031,6 +1031,33 @@ impl Scene {
                 rule(MaskBy::Slope, 0.0, 28.0, 5.0),
             ],
             ..mixed("Fallen logs", 13, &[("fallen_log", 1.0)])
+        });
+        // Rice on most of the level land, up to the first houses. Nobody plants
+        // any where the airport will be.
+        let mut kept_free = Raster::new(self.resolution() as usize);
+        let airport = Touch {
+            path: &[vec2(-330.0, 1870.0)],
+            radius: 360.0,
+            softness: 0.15,
+        };
+        airport.press(&mut kept_free, self.size, |_, weight, old| old.max(weight));
+        self.plant(Planting {
+            smallest: 0.85,
+            largest: 1.15,
+            mask: vec![
+                rule(MaskBy::Slope, 0.0, 6.0, 2.6),
+                rule(MaskBy::Height, 5.0, 268.0, 1.6),
+                MaskRule {
+                    size: 380.0,
+                    ..rule(MaskBy::Noise, 0.27, 1.0, 0.03)
+                },
+                MaskRule {
+                    invert: true,
+                    map: Arc::new(kept_free),
+                    ..MaskRule::new(MaskBy::Painted)
+                },
+            ],
+            ..mixed("Rice fields", 15, &[("rice", 1.0)])
         });
     }
 }

@@ -30,12 +30,17 @@ struct Planting {
     lowest: f32,
     // How much of the ground the crowns of its trees cover, where all of them grow.
     crowns: f32,
+    // Rice, palms, or anything else: see below.
+    habit: u32,
     // Not a vector, because those begin at multiples of 16 bytes.
-    pad_a: f32,
     pad_b: f32,
     pad_c: f32,
     mask: array<Rule, 4>,
 }
+
+// It grows in paddies, or it may stand on the tracks between them.
+const RICE = 1u;
+const SLENDER = 2u;
 
 struct Model {
     // The ball around it.

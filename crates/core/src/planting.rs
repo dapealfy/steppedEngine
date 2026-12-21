@@ -59,7 +59,7 @@ const fn built_in(key: &'static str, name: &'static str, group: Group, density: 
     }
 }
 
-pub const BUILT_IN: [BuiltIn; 17] = [
+pub const BUILT_IN: [BuiltIn; 18] = [
     built_in("canopy_tree", "Rainforest giant", Group::Trees, 60.0),
     built_in("round_tree", "Round tree", Group::Trees, 110.0),
     built_in("slim_tree", "Young tree", Group::Trees, 200.0),
@@ -73,6 +73,8 @@ pub const BUILT_IN: [BuiltIn; 17] = [
     built_in("weed", "Dock", Group::Plants, 3000.0),
     built_in("grass", "Grass", Group::Grass, 90_000.0),
     built_in("tall_grass", "Tall grass", Group::Grass, 35_000.0),
+    // Where it grows, the land is cut into paddies with low banks between them.
+    built_in("rice", "Rice", Group::Grass, 130_000.0),
     built_in("mossy_boulder", "Mossy boulder", Group::Rocks, 15.0),
     built_in("mossy_rock", "Mossy rock", Group::Rocks, 60.0),
     built_in("boulder", "Boulder", Group::Rocks, 15.0),
@@ -132,6 +134,7 @@ impl Planting {
         let (lean, sink, steepest) = match group {
             Group::Trees => (0.0, 0.0, 34.0),
             Group::Plants => (0.5, 0.0, 40.0),
+            Group::Grass if asset == "rice" => (0.0, 0.0, 4.0),
             Group::Grass => (0.8, 0.0, 38.0),
             Group::Rocks => (0.8, 0.1, 70.0),
             Group::Imported => (0.0, 0.0, 30.0),

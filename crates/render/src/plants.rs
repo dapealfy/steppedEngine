@@ -46,6 +46,14 @@ const CENSUS: u32 = 512;
 /// from all sides as many after those.
 const DRAWS: usize = 7 * MODELS;
 
+/// Plantings that the shader treats in their own way. Matches growth.wgsl.
+mod habit {
+    /// It grows in paddies, which the ground shows wherever its rules accept it.
+    pub const RICE: u32 = 1;
+    /// Palms and bananas, which may stand on the tracks between paddies.
+    pub const SLENDER: u32 = 2;
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 struct Rule {
@@ -74,7 +82,9 @@ struct PlantingData {
     reach: f32,
     lowest: f32,
     crowns: f32,
-    _pad: [f32; 3],
+    /// One of [`habit`].
+    habit: u32,
+    _pad: [f32; 2],
     mask: [Rule; Planting::MAX_RULES],
 }
 
@@ -196,6 +206,12 @@ pub struct Plants {
     /// How much of the ground lies below trees, and whether that is up to date.
     cover: wgpu::Texture,
     cover_group: wgpu::BindGroup,
+    /// Where rice grows, or a single texel if nobody plants any.
+    fields: wgpu::Texture,
+    fields_group: Option<wgpu::BindGroup>,
+    /// Like `maps`, but without the fields, which are drawn with it.
+    maps_for_fields: Option<wgpu::BindGroup>,
+    no_fields: wgpu::Texture,
     covered: bool,
     /// Goes up whenever the cover is drawn again.
     cover_revision: u64,
@@ -230,6 +246,7 @@ struct Passes {
     grow: wgpu::ComputePipeline,
     place: wgpu::ComputePipeline,
     cover: wgpu::ComputePipeline,
+    fields: wgpu::ComputePipeline,
     census: wgpu::ComputePipeline,
     arrange: wgpu::ComputePipeline,
     sort: wgpu::ComputePipeline,
@@ -310,7 +327,33 @@ pub fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                     multisampled: false,
                 },
             ),
+            seen(
+                9,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
         ],
+    })
+}
+
+/// A map of the whole world for a shader to write, with this many texels a side.
+fn world_map(device: &wgpu::Device, label: &str, side: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
     })
 }
 
@@ -334,21 +377,9 @@ impl Plants {
             anisotropy_clamp: 4,
             ..Default::default()
         });
-        let cover = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cover"),
-            size: wgpu::Extent3d {
-                width: COVER,
-                height: COVER,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let group = draw_group(device, &layout, (&buffers, &cover), &models, &sampler);
+        let cover = world_map(device, "cover", COVER);
+        let no_fields = world_map(device, "no fields", 1);
+        let group = draw_group(device, &layout, (&buffers, &cover, &no_fields), &models, &sampler);
         let source = concat!(
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
@@ -391,6 +422,10 @@ impl Plants {
             grow,
             cover,
             cover_group,
+            fields: no_fields.clone(),
+            fields_group: None,
+            maps_for_fields: None,
+            no_fields,
             covered: false,
             cover_revision: 0,
             buffers,
@@ -445,7 +480,7 @@ impl Plants {
         self.group = draw_group(
             device,
             &self.layout,
-            (&self.buffers, &self.cover),
+            (&self.buffers, &self.cover, &self.fields),
             &self.models,
             &self.sampler,
         );
@@ -492,6 +527,13 @@ impl Plants {
         pass.set_bind_group(2, &self.rules, &[]);
         if !std::mem::replace(&mut self.covered, true) {
             self.cover_revision += 1;
+            if let (Some(maps), Some(group)) = (&self.maps_for_fields, &self.fields_group) {
+                pass.set_pipeline(&passes.fields);
+                pass.set_bind_group(1, maps, &[]);
+                pass.set_bind_group(3, group, &[]);
+                pass.dispatch_workgroups(COVER.div_ceil(8), COVER.div_ceil(8), 1);
+                pass.set_bind_group(1, &self.maps, &[]);
+            }
             pass.set_pipeline(&passes.cover);
             pass.set_bind_group(3, &self.cover_group, &[]);
             pass.dispatch_workgroups(COVER.div_ceil(8), COVER.div_ceil(8), 1);
@@ -753,6 +795,22 @@ impl Plants {
         }
         let data: Vec<PlantingData> = self.shown.iter().map(|it| it.data).collect();
         let device = &gpu.device;
+        let farmed = data.iter().any(|it| it.habit == habit::RICE);
+        if farmed != self.fields_group.is_some() {
+            self.fields = if farmed { world_map(device, "fields", COVER) } else { self.no_fields.clone() };
+            self.fields_group = farmed.then(|| {
+                let view = self.fields.create_view(&Default::default());
+                let layout = self.grow.fields.get_bind_group_layout(3);
+                group_of(device, &layout, &[wgpu::BindingResource::TextureView(&view)])
+            });
+            self.group = draw_group(
+                device,
+                &self.layout,
+                (&self.buffers, &self.cover, &self.fields),
+                &self.models,
+                &self.sampler,
+            );
+        }
         let storage = |label, bytes: &[u8]| {
             // Empty buffers can't be bound.
             let bytes = if bytes.is_empty() { &[0; 256] } else { bytes };
@@ -787,7 +845,16 @@ impl Plants {
             let group = group(&it.asset);
             matches!(group, Some(Group::Trees | Group::Plants | Group::Grass))
         });
+        let only = |assets: &[&str]| planting.mix.iter().all(|it| assets.contains(&it.asset.as_str()));
+        let habit = if only(&["rice"]) {
+            habit::RICE
+        } else if only(&["coconut_palm", "banana"]) {
+            habit::SLENDER
+        } else {
+            0
+        };
         PlantingData {
+            habit,
             cell: 100.0 / planting.density.sqrt(),
             seed: planting.seed,
             smallest: planting.smallest,
@@ -930,22 +997,27 @@ impl Plants {
             let (heights, surface) = (view(terrain.height_map()), view(terrain.surface_map()));
             let (lakes, pages) = (view(&self.lakes), self.atlas.view());
             let erosion = view(terrain.erosion_maps());
-            self.maps = Some(group_of(
-                device,
-                &self.grow.maps_layout,
-                &[
-                    TextureView(&heights),
-                    TextureView(&surface),
-                    Sampler(&self.surface_sampler),
-                    TextureView(&lakes),
-                    TextureView(&pages),
-                    roads.pieces.as_entire_binding(),
-                    roads.tiles.as_entire_binding(),
-                    roads.falls.as_entire_binding(),
-                    TextureView(&erosion),
-                    TextureView(&view(&towns.map)),
-                ],
-            ));
+            let group = |fields: &wgpu::Texture| {
+                group_of(
+                    device,
+                    &self.grow.maps_layout,
+                    &[
+                        TextureView(&heights),
+                        TextureView(&surface),
+                        Sampler(&self.surface_sampler),
+                        TextureView(&lakes),
+                        TextureView(&pages),
+                        roads.pieces.as_entire_binding(),
+                        roads.tiles.as_entire_binding(),
+                        roads.falls.as_entire_binding(),
+                        TextureView(&erosion),
+                        TextureView(&view(&towns.map)),
+                        TextureView(&view(fields)),
+                    ],
+                )
+            };
+            (self.maps, self.maps_for_fields) =
+                (Some(group(&self.fields)), Some(group(&self.no_fields)));
         }
         let b = &self.buffers;
         if self.rules.is_none() {
@@ -1398,6 +1470,7 @@ impl Passes {
                 buffer(7, read),
                 texture(8, true, D2),
                 texture(9, true, D2),
+                texture(10, true, D2),
             ],
         );
         let rules_layout = layout(
@@ -1429,6 +1502,7 @@ impl Passes {
                 include_str!("../../core/src/terrain/pieces.wgsl"),
                 include_str!("shaders/growth.wgsl"),
                 include_str!("shaders/lookup.wgsl"),
+                include_str!("shaders/paddies.wgsl"),
                 include_str!("shaders/grow.wgsl"),
             ),
         );
@@ -1480,6 +1554,7 @@ impl Passes {
             grow: pipeline(&grow, "grow", Some(&grow_layout)),
             place: pipeline(&grow, "place", Some(&grow_layout)),
             cover: pipeline(&grow, "cover", Some(&cover_layout)),
+            fields: pipeline(&grow, "fields", Some(&cover_layout)),
             census: pipeline(&grow, "census", Some(&grow_layout)),
             arrange: pipeline(&arrange, "arrange", None),
             sort: pipeline(&arrange, "sort", None),
@@ -1586,7 +1661,7 @@ fn pipeline(
 fn draw_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    (buffers, cover): (&Buffers, &wgpu::Texture),
+    (buffers, cover, fields): (&Buffers, &wgpu::Texture, &wgpu::Texture),
     models: &Models,
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
@@ -1605,6 +1680,7 @@ fn draw_group(
             TextureView(sheet_normals),
             Sampler(sampler),
             TextureView(&cover.create_view(&Default::default())),
+            TextureView(&fields.create_view(&Default::default())),
         ],
     )
 }

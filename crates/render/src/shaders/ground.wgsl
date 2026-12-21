@@ -134,6 +134,8 @@ fn wall(@builtin(vertex_index) index: u32, tile: Patch) -> Varyings {
 // How much of the ground lies below trees.
 @group(3) @binding(7) var plant_sampler: sampler;
 @group(3) @binding(8) var cover_map: texture_2d<f32>;
+// How far the rules of the rice accept every place.
+@group(3) @binding(9) var field_map: texture_2d<f32>;
 
 // Trees are drawn up to here, in metres. Matches plants.rs. Further away the
 // ground itself looks like their crowns.
@@ -270,6 +272,95 @@ fn trodden(at: Place, natural: Covering) -> Covering {
     );
 }
 
+// Rice fields
+
+fn field_share(p: vec2f) -> f32 {
+    return textureSampleLevel(field_map, plant_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).r;
+}
+
+struct Paddy {
+    it: Covering,
+    // How much open water there is, and how level the ground is.
+    water: f32,
+    level: f32,
+}
+
+// The colour of a field of rice from above, by how far it has got.
+fn rice_colour(ripe: f32) -> vec3f {
+    const YOUNG = vec3f(0.165, 0.300, 0.042);
+    const LUSH = vec3f(0.080, 0.180, 0.016);
+    const TURNING = vec3f(0.180, 0.210, 0.032);
+    const GOLDEN = vec3f(0.330, 0.245, 0.060);
+    var colour = mix(YOUNG, LUSH, smoothstep(0.16, 0.46, ripe));
+    colour = mix(colour, TURNING, smoothstep(0.62, 0.82, ripe));
+    return mix(colour, GOLDEN, smoothstep(0.80, 0.98, ripe));
+}
+
+fn paddy(at: Place, plot: Plot) -> Paddy {
+    let p = at.world.xz;
+    let pixel = max(length(at.dx.xz), length(at.dy.xz));
+    let broad = patches(p / 7.3 + 8.1);
+    let fine = patches(p / 0.8 + 3.7);
+    let ripe = plot.ripe + 0.06 * (broad - 0.5);
+    let bare = smoothstep(1.06, 1.10, plot.ripe);
+
+    // Mud, which dries as the rice gets ripe.
+    var it = lay(SOIL, at);
+    let wet = 1.0 - smoothstep(0.35, 0.8, ripe);
+    // Under water it is stirred up, and paler than its own wet colour.
+    it.colour = mix(it.colour * 1.1, it.colour * 0.45 + vec3f(0.060, 0.050, 0.032), wet);
+    it.roughness = mix(0.95, 0.35, wet);
+
+    // Rows of plants. From further away than a row is wide only their average is left.
+    let grown = smoothstep(0.05, 0.45, ripe) * (1.0 - bare);
+    let row = abs(fract(plot.across / ROW) - 0.5) * 2.0;
+    let half_row = mix(0.16, 1.0, grown);
+    let soft = max(2.0 * pixel / ROW, 0.12);
+    let blur = smoothstep(0.25, 0.8, pixel / ROW);
+    let line = mix(1.0 - smoothstep(half_row - soft, half_row + soft, row), half_row, blur);
+    let planted = smoothstep(0.05, 0.11, plot.ripe) * (1.0 - bare);
+    // Up close the plants themselves stand there, over the mud that they shade.
+    let drawn = 1.0 - smoothstep(38.0, 64.0, at.away);
+    let gust = patches((p + frame.time * vec2f(2.3, 1.1)) / 13.0);
+    var green = rice_colour(ripe) * (0.80 + 0.40 * broad) * (0.88 + 0.24 * plot.tone);
+    green *= 0.92 + 0.16 * gust * grown;
+    let covered = planted * line * mix(1.0, 0.55 * grown, drawn);
+    it.colour = mix(it.colour, green * mix(1.0, 0.45, drawn), covered);
+    it.roughness = mix(it.roughness, 0.9, covered);
+    it.height = mix(0.35, 0.6, covered);
+    // What the harvest leaves: straw in rows.
+    let straw = bare * mix(1.0 - smoothstep(0.35, 0.65, row), 0.5, blur);
+    it.colour = mix(it.colour, vec3f(0.30, 0.235, 0.115) * (0.7 + 0.6 * fine), 0.85 * straw);
+    it.bump *= 0.4;
+
+    // Water stands between the plants until they close their rows.
+    var water = (1.0 - smoothstep(0.30, 0.46, ripe)) * (1.0 - bare) * (1.0 - 0.9 * covered);
+    water *= smoothstep(0.02, 0.10, plot.edge - plot.bank);
+
+    // The bank: earth with grass on it. The tracks between districts are worn
+    // bare in the middle.
+    let ragged = 0.30 * (fine - 0.5) * min(plot.bank, 0.7);
+    let wide = max(plot.bank, 0.6 * pixel);
+    let bank = 1.0 - smoothstep(0.80 * wide, 1.15 * wide + 0.5 * pixel, plot.edge + ragged);
+    if bank > 0.0 {
+        var ridge = lay(GRASS, at);
+        ridge.colour *= vec3f(0.95, 1.0, 0.75) * (0.7 + 0.5 * broad);
+        let earth = lay(SOIL, at);
+        var worn = 0.35 * smoothstep(0.45, 0.75, fine);
+        if plot.bank > 1.0 {
+            worn = max(worn, 1.0 - smoothstep(0.35, 0.75, plot.edge + ragged));
+        }
+        ridge = blended(ridge, earth, worn);
+        it = blended(it, ridge, bank * min(plot.bank / wide, 1.0));
+        water *= 1.0 - bank;
+        // It is rounded, and falls off towards the field.
+        let falls = smoothstep(0.35 * wide, 0.9 * wide, plot.edge) * bank;
+        let near = 1.0 - smoothstep(0.1, 0.5, pixel);
+        it.bump -= vec3f(plot.toward.x, 0.0, plot.toward.y) * 0.85 * falls * near;
+    }
+    return Paddy(it, water, 0.9 * (1.0 - bank));
+}
+
 // The measuring grid
 
 // How much of the pixel is covered by lines `width` wide, every `spacing` metres.
@@ -317,6 +408,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
     var roughness = 0.95;
     var bump = vec3f(0.0);
     var shade_of_trees = 0.0;
+    var water = 0.0;
     if in.wall == 1u {
         normal = normalize(cross(dy, dx));
         open = 0.8;
@@ -340,7 +432,20 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         }
         var it = Covering(vec3f(0.0), 0.0, vec3f(0.0), 0.95);
         if paved < 0.999 {
-            it = trodden(here, covering(here));
+            var plot: Plot;
+            var field = false;
+            if textureDimensions(field_map).x > 1u {
+                plot = plot_at(in.world.xz);
+                field = farmed(plot);
+            }
+            if field {
+                let laid = paddy(here, plot);
+                it = trodden(here, laid.it);
+                water = laid.water;
+                normal = normalize(mix(normal, vec3f(0.0, 1.0, 0.0), laid.level));
+            } else {
+                it = trodden(here, covering(here));
+            }
             if road.edge < 3.5 {
                 let beside = roadside(here, road);
                 let t = beside.share * smoothstep(3.0, 1.0, pixel);
@@ -349,6 +454,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         }
         if paved > 0.001 {
             it = blended(it, road_surface(here, road), paved);
+            water *= 1.0 - paved;
             // The road is flatter than the samples of the ground around it.
             let side = sign(road.across) * 0.02 * min(abs(road.across) * 2.0, 1.0);
             let rise = road.ahead * road.grade - right * side;
@@ -404,7 +510,21 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         lit *= 1.0 - 0.8 * shade_of_trees * smoothstep(600.0, 950.0, away);
     }
     open *= 1.0 - 0.5 * shade_of_trees;
-    let seen = reflected(colour, roughness, detailed, view, open, lit, 1.0);
+    var seen = reflected(colour, roughness, detailed, view, open, lit, 1.0);
+    if water > 0.0 {
+        // The sky, and the sun in ripples that the wind makes.
+        let ripple = (vec2f(
+            patches(in.world.xz * 1.7 + frame.time * 0.31),
+            patches(in.world.xz * 1.7 - frame.time * 0.27 + 19.0),
+        ) - 0.5) * 0.05;
+        let surface = normalize(vec3f(ripple.x, 1.0, ripple.y));
+        var back = reflect(-view, surface);
+        back.y = max(back.y, 0.02);
+        let sky = sky_light(sky_map, smooth_sampler, normalize(back));
+        let mirrored = 0.03 + 0.97 * pow(1.0 - max(dot(surface, view), 0.0), 5.0);
+        let glint = min(pow(max(dot(normalize(back), frame.sun), 0.0), 900.0) * 26.0, 30.0) * lit;
+        seen = mix(seen, seen * 0.75 * (1.0 - mirrored) + sky * mirrored + light.sun * glint * 0.02, water);
+    }
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
     let finished = through_air(seen, screen, away) * light.exposure;

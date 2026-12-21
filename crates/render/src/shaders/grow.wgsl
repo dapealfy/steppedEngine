@@ -19,6 +19,8 @@
 @group(1) @binding(8) var erosion: texture_2d<f32>;
 // How far every place is from the nearest lot of a town.
 @group(1) @binding(9) var town_map: texture_2d<f32>;
+// How far the rules of the rice accept every place. See `fields` below.
+@group(1) @binding(10) var field_map: texture_2d<f32>;
 
 @group(2) @binding(0) var<uniform> growth: Growth;
 @group(2) @binding(1) var<storage, read> plantings: array<Planting>;
@@ -84,6 +86,14 @@ fn painted(first: u32, p: vec2f) -> f32 {
 fn room_beside_lots(p: vec2f) -> f32 {
     let on_map = p / (2.0 * frame.half_size) + 0.5;
     return textureSampleLevel(town_map, surface_sampler, on_map, 0.0).r * 12.0 - 4.0;
+}
+
+fn field_share(p: vec2f) -> f32 {
+    return textureSampleLevel(field_map, surface_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).r;
+}
+
+fn has_fields() -> bool {
+    return textureDimensions(field_map).x > 1u;
 }
 
 // How far the rules of a planting accept a place.
@@ -203,7 +213,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     let more = unit(third);
 
     // They stray into the squares around their own, or they would stand in rows.
-    let p = (vec2f(cell) + 0.5 + (place - 0.5) * (1.0 + 2.0 * STRAY)) * it.cell;
+    var p = (vec2f(cell) + 0.5 + (place - 0.5) * (1.0 + 2.0 * STRAY)) * it.cell;
     if any(abs(p) >= vec2f(frame.half_size)) {
         return;
     }
@@ -224,13 +234,30 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     }
     let odds = unit(scramble(third));
     let size = mix(it.smallest, it.largest, odds.x);
+    if it.habit == RICE {
+        // The furthest that any of it is seen.
+        if away > models[choices[it.choices + it.count - 1u].model].reach * it.largest {
+            return;
+        }
+        let plot = plot_at(p);
+        // Fields that were just flooded or harvested have nothing standing in them.
+        if plot.ripe < 0.09 || plot.ripe > 1.07 || plot.edge < plot.bank + 0.22 || !farmed(plot) {
+            return;
+        }
+        // It stands in rows.
+        let row = (floor(plot.across / ROW) + 0.5) * ROW;
+        p += right_of(plot.rows) * (row - plot.across + (place.y - 0.5) * 0.05);
+        // Young, lush or ripe, with two forms of each.
+        let age = u32(plot.ripe > 0.34) + u32(plot.ripe > 0.84);
+        chosen = choices[it.choices + min(age * 2u + u32(more.x > 0.5), it.count - 1u)].model;
+    }
     // Towards the end of their reach plants get rare and small instead of vanishing.
     let reach = models[chosen].reach * size;
     let left = 1.0 - smoothstep(0.6 * reach, reach, away);
     if luck.y >= left {
         return;
     }
-    if luck.x >= accepted(tile.planting, p, rough_height, uv) {
+    if it.habit != RICE && luck.x >= accepted(tile.planting, p, rough_height, uv) {
         return;
     }
     // Nothing stands on roads. Trees keep more distance than grass, and only what
@@ -246,6 +273,21 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     let lots = room_beside_lots(p);
     if lots < 0.25 || (tall > 1.5 && lots < 1.2 + 0.45 * min(model.radius * size, 6.0)) || (tall > 0.25 && lots < 1.0) {
         return;
+    }
+    if it.habit == RICE && (lots < 2.6 || room.x < 0.9) {
+        return;
+    }
+    if it.habit != RICE && has_fields() {
+        // Between paddies only grass grows, on their banks, and a palm here and
+        // there beside the tracks.
+        let plot = plot_at(p);
+        if farmed(plot) {
+            let tracks = it.habit == SLENDER && plot.bank > 1.0 && plot.edge > 0.75 && odds.y < 0.5;
+            let low = tall < 0.7 && (plot.bank < 1.0 || plot.edge > 0.5);
+            if plot.edge > plot.bank * 1.1 || !(low || tracks) {
+                return;
+            }
+        }
     }
     // Nothing grows in the pool below a waterfall, nor where its water falls.
     for (var i = 0u; i < arrayLength(&falls); i++) {
@@ -322,6 +364,27 @@ fn census(@builtin(global_invocation_id) id: vec3u) {
     }
 }
 
+// How far the rules of the rice accept every place of the world.
+@compute @workgroup_size(8, 8)
+fn fields(@builtin(global_invocation_id) id: vec3u) {
+    let size = vec2f(textureDimensions(cover_map));
+    if any(vec2f(id.xy) >= size) {
+        return;
+    }
+    let p = ((vec2f(id.xy) + 0.5) / size - 0.5) * 2.0 * frame.half_size;
+    let uv = (p + frame.half_size + 0.5 * frame.spacing) / (2.0 * frame.half_size + frame.spacing);
+    let height = height_sample(vec2i(round((p + frame.half_size) / frame.spacing)));
+    let water = textureLoad(lakes, vec2i(uv * vec2f(textureDimensions(lakes))), 0).r;
+    var share = 0.0;
+    for (var i = 0u; i < growth.plantings; i++) {
+        if plantings[i].habit == RICE && height >= plantings[i].lowest && height > water + 0.4 {
+            share = max(share, accepted(i, p, height, uv));
+        }
+    }
+    share *= smoothstep(-1.0, 4.0, room_beside_lots(p));
+    textureStore(cover_map, id.xy, vec4f(share, 0.0, 0.0, 1.0));
+}
+
 // How much of the ground lies below trees, for the whole world. The ground is
 // darker there and covered with leaves, and far away it looks like their crowns.
 @group(3) @binding(0) var cover_map: texture_storage_2d<rgba8unorm, write>;
@@ -342,5 +405,8 @@ fn cover(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     crowns *= smoothstep(1.5, 5.0, room_beside_lots(p));
+    if crowns > 0.0 && has_fields() && farmed(plot_at(p)) {
+        crowns = 0.0;
+    }
     textureStore(cover_map, id.xy, vec4f(1.0 - exp(-crowns), 0.0, 0.0, 1.0));
 }
