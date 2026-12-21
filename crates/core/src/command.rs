@@ -4,8 +4,8 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use crate::{
-    Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Object, Planting, Raster, River,
-    Road, Scene, Setting, Sun, Tile, Waterfall,
+    Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Object, Planting,
+    Raster, River, Road, Scene, Setting, Sun, Tile, Waterfall,
 };
 
 /// One change to a scene. Buttons, brush strokes and AI requests all become commands.
@@ -68,6 +68,11 @@ pub enum Command {
     AddImport(Import),
     /// Takes a model out of the project, unless something still uses it.
     RemoveImport(Id),
+    /// Replaces what covers the ground, from the bottom up. Materials whose ID
+    /// is not one of the scene's are new; those that come without paint keep
+    /// what was painted on them.
+    SetMaterials(Vec<Material>),
+    SetMaterial(Material),
 }
 
 /// What a command did.
@@ -92,8 +97,10 @@ impl Command {
             Self::SetLayer(_) => "Change a layer",
             Self::Paint { on, .. } => match on {
                 Canvas::Ground => "Sculpt",
-                Canvas::Mask => "Paint a mask",
+                Canvas::Mask => "Paint",
             },
+            Self::SetMaterials(_) => "Change the materials",
+            Self::SetMaterial(_) => "Change a material",
             Self::MoveLayer { .. } => "Reorder layers",
             Self::RemoveLayer(_) => "Delete a layer",
             Self::AddLake(_) => "Add a lake",
@@ -179,12 +186,53 @@ impl Command {
                 scene.layers[index] = layer;
                 Some(id)
             }
+            Self::Paint { id, on, map } if scene.material(id).is_some() => {
+                if on != Canvas::Mask {
+                    return Err(CommandError::NoCanvas(id, on));
+                }
+                let index = find_material(scene, id)?;
+                let material = &mut scene.materials[index];
+                material.paint = map;
+                check_material(material, resolution)?;
+                Some(id)
+            }
+            Self::SetMaterials(materials) => {
+                if materials.len() > Scene::MAX_MATERIALS {
+                    return Err(CommandError::TooMany("materials", Scene::MAX_MATERIALS));
+                }
+                let mut seen = HashSet::new();
+                let mut kept = Vec::with_capacity(materials.len());
+                for mut material in materials {
+                    match scene.material(material.id) {
+                        Some(old) if seen.insert(material.id) => {
+                            if material.paint.side() == 0 {
+                                material.paint = old.paint.clone();
+                            }
+                        }
+                        _ => material.id = scene.next_id(),
+                    }
+                    check_material(&mut material, resolution)?;
+                    kept.push(material);
+                }
+                scene.materials = kept;
+                None
+            }
+            Self::SetMaterial(mut material) => {
+                let index = find_material(scene, material.id)?;
+                if material.paint.side() == 0 {
+                    material.paint = scene.materials[index].paint.clone();
+                }
+                check_material(&mut material, resolution)?;
+                let id = material.id;
+                scene.materials[index] = material;
+                Some(id)
+            }
             Self::Paint { id, on, map } if scene.planting(id).is_some() => {
                 let index = find_planting(scene, id)?;
                 let planting = &mut scene.plantings[index];
                 let canvas = planting.map_mut().filter(|_| on == Canvas::Mask);
                 *canvas.ok_or(CommandError::NoCanvas(id, on))? = map;
-                check_rules(&planting.name, &mut planting.mask, resolution)?;
+                check_rules(&planting.name, &mut planting.mask, &MaskBy::FOR_PLANTS, resolution)?;
                 Some(id)
             }
             Self::Paint { id, on, map } => {
@@ -405,6 +453,11 @@ pub enum CommandError {
     /// A world must have one of [`Scene::SIZES`].
     WrongSize(f32),
     SameId(Id),
+    /// A rule that can't be used there.
+    WrongRule {
+        owner: String,
+        by: MaskBy,
+    },
 }
 
 impl fmt::Display for CommandError {
@@ -421,6 +474,15 @@ impl fmt::Display for CommandError {
                 limits.end()
             ),
             Self::NoSuchLayer(Id(id)) => write!(f, "there is no layer {id}"),
+            Self::WrongRule { owner, by } => match by {
+                MaskBy::Trees => write!(f, "{owner}: only materials can follow trees"),
+                MaskBy::Painted => write!(f, "{owner}: materials are painted without a rule"),
+                _ => write!(
+                    f,
+                    "{owner}: a terrain layer can't follow {}, which is only known once the terrain is finished",
+                    by.label().to_lowercase()
+                ),
+            },
             Self::NoSuchLake(Id(id)) => write!(f, "there is no lake {id}"),
             Self::TooManyLayers => write!(f, "a scene holds {} layers", Scene::MAX_LAYERS),
             Self::TooManyLakes => write!(f, "a scene holds {} lakes", Scene::MAX_LAKES),
@@ -531,6 +593,12 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
         check_planting(planting, scene, resolution)?;
     }
     scene.plantings = plantings;
+    if scene.materials.len() > Scene::MAX_MATERIALS {
+        return Err(CommandError::TooMany("materials", Scene::MAX_MATERIALS));
+    }
+    for material in &mut scene.materials {
+        check_material(material, resolution)?;
+    }
     for object in &scene.objects {
         check_object(object, scene)?;
     }
@@ -541,6 +609,7 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
         .chain(scene.rivers.iter().map(|it| it.id))
         .chain(scene.waterfalls.iter().map(|it| it.id))
         .chain(scene.plantings.iter().map(|it| it.id))
+        .chain(scene.materials.iter().map(|it| it.id))
         .chain(scene.objects.iter().map(|it| it.id))
         .chain(scene.imports.iter().map(|it| it.id))
         .collect();
@@ -676,7 +745,7 @@ fn check_planting(
     for setting in planting.settings() {
         check_setting(&name, setting)?;
     }
-    check_rules(&name, &mut planting.mask, resolution)
+    check_rules(&name, &mut planting.mask, &MaskBy::FOR_PLANTS, resolution)
 }
 
 fn check_object(object: &Object, scene: &Scene) -> Result<(), CommandError> {
@@ -746,7 +815,7 @@ fn check_layer(layer: &mut Layer, resolution: usize) -> Result<(), CommandError>
     for setting in kind.settings() {
         check_setting(name, setting)?;
     }
-    check_rules(name, mask, resolution)
+    check_rules(name, mask, &MaskBy::FOR_LAYERS, resolution)
 }
 
 fn check_setting(owner: &str, setting: Setting<'_>) -> Result<(), CommandError> {
@@ -755,7 +824,12 @@ fn check_setting(owner: &str, setting: Setting<'_>) -> Result<(), CommandError> 
 }
 
 /// Checks the rules of a mask, and gives a painted one an empty map if it has none.
-fn check_rules(owner: &str, rules: &mut [MaskRule], resolution: usize) -> Result<(), CommandError> {
+fn check_rules(
+    owner: &str,
+    rules: &mut [MaskRule],
+    allowed: &[MaskBy],
+    resolution: usize,
+) -> Result<(), CommandError> {
     let painted = rules.iter().filter(|rule| rule.by == MaskBy::Painted);
     if rules.len() > Layer::MAX_RULES || painted.count() > 1 {
         return Err(CommandError::TooManyRules {
@@ -763,6 +837,12 @@ fn check_rules(owner: &str, rules: &mut [MaskRule], resolution: usize) -> Result
         });
     }
     for rule in rules {
+        if !allowed.contains(&rule.by) {
+            return Err(CommandError::WrongRule {
+                owner: owner.into(),
+                by: rule.by,
+            });
+        }
         if rule.by == MaskBy::Painted {
             check_map(owner, &mut rule.map, resolution)?;
         }
@@ -771,6 +851,24 @@ fn check_rules(owner: &str, rules: &mut [MaskRule], resolution: usize) -> Result
         }
     }
     Ok(())
+}
+
+fn check_material(material: &mut Material, resolution: usize) -> Result<(), CommandError> {
+    let name = material.name.clone();
+    for setting in material.settings() {
+        check_setting(&name, setting)?;
+    }
+    // Paint gets its map when it is first painted.
+    if material.paint.side() != 0 {
+        check_map(&name, &mut material.paint, resolution)?;
+    }
+    check_rules(&name, &mut material.rules, &MaskBy::FOR_MATERIALS, resolution)
+}
+
+fn find_material(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut materials = scene.materials.iter();
+    let found = materials.position(|material| material.id == id);
+    found.ok_or(CommandError::NoSuch("material", id))
 }
 
 fn check_map(owner: &str, map: &mut Arc<Raster>, resolution: usize) -> Result<(), CommandError> {
@@ -1228,11 +1326,64 @@ mod tests {
     fn new_layers_start_within_their_limits() {
         for kind in LayerKind::examples() {
             let mut layer = Layer::new(kind);
-            for rules in MaskBy::ALL.chunks(Layer::MAX_RULES) {
+            for rules in MaskBy::FOR_LAYERS.chunks(Layer::MAX_RULES) {
                 layer.mask = rules.iter().map(|&by| MaskRule::new(by)).collect();
                 check_layer(&mut layer, 1025).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn materials_lie_by_rules_that_suit_them() {
+        let mut document = Document::new(Scene::new(1024.0));
+        let standard = document.scene().materials.clone();
+        assert_eq!(standard.len(), Scene::MAX_MATERIALS);
+
+        // A terrain layer can't follow what is known once the terrain is finished.
+        let mut wet = mountain();
+        wet.mask = vec![MaskRule::new(MaskBy::Flow)];
+        let add = Command::AddLayer {
+            layer: wet,
+            position: None,
+        };
+        let error = document.apply(add).unwrap_err().to_string();
+        assert!(error.contains("once the terrain is finished"), "{error}");
+        // Materials are painted without a rule, and there are at most eight.
+        let mut ruled = standard.clone();
+        ruled[1].rules.push(MaskRule::new(MaskBy::Painted));
+        assert!(document.apply(Command::SetMaterials(ruled)).is_err());
+        let mut many = standard.clone();
+        many.push(Material::new(crate::Look::Sand));
+        assert!(document.apply(Command::SetMaterials(many)).is_err());
+
+        // Paint stays with its material, whatever happens to the order.
+        let rock = standard[4].id;
+        let paint = Command::Paint {
+            id: rock,
+            on: Canvas::Mask,
+            map: dab(0, 1.0),
+        };
+        document.apply(paint).unwrap();
+        let mut turned: Vec<Material> = (document.scene().materials.iter().rev())
+            .map(|material| Material {
+                paint: Arc::default(),
+                ..material.clone()
+            })
+            .collect();
+        turned.pop();
+        turned.push(Material::new(crate::Look::Snow));
+        let before = document.scene().clone();
+        document.apply(Command::SetMaterials(turned)).unwrap();
+        let after = &document.scene().materials;
+        assert_eq!(after[0].id, standard[7].id);
+        let kept = after.iter().find(|material| material.id == rock).unwrap();
+        assert!(kept.paint.painted().is_some());
+        let new = after.last().unwrap();
+        assert!(standard.iter().all(|material| material.id != new.id));
+        assert!(document.scene().layers.iter().all(|layer| layer.id != new.id));
+
+        document.undo();
+        assert_eq!(*document.scene(), before);
     }
 
     /// A map with one tile painted in a world of 1 km.
@@ -1268,7 +1419,7 @@ mod tests {
             .unwrap();
         let painted = document.scene().layer(hill).unwrap();
         assert_eq!(painted.map(Canvas::Mask), Some(&dab(5, 1.0)));
-        assert_eq!(document.can_undo(), Some("Paint a mask"));
+        assert_eq!(document.can_undo(), Some("Paint"));
 
         masked.mask.push(MaskRule::new(MaskBy::Painted));
         assert!(document.apply(Command::SetLayer(masked)).is_err());

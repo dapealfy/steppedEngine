@@ -15,6 +15,8 @@
 @group(1) @binding(5) var<storage, read> pieces: array<Piece>;
 @group(1) @binding(6) var<storage, read> road_tiles: array<u32>;
 @group(1) @binding(7) var<storage, read> falls: array<Fall>;
+// Flow, wear and sediment that erosion left behind, with mip levels.
+@group(1) @binding(8) var erosion: texture_2d<f32>;
 
 @group(2) @binding(0) var<uniform> growth: Growth;
 @group(2) @binding(1) var<storage, read> plantings: array<Planting>;
@@ -93,6 +95,23 @@ fn accepted(planting: u32, p: vec2f, height: f32, uv: vec2f) -> f32 {
                 value = textureSampleLevel(surface, surface_sampler, uv, 0.0).z;
             } else if rule.by == 3u {
                 value = bumps(p / rule.size, 4.0, plantings[planting].seed + 303u);
+            } else if rule.by >= 5u && rule.by <= 8u {
+                // The erosion maps have texels on the same places as the heights, fewer.
+                let side = f32(textureDimensions(erosion).x);
+                let along = (p + frame.half_size) / (2.0 * frame.half_size);
+                let on_map = (along * (side - 1.0) + 0.5) / side;
+                let traces = textureSampleLevel(erosion, surface_sampler, on_map, 0.0);
+                value = traces[rule.by - 5u];
+                if rule.by == 8u {
+                    // Moisture, as splat.wgsl works it out for materials.
+                    let around = textureSampleLevel(erosion, surface_sampler, on_map, 2.0).x;
+                    let shade = 1.0 - textureSampleLevel(surface, surface_sampler, uv, 0.0).w;
+                    let sea = select(frame.sea, 0.0, frame.sea < -1e5);
+                    value = 1.25 * max(traces.x, around) + 0.8 * shade - 0.1;
+                    value = clamp(max(value, 1.0 - smoothstep(0.5, 4.0, height - sea)), 0.0, 1.0);
+                }
+            } else if rule.by == 9u {
+                value = height - select(frame.sea, 0.0, frame.sea < -1e5);
             }
             let fade = max(rule.fade, 1e-3);
             inside = smoothstep(rule.low - fade, rule.low, value)

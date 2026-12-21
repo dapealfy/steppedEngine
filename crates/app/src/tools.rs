@@ -10,14 +10,14 @@ use studio_core::route::{self, Land, Wishes};
 use studio_core::sites::{self, Site, bearing, find_sites};
 use studio_core::{
     BUILT_IN, Canvas, Command, Document, Gpu, HeightField, Heightmap, Id, Lake, Layer, LayerKind,
-    MaskBy, MaskRule, Network, Object, Picture, Planting, Raster, River, Road, RoadKind, Scene,
-    Stamp, Stroke, Sun, Touch, Waterfall,
+    MaskBy, MaskRule, Material, Network, Object, Picture, Planting, Raster, River, Road, RoadKind,
+    Scene, Stamp, Stroke, Sun, Touch, Waterfall,
 };
 use studio_mcp::{
     Bounds, Call, CaptureView, CreateRiver, CreateRoad, CreateWaterfall, Edit, ExportKind,
     FindSites, ImportAsset, LayerChange, PaintMask, Point, QueryTerrain, Reply, RouteName, Scatter,
-    SculptTool, SiteKind, Spot, StampName, UpdateObject, ViewKind, WorldName, layer_to_json,
-    oneshot, replace_assets,
+    SculptTool, SetMaterials, SiteKind, Spot, StampName, UpdateObject, ViewKind, WorldName,
+    layer_to_json, oneshot, replace_assets,
 };
 use studio_render::{Camera, Form, Renderer, View, World};
 
@@ -257,6 +257,7 @@ impl Desk<'_> {
             "roads": scene.roads.iter().map(describe_road).collect::<Vec<_>>(),
             "rivers": scene.rivers.iter().map(describe_river).collect::<Vec<_>>(),
             "waterfalls": scene.waterfalls.iter().map(describe_waterfall).collect::<Vec<_>>(),
+            "materials_from_bottom_to_top": scene.materials.iter().map(describe_material).collect::<Vec<_>>(),
             "plantings": scene.plantings.iter().map(describe_planting).collect::<Vec<_>>(),
             "objects": describe_objects(scene),
             "next_undo": studio.document.can_undo(),
@@ -280,6 +281,13 @@ impl Desk<'_> {
     }
 
     fn query(&mut self, query: &QueryTerrain) -> Result<Value, String> {
+        // What lies where is only worth reading back for single places.
+        let places = query.grid.is_none();
+        let shares = places.then(|| self.studio.material_shares(self.gpu));
+        let eroded = self.studio.document.scene().layers.iter().any(|layer| {
+            layer.visible && matches!(layer.kind, LayerKind::Erosion(_))
+        });
+        let traces = (places && eroded).then(|| self.studio.erosion_traces(self.gpu));
         let scene = self.studio.document.scene();
         self.studio.ground.finish(self.gpu, scene);
         let ground = &self.studio.ground;
@@ -293,6 +301,23 @@ impl Desk<'_> {
                 "height": tenth(height),
                 "slope": tenth(rise.length().atan().to_degrees()),
             });
+            if let Some(shares) = &shares {
+                let here = shares.at(place, scene.size);
+                let mut lying = serde_json::Map::new();
+                for (material, share) in scene.materials.iter().zip(here) {
+                    let percent = (share * 100.0).round();
+                    if percent >= 1.0 {
+                        lying.insert(material.name.clone(), json!(percent));
+                    }
+                }
+                value["materials_percent"] = Value::Object(lying);
+            }
+            if let Some(traces) = &traces {
+                let [flow, wear, sediment] = traces.at(place, scene.size);
+                value["flow"] = json!((flow * 100.0).round() / 100.0);
+                value["worn_away_m"] = json!(tenth(wear));
+                value["sediment_m"] = json!(tenth(sediment));
+            }
             if rise.length() > 0.01 {
                 value["falls_towards"] = json!(bearing(-rise).round());
             }
@@ -660,6 +685,7 @@ impl Maker<'_> {
             }
             Edit::Sculpt(sculpt) => self.sculpt(sculpt),
             Edit::PaintMask(paint) => self.paint_mask(paint),
+            Edit::Materials(set) => self.set_materials(set),
             Edit::ImportHeightmap(import) => {
                 let path = find_file(self.folders, &import.file)?;
                 let (picture, bits) = Picture::read(&path)
@@ -1286,6 +1312,38 @@ impl Maker<'_> {
         Ok(json!({ "layer": id }))
     }
 
+    fn set_materials(&mut self, it: &SetMaterials) -> Result<Value, String> {
+        let scene = self.document.scene();
+        let mut materials = Vec::with_capacity(it.materials.len());
+        for (index, spec) in it.materials.iter().enumerate() {
+            let mut material = match spec.id {
+                Some(id) => scene
+                    .material(Id(id))
+                    .cloned()
+                    .ok_or_else(|| format!("material {index}: there is no material {id}"))?,
+                None => Material::new(spec.look.look()),
+            };
+            material.look = spec.look.look();
+            if let Some(name) = &spec.name {
+                material.name.clone_from(name);
+            }
+            if let Some(visible) = spec.visible {
+                material.visible = visible;
+            }
+            if let Some(coverage) = spec.coverage {
+                material.coverage = coverage;
+            }
+            if let Some(rules) = &spec.rules {
+                material.rules = rules.iter().map(studio_mcp::Rule::to_rule).collect();
+            }
+            materials.push(material);
+        }
+        self.apply(Command::SetMaterials(materials))?;
+        let scene = self.document.scene();
+        let all = scene.materials.iter().map(describe_material);
+        Ok(json!({ "materials_from_bottom_to_top": all.collect::<Vec<_>>() }))
+    }
+
     fn paint_mask(&mut self, it: &PaintMask) -> Result<Value, String> {
         let path = check_path(self.document.scene(), &it.path)?;
         within("radius", it.radius, 2.0..=2000.0)?;
@@ -1319,7 +1377,8 @@ impl Maker<'_> {
         let blank = Raster::new(scene.resolution() as usize);
         let painted = scene.map(id, Canvas::Mask);
         let mut map = match painted {
-            Some(map) if !it.clear_first => (**map).clone(),
+            // A material gets its map when it is first painted.
+            Some(map) if !it.clear_first && map.side() > 0 => (**map).clone(),
             _ => blank,
         };
         touch.press(&mut map, size, |_, weight, old| {
@@ -1373,6 +1432,7 @@ fn name_of(edit: &Edit) -> &'static str {
         Edit::Scatter(_) => "Add plants or rocks by AI",
         Edit::PlaceObject(_) => "Place objects by AI",
         Edit::Environment(_) => "Change sun and sea by AI",
+        Edit::Materials(_) => "Change materials by AI",
     }
 }
 
@@ -1398,6 +1458,7 @@ pub fn news(call: &Call) -> &'static str {
         Call::Edit(Edit::CreateRiver(_) | Edit::CreateWaterfall(_)) => "AI: making water flow",
         Call::Edit(Edit::UpdateObject(_) | Edit::DeleteObject(_)) => "AI: changing something",
         Call::Edit(Edit::Environment(_)) => "AI: changing sun and sea",
+        Call::Edit(Edit::Materials(_)) => "AI: changing what the ground is made of",
         Call::Batch(_) => "AI: making several changes",
         Call::Undo(_) | Call::Redo(_) => "AI: undoing or redoing",
         Call::NewProject(_) | Call::OpenProject(_) => "AI: opening a project",
@@ -1443,6 +1504,30 @@ fn describe_layer(layer: &Layer, scene: &Scene) -> Value {
     if let LayerKind::Heightmap(heightmap) = &layer.kind {
         let picture = &heightmap.picture;
         value["picture"] = json!({ "width": picture.width, "height": picture.height });
+    }
+    value
+}
+
+fn describe_material(material: &Material) -> Value {
+    json!({
+        "id": material.id,
+        "name": material.name,
+        "look": studio_mcp::look_name(material.look),
+        "visible": material.visible,
+        "coverage": material.coverage,
+        "rules": material.rules.iter().map(describe_rule).collect::<Vec<_>>(),
+        "painted": material.paint.painted().is_some(),
+    })
+}
+
+/// A rule with only what means something for its kind.
+fn describe_rule(rule: &MaskRule) -> Value {
+    let mut value = serde_json::to_value(rule).expect("a rule is plain data");
+    let mut known: Vec<String> = vec!["by".into(), "invert".into()];
+    let mut own = rule.clone();
+    known.extend(own.settings().iter().map(|it| it.name.to_lowercase()));
+    if let Value::Object(value) = &mut value {
+        value.retain(|key, _| known.contains(key));
     }
     value
 }
@@ -1900,6 +1985,40 @@ mod tests {
         assert_eq!(undone["ground"]["highest"], 0.0);
         assert!(rig.refused("undo", json!({})).contains("nothing to undo"));
         assert_eq!(rig.ok("redo", json!({}))["ground"]["highest"], 90.0);
+    }
+
+    #[test]
+    fn materials_are_set_found_and_painted() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let low = json!({ "by": "height", "from": -100, "to": 10, "fade": 2 });
+        let set = rig.ok(
+            "set_materials",
+            json!({ "materials": [
+                { "look": "grass" },
+                { "look": "sand", "name": "Low sand", "rules": [low] },
+            ]}),
+        );
+        let listed = &set["materials_from_bottom_to_top"];
+        assert_eq!(listed.as_array().unwrap().len(), 2);
+        assert_eq!(listed[1]["look"], "sand");
+        // Level ground at 0 m is low enough for sand everywhere.
+        let place = rig.ok("query_terrain", json!({ "points": [[100, 100]] }));
+        assert_eq!(place["places"][0]["materials_percent"]["Low sand"], 100.0);
+
+        // Paint lies above every rule.
+        let grass = listed[0]["id"].clone();
+        rig.ok(
+            "paint_mask",
+            json!({ "layer": grass, "path": [[100, 100]], "radius": 40 }),
+        );
+        let place = rig.ok("query_terrain", json!({ "points": [[100, 100]] }));
+        assert_eq!(place["places"][0]["materials_percent"]["Grass"], 100.0);
+        let scene = rig.ok("get_scene", json!({}));
+        assert_eq!(scene["materials_from_bottom_to_top"][0]["painted"], true);
+
+        let painted_rule = json!({ "materials": [{ "look": "rock", "rules": [{ "by": "painted" }] }] });
+        let refused = rig.refused("set_materials", painted_rule);
+        assert!(refused.contains("painted without a rule"), "{refused}");
     }
 
     #[test]

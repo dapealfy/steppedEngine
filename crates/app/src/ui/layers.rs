@@ -121,7 +121,7 @@ pub fn list_row(
     response
 }
 
-fn eye_area(row: Rect) -> Rect {
+pub fn eye_area(row: Rect) -> Rect {
     Rect::from_min_size(row.min, vec2(28.0, row.height()))
 }
 
@@ -268,7 +268,13 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
 
     ui.add_space(10.0);
     let before = changed.mask.len();
-    mask(ui, &mut changed.mask, &mut bench.brush.tool);
+    mask(
+        ui,
+        "Mask",
+        &MaskBy::FOR_LAYERS,
+        &mut changed.mask,
+        &mut bench.brush.tool,
+    );
     if changed.mask.len() > before && changed.mask[before].by == MaskBy::Painted {
         // Nothing is painted yet, so that comes next.
         bench.brush.tool = Some(Tool::Mask);
@@ -282,15 +288,22 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
     ui.add_space(16.0);
 }
 
-pub fn mask(ui: &mut Ui, rules: &mut Vec<MaskRule>, tool: &mut Option<Tool>) {
+/// The rules that decide where something applies, of the kinds given.
+pub fn mask(
+    ui: &mut Ui,
+    heading: &str,
+    kinds: &[MaskBy],
+    rules: &mut Vec<MaskRule>,
+    tool: &mut Option<Tool>,
+) {
     ui.horizontal(|ui| {
-        title(ui, "Mask");
+        title(ui, heading);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let room = rules.len() < Layer::MAX_RULES;
             ui.add_enabled_ui(room, |ui| {
                 ui.menu_button("Add rule", |ui| {
                     let painted = rules.iter().any(|rule| rule.by == MaskBy::Painted);
-                    for by in MaskBy::ALL {
+                    for &by in kinds {
                         // A layer has room for one painting.
                         let free = by != MaskBy::Painted || !painted;
                         if ui.add_enabled(free, Button::new(by.label())).clicked() {

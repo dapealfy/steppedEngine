@@ -28,6 +28,7 @@ fn main() {
     let roads = Arc::new(Network::new(&scene.roads, scene.size));
     let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
     terrain.lay(&roads);
+    terrain.flood(scene.sea);
     terrain.build(&gpu, &scene.layers);
     terrain.heights_now(&gpu);
     let heights = terrain.heights();

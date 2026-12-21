@@ -18,7 +18,7 @@ const SCENE: &str = "scene.json";
 const MAPS: &str = "maps";
 const MODELS: &str = "models";
 /// Goes up when older versions of the app can't read what this one writes.
-const FORMAT: u64 = 4;
+const FORMAT: u64 = 5;
 /// As many samples a side as the largest world has.
 const MAX_SIDE: usize = 4097;
 /// How a file with a painted map begins.
@@ -95,6 +95,11 @@ pub fn save(scene: &Scene, folder: &Path) -> Result<(), ProjectError> {
             }
         }
     }
+    for (index, material) in scene.materials.iter().enumerate() {
+        if material.paint.painted().is_some() {
+            text["materials"][index]["paint"] = store(&map_to_bytes(&material.paint), "map")?;
+        }
+    }
     keep_models(scene, &folder.join(MODELS))?;
     tidy(&mut text);
     let whole = json!({ "format": FORMAT, "scene": text });
@@ -147,12 +152,13 @@ pub fn load(folder: &Path) -> Result<Scene, ProjectError> {
     })?;
     let broken = |problem: String| ProjectError::Broken(path.clone(), problem);
     let whole: Value = serde_json::from_str(&text).map_err(|error| broken(error.to_string()))?;
-    match whole["format"].as_u64() {
-        // The first format had no plants, the second no roads, the third no rivers.
-        Some(1..=FORMAT) => {}
+    let format = match whole["format"].as_u64() {
+        // The first format had no plants, the second no roads, the third no
+        // rivers, the fourth no materials.
+        Some(format @ 1..=FORMAT) => format,
         Some(later) if later > FORMAT => return Err(ProjectError::TooNew),
         _ => return Err(broken("it does not say which format it has".into())),
-    }
+    };
     let text = &whole["scene"];
     let mut scene: Scene =
         serde_json::from_value(text.clone()).map_err(|error| broken(error.to_string()))?;
@@ -198,6 +204,17 @@ pub fn load(folder: &Path) -> Result<Scene, ProjectError> {
                 rule.map = map(&text["plantings"][index]["mask"][number]["map"])?;
             }
         }
+    }
+    for (index, material) in scene.materials.iter_mut().enumerate() {
+        let paint = &text["materials"][index]["paint"];
+        if !paint.is_null() {
+            material.paint = map(paint)?;
+        }
+    }
+    if format < 5 {
+        // Its ground was made of the materials that its climate brought.
+        scene.last_id = scene.last_id.max(scene.highest_id());
+        scene.cover(scene.sea.is_some());
     }
     let models = folder.join(MODELS);
     for import in &mut scene.imports {
@@ -384,6 +401,7 @@ mod tests {
                 ..MaskRule::new(MaskBy::Painted)
             },
         ];
+        scene.materials[2].paint = painted(2049, 0.6);
         scene
     }
 
@@ -393,7 +411,7 @@ mod tests {
         let mut scene = scene();
         save(&scene, &folder.0).unwrap();
         assert_eq!(load(&folder.0).unwrap(), scene);
-        assert_eq!(folder.maps().len(), 3);
+        assert_eq!(folder.maps().len(), 4);
 
         // Saving again keeps what is the same, and nothing that is old.
         scene.layers[3].kind = LayerKind::Sculpt(Sculpt {
@@ -402,8 +420,8 @@ mod tests {
         let before = folder.maps();
         save(&scene, &folder.0).unwrap();
         let after = folder.maps();
-        assert_eq!(after.len(), 3);
-        assert_eq!(after.iter().filter(|map| before.contains(map)).count(), 2);
+        assert_eq!(after.len(), 4);
+        assert_eq!(after.iter().filter(|map| before.contains(map)).count(), 3);
         assert_eq!(load(&folder.0).unwrap(), scene);
     }
 
@@ -430,12 +448,13 @@ mod tests {
             .find(|name| name.ends_with(".map"));
         let map = map.unwrap();
         for (from, to) in [
-            ("\"format\": 4", "\"format\": 999"),
-            ("\"format\": 4", "\"fromat\": 4"),
+            ("\"format\": 5", "\"format\": 999"),
+            ("\"format\": 5", "\"fromat\": 5"),
             ("\"size\": 2048.0", "\"size\": 2000.0"),
             ("\"size\": 2048.0", "\"size\": 1024.0"),
             ("\"ruggedness\": 0.55", "\"ruggedness\": 55"),
-            ("\"id\": 2", "\"id\": 1"),
+            // The second layer takes the ID of the first.
+            ("\"id\": 18", "\"id\": 17"),
             (map.as_str(), "../scene.json"),
             (map.as_str(), "0000000000000000.map"),
             ("{", "["),

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui_wgpu::ScreenDescriptor;
@@ -50,9 +51,55 @@ pub struct Studio {
     /// plants would jump whenever an idle window is drawn anew.
     wind: f32,
     pub renderer: Renderer,
+    /// What the GPU last said about the ground's materials and erosion, and
+    /// for which bake and which heights.
+    shares: Option<(u64, Arc<Shares>)>,
+    traces: Option<(u64, Arc<Traces>)>,
     timer: Option<GpuTimer>,
     ctx: egui::Context,
     painter: egui_wgpu::Renderer,
+}
+
+/// What lies at every texel of the ground, as the GPU baked it.
+pub struct Shares {
+    pub side: u32,
+    pub texels: Vec<[u8; 8]>,
+}
+
+impl Shares {
+    /// The shares of the materials nearest to a place, from 0 to 1.
+    pub fn at(&self, place: glam::Vec2, size: f32) -> [f32; 8] {
+        let last = (self.side - 1) as f32;
+        let texel = ((place / size + 0.5) * last).round().clamp(glam::Vec2::ZERO, glam::Vec2::splat(last));
+        let index = texel.y as usize * self.side as usize + texel.x as usize;
+        self.texels[index].map(|share| f32::from(share) / 255.0)
+    }
+}
+
+/// Flow, wear and sediment at every sample of the erosion grid.
+pub struct Traces {
+    pub side: u32,
+    pub values: Vec<[f32; 3]>,
+}
+
+impl Traces {
+    pub fn at(&self, place: glam::Vec2, size: f32) -> [f32; 3] {
+        let last = (self.side - 1) as f32;
+        let at = ((place / size + 0.5) * last).clamp(glam::Vec2::ZERO, glam::Vec2::splat(last));
+        let low = at.floor();
+        let t = at - low;
+        let get = |x: f32, y: f32| {
+            let x = (x as u32).min(self.side - 1) as usize;
+            let y = (y as u32).min(self.side - 1) as usize;
+            self.values[y * self.side as usize + x]
+        };
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
+        mix(
+            mix(get(low.x, low.y), get(low.x + 1.0, low.y), t.x),
+            mix(get(low.x, low.y + 1.0), get(low.x + 1.0, low.y + 1.0), t.x),
+            t.y,
+        )
+    }
 }
 
 /// Something the user should know for a while.
@@ -121,6 +168,8 @@ impl Studio {
             meter: Meter::default(),
             wind: 0.0,
             renderer: Renderer::new(gpu, output_format),
+            shares: None,
+            traces: None,
             ground,
             document: Document::new(scene),
             timer: GpuTimer::new(gpu),
@@ -679,10 +728,59 @@ impl Studio {
         project: &str,
     ) -> Result<(Vec<PathBuf>, String), String> {
         let folder = crate::export::folder(project).ok_or("there is no folder for projects")?;
-        let scene = self.document.scene();
-        self.ground.finish(gpu, scene);
+        self.ground.finish(gpu, self.document.scene());
+        let splat = (kind == crate::export::Kind::SplatMaps).then(|| {
+            let shares = self.material_shares(gpu);
+            (shares.side, shares.texels.clone())
+        });
         let network = self.ground.network().clone();
-        crate::export::write(kind, &folder, scene, self.ground.heights(), &network)
+        let scene = self.document.scene();
+        crate::export::write(kind, &folder, scene, self.ground.heights(), &network, splat)
+    }
+
+    /// What lies at every texel of the finished ground: texels along each side,
+    /// and the shares of the scene's materials from 0 to 255, bottom first.
+    pub fn material_shares(&mut self, gpu: &Gpu) -> Arc<Shares> {
+        self.ground.finish(gpu, self.document.scene());
+        // A small picture bakes the materials for the finished ground.
+        self.picture(gpu, UVec2::splat(64), 1);
+        let generation = self.renderer.splat().generation();
+        if let Some((known, shares)) = &self.shares
+            && *known == generation
+        {
+            return shares.clone();
+        }
+        let (side, texels) = self.renderer.splat().read(gpu);
+        let shares = Arc::new(Shares { side, texels });
+        self.shares = Some((generation, shares.clone()));
+        shares
+    }
+
+    /// Flow, wear and sediment as erosion left them on the finished ground.
+    pub fn erosion_traces(&mut self, gpu: &Gpu) -> Arc<Traces> {
+        self.ground.finish(gpu, self.document.scene());
+        let revision = self.ground.revision();
+        if let Some((known, traces)) = &self.traces
+            && *known == revision
+        {
+            return traces.clone();
+        }
+        // Finished, the full terrain is shown.
+        let maps = self.ground.shown().erosion_maps();
+        let side = maps.width();
+        let bytes = studio_core::read_texture(gpu, maps);
+        let values = bytes
+            .chunks_exact(8)
+            .map(|texel| {
+                let channel = |at: usize| {
+                    studio_core::half_to_float(u16::from_le_bytes([texel[at], texel[at + 1]]))
+                };
+                [channel(0), channel(2), channel(4)]
+            })
+            .collect();
+        let traces = Arc::new(Traces { side, values });
+        self.traces = Some((revision, traces.clone()));
+        traces
     }
 
     /// Gathers frames from the camera as it is now into a still as large as

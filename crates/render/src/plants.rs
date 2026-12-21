@@ -192,6 +192,8 @@ pub struct Plants {
     cover: wgpu::Texture,
     cover_group: wgpu::BindGroup,
     covered: bool,
+    /// Goes up whenever the cover is drawn again.
+    cover_revision: u64,
     surface_sampler: wgpu::Sampler,
     maps: Option<wgpu::BindGroup>,
     rules: Option<wgpu::BindGroup>,
@@ -384,6 +386,7 @@ impl Plants {
             cover,
             cover_group,
             covered: false,
+            cover_revision: 0,
             buffers,
             atlas: Atlas::new(gpu),
             lakes: lake_map(gpu, &[], 1.0),
@@ -482,6 +485,7 @@ impl Plants {
         pass.set_bind_group(1, &self.maps, &[]);
         pass.set_bind_group(2, &self.rules, &[]);
         if !std::mem::replace(&mut self.covered, true) {
+            self.cover_revision += 1;
             pass.set_pipeline(&passes.cover);
             pass.set_bind_group(3, &self.cover_group, &[]);
             pass.dispatch_workgroups(COVER.div_ceil(8), COVER.div_ceil(8), 1);
@@ -559,6 +563,12 @@ impl Plants {
     /// The bind group for drawing. Every pipeline in a pass expects it.
     pub fn group(&self) -> &wgpu::BindGroup {
         &self.group
+    }
+
+    /// How much of the ground lies below trees, and a number that goes up
+    /// whenever that is drawn again.
+    pub fn cover(&self) -> (&wgpu::Texture, u64) {
+        (&self.cover, self.cover_revision)
     }
 
     /// Draws what the camera sees. Expects all four groups to be bound.
@@ -882,6 +892,7 @@ impl Plants {
         if self.maps.is_none() {
             let (heights, surface) = (view(terrain.height_map()), view(terrain.surface_map()));
             let (lakes, pages) = (view(&self.lakes), self.atlas.view());
+            let erosion = view(terrain.erosion_maps());
             self.maps = Some(group_of(
                 device,
                 &self.grow.maps_layout,
@@ -894,6 +905,7 @@ impl Plants {
                     roads.pieces.as_entire_binding(),
                     roads.tiles.as_entire_binding(),
                     roads.falls.as_entire_binding(),
+                    TextureView(&erosion),
                 ],
             ));
         }
@@ -1346,6 +1358,7 @@ impl Passes {
                 buffer(5, read),
                 buffer(6, read),
                 buffer(7, read),
+                texture(8, true, D2),
             ],
         );
         let rules_layout = layout(

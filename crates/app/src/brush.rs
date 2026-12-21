@@ -287,7 +287,13 @@ fn begin(
     let scene = document.scene();
     let (work, layer) = if tool == Tool::Mask {
         let map = scene.map(selected?, Canvas::Mask)?;
-        (Work::Mask((**map).clone()), selected)
+        // A material gets its map when it is first painted.
+        let map = if map.side() == 0 {
+            Raster::new(scene.resolution() as usize)
+        } else {
+            (**map).clone()
+        };
+        (Work::Mask(map), selected)
     } else {
         let layer = sculpting_layer(document, selected);
         let blank = Raster::new(scene.resolution() as usize);

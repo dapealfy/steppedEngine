@@ -4,7 +4,7 @@ use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Blend, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule,
+    Blend, Canvas, Canyon, Crater, Erosion, Id, Import, Material, Island, Lake, Layer, LayerKind, MaskBy, MaskRule,
     Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, River, RiverPoint, Road,
     RoadKind, RoadPoint, Share, Tile, Waterfall,
 };
@@ -32,6 +32,9 @@ pub struct Scene {
     pub rivers: Vec<River>,
     #[serde(default)]
     pub waterfalls: Vec<Waterfall>,
+    /// What covers the ground, from the bottom up.
+    #[serde(default)]
+    pub materials: Vec<Material>,
     /// What grows and lies on the ground by rules.
     #[serde(default)]
     pub plantings: Vec<Planting>,
@@ -62,6 +65,8 @@ impl Scene {
     /// All roads together, in metres.
     pub const MAX_ROAD_LENGTH: f32 = 400_000.0;
     pub const MAX_PLANTINGS: usize = 24;
+    /// As many as Unity's terrain draws in two passes.
+    pub const MAX_MATERIALS: usize = 8;
     pub const MAX_OBJECTS: usize = 10_000;
     pub const MAX_IMPORTS: usize = 32;
     /// How many tiles may be painted, all maps together. They take up half a
@@ -70,9 +75,9 @@ impl Scene {
     /// How far from the origin a layer may be placed, in metres.
     pub const REACH: f32 = 8192.0;
 
-    /// Level ground without a sea.
+    /// Level ground without a sea, with the materials of a cool climate.
     pub fn new(size: f32) -> Self {
-        Self {
+        let mut scene = Self {
             size,
             sun: Sun {
                 azimuth: 135.0,
@@ -85,11 +90,26 @@ impl Scene {
             roads: Vec::new(),
             rivers: Vec::new(),
             waterfalls: Vec::new(),
+            materials: Vec::new(),
             plantings: Vec::new(),
             objects: Vec::new(),
             imports: Vec::new(),
             last_id: 0,
-        }
+        };
+        scene.cover(false);
+        scene
+    }
+
+    /// Gives the scene the standard materials of a warm or a cool climate.
+    pub(crate) fn cover(&mut self, warm: bool) {
+        let materials = Material::standard(warm);
+        self.materials = materials
+            .into_iter()
+            .map(|material| Material {
+                id: self.next_id(),
+                ..material
+            })
+            .collect();
     }
 
     /// Height samples along each side: one for every metre, but never more than
@@ -102,7 +122,8 @@ impl Scene {
     pub(crate) fn tiles(&self) -> impl Iterator<Item = &Arc<Tile>> {
         let layers = self.layers.iter().flat_map(Layer::maps);
         let plantings = self.plantings.iter().filter_map(Planting::map);
-        let maps = layers.chain(plantings);
+        let materials = self.materials.iter().map(|material| &material.paint);
+        let maps = layers.chain(plantings).chain(materials);
         maps.flat_map(|map| map.tiles().iter().flatten())
     }
 
@@ -130,6 +151,10 @@ impl Scene {
         self.plantings.iter().find(|planting| planting.id == id)
     }
 
+    pub fn material(&self, id: Id) -> Option<&Material> {
+        self.materials.iter().find(|material| material.id == id)
+    }
+
     pub fn object(&self, id: Id) -> Option<&Object> {
         self.objects.iter().find(|object| object.id == id)
     }
@@ -139,13 +164,30 @@ impl Scene {
         crate::find_built_in(key).is_some() || self.imports.iter().any(|it| it.key == key)
     }
 
-    /// What is painted on a layer or a planting, if it has such a canvas.
+    /// What is painted on a layer, a planting or a material, if it has such a canvas.
     pub fn map(&self, id: Id, canvas: Canvas) -> Option<&Arc<crate::Raster>> {
         match self.layer(id) {
             Some(layer) => layer.map(canvas),
-            None if canvas == Canvas::Mask => self.planting(id)?.map(),
+            None if canvas == Canvas::Mask => match self.material(id) {
+                Some(material) => Some(&material.paint),
+                None => self.planting(id)?.map(),
+            },
             None => None,
         }
+    }
+
+    /// The highest ID that anything in the scene has.
+    pub(crate) fn highest_id(&self) -> u32 {
+        let ids = (self.layers.iter().map(|it| it.id))
+            .chain(self.lakes.iter().map(|it| it.id))
+            .chain(self.roads.iter().map(|it| it.id))
+            .chain(self.rivers.iter().map(|it| it.id))
+            .chain(self.waterfalls.iter().map(|it| it.id))
+            .chain(self.materials.iter().map(|it| it.id))
+            .chain(self.plantings.iter().map(|it| it.id))
+            .chain(self.objects.iter().map(|it| it.id))
+            .chain(self.imports.iter().map(|it| it.id));
+        ids.map(|Id(id)| id).max().unwrap_or(0)
     }
 
     /// An ID that nothing had before.
@@ -259,6 +301,7 @@ impl Scene {
     pub fn island() -> Self {
         let mut scene = Self::new(8192.0);
         scene.sea = Some(0.0);
+        scene.cover(true);
         scene.sun = Sun {
             azimuth: 118.0,
             elevation: 34.0,
@@ -610,6 +653,7 @@ impl Scene {
     pub fn coast() -> Self {
         let mut scene = Self::new(4096.0);
         scene.sea = Some(0.0);
+        scene.cover(true);
         scene.sun = Sun {
             azimuth: 130.0,
             elevation: 30.0,

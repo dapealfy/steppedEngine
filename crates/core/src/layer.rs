@@ -473,15 +473,35 @@ pub enum MaskBy {
     Noise,
     /// Wherever someone has painted.
     Painted,
+    /// How much water runs there, as erosion found it: from 0 on crests to 1
+    /// in the largest rivers.
+    Flow,
+    /// Metres of ground that erosion took away.
+    Wear,
+    /// Metres of ground that erosion left behind.
+    Sediment,
+    /// How damp the ground is, from 0 to 1: where water gathers and runs, in
+    /// shaded hollows, and along the sea.
+    Moisture,
+    /// Metres above the sea, or above zero without one.
+    Shore,
+    /// How much of the ground lies below the crowns of trees, from 0 to 1.
+    Trees,
 }
 
 impl MaskBy {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 11] = [
         Self::Height,
         Self::Slope,
         Self::Curvature,
         Self::Noise,
         Self::Painted,
+        Self::Flow,
+        Self::Wear,
+        Self::Sediment,
+        Self::Moisture,
+        Self::Shore,
+        Self::Trees,
     ];
 
     pub fn label(self) -> &'static str {
@@ -491,6 +511,12 @@ impl MaskBy {
             Self::Curvature => "Curvature",
             Self::Noise => "Noise",
             Self::Painted => "Painted",
+            Self::Flow => "Flow",
+            Self::Wear => "Wear",
+            Self::Sediment => "Sediment",
+            Self::Moisture => "Moisture",
+            Self::Shore => "Above the sea",
+            Self::Trees => "Below trees",
         }
     }
 }
@@ -503,6 +529,11 @@ impl MaskRule {
             MaskBy::Curvature => (0.0, 1.0, 0.2),
             MaskBy::Noise => (0.5, 1.0, 0.1),
             MaskBy::Painted => (0.0, 1.0, 0.0),
+            MaskBy::Flow => (0.5, 1.0, 0.1),
+            MaskBy::Wear | MaskBy::Sediment => (0.5, 1000.0, 0.5),
+            MaskBy::Moisture => (0.5, 1.0, 0.15),
+            MaskBy::Shore => (-100.0, 5.0, 3.0),
+            MaskBy::Trees => (0.2, 1.0, 0.3),
         };
         Self {
             by,
@@ -520,7 +551,11 @@ impl MaskRule {
             MaskBy::Height => (Unit::Metres, -1000.0..=4000.0, 1000.0),
             MaskBy::Slope => (Unit::Degrees, 0.0..=90.0, 45.0),
             MaskBy::Curvature => (Unit::None, -1.0..=1.0, 1.0),
-            MaskBy::Noise => (Unit::None, 0.0..=1.0, 1.0),
+            MaskBy::Noise | MaskBy::Flow | MaskBy::Moisture | MaskBy::Trees => {
+                (Unit::None, 0.0..=1.0, 1.0)
+            }
+            MaskBy::Wear | MaskBy::Sediment => (Unit::Metres, 0.0..=1000.0, 50.0),
+            MaskBy::Shore => (Unit::Metres, -1000.0..=4000.0, 500.0),
             MaskBy::Painted => return vec![],
         };
         let mut settings = vec![

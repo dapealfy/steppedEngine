@@ -70,6 +70,7 @@ pub fn write(
     scene: &Scene,
     ground: &HeightField,
     network: &Network,
+    splat: Option<(u32, Vec<[u8; 8]>)>,
 ) -> Result<(Vec<PathBuf>, String), String> {
     let problem = |error: std::io::Error| format!("{}: {error}", folder.display());
     fs::create_dir_all(folder).map_err(problem)?;
@@ -101,12 +102,21 @@ pub fn write(
             Ok((vec![path], format!("Metres as 32-bit floats, {range}.")))
         }
         Kind::SplatMaps => {
+            let (side, texels) = splat.ok_or("the materials have not been baked")?;
             let paths = [file("splat-0.png"), file("splat-1.png")];
-            splat_maps(scene, ground, &paths).map_err(|error| error.to_string())?;
-            Ok((
-                paths.to_vec(),
-                "Red, green, blue and alpha: sand, grass, litter, soil in the first; rock, mossy rock, scree, pebbles in the second.".into(),
-            ))
+            splat_maps(side, &texels, &paths).map_err(|error| error.to_string())?;
+            let names: Vec<&str> = scene.materials.iter().map(|it| it.name.as_str()).collect();
+            let channels = |part: &[&str]| -> String {
+                let colours = ["red", "green", "blue", "alpha"];
+                let named = part.iter().zip(colours).map(|(name, colour)| format!("{name} in {colour}"));
+                named.collect::<Vec<_>>().join(", ")
+            };
+            let (first, second) = names.split_at(names.len().min(4));
+            let mut note = format!("{side} texels a side. The first holds {}", channels(first));
+            if !second.is_empty() {
+                note += &format!("; the second {}", channels(second));
+            }
+            Ok((paths.to_vec(), note + "."))
         }
         Kind::Meshes => {
             let path = file("scene.glb");
@@ -193,62 +203,23 @@ fn heightmap_exr(ground: &HeightField, path: &Path) -> std::io::Result<()> {
     file.flush()
 }
 
-/// How much of each natural material lies at every sample, by the rules the
-/// ground is drawn with, without their noise.
+/// How much of each material lies at every texel, four materials to a picture,
+/// as the ground is drawn with them.
 fn splat_maps(
-    scene: &Scene,
-    ground: &HeightField,
+    side: u32,
+    texels: &[[u8; 8]],
     paths: &[PathBuf; 2],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let side = ground.resolution();
-    let half = 0.5 * ground.size();
-    let spacing = ground.spacing();
-    let sea = scene.sea.unwrap_or(-1e6);
-    let smooth = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let mut maps = [vec![0_u8; side * side * 4], vec![0_u8; side * side * 4]];
-    for row in 0..side {
-        for column in 0..side {
-            let (x, z) = (column as f32 * spacing - half, row as f32 * spacing - half);
-            let height = ground.height(x, z);
-            let rise = ground.rise(x, z);
-            let flat = 1.0 / (1.0 + rise.length_squared()).sqrt();
-            let rocky = 1.0 - smooth(0.62, 0.69, flat);
-            let loose = (1.0 - rocky) * (1.0 - smooth(0.69, 0.77, flat));
-            let green = 1.0 - rocky - loose;
-            let high = smooth(430.0, 640.0, height);
-            let shore = 1.0 - smooth(2.0, 7.0, height - sea);
-            let mut weights = [0.0_f32; 8];
-            weights[1] = green * (1.0 - high) * 0.8;
-            weights[2] = green * (1.0 - high) * 0.2;
-            weights[3] = loose * (1.0 - high) * 0.6;
-            weights[4] = rocky * 0.7;
-            weights[5] = rocky * 0.3;
-            weights[6] = loose * 0.4 + green * high + loose * high;
-            for weight in &mut weights {
-                *weight *= 1.0 - shore;
-            }
-            weights[0] = shore * 0.85;
-            weights[7] = shore * 0.15;
-            let whole: f32 = weights.iter().sum::<f32>().max(1e-4);
-            for (index, weight) in weights.iter().enumerate() {
-                let byte = (weight / whole * 255.0).round() as u8;
-                maps[index / 4][(row * side + column) * 4 + index % 4] = byte;
-            }
-        }
-    }
-    for (map, path) in maps.iter().zip(paths) {
-        let mut encoder = png::Encoder::new(
-            BufWriter::new(File::create(path)?),
-            side as u32,
-            side as u32,
-        );
+    for (half, path) in paths.iter().enumerate() {
+        let bytes: Vec<u8> = texels
+            .iter()
+            .flat_map(|texel| texel[half * 4..half * 4 + 4].to_vec())
+            .collect();
+        let mut encoder = png::Encoder::new(BufWriter::new(File::create(path)?), side, side);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header()?;
-        writer.write_image_data(map)?;
+        writer.write_image_data(&bytes)?;
         writer.finish()?;
     }
     Ok(())
@@ -397,8 +368,13 @@ mod tests {
         let ground = HeightField::new(1024.0, 1025, heights);
         let scene = Scene::new(1024.0);
         let network = Network::default();
+        // Splat maps with every share there is, in a pattern.
+        let texels: Vec<[u8; 8]> = (0..513 * 513_u32)
+            .map(|it| std::array::from_fn(|channel| (it * 7 + channel as u32 * 31) as u8))
+            .collect();
         for kind in Kind::ALL {
-            let (files, _) = write(kind, &folder, &scene, &ground, &network).unwrap();
+            let splat = Some((513, texels.clone()));
+            let (files, _) = write(kind, &folder, &scene, &ground, &network, splat).unwrap();
             assert!(
                 files
                     .iter()

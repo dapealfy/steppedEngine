@@ -596,6 +596,7 @@ fn main() {
     scene.roads.clear();
     let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
     terrain.lay(&Arc::default());
+    terrain.flood(scene.sea);
     terrain.build(&gpu, &scene.layers);
     let heights = terrain.heights_now(&gpu).clone();
     let pools = scene

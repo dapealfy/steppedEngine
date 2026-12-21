@@ -2,11 +2,11 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach is in [PLAN.md](PLAN.md).
 
-**Now:** milestones 5 to 8 are done, each on its own branch, `milestone-8` holding all of them. Next come milestones 3 (erosion and materials) and 4 (Unity export), as the user ordered on 2026-12-21. Nothing is merged into `main` yet: it stands at milestone 2.
+**Now:** milestones 5 to 8 and then 3 are done, each on its own branch; `milestone-3` holds all of them. Next comes milestone 4, the Unity export, as the user ordered on 2026-12-21. Nothing is merged into `main` yet: it stands at milestone 2.
 
 ## Where to continue
 
-1. Milestone 3, then 4. The Unity export has to carry roads, rivers and waterfalls as meshes, and `export.rs` already writes heightmaps, splat maps and GLB.
+1. Milestone 4: the Unity export. `export.rs` already writes heightmaps, the baked splat maps (two pictures of four materials each, the ones the ground is drawn with) and GLB; roads, rivers and waterfalls have to go along as meshes. Installing the Unity Editor and signing in are for the user to do.
 2. Run all tests and lint once when a milestone is finished, not after each step (the user's wish). In between, build and look at pictures.
 3. `crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
 4. Set `CARGO_INCREMENTAL=0` for tests. Without it `target/` grows by some 3 GB, and the project folder has to stay below 10 GB.
@@ -121,6 +121,22 @@ Sculpting brushes, painted masks, lakes, heightmaps, undo, saving with recovery 
 - Exports into `~/Documents/Terrain Studio/Exports/<project>/`: heightmaps as 16-bit PNG, RAW and EXR, splat maps of eight materials, and the ground, kerbs, bridges and water as GLB. File → Export, and the MCP tool `export`.
 - A third starter scene: a tropical coast, 4 km wide, with two hills, a headland and a small island, and the island's jungle.
 
+### Milestone 3: erosion and materials (2026-12-21)
+
+![The island before erosion, above, and after](docs/milestone-3-erosion.jpg)
+
+![What the island's ground is made of](docs/milestone-3-materials.jpg)
+
+![The lowland](docs/milestone-3-lowland.jpg)
+
+- Erosion is a filter layer. It works on a grid four times coarser than the terrain (8 m on the island), from coarse levels to fine. The coarse ones find out where water goes; the finest carves by the stream power law wherever more than about 4,000 m² drains through a place, lets sediment settle in proportion to what the water carries, and lets ground steeper than the talus slide down. Streams wind instead of following the rows of the grid. Settings: amount, deposition, talus, crumbling, and the usual strength and mask.
+- It takes 0.8 s of GPU time for the island, in chunks of 8 to 9 ms, so the window keeps drawing; meanwhile a draft at 32 m shows a quick version. The status bar shows its progress with a Stop button, which turns the layer off. The result is kept while nothing below it changes, so changes above it, such as roads, cost nothing extra.
+- It leaves flow, wear and sediment maps behind. Where later layers reshape the ground, such as towns and crater lakes, those traces fade.
+- Materials: up to eight, as many as Unity's terrain takes, stacked from the bottom up. Each is one of the nine scans and lies where its rules accept the ground: height, slope, curvature, patches, flow, wear, sediment, moisture, height above the sea, and cover of trees. Rule edges are made ragged. Painting puts a material above all others; Option rubs it out. A panel on the left lists them, and `set_materials` sets them over MCP.
+- They are baked on the GPU into two splat maps at half the terrain's resolution (4 m on the island), which the ground is drawn with and which the export writes, so that the studio and Unity agree. `query_terrain` reports what lies at each place, with flow, wear and sediment.
+- Plants can follow flow, wear, sediment, moisture and the height above the sea as well.
+- The three starter scenes erode, and have standard materials of a warm or a cool climate. Projects of earlier formats get those when they are opened. The format is 5.
+
 ## Measurements
 
 Release build, default window (2560×1600 pixels), camera moving throughout.
@@ -132,6 +148,8 @@ Release build, default window (2560×1600 pixels), camera moving throughout.
 | 8 | 1120×818 (70%), blended up to 2560×1600 | 46.6 in the tenth minute, 45 to 50 throughout; the slowest 1% of frames at 26 to 30 | 21.5 | 1.3 | 1709 MB, 1807 MB | see below |
 
 The flight of milestone 8 went over the whole island with its jungle, roads, rivers, waterfall and clouds, `--bench 600 --world island --resolution 70`, on 2026-12-21 at night. macOS reported a nominal thermal state throughout.
+
+After milestone 3, `frame_timing island` gives 28.5 ms low at 1600×1248 and 34.6 ms for the slowest tenth, 12.1 ms high up. Without clouds it is 25.1 and 30.2 ms: the clouds of milestone 8 cost 3.4 ms a frame at that size, erosion and materials about 0.3 ms. In the window, at 70%, this is the 45 to 50 fps above. Erosion and materials need some 75 MB more memory, and 40 MB more while erosion runs.
 
 ### The jungle of milestone 5, and its roads
 
@@ -147,7 +165,13 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 
 ## Known problems
 
-- The island with its jungle has not been measured in the real window and on a warm machine yet. That comes at the end of milestone 8.
+- Clouds cost 3.4 ms a frame at 1600×1248, because their shadow is worked out anew for every pixel. Working it out once a frame into a map would save most of that.
+- Water that reaches a closed hollow stays there in the erosion, so streams drain at most about half a square kilometre. The large rivers are rivers of their own. Filling hollows for the water's way would give longer streams and deeper valleys.
+- Erosion runs all over again when anything below it changes. While sculpting below it, the draft shows a quick erosion; the full one follows a second or two after the stroke.
+- Erosion's finest detail is 8 m on the island, and materials change every 4 m; up close their edges are made ragged per pixel.
+- The roads and rivers of the island were drafted before it eroded. They still sit well where I looked (two mountain roads), but the draft was not run again.
+- The materials panel sits below the long list of layers.
+- The MCP tools take 53,000 characters to describe, up from 48,000: `set_materials` and erosion are new.
 - The handles, the shelf and importing are tested with simulated input, not yet by hand.
 - From more than 2 km away forests are a pattern on the ground. From high up one can see where the trees end.
 - Roads have no street lights, signs or power poles yet, and towns have no buildings, which no milestone includes.

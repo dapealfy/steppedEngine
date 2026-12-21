@@ -195,7 +195,13 @@ fn planting_properties(ui: &mut Ui, bench: &mut Workbench<'_>, before: Planting)
 
     ui.add_space(10.0);
     let rules = changed.mask.len();
-    mask(ui, &mut changed.mask, &mut bench.brush.tool);
+    mask(
+        ui,
+        "Mask",
+        &studio_core::MaskBy::FOR_PLANTS,
+        &mut changed.mask,
+        &mut bench.brush.tool,
+    );
     if changed.mask.len() > rules && changed.mask[rules].by == studio_core::MaskBy::Painted {
         // Nothing is painted yet, so that comes next.
         bench.brush.tool = Some(Tool::Mask);

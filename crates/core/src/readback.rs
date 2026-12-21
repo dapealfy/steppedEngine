@@ -3,6 +3,23 @@ use crate::Gpu;
 /// Copies a colour texture back from the GPU: rows from the top, without
 /// padding. Waits until it is done.
 pub fn read_texture(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
+    read_layer(gpu, texture, 0)
+}
+
+/// A 16-bit float as the GPU stores it, made into a 32-bit one.
+pub fn half_to_float(bits: u16) -> f32 {
+    let sign = if bits >> 15 == 1 { -1.0 } else { 1.0 };
+    let exponent = i32::from((bits >> 10) & 31);
+    let fraction = f32::from(bits & 1023) / 1024.0;
+    match exponent {
+        0 => sign * fraction * 2_f32.powi(-14),
+        31 => sign * f32::INFINITY,
+        _ => sign * (1.0 + fraction) * 2_f32.powi(exponent - 15),
+    }
+}
+
+/// The finest level of one layer of a texture, row after row without padding.
+pub fn read_layer(gpu: &Gpu, texture: &wgpu::Texture, layer: u32) -> Vec<u8> {
     let pixel = texture
         .format()
         .block_copy_size(None)
@@ -18,7 +35,10 @@ pub fn read_texture(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
 
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
+        wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+            ..texture.as_image_copy()
+        },
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
@@ -27,7 +47,10 @@ pub fn read_texture(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
                 rows_per_image: None,
             },
         },
-        texture.size(),
+        wgpu::Extent3d {
+            depth_or_array_layers: 1,
+            ..texture.size()
+        },
     );
     encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., |result| {
         result.expect("a new readback buffer can be mapped");

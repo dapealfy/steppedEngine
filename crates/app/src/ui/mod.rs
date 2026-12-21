@@ -5,6 +5,7 @@ mod brush;
 pub mod handles;
 mod lakes;
 mod layers;
+mod materials;
 mod plants;
 mod roads;
 mod water;
@@ -181,6 +182,8 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 layers::list(ui, bench);
                 ui.add_space(14.0);
+                materials::list(ui, bench);
+                ui.add_space(14.0);
                 lakes::list(ui, bench);
                 ui.add_space(14.0);
                 roads::list(ui, bench);
@@ -198,6 +201,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 brush::properties(ui, bench.brush, bench.scene);
                 layers::properties(ui, bench);
+                materials::properties(ui, bench);
                 lakes::properties(ui, bench);
                 roads::properties(ui, bench);
                 water::properties(ui, bench);
@@ -1184,9 +1188,18 @@ mod tests {
         assert_eq!(*elevation, rig.scene.sun.elevation);
     }
 
+    /// The valley without its erosion: four layers are enough to move rows about.
+    fn four_layers() -> Scene {
+        let mut scene = Scene::valley();
+        scene
+            .layers
+            .retain(|layer| !matches!(layer.kind, LayerKind::Erosion(_)));
+        scene
+    }
+
     #[test]
     fn a_layer_is_selected_by_its_row_and_hidden_by_its_eye() {
-        let mut rig = Rig::with(Scene::valley());
+        let mut rig = Rig::with(four_layers());
         rig.click("Summit");
         let summit = rig.scene.layer(rig.selected.unwrap()).unwrap().clone();
         assert_eq!(summit.name, "Summit");
@@ -1203,7 +1216,7 @@ mod tests {
 
     #[test]
     fn rows_can_be_dragged_into_another_order() {
-        let mut rig = Rig::with(Scene::valley());
+        let mut rig = Rig::with(four_layers());
         let mut move_row = |row: usize, down: f32| {
             let grip = rig.all(Role::ListItem)[row].center();
             rig.drag(grip, vec2(0.0, down * 28.0));
@@ -1224,7 +1237,7 @@ mod tests {
 
     #[test]
     fn the_menu_adds_a_layer_above_the_selected_one() {
-        let mut rig = Rig::with(Scene::valley());
+        let mut rig = Rig::with(four_layers());
         rig.click("Summit");
         rig.click("Add");
         rig.frame(vec![]);

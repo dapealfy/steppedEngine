@@ -3,6 +3,9 @@
 mod camera;
 mod frame;
 mod ground;
+mod materials;
+
+pub use materials::Splat;
 mod plants;
 mod roads;
 mod sky;
@@ -90,6 +93,7 @@ pub struct Renderer {
     light_group: wgpu::BindGroup,
     sky: Sky,
     ground: Ground,
+    splat: Splat,
     plants: Plants,
     roads: Roads,
     built: Built,
@@ -293,6 +297,7 @@ impl Renderer {
             light_group,
             sky,
             ground,
+            splat: Splat::new(gpu),
             water: Water::new(gpu, &scene_layout, LIGHT_FORMAT, DEPTH_FORMAT, SAMPLES),
             shadow_maps: std::array::from_fn(|layer| {
                 shadows.create_view(&wgpu::TextureViewDescriptor {
@@ -327,6 +332,11 @@ impl Renderer {
     }
 
     /// A picture of every asset, for the interface.
+    /// What the ground is made of, as it was baked for the last frame drawn.
+    pub fn splat(&self) -> &Splat {
+        &self.splat
+    }
+
     pub fn portraits(&self) -> &[Portrait] {
         self.plants.portraits()
     }
@@ -393,7 +403,6 @@ impl Renderer {
         views.extend(&casting);
         let batches = self.ground.upload(gpu, &views);
         self.roads.follow(gpu, world.roads);
-        self.ground.show(gpu, world.terrain, &self.roads.lists);
         self.built
             .follow(gpu, world.roads, heights, world.revision, view.settled);
         self.water.upload(gpu, world.pools);
@@ -444,6 +453,11 @@ impl Renderer {
             volumes,
             pixels,
         );
+        // Where trees stand decides where leaves fall, so the ground follows them.
+        self.splat
+            .follow(gpu, encoder, &world, self.plants.cover());
+        self.ground
+            .show(gpu, world.terrain, &self.roads.lists, &self.splat);
         for (index, (map, batch)) in self.shadow_maps.iter().zip(&batches[1..]).enumerate() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadows"),

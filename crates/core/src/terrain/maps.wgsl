@@ -22,9 +22,11 @@ struct Grid {
 @group(0) @binding(5) var maps: texture_storage_2d<rgba16float, write>;
 
 // The drained area at which water begins to count, and the one of the largest
-// rivers, in square metres.
-const TRICKLE = 2000.0;
-const RIVER = 2e7;
+// streams, in square metres. Water that reaches a closed hollow stays there, so
+// streams drain no more than a square kilometre or so; the large rivers of a
+// scene are rivers of their own.
+const TRICKLE = 500.0;
+const RIVER = 1e6;
 
 @compute @workgroup_size(8, 8)
 fn gather(@builtin(global_invocation_id) id: vec3u) {

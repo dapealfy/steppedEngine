@@ -168,54 +168,33 @@ fn crowns(p: vec2f) -> vec3f {
 
 // Materials
 
-// How much there is of each material.
-fn shares(world: vec3f, normal: vec3f, curvature: f32, cover: f32) -> array<f32, NATURAL> {
-    let p = world.xz;
-    let broad = patches(p / 90.0) * 0.6 + patches(p / 23.0 + 7.3) * 0.4;
-    let fine = patches(p / 3.1) * 0.6 + patches(p / 0.7 + 3.1) * 0.4;
-    let flat_enough = normal.y + (broad - 0.5) * 0.10 + (fine - 0.5) * 0.06 - curvature * 0.05;
-    let uneven = world.y + (broad - 0.5) * 160.0;
+// What the ground is made of, baked from the scene's materials (splat.wgsl):
+// two layers of four materials each, and which look each of them shows.
+@group(1) @binding(11) var splat: texture_2d_array<f32>;
+@group(1) @binding(12) var<uniform> looks: array<vec4u, 2>;
 
-    // Where it is warm, plants hold on to much steeper ground and grow higher up.
-    let bare = mix(0.66, 0.79, frame.snow);
-    let rocky = 1.0 - smoothstep(bare - 0.04, bare + 0.03, flat_enough);
-    let loose = (1.0 - rocky) * (1.0 - smoothstep(bare + 0.03, bare + 0.11, flat_enough));
-    let green = 1.0 - rocky - loose;
-    let high = mix(smoothstep(430.0, 640.0, uneven), smoothstep(250.0, 400.0, uneven), frame.snow);
-    let damp = (1.0 - high) * smoothstep(0.3, 0.6, broad) * (1.0 - 0.7 * frame.snow);
-
+// How much there is of each look here.
+fn shares(at: Place) -> array<f32, NATURAL> {
+    let side = f32(textureDimensions(splat).x);
+    let spacing = 2.0 * frame.half_size / (side - 1.0);
+    let uv = (at.world.xz + frame.half_size + 0.5 * spacing) / (2.0 * frame.half_size + spacing);
+    // Where a pixel covers more than a texel, a coarser level stands in.
+    let footprint = max(length(at.dx.xz), length(at.dy.xz));
+    let level = max(log2(footprint / spacing), 0.0);
+    let low = textureSampleLevel(splat, surface_sampler, uv, 0, level);
+    let high = textureSampleLevel(splat, surface_sampler, uv, 1, level);
     var result = array<f32, NATURAL>();
-    result[MOSSY] = rocky * damp;
-    result[ROCK] = rocky * (1.0 - damp);
-    result[SCREE] = loose * mix(0.35, 0.9, high) + green * high * 0.75;
-    result[SOIL] = loose * mix(0.65, 0.1, high) + green * 0.45 * smoothstep(0.58, 0.8, fine);
-    let leafy = smoothstep(0.62, 0.85, patches(p / 31.0 + 3.7)) * (1.0 - 0.8 * frame.snow);
-    // Fallen leaves gather below trees, and grass finds no light there.
-    let fallen = max(0.35 * leafy, smoothstep(0.15, 0.75, cover) * (0.5 + 0.5 * leafy));
-    result[LITTER] = green * (1.0 - high) * fallen;
-    result[GRASS] = green * (1.0 - high) * (1.0 - fallen);
-
-    // Snow lies where it is cold and not too steep.
-    let cold = frame.snow * smoothstep(400.0, 470.0, uneven + (fine - 0.5) * 30.0)
-        * smoothstep(0.62, 0.76, flat_enough);
-    // Beaches, with pebbles where they get steeper and here and there in between.
-    let above = world.y - frame.sea;
-    let shore = 1.0 - smoothstep(2.0, 7.0, above + (broad - 0.5) * 4.0 + (fine - 0.5) * 2.0);
-    let gentle = smoothstep(0.80, 0.93, flat_enough);
-    let stony = max(1.0 - gentle, 0.8 * smoothstep(0.66, 0.78, patches(p / 37.0 + 11.9)));
-    for (var i = 0u; i < NATURAL; i++) {
-        result[i] *= (1.0 - cold) * (1.0 - shore * mix(0.4, 1.0, gentle));
+    for (var i = 0u; i < 4u; i++) {
+        result[min(looks[0][i], NATURAL - 1u)] += low[i];
+        result[min(looks[1][i], NATURAL - 1u)] += high[i];
     }
-    result[SNOW] += cold;
-    result[SAND] += shore * gentle * (1.0 - stony);
-    result[PEBBLES] += shore * stony * mix(0.4, 1.0, gentle);
     return result;
 }
 
 // The two materials that there is most of. Where they meet, the higher one
 // shows, the way stones stick out of sand.
-fn covering(at: Place, curvature: f32) -> Covering {
-    var all = shares(at.world, at.normal, curvature, at.cover);
+fn covering(at: Place) -> Covering {
+    var all = shares(at);
     var first = 0u;
     var second = 1u;
     if all[1] > all[0] {
@@ -231,7 +210,10 @@ fn covering(at: Place, curvature: f32) -> Covering {
         }
     }
     let top = lay(first, at);
-    let share = all[second] / max(all[first] + all[second], 1e-4);
+    // The maps change over metres. Up close, edges between materials are ragged.
+    let ragged = (patches(at.world.xz / 1.7 + 5.1) - 0.5) * 0.3 + (patches(at.world.xz / 0.55) - 0.5) * 0.12;
+    let even = all[second] / max(all[first] + all[second], 1e-4);
+    let share = even + ragged * smoothstep(0.02, 0.2, even) * smoothstep(60.0, 20.0, at.away);
     if share < 0.14 {
         return top;
     }
@@ -315,7 +297,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         }
         var it = Covering(vec3f(0.0), 0.0, vec3f(0.0), 0.95);
         if paved < 0.999 {
-            it = covering(here, measured.z);
+            it = covering(here);
             if road.edge < 3.5 {
                 let beside = roadside(here, road);
                 let t = beside.share * smoothstep(3.0, 1.0, pixel);

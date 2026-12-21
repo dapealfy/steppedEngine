@@ -9,6 +9,7 @@ use studio_core::{Gpu, HeightField, Terrain};
 use wgpu::util::DeviceExt;
 
 use crate::frame::Volume;
+use crate::materials::Splat;
 use crate::roads::Lists;
 use crate::surfaces::Surfaces;
 
@@ -167,9 +168,9 @@ pub struct Batch {
 pub struct Ground {
     /// Layout of the terrain maps, bind group 1.
     pub layout: wgpu::BindGroupLayout,
-    /// The maps of the terrain drawn last, and the height map and the roads they
-    /// belong to.
-    maps: Option<(wgpu::Texture, wgpu::Buffer, wgpu::BindGroup)>,
+    /// The maps of the terrain drawn last, and the height map, the roads and
+    /// the splat maps they belong to.
+    maps: Option<(wgpu::Texture, wgpu::Buffer, wgpu::Texture, wgpu::BindGroup)>,
     surface_sampler: wgpu::Sampler,
     surfaces: Surfaces,
     ground: wgpu::RenderPipeline,
@@ -221,6 +222,22 @@ impl Ground {
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ..list(10)
                 },
+                for_shading(
+                    11,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
+                for_shading(
+                    12,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let source = concat!(
@@ -334,14 +351,13 @@ impl Ground {
         Ok(())
     }
 
-    /// Chooses the terrain that the next draws show, with its roads.
-    pub fn show(&mut self, gpu: &Gpu, terrain: &Terrain, roads: &Lists) {
+    /// Chooses the terrain that the next draws show, with its roads and what
+    /// its ground is made of.
+    pub fn show(&mut self, gpu: &Gpu, terrain: &Terrain, roads: &Lists, splat: &Splat) {
         let heights = terrain.height_map();
-        if self
-            .maps
-            .as_ref()
-            .is_some_and(|(shown, laid, _)| shown == heights && *laid == roads.pieces)
-        {
+        if self.maps.as_ref().is_some_and(|(shown, laid, baked, _)| {
+            shown == heights && *laid == roads.pieces && baked == splat.maps()
+        }) {
             return;
         }
         let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
@@ -393,9 +409,27 @@ impl Ground {
                     binding: 10,
                     resource: roads.falls.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&splat.maps().create_view(
+                        &wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2Array),
+                            ..Default::default()
+                        },
+                    )),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: splat.looks().as_entire_binding(),
+                },
             ],
         });
-        self.maps = Some((heights.clone(), roads.pieces.clone(), group));
+        self.maps = Some((
+            heights.clone(),
+            roads.pieces.clone(),
+            splat.maps().clone(),
+            group,
+        ));
     }
 
     /// Uploads the patches of several views. Each view but the first is drawn

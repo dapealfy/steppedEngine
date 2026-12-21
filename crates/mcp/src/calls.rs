@@ -330,8 +330,93 @@ pub enum RuleName {
     Curvature,
     /// Random patches, from 0 to 1.
     Noise,
-    /// Wherever `paint_mask` has painted. It has no range.
+    /// Wherever `paint_mask` has painted. No range. Not for materials.
     Painted,
+    /// From here on not for layers. Water from erosion, 0 to 1; streams above 0.6.
+    Flow,
+    /// Metres that erosion took away.
+    Wear,
+    /// Metres that erosion left.
+    Sediment,
+    /// Dampness, 0 to 1.
+    Moisture,
+    /// Metres above the sea.
+    Shore,
+    /// Materials only: share below tree crowns, 0 to 1.
+    Trees,
+}
+
+/// What a material looks like: one of the scans of natural ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LookName {
+    Sand,
+    Grass,
+    FallenLeaves,
+    Soil,
+    Rock,
+    MossyRock,
+    Scree,
+    Pebbles,
+    Snow,
+}
+
+impl LookName {
+    pub fn look(self) -> studio_core::Look {
+        use studio_core::Look;
+        match self {
+            Self::Sand => Look::Sand,
+            Self::Grass => Look::Grass,
+            Self::FallenLeaves => Look::Litter,
+            Self::Soil => Look::Soil,
+            Self::Rock => Look::Rock,
+            Self::MossyRock => Look::Mossy,
+            Self::Scree => Look::Scree,
+            Self::Pebbles => Look::Pebbles,
+            Self::Snow => Look::Snow,
+        }
+    }
+}
+
+/// The name of a look as tools write it.
+pub fn look_name(look: studio_core::Look) -> &'static str {
+    use studio_core::Look;
+    match look {
+        Look::Sand => "sand",
+        Look::Grass => "grass",
+        Look::Litter => "fallen_leaves",
+        Look::Soil => "soil",
+        Look::Rock => "rock",
+        Look::Mossy => "mossy_rock",
+        Look::Scree => "scree",
+        Look::Pebbles => "pebbles",
+        Look::Snow => "snow",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetMaterials {
+    /// All of them, bottom first. Each covers those below where its rules accept the ground; the lowest covers the rest. Those left out are deleted.
+    #[schemars(length(max = 8))]
+    pub materials: Vec<MaterialSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialSpec {
+    /// Of one to keep, with its paint. Left out for a new one.
+    pub id: Option<u32>,
+    pub name: Option<String>,
+    pub look: LookName,
+    /// True if left out.
+    pub visible: Option<bool>,
+    /// 0 to 1, where its rules accept the ground. 1 if left out.
+    #[schemars(range(min = 0, max = 1))]
+    pub coverage: Option<f32>,
+    /// Where it lies; every rule must accept a place. Paint with `paint_mask` instead of a `painted` rule.
+    #[schemars(length(max = 4))]
+    pub rules: Option<Vec<Rule>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -392,7 +477,7 @@ pub enum StampName {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PaintMask {
-    /// ID of the layer or planting. If it has no painted rule yet, it gets one, and then it applies only where it is painted.
+    /// ID of the layer, planting or material. A layer or planting without a painted rule gets one, and then applies only where it is painted. A material painted with 1 lies above all others there.
     pub layer: u32,
     /// Where the middle of the brush goes, as [x, z].
     #[schemars(length(min = 1, max = 512))]
@@ -582,6 +667,7 @@ pub enum BatchTool {
     SetEnvironment,
     Scatter,
     PlaceObject,
+    SetMaterials,
 }
 
 /// A change to the scene.
@@ -600,6 +686,7 @@ pub enum Edit {
     Environment(SetEnvironment),
     Scatter(Scatter),
     PlaceObject(PlaceObject),
+    Materials(SetMaterials),
 }
 
 /// Anything an AI can ask for.
@@ -647,6 +734,7 @@ impl Call {
             "set_environment" => Self::Edit(Edit::Environment(read(arguments)?)),
             "scatter" => Self::Edit(Edit::Scatter(read(arguments)?)),
             "place_object" => Self::Edit(Edit::PlaceObject(read(arguments)?)),
+            "set_materials" => Self::Edit(Edit::Materials(read(arguments)?)),
             "list_assets" => read(arguments).map(|Nothing {}| Self::ListAssets)?,
             "import_asset" => Self::ImportAsset(read(arguments)?),
             "batch" => {
@@ -689,6 +777,7 @@ fn batch_tool_name(tool: BatchTool) -> &'static str {
         BatchTool::SetEnvironment => "set_environment",
         BatchTool::Scatter => "scatter",
         BatchTool::PlaceObject => "place_object",
+        BatchTool::SetMaterials => "set_materials",
     }
 }
 
@@ -826,13 +915,19 @@ fn change_common(
 }
 
 impl Rule {
-    pub(crate) fn to_rule(&self) -> MaskRule {
+    pub fn to_rule(&self) -> MaskRule {
         let mut rule = MaskRule::new(match self.by {
             RuleName::Height => MaskBy::Height,
             RuleName::Slope => MaskBy::Slope,
             RuleName::Curvature => MaskBy::Curvature,
             RuleName::Noise => MaskBy::Noise,
             RuleName::Painted => MaskBy::Painted,
+            RuleName::Flow => MaskBy::Flow,
+            RuleName::Wear => MaskBy::Wear,
+            RuleName::Sediment => MaskBy::Sediment,
+            RuleName::Moisture => MaskBy::Moisture,
+            RuleName::Shore => MaskBy::Shore,
+            RuleName::Trees => MaskBy::Trees,
         });
         for (slot, value) in [
             (&mut rule.from, self.from),
@@ -1044,7 +1139,7 @@ mod tests {
     fn schemas_promise_what_the_app_accepts() {
         let schema = serde_json::to_value(settings_schema()).unwrap();
         let kinds = schema["anyOf"].as_array().unwrap();
-        assert_eq!(kinds.len(), 9);
+        assert_eq!(kinds.len(), 10);
         for kind in kinds {
             let name = kind["title"].as_str().unwrap();
             for (key, setting) in kind["properties"].as_object().unwrap() {

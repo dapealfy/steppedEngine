@@ -11,6 +11,7 @@ fn main() {
     let network = Network::new(&scene.roads, scene.size);
     let roads = started.elapsed();
     let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
+    terrain.flood(scene.sea);
     terrain.build(&gpu, &scene.layers);
     let ground = terrain.heights_now(&gpu);
     let started = Instant::now();

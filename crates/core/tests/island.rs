@@ -9,6 +9,7 @@ static ISLAND: LazyLock<(Scene, HeightField)> = LazyLock::new(|| {
     let gpu = Gpu::open().expect("these tests need a GPU");
     let scene = Scene::island();
     let mut terrain = Terrain::new(&gpu, scene.size, 1025);
+    terrain.flood(scene.sea);
     terrain.build(&gpu, &scene.layers);
     let heights = terrain.heights_now(&gpu).clone();
     (scene, heights)

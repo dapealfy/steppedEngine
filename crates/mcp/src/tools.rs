@@ -56,7 +56,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<QueryTerrain>(
             "query_terrain",
             "Measure the ground",
-            "Returns height, slope and the direction of the slope at given places or along a line, or heights on a grid. Give exactly one of `points`, `line` and `grid`.",
+            "Returns height, slope and the direction of the slope at given places or along a line, with the materials that lie there and what erosion left behind, or heights on a grid. Give exactly one of `points`, `line` and `grid`.",
             Looks,
         ),
         tool::<FindSites>(
@@ -86,7 +86,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<PaintMask>(
             "paint_mask",
             "Paint a mask",
-            "Paints by hand where a layer applies, or where a planting grows.",
+            "Paints by hand where a layer applies, where a planting grows, or where a material lies. Paint puts a material above all others, whatever its rules say.",
             Changes,
         ),
         tool::<ImportHeightmap>(
@@ -153,6 +153,12 @@ pub fn tools() -> Vec<Tool> {
             "delete_object",
             "Delete something",
             "Deletes a lake, a road, a river, a waterfall, a planting, an object or an imported model by its ID.",
+            Changes,
+        ),
+        tool::<SetMaterials>(
+            "set_materials",
+            "Set what the ground is made of",
+            "Replaces the materials, bottom first: scans of natural ground, each where its rules accept the ground. At most eight, as Unity's terrain takes. get_scene lists them; query_terrain says what lies at a place.",
             Changes,
         ),
         tool::<SetEnvironment>(
@@ -271,6 +277,7 @@ mod tests {
             .collect();
         sizes.sort_by(|a, b| b.cmp(a));
         let all: usize = sizes.iter().map(|it| it.0).sum();
-        assert!(all < 48_000, "{all} characters: {sizes:?}");
+        // Milestone 3 added set_materials and erosion, some 5,000 characters.
+        assert!(all < 54_000, "{all} characters: {sizes:?}");
     }
 }

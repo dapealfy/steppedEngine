@@ -10,6 +10,7 @@ const SIZE: UVec2 = uvec2(200, 200);
 fn picture(scene: &Scene, camera: Camera) -> Vec<[u8; 4]> {
     let gpu = Gpu::open().expect("these tests need a GPU");
     let mut terrain = Terrain::new(&gpu, scene.size, 1025);
+    terrain.flood(scene.sea);
     terrain.build(&gpu, &scene.layers);
     terrain.heights_now(&gpu);
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);

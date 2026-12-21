@@ -196,7 +196,8 @@ impl Step {
             margin = margin.max(match rule.by {
                 MaskBy::Slope => 14.0,
                 MaskBy::Curvature => 8.0,
-                MaskBy::Height | MaskBy::Noise | MaskBy::Painted => 0.0,
+                // Layers have no rules on anything else (see `MaskBy::FOR_LAYERS`).
+                _ => 0.0,
             });
             if rule.by == MaskBy::Painted {
                 painted_mask = Some(rule.map.clone()).filter(|map| map.side() > 0);
