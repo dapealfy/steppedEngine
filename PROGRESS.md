@@ -209,6 +209,20 @@ Rebuilding the example's four layers takes 67 ms at 2049 samples a side, 18 ms f
 
 Idle, the window uses under 1% of one processor core; hidden, none. macOS reported a nominal thermal state throughout, so this load is too light to warm the machine up.
 
+### The towns of milestone 9
+
+`frame_timing` without a window, at 1120×818 as in the window, in milliseconds: the middle, and the slowest tenth. Driving is 2 m above the street, roofs a flight over the rooftops, high one far above. The limit is 33 ms.
+
+| Place | Driving | Roofs | High |
+| --- | --- | --- | --- |
+| `city` | 21.7, 24.2 | 27.6, 31.0 | 27.6, 28.5 |
+| `renon` | 23.0, 31.6 | 28.6, 30.2 | 26.4, 27.9 |
+| `shortcut` | 18.9, 22.7 | 31.4, 36.6 | 28.7, 32.5 |
+
+The paths between houses cost 1 to 2 ms of that. After these measurements the shadows of clouds were made to be redrawn only when they have moved, and the lists of roads got shorter. Compared side by side with the version before the paths, the flight over the rooftops of the shortcut was 12% slower before that and 4% after it. The absolute times have to be measured again on a quiet machine.
+
+After flying through the city the program holds 2.6 GB, 2.63 GB at most. All towns are settled in 0.5 s, beside the drawing. The project folder has 8.3 GB, of which 6.8 GB are build products.
+
 ## Known problems
 
 - In Unity each material has one scale, and its terrain repeats textures in a grid. A few hundred metres away the ground shows its average colour, where the studio blends a second, larger scan; up close the repetition shows. A terrain shader of our own with two scales and broken-up tiling would close the gap.
