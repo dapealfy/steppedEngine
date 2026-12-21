@@ -18,7 +18,7 @@ mod temple;
 use std::collections::HashMap;
 
 use glam::{Vec2, Vec3, vec2, vec3};
-use studio_core::{BuildingKind, HeightField, Network, Pool, Scene};
+use studio_core::{BuildingKind, HeightField, Id, Network, Pool, Scene};
 
 pub use layout::{Lot, Manner, setback, town_at};
 pub use lines::{Cable, CableKind, Pole, PoleKind, Service};
@@ -51,6 +51,8 @@ pub struct Settled {
     pub facts: Vec<Facts>,
     pub poles: Vec<Pole>,
     pub cables: Vec<Cable>,
+    /// How many buildings each town has.
+    pub counts: HashMap<Id, u32>,
     /// For each level of detail, the squares that hold something.
     squares: [HashMap<(i32, i32), Square>; 4],
 }
@@ -89,6 +91,7 @@ impl Settled {
             facts,
             poles: made.poles,
             cables: made.cables,
+            counts: HashMap::new(),
             squares: Default::default(),
         };
         settled.sort();
@@ -106,7 +109,37 @@ impl Settled {
         settled
     }
 
+    /// The building that a ray meets first, and how far it is, up to `furthest`.
+    pub fn pick(&self, eye: Vec3, ray: Vec3, furthest: f32) -> Option<(f32, usize)> {
+        let mut found: Option<(f32, usize)> = None;
+        for (index, (lot, facts)) in self.lots.iter().zip(&self.facts).enumerate() {
+            // In the axes of the lot, where it is a straight box.
+            let flat = |v: Vec3| {
+                let v2 = vec2(v.x, v.z);
+                vec3(v2.dot(lot.right()), v.y, v2.dot(lot.into))
+            };
+            let middle = lot.middle();
+            let from = flat(eye - vec3(middle.x, 0.0, middle.y));
+            let along = flat(ray);
+            let low = vec3(-0.5 * lot.width, lot.low, -0.5 * lot.depth);
+            let high = vec3(0.5 * lot.width, facts.top, 0.5 * lot.depth);
+            let one = (low - from) / along;
+            let other = (high - from) / along;
+            let enter = one.min(other).max_element().max(0.0);
+            let leave = one.max(other).min_element();
+            let limit = found.map_or(furthest, |it| it.0);
+            if enter <= leave && enter < limit {
+                found = Some((enter, index));
+            }
+        }
+        found
+    }
+
     fn sort(&mut self) {
+        self.counts.clear();
+        for lot in &self.lots {
+            *self.counts.entry(lot.owner).or_default() += 1;
+        }
         let mut all: Vec<(Vec2, Thing, Vec3, Vec3)> = Vec::new();
         for (index, lot) in self.lots.iter().enumerate() {
             let reach = vec2(lot.width, lot.depth).length() * 0.5 + 1.5;
@@ -220,6 +253,8 @@ fn facts(lots: &[Lot]) -> Vec<Facts> {
                         mesh.indices.clear();
                         mesh.small.clear();
                         build(&mut mesh, Detail::Distant, lot);
+                        let heights = mesh.corners.iter().map(|it| it.position[1]);
+                        mesh.facts.top = heights.fold(lot.level + 1.0, f32::max);
                         std::mem::take(&mut mesh.facts)
                     });
                     each.collect::<Vec<_>>()
@@ -268,7 +303,7 @@ fn raise(mesh: &mut Mesh, detail: Detail, pole: &Pole) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use studio_core::{Id, Lines, Road, RoadKind, RoadPoint, Town};
+    use studio_core::{Lines, Road, RoadKind, RoadPoint, Town};
 
     /// A town at two streets that cross, on level ground.
     fn town(mess: f32) -> (Scene, HeightField) {
@@ -339,6 +374,7 @@ mod tests {
             for seed in 0..12 {
                 let size = kind.size();
                 let mut lot = Lot {
+                    owner: Id::default(),
                     kind,
                     seed,
                     front: vec2(100.0, 50.0),

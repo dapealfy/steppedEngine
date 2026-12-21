@@ -6,13 +6,15 @@ use std::collections::HashMap;
 
 use glam::{Vec2, vec2};
 use studio_core::structures::PAVEMENT;
-use studio_core::{BuildingKind, HeightField, Network, Pool, RoadKind, Scene, Town, right_of};
+use studio_core::{BuildingKind, HeightField, Id, Network, Pool, RoadKind, Scene, Town, right_of};
 
 use crate::dice::Dice;
 
 /// A piece of land with a building on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lot {
+    /// The town it is part of, or the building that was placed by hand.
+    pub owner: Id,
     pub kind: BuildingKind,
     /// Everything about its building follows from this number.
     pub seed: u32,
@@ -205,6 +207,7 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
         let into = building.inward();
         let front = building.place - into * 0.5 * building.depth;
         let mut lot = Lot {
+            owner: building.id,
             kind: building.kind,
             seed: building.seed,
             front,
@@ -219,6 +222,12 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             inner: false,
         };
         level(land, &mut lot);
+        if building.kind == BuildingKind::TollGate
+            && let Some(near) = land.network.at(building.place)
+        {
+            // It stands on the road itself.
+            (lot.level, lot.street) = (near.station.height, near.station.height);
+        }
         taken.take(lot);
     }
     if scene.towns.iter().all(|town| !town.visible || town.density <= 0.0) {
@@ -279,6 +288,7 @@ impl Side {
         let out = right_of(at.ahead) * self.side;
         let edge = way.half_at(along) + setback(way.kind);
         Lot {
+            owner: Id::default(),
             kind: BuildingKind::House,
             seed: 0,
             front: at.place + out * (edge + behind),
@@ -357,6 +367,7 @@ fn settle(land: &Land<'_>, lot: &mut Lot, taken: &Taken) -> bool {
 /// Fills in what a lot knows about its town.
 fn belong(land: &Land<'_>, lot: &mut Lot, town: &Town, share: f32) {
     let busy = (town.radius / 700.0).clamp(0.25, 1.0) * (0.35 + 0.65 * town.shops);
+    lot.owner = town.id;
     lot.uphill = (land.summit - town.centre).normalize_or(Vec2::NEG_Y);
     lot.manner = Manner {
         tradition: town.tradition,
@@ -602,7 +613,7 @@ fn fitting(kind: BuildingKind, lot: &Lot) -> BuildingKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use studio_core::{Id, Road, RoadPoint};
+    use studio_core::{Road, RoadPoint};
 
     /// A small town at two streets that cross.
     pub(crate) fn town() -> (Scene, HeightField) {

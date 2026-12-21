@@ -6,7 +6,7 @@ use egui::{
     Response, Slider, Stroke, TextEdit, Ui,
 };
 use glam::{Vec3, vec2, vec3};
-use studio_core::{Command, Road, RoadKind};
+use studio_core::{Command, Lines, Road, RoadKind};
 
 use super::layers::list_row;
 use super::{Action, Workbench, empty, percent_slider, row, slider, title};
@@ -104,6 +104,18 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
     .on_hover_text("From edge to edge");
     percent_slider(ui, "Wear", &mut changed.wear, 0.0..=1.0)
         .on_hover_text("Cracks, patches and holes");
+    row(ui, "Lines", |ui| {
+        ComboBox::from_id_salt("lines of a road")
+            .selected_text(changed.lines.label())
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for lines in Lines::ALL {
+                    ui.selectable_value(&mut changed.lines, lines, lines.label());
+                }
+            })
+            .response
+    })
+    .on_hover_text("Poles with cables beside it. Telecom runs to every house");
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         if ui

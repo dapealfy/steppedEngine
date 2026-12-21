@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use glam::{Vec2, Vec3, vec2};
 use studio_core::{
-    Canvas, Command, CommandError, Document, Gpu, Group, HeightField, Id, Layer, LayerKind, Raster,
+    BuildingKind, Canvas, Command, CommandError, Document, Gpu, Group, HeightField, Id, Layer, LayerKind, Raster,
     RoadKind, Sculpt, Stamp, Stroke, Terrain, Touch,
 };
 use studio_render::Ring;
 
 use crate::ground::Ground;
+use crate::studio::Studio;
 use crate::ui::handles::Held;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +32,10 @@ pub enum Tool {
     River,
     /// Makes a waterfall where it is clicked.
     Waterfall,
+    /// Builds houses along the streets around a click.
+    Town,
+    /// Places a building with every click.
+    Building,
 }
 
 impl Tool {
@@ -56,6 +61,8 @@ impl Tool {
             Self::Road => "Road",
             Self::River => "River",
             Self::Waterfall => "Waterfall",
+            Self::Town => "Town",
+            Self::Building => "Building",
         }
     }
 }
@@ -87,6 +94,10 @@ pub struct Brush {
     pub laying: Option<Laying>,
     /// The point of the selected road that is being dragged.
     pub road_point: Option<usize>,
+    /// What kind of building is placed.
+    pub building: BuildingKind,
+    /// The handle of the selected town or building that is being dragged.
+    pub town_handle: Option<usize>,
 }
 
 /// A road on its way.
@@ -124,6 +135,8 @@ impl Default for Brush {
             finding: true,
             laying: None,
             road_point: None,
+            building: BuildingKind::House,
+            town_handle: None,
         }
     }
 }
@@ -236,7 +249,9 @@ impl Hand {
                     | Tool::Place
                     | Tool::Road
                     | Tool::River
-                    | Tool::Waterfall => {
+                    | Tool::Waterfall
+                    | Tool::Town
+                    | Tool::Building => {
                         let here = Touch {
                             path: &path[1..],
                             ..touch
@@ -328,6 +343,8 @@ pub fn ring(brush: &Brush, pointer: Option<Pointer>) -> Option<Ring> {
     let (radius, inner) = match brush.tool? {
         Tool::Lake => (12.0, 0.0),
         Tool::Place => (1.5, 0.0),
+        Tool::Town => (Studio::NEW_TOWN, 0.0),
+        Tool::Building => (0.5 * brush.building.size().min_element(), 0.0),
         _ => (brush.radius, brush.radius * (1.0 - brush.softness)),
     };
     Some(Ring {

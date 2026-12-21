@@ -529,10 +529,10 @@ pub struct CreateLake {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateObject {
-    /// ID of a lake, a road, a river, a waterfall, a planting or an object.
+    /// ID of a lake, a road, a river, a waterfall, a town, a building, a planting or an object.
     pub id: u32,
     pub name: Option<String>,
-    /// For lakes and objects: where it is, as [x, z].
+    /// For lakes, towns, buildings and objects: where it is, as [x, z].
     pub place: Option<Point>,
     /// For lakes: height of the water, in metres.
     #[schemars(range(min = -1000, max = 4000))]
@@ -546,7 +546,7 @@ pub struct UpdateObject {
     /// For plantings: replaces what grows there.
     #[schemars(length(min = 1, max = 8))]
     pub assets: Option<Vec<AssetShare>>,
-    /// For plantings and roads.
+    /// For plantings, roads and towns.
     pub visible: Option<bool>,
     /// For roads: metres from edge to edge.
     #[schemars(range(min = 2.5, max = 40))]
@@ -558,12 +558,20 @@ pub struct UpdateObject {
     pub follow_ground: Option<bool>,
     /// For rivers and waterfalls.
     pub water: Option<crate::WaterChange>,
+    /// For roads: the poles and cables beside it.
+    pub lines: Option<crate::LinesName>,
+    /// For towns: as `settings` in `create_town`. What is left out stays as it is.
+    #[schemars(with = "Option<Map<String, Value>>")]
+    pub town: Option<crate::TownSettings>,
+    /// For buildings: as `pose` in `place_building`. What is left out stays as it is.
+    #[schemars(with = "Option<Map<String, Value>>")]
+    pub building: Option<crate::BuildingPose>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteObject {
-    /// ID of a lake, a road, a river, a waterfall, a planting, an object or an imported model. Layers are removed with `edit_layers`.
+    /// ID of a lake, a road, a river, a waterfall, a town, a building, a planting, an object or an imported model. Layers are removed with `edit_layers`.
     pub id: u32,
 }
 
@@ -664,6 +672,8 @@ pub enum BatchTool {
     CreateRoad,
     CreateRiver,
     CreateWaterfall,
+    CreateTown,
+    PlaceBuilding,
     UpdateObject,
     DeleteObject,
     SetEnvironment,
@@ -683,6 +693,8 @@ pub enum Edit {
     CreateRoad(crate::CreateRoad),
     CreateRiver(crate::CreateRiver),
     CreateWaterfall(crate::CreateWaterfall),
+    CreateTown(crate::CreateTown),
+    PlaceBuilding(crate::PlaceBuilding),
     UpdateObject(UpdateObject),
     DeleteObject(DeleteObject),
     Environment(SetEnvironment),
@@ -731,6 +743,8 @@ impl Call {
             "create_road" => Self::Edit(Edit::CreateRoad(read(arguments)?)),
             "create_river" => Self::Edit(Edit::CreateRiver(read(arguments)?)),
             "create_waterfall" => Self::Edit(Edit::CreateWaterfall(read(arguments)?)),
+            "create_town" => Self::Edit(Edit::CreateTown(read(arguments)?)),
+            "place_building" => Self::Edit(Edit::PlaceBuilding(read(arguments)?)),
             "update_object" => Self::Edit(Edit::UpdateObject(read(arguments)?)),
             "delete_object" => Self::Edit(Edit::DeleteObject(read(arguments)?)),
             "set_environment" => Self::Edit(Edit::Environment(read(arguments)?)),
@@ -774,6 +788,8 @@ fn batch_tool_name(tool: BatchTool) -> &'static str {
         BatchTool::CreateRoad => "create_road",
         BatchTool::CreateRiver => "create_river",
         BatchTool::CreateWaterfall => "create_waterfall",
+        BatchTool::CreateTown => "create_town",
+        BatchTool::PlaceBuilding => "place_building",
         BatchTool::UpdateObject => "update_object",
         BatchTool::DeleteObject => "delete_object",
         BatchTool::SetEnvironment => "set_environment",

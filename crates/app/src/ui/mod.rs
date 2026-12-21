@@ -8,6 +8,7 @@ mod layers;
 mod materials;
 mod plants;
 mod roads;
+mod towns;
 mod water;
 
 use std::collections::HashMap;
@@ -116,6 +117,8 @@ pub struct Workbench<'a> {
     /// A picture of every asset, and how many forms it has.
     pub pictures: &'a HashMap<String, TextureHandle>,
     pub counts: &'a HashMap<String, u32>,
+    /// How many buildings each town has.
+    pub houses: &'a HashMap<Id, u32>,
     /// Which way the user has clicked in the view, without a tool in hand.
     pub clicked: &'a mut Option<Vec3>,
     /// Changes to the scene that the user asked for.
@@ -188,6 +191,8 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
                 ui.add_space(14.0);
                 roads::list(ui, bench);
                 ui.add_space(14.0);
+                towns::list(ui, bench);
+                ui.add_space(14.0);
                 water::list(ui, bench);
                 ui.add_space(14.0);
                 plants::list(ui, bench);
@@ -204,6 +209,7 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
                 materials::properties(ui, bench);
                 lakes::properties(ui, bench);
                 roads::properties(ui, bench);
+                towns::properties(ui, bench);
                 water::properties(ui, bench);
                 plants::properties(ui, bench);
                 properties(ui, bench.scene, bench.view, bench.commands);
@@ -220,8 +226,9 @@ pub fn show(ui: &mut Ui, bench: &mut Workbench<'_>) -> Rect {
             let viewport = ui.allocate_rect(ui.max_rect(), Sense::drag());
             brush::shortcuts(ui, bench.brush);
             // A tool or a handle takes the main button, which otherwise moves the view.
-            let on_handle =
-                handles::show(ui, &viewport, bench) | roads::handles(ui, &viewport, bench);
+            let on_handle = handles::show(ui, &viewport, bench)
+                | roads::handles(ui, &viewport, bench)
+                | towns::handles(ui, &viewport, bench);
             let brush_in_hand = bench.brush.tool.is_some() || on_handle;
             bench.view.navigate(
                 ui,
@@ -554,7 +561,7 @@ fn status(ui: &mut Ui, bench: &mut Workbench<'_>) {
         }
 
         let hint = match (bench.brush.tool, bench.view.mode) {
-            (Some(crate::brush::Tool::Place), _) => "Click to place it, two fingers or the right button to look around, Esc to stop",
+            (Some(crate::brush::Tool::Place | crate::brush::Tool::Building), _) => "Click to place it, two fingers or the right button to look around, Esc to stop",
             (Some(_), _) => "Drag to paint, two fingers or the right button to look around, [ and ] for the size, Esc to stop",
             (None, Mode::Orbit) => "Drag or use two fingers to orbit, add Shift to pan, pinch to zoom",
             (None, Mode::Fly) => "W A S D to move, Q E to turn, R F to tilt, two fingers or Z X to zoom, drag to look around, Shift to hurry",
@@ -774,6 +781,7 @@ mod tests {
                     setup: None,
                     pictures: &HashMap::new(),
                     counts: &HashMap::new(),
+                    houses: &HashMap::new(),
                     clicked: &mut self.clicked,
                     commands: &mut self.commands,
                     actions: &mut self.actions,

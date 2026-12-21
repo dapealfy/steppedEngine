@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use crate::calls::*;
 use crate::plants::{ImportAsset, PlaceObject, Scatter};
 use crate::roads::CreateRoad;
+use crate::towns::{CreateTown, PlaceBuilding};
 use crate::water::{CreateRiver, CreateWaterfall};
 
 const INSTRUCTIONS: &str = "\
@@ -20,7 +21,7 @@ Work in a loop: look, change, look again. Begin with get_scene, which gives the 
 
 The ground is a stack of layers. Each one changes what the layers below it made. Put large forms first (island, mountains, canyons), then noise for detail, with masks to keep it off beaches and building sites, then sculpting on top. Coordinates on a captured map are exact enough to place things with.
 
-Water and roads come next: `create_river` traces a river downhill, `create_waterfall` cuts a cliff and a pool for one, and `create_road` finds a way that is not too steep, joins other roads where it ends on them, and bridges rivers made before it. Plants and rocks come after the ground. `scatter` lets thousands grow by rules of height, slope and patches, and they follow the ground when it changes. `place_object` puts single things where you want them. Look at a planted area from close to the ground, because a map does not show whether it feels right.
+Water and roads come next: `create_river` traces a river downhill, `create_waterfall` cuts a cliff and a pool for one, and `create_road` finds a way that is not too steep, joins other roads where it ends on them, and bridges rivers made before it. Towns come after roads: `create_town` lines every street around a place with houses, shops and temples and fills the land behind them, with poles and cables to every house, and `place_building` puts a single building where you want it. Plants and rocks come after the ground. `scatter` lets thousands grow by rules of height, slope and patches, and they follow the ground when it changes. `place_object` puts single things where you want them. Look at a planted area from close to the ground, because a map does not show whether it feels right.
 
 The person may change the scene as well, so look again before you rely on what you saw earlier. Do not remove or undo what you did not make unless you are asked to. Use batch for changes that only make sense together. Save only when asked to, or when the project already has a name.";
 
@@ -119,6 +120,18 @@ pub fn tools() -> Vec<Tool> {
             "Cuts a cliff with a gorge and a pool at its foot, lets water fall from the lip in sheets that break into streaks, with spray and mist below, and wets the rock around it. Without `river_below: false` a river runs on from the pool.",
             Changes,
         ),
+        tool::<CreateTown>(
+            "create_town",
+            "Build a town",
+            "Builds houses, shops, temples and offices along the streets, lanes and main roads around a place, and more homes at alleys behind them. No two are alike. Poles carry electricity and telecom to every house. Returns how many buildings there are of each kind. Plants keep out of its land.",
+            Changes,
+        ),
+        tool::<PlaceBuilding>(
+            "place_building",
+            "Place single buildings",
+            "Puts buildings exactly where you say, such as a temple on a cliff or a toll gate over a highway. Towns keep clear of them.",
+            Changes,
+        ),
         tool::<Nothing>(
             "list_assets",
             "List plants, rocks and models",
@@ -145,14 +158,14 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool::<UpdateObject>(
             "update_object",
-            "Change a lake, a road, water, a planting or an object",
-            "Changes a lake, a road, a river, a waterfall, something that `scatter` made, or something that `place_object` made.",
+            "Change a lake, a road, water, a town, a planting or an object",
+            "Changes a lake, a road, a river, a waterfall, a town, a building, something that `scatter` made, or something that `place_object` made.",
             Changes,
         ),
         tool::<DeleteObject>(
             "delete_object",
             "Delete something",
-            "Deletes a lake, a road, a river, a waterfall, a planting, an object or an imported model by its ID.",
+            "Deletes a lake, a road, a river, a waterfall, a town, a building, a planting, an object or an imported model by its ID.",
             Changes,
         ),
         tool::<SetMaterials>(
@@ -277,7 +290,8 @@ mod tests {
             .collect();
         sizes.sort_by(|a, b| b.cmp(a));
         let all: usize = sizes.iter().map(|it| it.0).sum();
-        // Milestone 3 added set_materials and erosion, some 5,000 characters.
-        assert!(all < 54_000, "{all} characters: {sizes:?}");
+        // Milestone 3 added set_materials and erosion, some 5,000 characters, and
+        // towns and buildings add as many.
+        assert!(all < 59_000, "{all} characters: {sizes:?}");
     }
 }

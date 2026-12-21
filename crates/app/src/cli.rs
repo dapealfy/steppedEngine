@@ -12,6 +12,7 @@ Terrain Studio
   terrain-studio --screenshot FILE    draw a PNG without opening a window
       --world valley|island|coast|lopsided|PROJECT   which example or project folder to draw
       --ui                            include the interface
+      --select NAME                   with the lake, road, town or other thing of that name selected
       --size WIDTHxHEIGHT             in pixels (1600x1000, or 2560x1600 with --ui)
       --eye X,Y,Z                     where the camera stands, in metres
       --target X,Y,Z                  what it looks at
@@ -73,6 +74,8 @@ pub struct Shot {
     pub file: PathBuf,
     pub world: World,
     pub ui: bool,
+    /// What is selected in a picture of the interface.
+    pub select: Option<String>,
     pub size: UVec2,
     pub eye: Option<Spot>,
     pub target: Option<Spot>,
@@ -101,6 +104,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
     let mut ui = false;
     let mut frames = None;
     let mut unity = None;
+    let mut select = None;
     while let Some(name) = arguments.next() {
         let mut value = || {
             arguments
@@ -119,6 +123,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             "--target" => target = Some(spot(&value()?)?),
             "--sun" => sun = Some(sun_position(&value()?)?),
             "--unity" => unity = Some(PathBuf::from(value()?)),
+            "--select" => select = Some(value()?),
             "--frames" => {
                 let count: u32 = value()?
                     .parse()
@@ -145,9 +150,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             || sun.is_some()
             || frames.is_some()
             || unity.is_some()
+            || select.is_some()
         {
             return Err(
-                "--ui, --size, --eye, --target, --sun, --frames and --unity only go with --screenshot"
+                "--ui, --select, --size, --eye, --target, --sun, --frames and --unity only go with --screenshot"
                     .into(),
             );
         }
@@ -164,6 +170,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
     if bench.is_some() || resolution.is_some() {
         return Err("--bench and --resolution can't go with --screenshot".into());
     }
+    if select.is_some() && !ui {
+        return Err("--select only goes with --ui".into());
+    }
     let default_size = if ui {
         uvec2(2560, 1600)
     } else {
@@ -173,6 +182,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
         file,
         world: world.unwrap_or_default(),
         ui,
+        select,
         size: size.unwrap_or(default_size),
         eye,
         target,
@@ -285,6 +295,7 @@ mod tests {
             file: "a.png".into(),
             world: World::Valley,
             ui: false,
+            select: None,
             size: uvec2(800, 600),
             eye: Some(Spot {
                 x: -1.5,
@@ -318,6 +329,7 @@ mod tests {
             "--screenshot a.png --sun 1,2,3",
             "--sun 120,5",
             "--screenshot a.png --bench 5",
+            "--screenshot a.png --select Lake",
             "--bench 0",
             "--bench 5 --resolution 10",
             "--resolution 50",

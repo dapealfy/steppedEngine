@@ -11,6 +11,7 @@ mod plants;
 mod roads;
 mod server;
 mod tools;
+mod towns;
 mod water;
 
 pub use calls::*;
@@ -18,6 +19,7 @@ pub use connection::{Connection, support_folder};
 pub use plants::*;
 pub use roads::*;
 pub use server::{App, Reply, Server};
+pub use towns::*;
 /// How the app sends its replies.
 pub use tokio::sync::oneshot;
 pub use water::*;

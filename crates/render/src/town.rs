@@ -378,15 +378,6 @@ impl Towns {
         self.shown.settled.facts.iter().flat_map(|it| &it.plants)
     }
 
-    /// Shows given buildings, whatever the scene says.
-    pub fn show(&mut self, gpu: &Gpu, settled: Arc<Settled>, size: f32) {
-        self.stages += 1;
-        self.size = size;
-        self.map = town_map(gpu, &settled, size);
-        self.shown = Stage::new(gpu, settled, self.stages);
-        self.coming = None;
-    }
-
     /// Follows the scene, and finds out which squares to draw. `zoom` says how
     /// much closer a long lens brings everything. With `wait` all of it is ready
     /// afterwards. Returns whether another town is shown than before.

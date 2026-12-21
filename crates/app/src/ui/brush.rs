@@ -85,6 +85,27 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush, scene: &Scene) {
         ui.add_space(14.0);
         return;
     }
+    if tool == Tool::Town {
+        title(ui, "Town");
+        empty(
+            ui,
+            "Click into the middle of some streets. Houses, shops and a temple will line them, and alleys lead to more homes behind.",
+        );
+        ui.add_space(14.0);
+        return;
+    }
+    if tool == Tool::Building {
+        title(ui, "Building");
+        row(ui, "Kind", |ui| {
+            super::towns::kinds(ui, "kind of new building", &mut brush.building);
+        });
+        empty(
+            ui,
+            "Click where it should stand, as often as you like. It faces the closest road. Esc stops.",
+        );
+        ui.add_space(14.0);
+        return;
+    }
     if matches!(tool, Tool::River | Tool::Waterfall) {
         title(ui, tool.label());
         empty(

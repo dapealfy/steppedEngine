@@ -501,6 +501,18 @@ impl Network {
         })
     }
 
+    /// The closest point of any road's middle within `reach` metres of a place,
+    /// however far its edge is. Rivers are not roads.
+    pub fn closest(&self, place: Vec2, reach: f32) -> Option<Vec2> {
+        let ways = self.ways.iter().filter(|way| !way.river);
+        let points = ways.filter_map(|way| {
+            let (along, across) = way.course.nearest(place)?;
+            Some((across.abs(), way.course.at(along).place))
+        });
+        let closest = points.min_by(|a, b| a.0.total_cmp(&b.0));
+        closest.filter(|it| it.0 < reach).map(|it| it.1)
+    }
+
     /// Finds the junctions, and paints the roads accordingly.
     fn paint(&mut self) {
         for index in 0..self.ways.len() {

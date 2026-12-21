@@ -9,22 +9,22 @@ use studio_core::project::{self, tidy};
 use studio_core::route::{self, Land, Wishes};
 use studio_core::sites::{self, Site, bearing, find_sites};
 use studio_core::{
-    BUILT_IN, Canvas, Command, Document, Gpu, HeightField, Heightmap, Id, Lake, Layer, LayerKind,
+    BUILT_IN, Building, BuildingKind, Canvas, Command, Document, Gpu, HeightField, Heightmap, Id, Lake, Layer, LayerKind,
     MaskBy, MaskRule, Material, Network, Object, Picture, Planting, Raster, River, Road, RoadKind,
-    Scene, Stamp, Stroke, Sun, Touch, Waterfall,
+    Scene, Stamp, Stroke, Sun, Touch, Town, Waterfall,
 };
 use studio_mcp::{
-    Bounds, Call, CaptureView, CreateRiver, CreateRoad, CreateWaterfall, Edit, ExportKind,
-    FindSites, ImportAsset, LayerChange, PaintMask, Point, QueryTerrain, Reply, RouteName, Scatter,
+    Bounds, Call, CaptureView, CreateRiver, CreateRoad, CreateTown, CreateWaterfall, Edit,
+    ExportKind, FindSites, ImportAsset, LayerChange, PaintMask, PlaceBuilding, Point, QueryTerrain, Reply, RouteName, Scatter,
     SculptTool, SetMaterials, SiteKind, Spot, StampName, UpdateObject, ViewKind, WorldName,
     layer_to_json, oneshot, replace_assets,
 };
-use studio_render::{Camera, Form, Renderer, View, World};
+use studio_render::{Camera, Form, Renderer, Settled, View, World};
 
 use crate::brush::sculpting_layer;
 use crate::files::{Files, projects_folder};
 use crate::ground::Ground;
-use crate::studio::Studio;
+use crate::studio::{Studio, facing_road};
 use crate::ui::name_of as asset_name;
 use crate::{export, map, navigate};
 
@@ -258,6 +258,8 @@ impl Desk<'_> {
             "roads": scene.roads.iter().map(describe_road).collect::<Vec<_>>(),
             "rivers": scene.rivers.iter().map(describe_river).collect::<Vec<_>>(),
             "waterfalls": scene.waterfalls.iter().map(describe_waterfall).collect::<Vec<_>>(),
+            "towns": scene.towns.iter().map(describe_town).collect::<Vec<_>>(),
+            "buildings": describe_buildings(scene),
             "materials_from_bottom_to_top": scene.materials.iter().map(describe_material).collect::<Vec<_>>(),
             "plantings": scene.plantings.iter().map(describe_planting).collect::<Vec<_>>(),
             "objects": describe_objects(scene),
@@ -759,6 +761,8 @@ impl Maker<'_> {
             Edit::CreateRoad(create) => self.create_road(create),
             Edit::CreateRiver(create) => self.create_river(create),
             Edit::CreateWaterfall(create) => self.create_waterfall(create),
+            Edit::CreateTown(create) => self.create_town(create),
+            Edit::PlaceBuilding(place) => self.place_buildings(place),
             Edit::UpdateObject(update) => {
                 let id = Id(update.id);
                 let scene = self.document.scene();
@@ -771,6 +775,12 @@ impl Maker<'_> {
                 if let Some(fall) = scene.waterfall(id).cloned() {
                     return self.update_waterfall(fall, update);
                 }
+                if let Some(town) = scene.town(id).cloned() {
+                    return self.update_town(town, update);
+                }
+                if let Some(building) = scene.building(id).cloned() {
+                    return self.update_building(building, update);
+                }
                 if let Some(planting) = scene.planting(id).cloned() {
                     return self.update_planting(planting, update);
                 }
@@ -778,7 +788,7 @@ impl Maker<'_> {
                     return self.update_object(object, update);
                 }
                 let lake = scene.lake(id).cloned();
-                let nothing = || format!("there is no lake, planting or object {}", update.id);
+                let nothing = || format!("there is no lake, road, town, planting or object {}", update.id);
                 let mut lake = lake.ok_or_else(nothing)?;
                 if let Some(name) = &update.name {
                     lake.name.clone_from(name);
@@ -800,6 +810,10 @@ impl Maker<'_> {
                     Command::RemoveRiver(id)
                 } else if scene.waterfall(id).is_some() {
                     Command::RemoveWaterfall(id)
+                } else if scene.town(id).is_some() {
+                    Command::RemoveTown(id)
+                } else if scene.building(id).is_some() {
+                    Command::RemoveBuilding(id)
                 } else if scene.planting(id).is_some() {
                     Command::RemovePlanting(id)
                 } else if scene.object(id).is_some() {
@@ -929,6 +943,7 @@ impl Maker<'_> {
             within("wear", wear, 0.0..=1.0)?;
             road.wear = wear;
         }
+        road.lines = create.lines.map_or(road.lines, Into::into);
         let same = scene.roads.iter().filter(|it| it.kind == kind).count();
         road.name = create.name.clone().unwrap_or_else(|| match same {
             0 => kind.label().into(),
@@ -1089,7 +1104,7 @@ impl Maker<'_> {
             || update.assets.is_some();
         if foreign {
             return Err(format!(
-                "{} is a road. It has a name, a width, wear, visible and follow_ground",
+                "{} is a road. It has a name, a width, wear, lines, visible and follow_ground",
                 road.id.0
             ));
         }
@@ -1098,6 +1113,7 @@ impl Maker<'_> {
         }
         road.width = update.width.unwrap_or(road.width);
         road.wear = update.wear.unwrap_or(road.wear);
+        road.lines = update.lines.map_or(road.lines, Into::into);
         road.visible = update.visible.unwrap_or(road.visible);
         let mut value = json!({});
         if update.follow_ground == Some(true) {
@@ -1119,6 +1135,135 @@ impl Maker<'_> {
         self.apply(Command::SetRoad(road))?;
         value["road"] = describe_road(self.document.scene().road(id).expect("it is there"));
         Ok(value)
+    }
+
+    fn create_town(&mut self, create: &CreateTown) -> Result<Value, String> {
+        const USUAL: f32 = 300.0;
+        let centre: Vec2 = create.centre.into();
+        let scene = self.document.scene();
+        inside(scene, centre)?;
+        let count = scene.towns.len();
+        let name = create.name.clone().unwrap_or_else(|| match count {
+            0 => "Town".into(),
+            _ => format!("Town {}", count + 1),
+        });
+        let mut town = Town {
+            seed: count as u32 + 1,
+            ..Town::new(&name, centre, USUAL)
+        };
+        if let Some(settings) = &create.settings {
+            settings.change(&mut town);
+        }
+        let id = self.apply(Command::AddTown(town))?.unwrap_or_default();
+        Ok(self.town(id))
+    }
+
+    fn update_town(&mut self, mut town: Town, update: &UpdateObject) -> Result<Value, String> {
+        let foreign = update.level.is_some()
+            || update.pose.is_some()
+            || update.settings.is_some()
+            || update.building.is_some();
+        if foreign {
+            return Err(format!(
+                "{} is a town. It has a name, a place, visible, and settings in `town`",
+                town.id.0
+            ));
+        }
+        if let Some(name) = &update.name {
+            town.name.clone_from(name);
+        }
+        if let Some(place) = update.place {
+            inside(self.document.scene(), place.into())?;
+            town.centre = place.into();
+        }
+        town.visible = update.visible.unwrap_or(town.visible);
+        if let Some(settings) = &update.town {
+            settings.change(&mut town);
+        }
+        let id = town.id;
+        self.apply(Command::SetTown(town))?;
+        Ok(self.town(id))
+    }
+
+    /// A town, and what was built there.
+    fn town(&mut self, id: Id) -> Value {
+        let scene = self.document.scene();
+        let town = scene.town(id).expect("it was just made or changed");
+        let mut value = json!({ "town": describe_town(town) });
+        self.ground.finish(self.gpu, scene);
+        let ground = &*self.ground;
+        let settled = Settled::new(scene, ground.network(), ground.heights(), ground.pools());
+        let mut built = serde_json::Map::new();
+        for kind in BuildingKind::ALL {
+            let own = |lot: &&studio_render::Lot| lot.owner == id && lot.kind == kind;
+            let count = settled.lots.iter().filter(own).count();
+            if count > 0 {
+                let name = serde_json::to_value(kind).unwrap_or_default();
+                built.insert(name.as_str().unwrap_or_default().into(), count.into());
+            }
+        }
+        value["buildings"] = settled.counts.get(&id).copied().unwrap_or(0).into();
+        if built.is_empty() && town.visible && town.density > 0.0 {
+            value["note"] = "Nothing was built. Houses line streets, lanes and main roads on fairly level, dry ground, so build roads there with create_road first.".into();
+        }
+        value["built"] = Value::Object(built);
+        value
+    }
+
+    fn place_buildings(&mut self, place: &PlaceBuilding) -> Result<Value, String> {
+        count("buildings", place.buildings.len(), 1..=64)?;
+        let scene = self.document.scene();
+        self.ground.finish(self.gpu, scene);
+        let mut placed = Vec::new();
+        for (index, new) in place.buildings.iter().enumerate() {
+            let scene = self.document.scene();
+            let (kind, at): (BuildingKind, Vec2) = (new.kind.into(), new.place.into());
+            inside(scene, at).map_err(|problem| format!("building {index}: {problem}"))?;
+            let facing = facing_road(self.ground.network(), kind, at);
+            let seed = scene.buildings.len() as u32 + 1;
+            let mut building = Building::new(kind, at, facing, seed);
+            if let Some(name) = &new.name {
+                building.name.clone_from(name);
+            }
+            if let Some(pose) = &new.pose {
+                pose.change(&mut building);
+            }
+            let made = self.apply(Command::AddBuilding(building));
+            let id = made.map_err(|problem| format!("building {index}: {problem}"))?;
+            let building = self.document.scene().building(id.unwrap_or_default());
+            placed.push(describe_building(building.expect("it was just placed")));
+        }
+        Ok(json!({ "buildings": placed }))
+    }
+
+    fn update_building(
+        &mut self,
+        mut building: Building,
+        update: &UpdateObject,
+    ) -> Result<Value, String> {
+        let foreign = update.level.is_some()
+            || update.pose.is_some()
+            || update.settings.is_some()
+            || update.town.is_some();
+        if foreign {
+            return Err(format!(
+                "{} is a building. It has a name, a place, and facing, width, depth and seed in `building`",
+                building.id.0
+            ));
+        }
+        if let Some(name) = &update.name {
+            building.name.clone_from(name);
+        }
+        if let Some(place) = update.place {
+            inside(self.document.scene(), place.into())?;
+            building.place = place.into();
+        }
+        if let Some(pose) = &update.building {
+            pose.change(&mut building);
+        }
+        let value = describe_building(&building);
+        self.apply(Command::SetBuilding(building))?;
+        Ok(json!({ "building": value }))
     }
 
     fn update_planting(
@@ -1428,6 +1573,8 @@ fn name_of(edit: &Edit) -> &'static str {
         Edit::CreateRoad(_) => "Build a road by AI",
         Edit::CreateRiver(_) => "Add a river by AI",
         Edit::CreateWaterfall(_) => "Add a waterfall by AI",
+        Edit::CreateTown(_) => "Build a town by AI",
+        Edit::PlaceBuilding(_) => "Place buildings by AI",
         Edit::UpdateObject(_) => "Change something by AI",
         Edit::DeleteObject(_) => "Delete something by AI",
         Edit::Scatter(_) => "Add plants or rocks by AI",
@@ -1457,6 +1604,7 @@ pub fn news(call: &Call) -> &'static str {
         Call::Edit(Edit::CreateLake(_)) => "AI: filling a lake",
         Call::Edit(Edit::CreateRoad(_)) => "AI: building a road",
         Call::Edit(Edit::CreateRiver(_) | Edit::CreateWaterfall(_)) => "AI: making water flow",
+        Call::Edit(Edit::CreateTown(_) | Edit::PlaceBuilding(_)) => "AI: building houses",
         Call::Edit(Edit::UpdateObject(_) | Edit::DeleteObject(_)) => "AI: changing something",
         Call::Edit(Edit::Environment(_)) => "AI: changing sun and sea",
         Call::Edit(Edit::Materials(_)) => "AI: changing what the ground is made of",
@@ -1574,6 +1722,48 @@ fn describe_objects(scene: &Scene) -> Value {
     })
 }
 
+fn describe_town(town: &Town) -> Value {
+    let mut value = json!({
+        "id": town.id,
+        "name": town.name,
+        "centre": town.centre.to_array().map(tenth),
+        "radius": town.radius,
+        "density": town.density,
+        "shops": town.shops,
+        "tradition": town.tradition,
+        "floors": town.floors,
+        "tangle": town.mess,
+        "seed": town.seed,
+    });
+    if !town.visible {
+        value["visible"] = false.into();
+    }
+    value
+}
+
+/// Buildings that were placed one by one. Those of towns are not among them.
+fn describe_buildings(scene: &Scene) -> Value {
+    const SHOWN: usize = 60;
+    let latest = scene.buildings.iter().rev().take(SHOWN);
+    json!({
+        "count": scene.buildings.len(),
+        "latest": latest.map(describe_building).collect::<Vec<_>>(),
+    })
+}
+
+fn describe_building(building: &Building) -> Value {
+    json!({
+        "id": building.id,
+        "name": building.name,
+        "kind": building.kind,
+        "place": building.place.to_array().map(tenth),
+        "facing": tenth(building.facing),
+        "width": building.width,
+        "depth": building.depth,
+        "seed": building.seed,
+    })
+}
+
 fn describe_road(road: &Road) -> Value {
     let course = road.course();
     let ends = |index: usize| road.points[index].place.to_array().map(tenth);
@@ -1583,6 +1773,7 @@ fn describe_road(road: &Road) -> Value {
         "name": road.name,
         "kind": kind,
         "width": road.width,
+        "lines": road.lines,
         "length": course.length.round(),
         "from": ends(0),
         "to": ends(road.points.len() - 1),

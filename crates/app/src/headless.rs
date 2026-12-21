@@ -88,8 +88,23 @@ fn interface(gpu: &Gpu, studio: &mut Studio, shot: &Shot) -> Vec<u8> {
     });
     let target = texture.create_view(&Default::default());
 
-    // Panels, and so the viewport, only have their final size after the first layouts.
-    for frame in 0..4 {
+    if let Some(name) = &shot.select
+        && !studio.select(name)
+    {
+        eprintln!("there is nothing called {name} to select");
+    }
+    // Panels, and so the viewport, only have their final size after the first
+    // layouts. Towns appear as in the window: when they have been built.
+    const LONGEST: u32 = 3000;
+    let mut last = 4;
+    for frame in 0..LONGEST {
+        if frame >= last {
+            break;
+        }
+        if frame > 2 && studio.renderer.is_building() {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            last = frame + 3;
+        }
         if frame == 2 {
             studio.view.camera = camera(shot, studio, studio.view.drawn);
         }

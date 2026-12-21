@@ -29,6 +29,8 @@ pub struct CreateRoad {
     /// From 0 for new asphalt to 1 for a road that is falling apart.
     #[schemars(range(min = 0, max = 1))]
     pub wear: Option<f32>,
+    /// Poles and cables beside it. `both` if left out, and `none` for a highway.
+    pub lines: Option<crate::LinesName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

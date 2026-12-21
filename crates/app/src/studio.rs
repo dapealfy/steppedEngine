@@ -8,8 +8,8 @@ use glam::{UVec2, Vec3, uvec2, vec2, vec3};
 use serde_json::json;
 use studio_core::route::{self, Land, Wishes};
 use studio_core::{
-    Command, CommandError, Document, Gpu, HeightField, Id, Lake, Network, Object, Pool, River,
-    Road, Scene, Waterfall,
+    Building, BuildingKind, Command, CommandError, Document, Gpu, HeightField, Id, Lake, Network, Object, Pool, River,
+    Road, Scene, Town, Waterfall,
 };
 use studio_mcp::{Reply, oneshot};
 use studio_render::{GpuTimer, Renderer, View, World};
@@ -149,6 +149,9 @@ pub struct FrameOutput {
 }
 
 impl Studio {
+    /// How far a town reaches that was made with a click, in metres.
+    pub const NEW_TOWN: f32 = 200.0;
+
     pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat, scene: Scene) -> Self {
         let ctx = egui::Context::default();
         ui::set_style(&ctx);
@@ -315,6 +318,26 @@ impl Studio {
         self.ground.heights()
     }
 
+    /// Selects what has this name. Returns whether there is such a thing.
+    pub fn select(&mut self, name: &str) -> bool {
+        let scene = self.document.scene();
+        let layers = scene.layers.iter().map(|it| (it.id, &it.name));
+        let mut all = layers
+            .chain(scene.lakes.iter().map(|it| (it.id, &it.name)))
+            .chain(scene.roads.iter().map(|it| (it.id, &it.name)))
+            .chain(scene.rivers.iter().map(|it| (it.id, &it.name)))
+            .chain(scene.waterfalls.iter().map(|it| (it.id, &it.name)))
+            .chain(scene.towns.iter().map(|it| (it.id, &it.name)))
+            .chain(scene.buildings.iter().map(|it| (it.id, &it.name)))
+            .chain(scene.plantings.iter().map(|it| (it.id, &it.name)))
+            .chain(scene.objects.iter().map(|it| (it.id, &it.name)));
+        let found = all.find(|it| it.1 == name).map(|it| it.0);
+        if found.is_some() {
+            self.selected = found;
+        }
+        found.is_some()
+    }
+
     /// Changes the scene. A layer that this adds is selected.
     pub fn apply(&mut self, command: Command) -> Result<(), CommandError> {
         let adds = matches!(
@@ -324,6 +347,8 @@ impl Studio {
                 | Command::AddPlanting(_)
                 | Command::AddObject(_)
                 | Command::AddRoad(_)
+                | Command::AddTown(_)
+                | Command::AddBuilding(_)
         );
         let outcome = self.document.apply(command)?;
         if adds {
@@ -613,6 +638,55 @@ impl Studio {
         }
     }
 
+    /// Where the user has clicked in this frame. Holding the button down is
+    /// still one click.
+    fn click(&self, pointer: Option<Pointer>) -> Option<glam::Vec2> {
+        let pressed = self.ctx.input(|input| input.pointer.primary_pressed());
+        let pointer = pointer.filter(|it| it.pressed && pressed)?;
+        pointer.at.map(|at| vec2(at.x, at.z))
+    }
+
+    /// Builds houses along the streets around a click.
+    fn found_town(&mut self, pointer: Option<Pointer>) {
+        let Some(centre) = self.click(pointer) else {
+            return;
+        };
+        let network = self.ground.network();
+        if network.closest(centre, Self::NEW_TOWN).is_none() {
+            return self.tell(
+                "There are no streets here for houses to stand at. Lay some with the road tool first."
+                    .into(),
+            );
+        }
+        self.brush.tool = None;
+        let count = self.scene().towns.len();
+        let name = match count {
+            0 => "Town".into(),
+            _ => format!("Town {}", count + 1),
+        };
+        let town = Town {
+            seed: count as u32 + 1,
+            ..Town::new(&name, centre, Self::NEW_TOWN)
+        };
+        if let Err(error) = self.apply(Command::AddTown(town)) {
+            self.tell(error.to_string());
+        }
+    }
+
+    /// Puts a building where the user has clicked, with its front to the road.
+    fn place_building(&mut self, pointer: Option<Pointer>) {
+        let Some(place) = self.click(pointer) else {
+            return;
+        };
+        let kind = self.brush.building;
+        let facing = facing_road(self.ground.network(), kind, place);
+        let seed = self.scene().buildings.len() as u32 + 1;
+        let building = Building::new(kind, place, facing, seed);
+        if let Err(error) = self.apply(Command::AddBuilding(building)) {
+            self.tell(error.to_string());
+        }
+    }
+
     /// Selects the object that a ray from the camera meets first.
     fn pick(&mut self, ray: Vec3) {
         let eye = self.view.camera.eye;
@@ -638,6 +712,13 @@ impl Studio {
             (enter <= leave && enter < furthest).then_some((enter, object.id))
         });
         let nearest = hits.min_by(|a, b| a.0.total_cmp(&b.0));
+        // Houses stand in front of what is behind them.
+        let settled = self.renderer.settled();
+        let limit = nearest.map_or(furthest, |it| it.0);
+        let house = settled
+            .pick(eye, ray, limit)
+            .map(|(away, index)| (away, settled.lots[index].owner));
+        let nearest = house.or(nearest);
         // Without an object in the way, the road at that place.
         let network = self.ground.network();
         let road = ground
@@ -649,7 +730,12 @@ impl Studio {
             // A click into the open puts an object down, but nothing else.
             None => {
                 let scene = self.document.scene();
-                let picked = |id: &mut Id| scene.object(*id).is_some() || scene.road(*id).is_some();
+                let picked = |id: &mut Id| {
+                    scene.object(*id).is_some()
+                        || scene.road(*id).is_some()
+                        || scene.town(*id).is_some()
+                        || scene.building(*id).is_some()
+                };
                 self.selected.take_if(picked);
             }
         }
@@ -668,6 +754,12 @@ impl Studio {
         }
         if matches!(self.brush.tool, Some(Tool::River | Tool::Waterfall)) {
             return self.make_water(pointer);
+        }
+        if self.brush.tool == Some(Tool::Town) {
+            return self.found_town(pointer);
+        }
+        if self.brush.tool == Some(Tool::Building) {
+            return self.place_building(pointer);
         }
         self.brush.laying = None;
         let seconds = self.ctx.input(|input| input.stable_dt.min(0.1));
@@ -712,6 +804,8 @@ impl Studio {
                 && scene.road(*id).is_none()
                 && scene.river(*id).is_none()
                 && scene.waterfall(*id).is_none()
+                && scene.town(*id).is_none()
+                && scene.building(*id).is_none()
         });
     }
 
@@ -897,6 +991,7 @@ impl Studio {
                 setup: self.setup.as_ref(),
                 pictures: &self.pictures,
                 counts: &self.counts,
+                houses: &self.renderer.settled().counts,
                 clicked: &mut clicked,
                 commands: &mut commands,
                 actions: &mut actions,
@@ -967,6 +1062,11 @@ impl Studio {
             self.timer.as_ref(),
         );
 
+        if self.renderer.is_building() {
+            // What is built in the background appears in one of the next frames.
+            self.ctx.request_repaint_after(Duration::from_millis(16));
+        }
+
         let shapes = self.ctx.tessellate(output.shapes, scale);
         let screen = ScreenDescriptor {
             size_in_pixels: size.into(),
@@ -1023,6 +1123,22 @@ impl Studio {
             cost,
             files,
         }
+    }
+}
+
+/// The bearing from which a building looks at the closest road. A toll gate
+/// looks along the road that it stands on.
+pub fn facing_road(network: &Network, kind: BuildingKind, place: glam::Vec2) -> f32 {
+    const REACH: f32 = 250.0;
+    let way = if kind == BuildingKind::TollGate {
+        network.at(place).map(|near| near.station.ahead)
+    } else {
+        network.closest(place, REACH).map(|road| road - place)
+    };
+    match way.filter(|way| way.length() > 0.1) {
+        Some(way) => way.x.atan2(-way.y).to_degrees().rem_euclid(360.0),
+        // Towards the sun if there is no road.
+        None => 0.0,
     }
 }
 

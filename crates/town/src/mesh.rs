@@ -149,6 +149,8 @@ pub struct Plant {
 /// What others need to know about a building once it is built.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
+    /// How high its highest roof is, in the world.
+    pub top: f32,
     pub plants: Vec<Plant>,
     /// Where cables can be fixed, the best place first.
     pub hooks: Vec<Vec3>,
