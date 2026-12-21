@@ -290,13 +290,16 @@ fn shards(p: vec2f, often: f32, pixel: f32) -> vec4f {
 // few pebbles, and now and then a piece of a tile that somebody dropped.
 fn broken(paved: Covering, at: Place, p: vec2f, damage: f32, pixel: f32) -> Covering {
     var it = paved;
+    if at.away > 70.0 {
+        return it;
+    }
     let world = at.world.xz;
     let fine = patches(world / 0.9 + 12.3) * 0.55 + patches(world / 0.23 + 1.7) * 0.45;
     let near = 1.0 - smoothstep(28.0, 60.0, at.away);
     // Where it was opened for a pipe, cement was smeared over it.
     let slow = patches(world / 2.4 + 31.0) + 0.16 * (fine - 0.5);
     let level = mix(1.0, 0.83, damage);
-    let smear = smoothstep(level, level + 0.012 + pixel, slow);
+    let smear = smoothstep(level, level + 0.012 + pixel, slow) * (1.0 - smoothstep(45.0, 70.0, at.away));
     if smear > 0.0 {
         var cement = lay(CONCRETE, at);
         cement.colour *= 0.62 + 0.36 * fine;
@@ -313,7 +316,7 @@ fn broken(paved: Covering, at: Place, p: vec2f, damage: f32, pixel: f32) -> Cove
     // Holes down to the sand below it, most of them next to the kerb.
     let hollow = patches(world / 1.05 + 77.0) * 0.72 + 0.28 * fine + 0.10 * smoothstep(0.7, 0.2, p.y);
     let depth = mix(1.05, 0.69, damage);
-    let hole = smoothstep(depth, depth + 0.03 + pixel, hollow);
+    let hole = smoothstep(depth, depth + 0.03 + pixel, hollow) * near;
     if hole > 0.0 {
         var sand = blended(lay(SOIL, at), lay(SCREE, at), smoothstep(0.35, 0.65, fine));
         sand.colour *= 1.25;
@@ -350,6 +353,11 @@ fn walkway(at: Place, pavement: u32, p: vec2f, damage: f32, salt: u32) -> Coveri
     let world = at.world.xz;
     let pixel = max(length(at.dx.xz), length(at.dy.xz));
     let broad = patches(world / 7.0 + 1.3);
+    if at.away > 130.0 {
+        // From here on nobody can tell one brick from another.
+        let colours = array<vec3f, 4>(vec3f(0.1), vec3f(0.225, 0.128, 0.096), vec3f(0.190, 0.184, 0.170), vec3f(0.185));
+        return Covering(colours[pavement] * (0.74 + 0.46 * broad), 0.5, vec3f(0.0), 0.85);
+    }
     let fine = patches(world / 1.1 + 2.9) * 0.6 + patches(world / 0.31 + 7.7) * 0.4;
     if pavement == BLOCK_PAVED {
         var grey = lay(PAVING, at);

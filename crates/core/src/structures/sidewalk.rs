@@ -44,6 +44,34 @@ enum Block {
     Leaning(f32),
 }
 
+/// The kerbs and pavements in a part of the world, some of them worn. They are
+/// made in detail when somebody comes close.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Worn {
+    /// The squares of the grid that the outline of streets crosses there.
+    cells: Vec<(i32, i32)>,
+    /// A box around all of it.
+    pub low: Vec3,
+    pub high: Vec3,
+}
+
+impl Worn {
+    /// All of it, block by block.
+    pub fn made(&self, network: &Network, ground: &HeightField) -> Structures {
+        let mut made = Structures::default();
+        let mut crumbs = Vec::new();
+        made.outline(network, ground, &self.cells, Some(&mut crumbs));
+        made.part(0, 420.0);
+        // Nobody sees crumbs from far away.
+        let first = made.indices.len();
+        for it in &crumbs {
+            made.scatter(it);
+        }
+        made.part(first, 45.0);
+        made
+    }
+}
+
 /// A few crumbs of concrete, to be made after the kerbs.
 struct Crumbs {
     at: Vec3,
@@ -176,16 +204,14 @@ impl Structures {
                     scope.spawn(move || {
                         let mut made = Self::default();
                         for cells in share {
-                            let mut crumbs = Vec::new();
                             let first = made.indices.len();
-                            made.outline(network, ground, cells, &mut crumbs);
+                            let worn = made.outline(network, ground, cells, None);
                             made.part(first, 420.0);
-                            // Nobody sees crumbs from far away.
-                            let first = made.indices.len();
-                            for it in &crumbs {
-                                made.scatter(it);
+                            if let Some(part) = made.parts.last_mut().filter(|_| worn) {
+                                part.worn = Some(made.worn.len() as u32);
+                                let (low, high) = (part.low, part.high);
+                                made.worn.push(Worn { cells: cells.to_vec(), low, high });
                             }
-                            made.part(first, 45.0);
                         }
                         made
                     })
@@ -198,24 +224,30 @@ impl Structures {
         for other in made {
             let shift = self.indices.len() as u32;
             let first = self.corners.len() as u32;
+            let worn = self.worn.len() as u32;
+            self.worn.extend(other.worn);
             self.corners.extend(other.corners);
             self.indices
                 .extend(other.indices.iter().map(|index| index + first));
             self.parts.extend(other.parts.into_iter().map(|part| Part {
                 indices: part.indices.start + shift..part.indices.end + shift,
+                worn: part.worn.map(|it| it + worn),
                 ..part
             }));
         }
     }
 
-    /// Kerbs wherever the outline of the streets crosses the given squares.
+    /// Kerbs wherever the outline of the streets crosses the given squares. With
+    /// a list for `crumbs` worn ones are made in detail. Returns whether there
+    /// are any.
     fn outline(
         &mut self,
         network: &Network,
         ground: &HeightField,
         cells: &[(i32, i32)],
-        crumbs: &mut Vec<Crumbs>,
-    ) {
+        mut crumbs: Option<&mut Vec<Crumbs>>,
+    ) -> bool {
+        let mut worn = false;
         let edge = |at: Vec2| {
             let near = network.at(at)?;
             (!near.bridge).then_some((near.edge, near.way, near.along, near.across > 0.0))
@@ -260,9 +292,11 @@ impl Structures {
                     (a.along, b.along) = (middle.2 - sign, middle.2 + sign);
                     (a.way, b.way, a.right, b.right) = (middle.1, middle.1, middle.3, middle.3);
                 }
-                self.kerb(network, ground, [a, b], high, crumbs);
+                worn |= network.ways[a.way].damage > 0.0;
+                self.kerb(network, ground, [a, b], high, crumbs.as_deref_mut());
             }
         }
+        worn
     }
 
     /// A short piece of kerb and pavement between two places on the outline.
@@ -272,7 +306,7 @@ impl Structures {
         ground: &HeightField,
         [mut a, mut b]: [End; 2],
         [mut high, mut other]: [f32; 2],
-        crumbs: &mut Vec<Crumbs>,
+        crumbs: Option<&mut Vec<Crumbs>>,
     ) {
         let way = &network.ways[a.way];
         let damage = way.damage;
@@ -311,7 +345,7 @@ impl Structures {
             points.push(vec2(0.0, FOOT));
             points.into_iter().map(|it| (it, stone)).collect()
         };
-        if damage <= 0.0 {
+        let Some(crumbs) = crumbs.filter(|_| damage > 0.0) else {
             let (stations, highs): (Vec<Frame>, Vec<f32>) = [0.0, 1.0].map(station).into_iter().unzip();
             let whole = |high: f32| {
                 let mut points = vec![
@@ -324,7 +358,7 @@ impl Structures {
             };
             self.loft(&stations, &[&whole(highs[0]), &whole(highs[1])], false);
             return;
-        }
+        };
         self.bumpy(&station, long, wide, walk, damage);
         self.blocks(&station, [a, b], &outline, (stone, way.id.0), damage, crumbs);
     }
@@ -666,12 +700,22 @@ mod tests {
     use super::*;
     use crate::{Id, Road, RoadKind, RoadPoint};
 
-    /// The kerbs of one straight street that is so worn.
+    /// The kerbs of one straight street that is so worn, as seen from close by.
     fn street(wear: f32) -> Structures {
         let points = [-150.0, 150.0].map(|x| RoadPoint { place: vec2(x, 0.0), height: 0.0, bridge: false });
         let road = Road { id: Id(5), wear, ..Road::new(RoadKind::Street, points.to_vec()) };
         let network = Network::new(&[road], 1024.0);
-        Structures::new(&network, &HeightField::level(1024.0, 1025), None)
+        let ground = HeightField::level(1024.0, 1025);
+        let mut made = Structures::new(&network, &ground, None);
+        assert_eq!(made.worn.is_empty(), wear == 0.0);
+        let parts: Vec<Structures> = made.worn.iter().map(|it| it.made(&network, &ground)).collect();
+        if !parts.is_empty() {
+            // Far away it takes a fraction of the corners.
+            let close: usize = parts.iter().map(|it| it.corners.len()).sum();
+            assert!(close > 3 * made.corners.len(), "{close} {}", made.corners.len());
+            made.corners = parts.into_iter().flat_map(|it| it.corners).collect();
+        }
+        made
     }
 
     #[test]

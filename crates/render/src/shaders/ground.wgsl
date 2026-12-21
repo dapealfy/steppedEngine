@@ -61,8 +61,9 @@ fn height_at(p: vec2f, quad: f32) -> f32 {
     return mix(north, south, f.y);
 }
 
-// World position of a grid point, slid towards the next coarser grid.
-fn place(tile: Patch, cell: vec2f) -> vec3f {
+// A grid point, slid towards the next coarser grid: where it is, and how far
+// apart the points of the grid are that it ended up on.
+fn slid(tile: Patch, cell: vec2f) -> vec3f {
     var p = tile.origin + cell * tile.quad;
     var quad = tile.quad;
     var reach = frame.reach * exp2(f32(tile.bits & 255u));
@@ -81,7 +82,13 @@ fn place(tile: Patch, cell: vec2f) -> vec3f {
         reach *= 2.0;
     }
     // By the grid it ended up on, so that neighbours of either level agree.
-    return terraced(p, height_at(p, quad), quad, true);
+    return vec3f(p, quad);
+}
+
+// Its position in the world.
+fn place(tile: Patch, cell: vec2f) -> vec3f {
+    let it = slid(tile, cell);
+    return terraced(it.xy, height_at(it.xy, it.z), it.z, true);
 }
 
 fn cell_of(index: u32) -> vec2f {
@@ -102,10 +109,17 @@ fn ground(@builtin(vertex_index) index: u32, tile: Patch) -> Varyings {
 
 @vertex
 fn ground_shadow(@builtin(vertex_index) index: u32, tile: Patch) -> @builtin(position) vec4f {
-    // Exactly the ground that the camera sees. A coarser one would cut across
-    // hollows and shade the real ground below it.
+    // The ground that the camera sees. A coarser one would cut across hollows and
+    // shade the real ground below it. Where terraces may be cut into it, it lies
+    // below all of them instead: that is much faster, and nobody misses the
+    // shadows of those steps.
     let cascade = (tile.bits >> 8u) & 255u;
-    return frame.cascades[cascade].matrix * vec4f(place(tile, cell_of(index)), 1.0);
+    let it = slid(tile, cell_of(index));
+    var height = height_at(it.xy, it.z);
+    if it.z <= 5.0 && has_terraces() {
+        height -= 0.9 * smoothstep(0.02, 0.05, field_shares(it.xy).g);
+    }
+    return frame.cascades[cascade].matrix * vec4f(it.x, height, it.y, 1.0);
 }
 
 // The cut edge of the world, from the ground down to the floor.

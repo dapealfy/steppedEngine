@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use glam::Vec3;
 
 use crate::Area;
@@ -7,8 +9,9 @@ use crate::Area;
 pub struct HeightField {
     size: f32,
     resolution: usize,
-    /// Rows run from north to south, and each row from west to east.
-    heights: Vec<f32>,
+    /// Rows run from north to south, and each row from west to east. Whoever
+    /// works with them in the background shares them.
+    heights: Arc<Vec<f32>>,
     /// The lowest and highest point of every tile: the finest tiles first, then
     /// tiles twice as wide, up to a single one.
     bounds: Vec<Vec<(f32, f32)>>,
@@ -37,7 +40,7 @@ impl HeightField {
         let mut field = Self {
             size,
             resolution,
-            heights,
+            heights: Arc::new(heights),
             bounds,
         };
         field.join_bounds();
@@ -79,7 +82,7 @@ impl HeightField {
         let width = area.size()[0];
         for (line, z) in bytes.chunks(row).zip(area.low[1]..area.high[1]) {
             let heights = line[..width * size_of::<f32>()].as_chunks::<4>().0;
-            let old = &mut self.heights[z * self.resolution + area.low[0]..][..width];
+            let old = &mut Arc::make_mut(&mut self.heights)[z * self.resolution + area.low[0]..][..width];
             for (old, new) in old.iter_mut().zip(heights) {
                 *old = f32::from_le_bytes(*new);
             }

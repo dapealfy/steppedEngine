@@ -28,19 +28,40 @@ fn main() {
         "island" | "city" | "shortcut" => Scene::island(),
         _ => Scene::valley(),
     };
-    // Further arguments leave only the plantings whose names contain one of them.
-    let only: Vec<String> = std::env::args().skip(2).collect();
-    if street.is_some() {
-        if only.first().is_some_and(|it| it == "empty") {
-            scene.towns.clear();
-            scene.roads.iter_mut().for_each(|road| road.lines = studio_core::Lines::None);
-        } else if only.len() > 1 {
-            scene.plantings.retain(|planting| !planting.name.contains(&only[1]));
+    // Further words change a town: "empty" takes its houses and lines away,
+    // "plain" its pavements and what grows between the lanes, and "-Rice" every
+    // planting with that in its name. Elsewhere they name the plantings to keep.
+    let words: Vec<String> = std::env::args().skip(2).collect();
+    for word in &words {
+        match word.as_str() {
+            _ if street.is_none() => {}
+            "only" | "driving" | "roofs" | "high" | "memory" => {}
+            "empty" => {
+                scene.towns.clear();
+                scene.roads.iter_mut().for_each(|road| road.lines = studio_core::Lines::None);
+            }
+            "plain" => {
+                for road in &mut scene.roads {
+                    road.pavement = Some(studio_core::Pavement::None);
+                    (road.surface, road.median) = (studio_core::Surface::Asphalt, 0.0);
+                }
+            }
+            other => {
+                let name = other.trim_start_matches('-');
+                scene.plantings.retain(|planting| !planting.name.contains(name));
+            }
         }
-    } else if !only.is_empty() {
-        let named = |name: &str| only.iter().any(|part| name.contains(part.as_str()));
+    }
+    if street.is_none() && !words.is_empty() {
+        let named = |name: &str| words.iter().any(|part| name.contains(part.as_str()));
         scene.plantings.retain(|planting| named(&planting.name));
     }
+    let memory = words.iter().any(|it| it == "memory");
+    let watch = |when: &str| {
+        if memory {
+            footprint(when);
+        }
+    };
     let roads = Arc::new(Network::new(&scene.roads, scene.size));
     let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
     terrain.lay(&roads);
@@ -50,6 +71,7 @@ fn main() {
     let heights = terrain.heights();
     let fill = |lake: &Lake| lake.fill(heights, scene.sea);
     let pools: Vec<_> = scene.lakes.iter().filter_map(fill).collect();
+    watch("the ground");
     let world = World {
         scene: &scene,
         terrain: &terrain,
@@ -62,12 +84,17 @@ fn main() {
     if let Err(problem) = renderer.load(&gpu, &studio_assets::library_folder(), &[]) {
         println!("without textures: {problem}");
     }
+    watch("the library");
 
     if let Some(street) = street {
         // Along the street at the height of a driver, and above the roofs.
         let street = scene.roads.iter().find(|road| road.name == street);
         let course = street.expect("the island has this street").course();
         for (name, height, look) in [("driving", 1.6, 0.0), ("roofs", 35.0, -0.25), ("high", 220.0, -0.6)] {
+            // "only roofs" measures nothing else.
+            if words.first().is_some_and(|it| it == "only") && words.get(1).is_some_and(|it| it != name) {
+                continue;
+            }
             let mut slowest = (0.0_f32, 0.0);
             const STOPS: usize = 80;
             let mut times: Vec<f32> = (0..STOPS)
@@ -95,7 +122,11 @@ fn main() {
                 at(0.5), at(0.9), slowest.0, slowest.1
             );
         }
+        watch("the streets");
+        let made = studio_core::structures::Structures::new(&roads, world.heights, scene.sea);
+        println!("{} corners and {} indices of kerbs and bridges", made.corners.len(), made.indices.len());
         let settled = renderer.settled();
+        println!("{} plants between the lanes and in the joints", settled.green.len());
         println!("{} lots, {} poles, {} cables", settled.lots.len(), settled.poles.len(), settled.cables.len());
         for service in [studio_render::Service::Telecom, studio_render::Service::Power] {
             let served: std::collections::HashSet<u32> = (settled.cables.iter())
@@ -144,6 +175,17 @@ fn main() {
                 at(0.9)
             );
         }
+    }
+}
+
+/// Prints how much memory this program holds, and what most of it is.
+fn footprint(when: &str) {
+    let id = std::process::id().to_string();
+    let output = std::process::Command::new("footprint").arg(&id).output().expect("a Mac");
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    println!("== {when}");
+    for line in text.lines().filter(|it| it.contains("MB") || it.contains("GB")).take(12) {
+        println!("{}", &line[..line.len().min(90)]);
     }
 }
 

@@ -1,11 +1,12 @@
 //! Draws what roads need besides the ground: kerbs, pavements and bridges. See
 //! structures.rs in studio-core, and structures.wgsl.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use glam::Vec3;
-use studio_core::structures::{Corner, Flow, Part, Sheet, Structures};
+use studio_core::structures::{Corner, Flow, Part, Sheet, Structures, Worn};
 use studio_core::{Gpu, Network};
 use wgpu::util::DeviceExt;
 
@@ -14,6 +15,44 @@ use crate::frame::Volume;
 
 /// Drops of mist for each waterfall. Matches falls.wgsl.
 const MIST: u32 = 160;
+
+/// So close to worn pavements they are drawn in detail, in metres. Further than
+/// twice as far away the details are forgotten.
+const CLOSE: f32 = 100.0;
+
+/// Corners, triangles and parts of them that are drawn together.
+struct Set {
+    corners: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    parts: Vec<Part>,
+}
+
+impl Set {
+    fn new(gpu: &Gpu, made: &Structures) -> Option<Self> {
+        let list = |label, contents: &[u8], usage| {
+            let about = wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage };
+            gpu.device.create_buffer_init(&about)
+        };
+        (!made.indices.is_empty()).then(|| Self {
+            corners: list("corners of structures", bytemuck::cast_slice(&made.corners), wgpu::BufferUsages::VERTEX),
+            indices: list("triangles of structures", bytemuck::cast_slice(&made.indices), wgpu::BufferUsages::INDEX),
+            parts: made.parts.clone(),
+        })
+    }
+
+    /// Draws what is close enough and in sight, except for parts that `skip`
+    /// says are drawn otherwise.
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, eye: Vec3, seen: &Volume, cascade: u32, skip: &dyn Fn(&Part) -> bool) {
+        pass.set_vertex_buffer(0, self.corners.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for part in &self.parts {
+            let near = eye.distance(eye.clamp(part.low, part.high)) < part.reach;
+            if near && seen.touches(part.low, part.high) && !skip(part) {
+                pass.draw_indexed(part.indices.clone(), 0, cascade..cascade + 1);
+            }
+        }
+    }
+}
 
 fn indices_len(bytes: &[u8]) -> u32 {
     (bytes.len() / 4) as u32
@@ -42,13 +81,17 @@ pub struct Built {
     river: wgpu::RenderPipeline,
     sheet: wgpu::RenderPipeline,
     mist: wgpu::RenderPipeline,
-    corners: Option<wgpu::Buffer>,
-    indices: Option<wgpu::Buffer>,
+    /// Everything, but worn pavements only roughly.
+    all: Option<Set>,
+    /// Where those are, and the ones close to the camera in detail. Where they
+    /// turned out to be empty there is no set.
+    worn: Vec<Worn>,
+    close: HashMap<u32, Option<Set>>,
+    detailing: Option<(u32, JoinHandle<Structures>)>,
     water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
     sheets: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
     /// How many waterfalls there are.
     falls: u32,
-    parts: Vec<Part>,
     made_from: Option<Cause>,
     /// Making them takes a while, so it happens beside the drawing.
     making: Option<(Cause, JoinHandle<Structures>)>,
@@ -207,12 +250,13 @@ impl Built {
             river: see_through("river", "shade_river", &[Some(flows)], true),
             sheet: see_through("sheet", "shade_sheet", &[Some(sheets)], false),
             mist: see_through("mist", "shade_mist", &[], false),
-            corners: None,
-            indices: None,
+            all: None,
+            worn: Vec::new(),
+            close: HashMap::new(),
+            detailing: None,
             water: None,
             sheets: None,
             falls: 0,
-            parts: Vec::new(),
             made_from: None,
             making: None,
         }
@@ -246,6 +290,35 @@ impl Built {
         }
     }
 
+    /// Makes worn pavements close to the camera in detail, one part after the
+    /// other. `zoom` says how much closer a long lens brings everything.
+    pub fn look_closely(&mut self, gpu: &Gpu, world: &World<'_>, eye: Vec3, zoom: f32, wait: bool) {
+        let Some(network) = self.made_from.as_ref().map(|it| it.network.clone()) else {
+            return;
+        };
+        let away = |it: &Worn| eye.distance(eye.clamp(it.low, it.high)) / zoom;
+        self.close.retain(|index, _| self.worn.get(*index as usize).is_some_and(|it| away(it) < 2.0 * CLOSE));
+        loop {
+            let ready = self.detailing.as_ref().is_some_and(|(_, job)| wait || job.is_finished());
+            if ready && let Some((index, job)) = self.detailing.take() {
+                let made = job.join().expect("pavements are made");
+                self.close.insert(index, Set::new(gpu, &made));
+            }
+            if self.detailing.is_some() {
+                return;
+            }
+            let missing = self.worn.iter().zip(0..).filter(|(it, index)| away(it) < CLOSE && !self.close.contains_key(index));
+            let Some((next, index)) = missing.min_by(|a, b| away(a.0).total_cmp(&away(b.0))) else {
+                return;
+            };
+            let (next, network, heights) = (next.clone(), network.clone(), world.heights.clone());
+            self.detailing = Some((index, std::thread::spawn(move || next.made(&network, &heights))));
+            if !wait {
+                return;
+            }
+        }
+    }
+
     fn upload(&mut self, gpu: &Gpu, made: Structures) {
         let list = |label, contents: &[u8], usage| {
             (!contents.is_empty()).then(|| {
@@ -257,17 +330,11 @@ impl Built {
                     })
             })
         };
-        self.corners = list(
-            "corners of structures",
-            bytemuck::cast_slice(&made.corners),
-            wgpu::BufferUsages::VERTEX,
-        );
-        self.indices = list(
-            "triangles of structures",
-            bytemuck::cast_slice(&made.indices),
-            wgpu::BufferUsages::INDEX,
-        );
-        self.parts = made.parts;
+        self.all = Set::new(gpu, &made);
+        self.worn = made.worn;
+        self.close.clear();
+        // What is being made now was for the last ones.
+        self.detailing = None;
         let pair = |label, corners: &[u8], indices: &[u32]| {
             let corners = list(label, corners, wgpu::BufferUsages::VERTEX)?;
             let triangles = bytemuck::cast_slice(indices);
@@ -309,16 +376,12 @@ impl Built {
     }
 
     fn draw_parts(&self, pass: &mut wgpu::RenderPass<'_>, eye: Vec3, seen: &Volume, cascade: u32) {
-        let (Some(corners), Some(indices)) = (&self.corners, &self.indices) else {
-            return;
-        };
-        pass.set_vertex_buffer(0, corners.slice(..));
-        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-        for part in &self.parts {
-            let near = eye.distance(eye.clamp(part.low, part.high)) < part.reach;
-            if near && seen.touches(part.low, part.high) {
-                pass.draw_indexed(part.indices.clone(), 0, cascade..cascade + 1);
-            }
+        let detailed = |part: &Part| part.worn.is_some_and(|it| self.close.contains_key(&it));
+        if let Some(all) = &self.all {
+            all.draw(pass, eye, seen, cascade, &detailed);
+        }
+        for set in self.close.values().flatten() {
+            set.draw(pass, eye, seen, cascade, &|_| false);
         }
     }
 

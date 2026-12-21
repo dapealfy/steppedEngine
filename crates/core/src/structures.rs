@@ -4,6 +4,8 @@
 
 mod sidewalk;
 
+pub use sidewalk::Worn;
+
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
@@ -66,6 +68,8 @@ pub struct Part {
     pub indices: Range<u32>,
     /// Further away than this it is too small to draw, in metres.
     pub reach: f32,
+    /// Which of [`Structures::worn`] takes its place close to the camera.
+    pub worn: Option<u32>,
 }
 
 /// A corner of flowing water. Matches `Flowing` in rivers.wgsl.
@@ -104,6 +108,9 @@ pub struct Structures {
     pub corners: Vec<Corner>,
     pub indices: Vec<u32>,
     pub parts: Vec<Part>,
+    /// Kerbs and pavements that have seen better days. The parts only show them
+    /// roughly, or they would fill the memory.
+    pub worn: Vec<Worn>,
     /// Rivers and the pools below waterfalls.
     pub water: Vec<Flow>,
     pub water_indices: Vec<u32>,
@@ -308,6 +315,7 @@ impl Structures {
             high,
             indices,
             reach,
+            worn: None,
         });
     }
 

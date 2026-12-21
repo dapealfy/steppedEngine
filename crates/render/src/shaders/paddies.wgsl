@@ -201,9 +201,13 @@ fn level_of(plot: Plot) -> f32 {
 // ground is without them, and `quad` how finely it is drawn, in metres. Corners
 // of that grid move onto the top and the foot of a bank, or it would look like a
 // saw.
+fn has_terraces() -> bool {
+    return textureDimensions(field_map).x > 1u;
+}
+
 fn terraced(p: vec2f, natural: f32, quad: f32, moves: bool) -> vec3f {
     let plain = vec3f(p.x, natural, p.y);
-    if quad > 5.0 || textureDimensions(field_map).x <= 1u || field_shares(p).g < 0.05 {
+    if quad > 5.0 || !has_terraces() || field_shares(p).g < 0.05 {
         return plain;
     }
     // Next to houses the ground stays as they need it, and so it does beside roads.

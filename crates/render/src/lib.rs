@@ -425,6 +425,7 @@ impl Renderer {
         self.water.upload(gpu, world.pools);
         // Through a long lens everything is closer.
         let zoom = (NORMAL_LENS / half_height).max(1.0);
+        self.built.look_closely(gpu, &world, camera.eye, zoom, view.settled);
         self.towns
             .follow(gpu, &world, camera.eye, zoom, view.settled);
 
