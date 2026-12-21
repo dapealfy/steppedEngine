@@ -211,6 +211,8 @@ impl Cause {
 /// A settled scene with everything that was made for drawing it so far.
 struct Stage {
     settled: Arc<Settled>,
+    /// The roads that it was made for.
+    roads: Arc<Network>,
     /// Tells its squares from those of others.
     number: u64,
     held: HashMap<Key, Held>,
@@ -360,7 +362,7 @@ impl Towns {
             cable,
             skins: Skins::plain(gpu),
             map: town_map(gpu, &Settled::default(), 1.0),
-            shown: Stage::new(gpu, Arc::default(), 0),
+            shown: Stage::new(gpu, Arc::default(), Arc::default(), 0),
             coming: None,
             cause: None,
             settling: None,
@@ -382,6 +384,12 @@ impl Towns {
     /// What was built, as far as it is known.
     pub fn settled(&self) -> &Arc<Settled> {
         &self.shown.settled
+    }
+
+    /// Roads with the paths between the houses that are shown at them. While a town
+    /// is being settled for other roads than before, those come without paths.
+    pub fn with_paths<'a>(&'a self, roads: &'a Arc<Network>) -> &'a Arc<Network> {
+        if Arc::ptr_eq(&self.shown.roads, roads) { &self.shown.settled.roads } else { roads }
     }
 
     /// The plants in all gardens.
@@ -421,10 +429,11 @@ impl Towns {
         if self.settling.as_ref().is_some_and(|(_, job)| wait || job.is_finished()) {
             let (cause, job) = self.settling.take().expect("it is there");
             let settled = job.join().expect("a town can be settled");
+            let roads = cause.network.clone();
             self.cause = Some(cause);
             self.stages += 1;
             self.size = world.heights.size();
-            self.coming = Some(Stage::new(gpu, settled.into(), self.stages));
+            self.coming = Some(Stage::new(gpu, settled.into(), roads, self.stages));
         }
 
         self.take_in(gpu, if wait { usize::MAX } else { UPLOADS });
@@ -584,6 +593,7 @@ impl Stage {
     fn nothing() -> Self {
         Self {
             settled: Arc::default(),
+            roads: Arc::default(),
             number: u64::MAX,
             held: HashMap::new(),
             empty: Vec::new(),
@@ -592,7 +602,7 @@ impl Stage {
         }
     }
 
-    fn new(gpu: &Gpu, settled: Arc<Settled>, number: u64) -> Self {
+    fn new(gpu: &Gpu, settled: Arc<Settled>, roads: Arc<Network>, number: u64) -> Self {
         // Cables sorted by the square that their middle lies in.
         let mut order: Vec<((i32, i32), usize)> = settled
             .cables
@@ -642,6 +652,7 @@ impl Stage {
             }),
             spans,
             settled,
+            roads,
             number,
             held: HashMap::new(),
             empty: Vec::new(),

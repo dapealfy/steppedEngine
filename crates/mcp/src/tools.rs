@@ -123,7 +123,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<CreateTown>(
             "create_town",
             "Build a town",
-            "Builds houses, shops, temples and offices along the streets, lanes and main roads around a place, and more homes at alleys behind them. No two are alike. Poles carry electricity and telecom to every house. Returns how many buildings there are of each kind. Plants keep out of its land.",
+            "Builds houses, shops, temples and offices along the streets, lanes and main roads around a place, and more homes at alleys behind them, each with a path from the street that one can walk or ride on. No two are alike. Poles carry electricity and telecom to every house. Returns how many buildings there are of each kind, and how many metres of paths. Plants keep out of its land.",
             Changes,
         ),
         tool::<PlaceBuilding>(

@@ -1012,7 +1012,7 @@ fn frames(way: &Way, range: Range<f32>) -> Vec<Frame> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CORNER, Id, Pavement, Road, RoadPoint};
+    use crate::{CORNER, Footing, Id, Pathway, Pavement, Road, RoadPoint};
 
     fn road(id: u32, kind: RoadKind, points: &[(f32, f32, f32, bool)]) -> Road {
         let points = points.iter().map(|&(x, z, height, bridge)| RoadPoint {
@@ -1055,18 +1055,16 @@ mod tests {
             .filter(|it| it.material == material::KERB && it.position[1] == high)
             .map(|it| vec2(it.position[0], it.position[2]))
             .collect();
-        // The kerb stands exactly on the edge of the road, round the dead ends too.
+        // The kerb stands exactly on the edge of the road, round the dead ends too:
+        // its top begins behind the round edge of its face, and ends 21 cm behind it.
         for top in &tops {
             let edge = network.at(*top).unwrap().edge;
-            assert!(
-                edge.abs() < 0.02 || (edge - 0.21).abs() < 0.02,
-                "{top}: {edge}"
-            );
+            assert!((edge - 0.09).abs() < 0.02 || (edge - 0.21).abs() < 0.02, "{top}: {edge}");
         }
         // Along a straight street it goes on without a break.
         let along = tops
             .iter()
-            .filter(|it| (it.y - 3.8).abs() < 0.01 && it.x > 20.0);
+            .filter(|it| (it.y - 3.89).abs() < 0.01 && it.x > 20.0);
         let mut along: Vec<f32> = along.map(|it| it.x).collect();
         along.sort_by(f32::total_cmp);
         let gaps = along.windows(2).map(|it| it[1] - it[0]);
@@ -1081,9 +1079,31 @@ mod tests {
         let quarter = |it: &&Vec2| it.cmplt(corner).all() && it.min_element() > 0.0;
         let mut round = tops.iter().filter(quarter);
         assert!(round.clone().count() > 6);
-        // Its face on the circle, and the back of its top 21 cm further out.
         let on = |it: &Vec2, radius: f32| (it.distance(corner) - radius).abs() < 0.05;
-        assert!(round.all(|it| on(it, CORNER) || on(it, CORNER - 0.21)));
+        assert!(round.all(|it| on(it, CORNER - 0.09) || on(it, CORNER - 0.21)));
+    }
+
+    #[test]
+    fn a_kerb_opens_where_a_path_begins() {
+        let mut street = road(1, RoadKind::Street, &[(-100.0, 0.0, 0.0, false), (100.0, 0.0, 0.0, false)]);
+        (street.pavement, street.wear) = (Some(Pavement::Blocks), 0.0);
+        let roads = Network::new(&[street], 1024.0);
+        let line = [(vec2(0.0, 3.2), 0.0), (vec2(0.0, 40.0), 0.0)];
+        let path = Pathway { points: line.into(), half: 1.2, footing: Footing::Blocks, wear: 0.4 };
+        let network = roads.with_paths(&[path]);
+        // Roads take no notice of it, but whoever asks for a place does.
+        assert_eq!(network.ways[0], roads.ways[0]);
+        assert_eq!(network.marks[..roads.marks.len()], roads.marks[..]);
+        assert!(network.junctions(0).iter().all(|it| !it.yields && !it.crossed));
+        assert!(roads.at(vec2(0.0, 20.0)).is_none());
+        assert!((network.at(vec2(0.5, 20.0)).unwrap().edge + 0.7).abs() < 1e-3);
+        let made = Structures::new(&network, &HeightField::level(1024.0, 1025), None);
+        let kerbs = made.corners.iter().filter(|it| it.material == material::KERB && it.position[1] > 0.1);
+        let beside: Vec<Vec2> = kerbs.map(|it| vec2(it.position[0], it.position[2])).collect();
+        // It stands on both sides of the street, but not across the path.
+        assert!(beside.iter().any(|it| it.y > 3.7 && it.x > 8.0) && beside.iter().any(|it| it.y > 3.7 && it.x < -8.0));
+        assert!(beside.iter().any(|it| it.y < -3.7 && it.x.abs() < 1.0));
+        assert!(!beside.iter().any(|it| it.y > 3.0 && it.x.abs() < 1.1), "{beside:?}");
     }
 
     #[test]
@@ -1141,6 +1161,6 @@ mod tests {
         assert!(deck.iter().all(|it| (it.position[1] - 5.0).abs() < 0.1));
         let xs = deck.iter().map(|it| it.position[0]);
         let (low, high) = xs.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
-        assert!(low < -100.0 && high > 100.0 && low > -103.0 && high < 103.0);
+        assert!(low < -102.9 && high > 102.9 && low > -103.1 && high < 103.1);
     }
 }

@@ -57,19 +57,19 @@ fn markings(road: RoadPlace, pixel: vec2f) -> f32 {
     let t = road.across;
     var white = 0.0;
     if kind == HIGHWAY && road.half < TWO_WAY {
-        white = stripe(road.edge + road.verge, 0.075, pixel.y)
+        white = stripe(road.kerb + road.verge, 0.075, pixel.y)
             + stripe(t, 0.06, pixel.y) * stripes(road.along, 5.0, 13.0, pixel.x);
     } else if kind == HIGHWAY {
         let outer = road.half - 1.7;
         let inner = 0.95;
-        white = stripe(road.edge + road.verge, 0.075, pixel.y) + stripe(abs(t) - inner, 0.075, pixel.y)
+        white = stripe(road.kerb + road.verge, 0.075, pixel.y) + stripe(abs(t) - inner, 0.075, pixel.y)
             + stripe(abs(t) - 0.5 * (inner + outer), 0.06, pixel.y)
                 * stripes(road.along, 5.0, 13.0, pixel.x);
     } else if (road.flags & BLOCKS) == 0u {
         // Beside a gutter the line stands a little further in.
         let paved = pavement_of(road.flags) != UNPAVED;
         if kind == MAIN || (paved && road.half > 3.4) {
-            white = stripe(road.edge + select(0.28, 0.62, paved), 0.05, pixel.y);
+            white = stripe(road.kerb + select(0.28, 0.62, paved), 0.05, pixel.y);
         }
     }
     if road.median > 0.0 {
@@ -97,7 +97,7 @@ fn markings(road: RoadPlace, pixel: vec2f) -> f32 {
                 * stripes(road.along, 3.0, 8.0, pixel.x);
         }
     }
-    let inside = smoothstep(-0.30, -0.42, road.edge);
+    let inside = smoothstep(-0.30, -0.42, road.kerb);
     if (mark & ZEBRA) != 0u {
         white = max(white, inside * stripes(t + 100.25, 0.5, 1.0, pixel.y));
     }
@@ -556,7 +556,7 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
         it = lay(ASPHALT, at);
         // The sun bleaches it with the years, but not everywhere.
         let old = smoothstep(0.42, 0.62, 0.75 * age + 0.35 * (fine - 0.5) + 0.12);
-        it.colour *= mix(vec3f(1.0), materials[CRACKED].colour / materials[ASPHALT].colour, old);
+        it.colour *= mix(vec3f(1.0), materials[BLEACHED].colour / materials[ASPHALT].colour, old);
         if detail > 0.0 && open_road > 0.0 {
             let crack = detail * cracks(road, age, max(pixel.x, pixel.y));
             it.colour *= 1.0 - 0.72 * crack;
@@ -711,6 +711,56 @@ fn kerb_paint(along: f32, pixel: f32, age: f32, fine: f32) -> vec3f {
 }
 
 // What lies beside a road, and how much of the ground it covers.
+// A path between houses: concrete that was poured slab by slab, paving blocks
+// between two rows of stones, or earth that feet and wheels keep free of grass.
+fn path_surface(at: Place, road: RoadPlace) -> Covering {
+    let p = at.world.xz;
+    let pixel = max(max(length(at.dx.xz), length(at.dy.xz)), 0.003);
+    let broad = patches(p / 3.1 + 5.3) * 0.6 + patches(p / 0.93 + 9.1) * 0.4;
+    let fine = patches(p / 0.45 + 2.9) * 0.6 + patches(p / 0.13 + 7.7) * 0.4;
+    let inside = -road.edge;
+    let rim = 1.0 - smoothstep(0.02, 0.42, inside + 0.25 * (fine - 0.5));
+    if (road.flags & BARE_EARTH) != 0u {
+        let grass = lay(GRASS, at);
+        var soil = lay(SOIL, at);
+        soil.colour *= 1.15 + 0.25 * broad;
+        soil = blended(soil, lay(SCREE, at), smoothstep(0.55, 0.75, broad + 0.2 * (fine - 0.5)));
+        let off = abs(road.across) / max(road.half, 0.1);
+        return blended(grass, soil, smoothstep(1.02, 0.55, off + 0.55 * (broad - 0.5) + 0.35 * (fine - 0.5)));
+    }
+    // All paths beside a street were made by the same people.
+    let luck = dice(vec2i(i32(road.wear * 4096.0), 5), 211u);
+    var it: Covering;
+    if (road.flags & BLOCKS) != 0u {
+        let one = herringbone(vec2f(road.along + road.across, road.across - road.along) * 0.7071, 0.105, pixel);
+        var colour = mix(vec3f(0.112, 0.110, 0.104), vec3f(0.190, 0.186, 0.174), one.luck.x);
+        if luck.x < 0.45 {
+            colour = brick_colour(one.luck);
+        }
+        let stones = bricks_in_rows(vec2f(road.along, inside), vec2f(0.40, 0.11), pixel);
+        let border = smoothstep(0.11 + 0.5 * pixel, 0.11 - 0.5 * pixel, inside);
+        colour = mix(colour, vec3f(0.175, 0.170, 0.158) * (0.75 + 0.5 * stones.luck.x), border);
+        it = tinted(at, colour * (0.80 + 0.36 * broad), mix(one.joint, stones.joint, border));
+    } else {
+        const LONG = 3.2;
+        let number = floor(road.along / LONG);
+        let own = dice(vec2i(i32(number), 7), road.way);
+        it = lay(CONCRETE, at);
+        it.colour *= (0.42 + 0.34 * broad) * (0.88 + 0.24 * own.x);
+        // A joint after each slab, and cracks where the ground gave way.
+        let joint = stripe(road.along - (round(road.along / LONG)) * LONG, 0.006, pixel);
+        let crack = max(joint, cracks(road, 0.5 + 0.5 * road.wear, pixel));
+        it.colour *= 1.0 - 0.70 * crack;
+        it.height -= 0.4 * crack;
+    }
+    // Wheels keep the middle clean. Dirt and moss gather at its edges.
+    let used = exp(-pow(road.across / 0.42, 2.0));
+    it.colour *= 1.0 - 0.10 * used * broad;
+    let moss = mix(materials[SOIL].colour * 1.1, materials[MOSSY].colour * 0.9, smoothstep(0.35, 0.70, broad));
+    it.colour = mix(it.colour, moss, clamp(rim * (0.35 + 0.9 * fine * (0.4 + road.wear)), 0.0, 0.85));
+    return it;
+}
+
 struct Roadside {
     it: Covering,
     share: f32,
@@ -719,6 +769,11 @@ struct Roadside {
 fn roadside(at: Place, road: RoadPlace) -> Roadside {
     let p = at.world.xz;
     let kind = road.flags & 3u;
+    if (road.flags & PATH) != 0u {
+        // Only a little earth where its edge crumbles.
+        let ragged = 0.30 * (patches(p / 0.7 + 2.9) - 0.5) + 0.16 * (patches(p / 0.19 + 7.7) - 0.5);
+        return Roadside(lay(SOIL, at), 1.0 - smoothstep(0.02, 0.24, road.edge + ragged));
+    }
     let broad = patches(p / 7.0 + 1.3);
     let fine = patches(p / 1.1 + 2.9) * 0.6 + patches(p / 0.31 + 7.7) * 0.4;
     let pavement = pavement_of(road.flags);

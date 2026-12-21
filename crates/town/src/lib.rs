@@ -2,6 +2,7 @@
 //! what each of them looks like, and the poles and cables between them. All of
 //! it follows from the scene, so none of it is stored.
 
+mod alleys;
 mod bureau;
 mod carving;
 mod dice;
@@ -21,9 +22,10 @@ mod style;
 mod temple;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use glam::{Vec2, Vec3, vec2, vec3};
-use studio_core::{BuildingKind, HeightField, Id, Network, Pool, Scene};
+use studio_core::{BuildingKind, HeightField, Id, Network, Pathway, Pool, Scene};
 
 pub use layout::{Lot, Manner, setback, town_at};
 pub use lines::{Cable, CableKind, Pole, PoleKind, Service};
@@ -62,6 +64,10 @@ pub struct Settled {
     pub pieces: Vec<Piece>,
     /// What grows on boulevards, beside roads and in parks.
     pub green: Vec<Plant>,
+    /// The narrow ways that lead to the houses.
+    pub paths: Vec<Pathway>,
+    /// The roads of the scene together with those.
+    pub roads: Arc<Network>,
     /// How many buildings each town has.
     pub counts: HashMap<Id, u32>,
     /// For each level of detail, the squares that hold something.
@@ -85,9 +91,9 @@ impl Settled {
         let wanted = scene.towns.iter().any(|it| it.visible) || !scene.buildings.is_empty();
         let lined = network.ways.iter().any(|it| it.lines != studio_core::Lines::None);
         let mut green = green::boulevards(network);
-        green.extend(green::weeds(network, heights));
         if !wanted && !lined {
-            return Self { green, ..Self::default() };
+            green.extend(green::weeds(network, heights));
+            return Self { green, roads: Arc::new(network.clone()), ..Self::default() };
         }
         let land = Land {
             network,
@@ -99,8 +105,13 @@ impl Settled {
         };
         let taken = layout::lots(scene, &land);
         let facts = facts(&taken.lots);
-        let made = lines::lines(scene, &land, &taken, &facts);
-        green.extend(green::street_trees(network, heights, &made.poles, &taken.lots, &facts));
+        let mut paths = taken.paths.clone();
+        paths.extend(alleys::spurs(&land, &taken.paths, &taken.lots, &facts));
+        paths.extend(alleys::driveways(&land, &taken.lots, &facts));
+        let roads = network.with_paths(&paths);
+        let made = lines::lines(scene, &land, &roads, &taken, &facts);
+        green.extend(green::weeds(&roads, heights));
+        green.extend(green::street_trees(network, &roads, heights, &made.poles, &taken.lots, &facts));
         let (pieces, trees) = park::furnish(&taken.lots, network, heights);
         green.extend(trees);
         let mut settled = Self {
@@ -110,6 +121,8 @@ impl Settled {
             cables: made.cables,
             pieces,
             green,
+            paths,
+            roads: Arc::new(roads),
             counts: HashMap::new(),
             squares: Default::default(),
         };
@@ -126,6 +139,12 @@ impl Settled {
         };
         settled.sort();
         settled
+    }
+
+    /// The homes that no path leads to, by their index. `network` is that of the
+    /// scene, without paths.
+    pub fn unreached(&self, network: &Network) -> Vec<usize> {
+        alleys::unreached(network, &self.paths, &self.lots, &self.facts)
     }
 
     /// The building that a ray meets first, and how far it is, up to `furthest`.

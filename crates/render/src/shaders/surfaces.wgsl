@@ -14,7 +14,7 @@ const SNOW = 8u;
 // Natural ground is made of those so far.
 const NATURAL = 9u;
 const ASPHALT = 9u;
-const CRACKED = 10u;
+const BLEACHED = 10u;
 const FRESH = 11u;
 const BROKEN = 12u;
 const PAVING = 13u;

@@ -89,7 +89,7 @@ pub fn properties(ui: &mut Ui, brush: &mut Brush, scene: &Scene) {
         title(ui, "Town");
         empty(
             ui,
-            "Click into the middle of some streets. Houses, shops and a temple will line them, and alleys lead to more homes behind.",
+            "Click into the middle of some streets. Houses, shops and a temple will line them, and narrow paths lead to more homes behind.",
         );
         ui.add_space(14.0);
         return;

@@ -1210,6 +1210,10 @@ impl Maker<'_> {
             }
         }
         value["buildings"] = settled.counts.get(&id).copied().unwrap_or(0).into();
+        let within = |it: &&studio_core::Pathway| town.centre.distance(it.points[0].0) < town.radius;
+        let steps = settled.paths.iter().filter(within).flat_map(|it| it.points.windows(2));
+        let metres: f32 = steps.map(|it| it[0].0.distance(it[1].0)).sum();
+        value["paths_m"] = (metres.round() as u32).into();
         if built.is_empty() && town.visible && town.density > 0.0 {
             value["note"] = "Nothing was built. Houses line streets, lanes and main roads on fairly level, dry ground, so build roads there with create_road first.".into();
         }

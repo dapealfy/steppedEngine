@@ -2,14 +2,16 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach is in [PLAN.md](PLAN.md).
 
-**Now:** milestones 5 to 8, 3 and 4 are done, each on its own branch; `milestone-4` holds all of them. What milestone 4 asks for, terrain, materials, the importer and the orientation test, works in Unity 6.7 with URP. Plants, roads and water, built in the milestones before it, don't go to Unity yet: that is next. Nothing is merged into `main` yet: it stands at milestone 2.
+**Now:** milestone 9, the towns, is done on the branch `milestone-9`, which holds all milestones before it. Terrain, materials, houses, monuments, poles and cables go to Unity. Roads, plants, rivers and rice fields don't yet: that is next. Nothing is merged into `main` yet: it stands at milestone 2.
 
 ## Where to continue
 
-1. The rest of the Unity export, since from milestone 4 on a feature is finished only when it reaches Unity: plants by rules as terrain trees and detail layers, the studio's own models (trees, palms, banana plants) as GLB with their forms, roads with their markings and rivers as meshes, a simple URP water shader and spray, and choosing a Unity project in the app so that the export goes straight into its Assets. `scripts/unity-test.sh` proves each step in a real Unity project.
-2. Run all tests and lint once when a milestone is finished, not after each step (the user's wish). In between, build and look at pictures.
-3. `crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
-4. Set `CARGO_INCREMENTAL=0` for tests. Without it `target/` grows by some 3 GB, and the project folder has to stay below 10 GB.
+1. The rest of the Unity export: roads with their markings, kerbs, bridges and the paths between houses; plants by rules as terrain trees and detail layers, with the studio's own models as GLB; rivers and rice fields as meshes with a simple URP water shader; and choosing a Unity project in the app, so that the export goes straight into its Assets. `scripts/unity-test.sh` proves each step in a real Unity project.
+2. An airport on the narrow neck. The highway has a leg that ends there already, and the town "Ground for the airport" keeps its land free.
+3. Run all tests and lint once when a milestone is finished, not after each step (the user's wish). In between, build and look at pictures.
+4. `crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
+5. Set `CARGO_INCREMENTAL=0` for tests. Without it `target/` grows by some 3 GB, and the project folder has to stay below 10 GB.
+6. Vehicles belong into the game, not into the studio (the user's wish).
 
 ## Commands
 
@@ -18,13 +20,16 @@ The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach 
 | Open the app | `cargo run --release` |
 | Build `target/Terrain Studio.app` | `./scripts/bundle.sh` |
 | Draw a picture without a window | `cargo run --release -- --screenshot shot.png` (`--ui` adds the interface, `--frames 16` gathers frames for smooth edges, `--world coast` another preset, `--help` lists the rest) |
-| Draft the island's rivers and roads again | `cargo run --release -p studio-core --example draft_roads` |
+| Draft the island's rivers and roads again | `cargo run --release -p studio-core --example draft_roads` (`-- mend` only gives all roads new heights and bridges, `-- highway`, `-- shortcut`, `-- renon` and `-- rivers` lay one part anew) |
+| Look for faults in every road of the island | `cargo run --release -p studio-core --example road_check` (it should print nothing) |
+| Look for houses without a path to them | `cargo run --release -p studio-town --example town_check` |
+| Pictures of one kind of building | `cargo run --release -p studio-render --example buildings -- OUT.png KIND` |
 | Ten-minute benchmark | `caffeinate -di target/release/terrain-studio --bench 600` |
-| GPU time per frame, without a window | `cargo run --release -p studio-render --example frame_timing` |
+| GPU time per frame, without a window | `cargo run --release -p studio-render --example frame_timing` (`-- island`, `city`, `shortcut` or `renon`) |
 | Time to rebuild the terrain | `cargo run --release -p studio-core --example build_timing` |
 | Every kind of layer on one sheet | `cargo run --release -p studio-render --example gallery -- sheet.png` |
 | Download textures and models | `scripts/fetch-assets.py` |
-| Prepare them for the app | `cargo run --release --bin prepare-assets` (`-- plants` or `-- ground` for one part) |
+| Prepare them for the app | `cargo run --release --bin prepare-assets` (`-- plants`, `-- ground` or `-- town` for one part) |
 | All checks | `cargo test --workspace` and `cargo clippy --workspace --all-targets` |
 | Prove the Unity export in a real Unity project | `scripts/unity-test.sh [WORLD] [UNITY PROJECT] [OUTPUT]` |
 
@@ -122,6 +127,34 @@ Sculpting brushes, painted masks, lakes, heightmaps, undo, saving with recovery 
 - Exports into `~/Documents/Terrain Studio/Exports/<project>/`: heightmaps as 16-bit PNG, RAW and EXR, splat maps of eight materials, and the ground, kerbs, bridges and water as GLB. File → Export, and the MCP tool `export`.
 - A third starter scene: a tropical coast, 4 km wide, with two hills, a headland and a small island, and the island's jungle.
 
+### Milestone 9: towns (2026-12-21 and 22)
+
+![Bajra Sandhi in its park](docs/milestone-9-monument.jpg)
+
+![A gang between garden walls](docs/milestone-9-gang.jpg)
+
+![Bridges from bank to bank](docs/milestone-9-bridge.jpg)
+
+![Jalan Shortcut Canggu](docs/milestone-9-shortcut.jpg)
+
+![Rice fields beside the shortcut](docs/milestone-9-fields.jpg)
+
+![The toll road](docs/milestone-9-highway.jpg)
+
+![The same street in the studio and in Unity](docs/milestone-9-unity.jpg)
+
+- 8,600 buildings in 14 towns and villages, and no two alike: compounds with pavilions, split gates and family temples; modern houses and villas with pools; shophouses, warungs, minimarts, cafés, guesthouses, offices, building sites; temples with their stepped towers and halls where people meet. Everything about a house follows from one number, so none of it is stored. A town is a circle with a few settings: how dense, how many shops, how traditional, how tall, how messy its cables, how many signs, and how much is built behind its streets.
+- Behind the houses at a street stand more rows of homes. Narrow gangs, 2.4 m wide, lead to them from the street, of bricks, concrete or trodden earth, and the kerb opens where one begins. Their land is set aside while lots are handed out, and a home is only built where a path reaches its gate: 142 km of them on the island, and no house without one.
+- Electricity on tall poles along one side of a road, telephone and internet on short ones along the other, with a cable of each kind to every house, and tangles where nobody has ever taken one down.
+- 222 designs for signs and banners, all businesses and brands made up, dealt out so that none repeats nearby.
+- Balinese pavements: red bricks, grey blocks behind a kerb in black and white, dark slabs with white ornaments on Jalan Legian. Beside the smaller streets the kerbs are chopped and lean, with pebbles and weeds. Boulevards have a planted middle with lamps, shrubs, trees and real grass.
+- Rice fields on the level land, also beside towns: terraces along the slope, from flooded to golden, with banks around them. Roads run above them on low embankments, fields keep a few metres away from roads and bridges, and where the land is too steep for a terrace it stays as it is.
+- The toll road like the real one: three ends, for Denpasar, Nusa Dua and later the airport, slight curves over the bay, an overpass with a loop and ramps, and toll gates.
+- Renon in Denpasar: the Bajra Sandhi monument after photographs of the real one, in its park with avenues of mast trees, running tracks, sports grounds and government offices around it.
+- All roads mended. Every road gets its heights from a small optimisation (`profile.rs`): close to the ground, never too steep, without humps, high enough above water, and exactly as high as the roads it meets. A river is crossed by one level bridge from bank to bank, whose deck lies on the asphalt at both ends. Road ends are straight, corners fit the width of the road, and where just two roads meet at a corner there is a bend and no crossing. The asphalt has no repeated cracks: each one is worked out on its own.
+- In the window: tools for towns and for single buildings, looks for every road (pavement, surface, planted middle, trees, lines). Over MCP: `create_town`, `place_building`, and all of it in `get_scene`, `update_object` and `delete_object`.
+- Houses, monuments, poles and cables go to Unity, and as glTF tiles with three levels of detail into other programs.
+
 ### Milestone 3: erosion and materials (2026-12-21)
 
 ![The island before erosion, above, and after](docs/milestone-3-erosion.jpg)
@@ -179,18 +212,18 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 ## Known problems
 
 - In Unity each material has one scale, and its terrain repeats textures in a grid. A few hundred metres away the ground shows its average colour, where the studio blends a second, larger scan; up close the repetition shows. A terrain shader of our own with two scales and broken-up tiling would close the gap.
-- The Unity export doesn't carry plants by rules, the studio's own models (trees, palms, banana plants), roads, rivers or waterfalls yet; its note lists what was left out. The sea in Unity is a plain glossy plane, and the scene's own directional light, if it has one, is left alone beside ours.
+- The Unity export doesn't carry plants by rules, the studio's own models (trees, palms, banana plants), roads, paths, rivers, rice fields or waterfalls yet; its note lists what was left out. The sea in Unity is a plain glossy plane, and the scene's own directional light, if it has one, is left alone beside ours.
 - The textures for Unity come from the downloads in the repository, so the app bundle can't export them yet.
 - Clouds cost 3.4 ms a frame at 1600×1248, because their shadow is worked out anew for every pixel. Working it out once a frame into a map would save most of that.
 - Water that reaches a closed hollow stays there in the erosion, so streams drain at most about half a square kilometre. The large rivers are rivers of their own. Filling hollows for the water's way would give longer streams and deeper valleys.
 - Erosion runs all over again when anything below it changes. While sculpting below it, the draft shows a quick erosion; the full one follows a second or two after the stroke.
 - Erosion's finest detail is 8 m on the island, and materials change every 4 m; up close their edges are made ragged per pixel.
-- The roads and rivers of the island were drafted before it eroded. They still sit well where I looked (two mountain roads), but the draft was not run again.
 - The materials panel sits below the long list of layers.
 - The MCP tools take 53,000 characters to describe, up from 48,000: `set_materials` and erosion are new.
 - The handles, the shelf and importing are tested with simulated input, not yet by hand.
 - From more than 2 km away forests are a pattern on the ground. From high up one can see where the trees end.
-- Roads have no street lights, signs or power poles yet, and towns have no buildings, which no milestone includes.
+- Lamps don't shine at night yet, and nothing can be entered: houses are seen from outside only.
+- Paths between houses lie on the ground as it is. On a slope they are as uneven as that.
 - Kerbs and pavements are drawn up to 420 m away. Further away the ground shows them flat.
 - Looked at along a steep stretch, from low down, a river is too bright: it mirrors the sky more than rough white water would.
 - Mist is a cloud of faint discs without depth: up close one can see that it is flat.
@@ -209,4 +242,6 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 - wgpu 30 mixes up textures on Metal if one pipeline skips a bind group that another one in the same pass uses. Pipelines drawn together share one layout (`Renderer::new`).
 - Shadow maps must use the same ground as the camera. Coarser ground cuts across hollows and draws false shadows.
 - Mask rules have to judge the surroundings of a place. Judging single points tears holes into a layer.
-- Compare GPU times with `frame_timing`, never in the window.
+- Compare GPU times with `frame_timing`, never in the window, and never while the app is open: the two share the GPU, and times double.
+- The smooth ground between samples swings past a sharp drop, so ground that has to stay below something needs a gentle start (`below_deck` in `roads.wgsl`).
+- The shape of the island's roads is compiled into the program from `island_works.json`: build again after `draft_roads`.

@@ -122,12 +122,13 @@ pub const MATERIALS: [Material; 15] = [
         near: scan("tarred_gravel", 2.2),
         far: scan("aerial_asphalt_01", 30.0),
     },
+    // Only its colour differs: a scan with cracks in it shows them again and again.
     Material {
-        name: "Cracked asphalt",
+        name: "Bleached asphalt",
         colour: [0.148, 0.142, 0.132],
         unity: 0.55,
         roughness: 0.9,
-        near: scan("asphalt_02", 3.0),
+        near: scan("tarred_gravel", 2.2),
         far: scan("aerial_asphalt_01", 30.0),
     },
     Material {

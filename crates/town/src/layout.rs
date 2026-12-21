@@ -7,10 +7,38 @@ use std::collections::HashMap;
 use glam::{Vec2, vec2};
 use studio_core::structures::PAVEMENT;
 use studio_core::{
-    BuildingKind, HeightField, Id, Network, Pavement, Pool, RoadKind, Scene, Town, Way, right_of,
+    BuildingKind, HeightField, Id, Network, Pathway, Pavement, Pool, RoadKind, Scene, Town, Way, right_of,
 };
 
+use crate::alleys::{ALLEY, Alleys, Strip, footing};
 use crate::dice::Dice;
+
+/// A rectangle on the ground.
+#[derive(Clone, Copy, Debug)]
+pub struct Block {
+    pub middle: Vec2,
+    /// Which way its first side runs. Its length is 1.
+    pub right: Vec2,
+    /// Half its size along that side and along the other one.
+    pub half: Vec2,
+}
+
+impl Block {
+    fn corners(&self) -> [Vec2; 4] {
+        let (x, y) = (self.right * self.half.x, self.right.perp() * self.half.y);
+        [x + y, x - y, -x - y, y - x].map(|it| self.middle + it)
+    }
+
+    /// Whether two of them cover the same ground, by more than some metres.
+    pub fn overlaps(&self, other: &Self, slack: f32) -> bool {
+        let offset = other.middle - self.middle;
+        // Apart if a line along one of their sides lies between them.
+        [self.right, self.right.perp(), other.right, other.right.perp()].into_iter().all(|axis| {
+            let reach = |it: &Self| it.half.x * it.right.dot(axis).abs() + it.half.y * it.right.perp().dot(axis).abs();
+            offset.dot(axis).abs() < reach(self) + reach(other) - slack
+        })
+    }
+}
 
 /// A piece of land with a building on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,20 +118,12 @@ impl Lot {
         q.max(Vec2::ZERO).length() + q.max_element().min(0.0)
     }
 
+    pub fn block(&self) -> Block {
+        Block { middle: self.middle(), right: self.right(), half: 0.5 * vec2(self.width, self.depth) }
+    }
+
     fn overlaps(&self, other: &Self) -> bool {
-        const SLACK: f32 = 0.12;
-        let offset = other.middle() - self.middle();
-        let (a, b) = (0.5 * vec2(self.width, self.depth), 0.5 * vec2(other.width, other.depth));
-        // Apart if a line along one of their sides lies between them.
-        [self.right(), self.into, other.right(), other.into]
-            .into_iter()
-            .all(|axis| {
-                let reach = a.x * self.right().dot(axis).abs()
-                    + a.y * self.into.dot(axis).abs()
-                    + b.x * other.right().dot(axis).abs()
-                    + b.y * other.into.dot(axis).abs();
-                offset.dot(axis).abs() < reach - SLACK
-            })
+        self.block().overlaps(&other.block(), 0.12)
     }
 }
 
@@ -117,9 +137,6 @@ pub fn setback(way: &Way) -> f32 {
         RoadKind::Highway => 12.0,
     }
 }
-
-/// How wide the alleys between rows of homes are.
-pub const ALLEY: f32 = 2.4;
 
 /// Everything that decides where one can build.
 pub struct Land<'a> {
@@ -145,8 +162,14 @@ impl Land<'_> {
         vec2(x as f32, z as f32) * heights.spacing() - 0.5 * heights.size()
     }
 
-    fn ground(&self, place: Vec2) -> f32 {
+    pub fn ground(&self, place: Vec2) -> f32 {
         self.heights.height(place.x, place.y)
+    }
+
+    /// Whether a place lies in a lake, or hardly above it.
+    pub fn is_wet(&self, place: Vec2) -> bool {
+        let mut pools = self.pools.iter();
+        pools.any(|pool| self.ground(place) < pool.surface + 0.5 && pool.covers(place))
     }
 
     /// The land of towns that have no houses at all.
@@ -156,19 +179,23 @@ impl Land<'_> {
     }
 }
 
-/// The lots that are taken so far, sorted into squares so that neighbours are
-/// found quickly.
+/// The land that is taken so far, sorted into squares so that neighbours are found
+/// quickly.
 #[derive(Default)]
 pub struct Taken {
     pub lots: Vec<Lot>,
+    /// The paths that lead to them.
+    pub paths: Vec<Pathway>,
     squares: HashMap<(i32, i32), Vec<u32>>,
+    /// Land that stays open for paths.
+    strips: HashMap<(i32, i32), Vec<Block>>,
 }
 
 impl Taken {
     const SQUARE: f32 = 32.0;
 
-    fn squares_of(lot: &Lot) -> impl Iterator<Item = (i32, i32)> {
-        let corners = lot.corners();
+    fn squares_of(block: &Block) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let corners = block.corners();
         let low = corners.into_iter().fold(Vec2::MAX, Vec2::min);
         let high = corners.into_iter().fold(Vec2::MIN, Vec2::max);
         let cell = |at: Vec2| (at / Self::SQUARE).floor().as_ivec2();
@@ -177,20 +204,28 @@ impl Taken {
     }
 
     fn is_free(&self, lot: &Lot) -> bool {
-        Self::squares_of(lot).all(|square| {
-            let near = self.squares.get(&square);
-            near.is_none_or(|near| {
-                near.iter().all(|&other| !lot.overlaps(&self.lots[other as usize]))
-            })
+        let block = lot.block();
+        Self::squares_of(&block).all(|square| {
+            let mut lots = self.squares.get(&square).into_iter().flatten();
+            let mut strips = self.strips.get(&square).into_iter().flatten();
+            lots.all(|&other| !lot.overlaps(&self.lots[other as usize])) && strips.all(|strip| !block.overlaps(strip, 0.04))
         })
     }
 
     fn take(&mut self, lot: Lot) {
         let index = self.lots.len() as u32;
-        for square in Self::squares_of(&lot) {
+        for square in Self::squares_of(&lot.block()) {
             self.squares.entry(square).or_default().push(index);
         }
         self.lots.push(lot);
+    }
+
+    /// Keeps a strip of land free of houses.
+    pub fn keep(&mut self, strip: Strip) {
+        let block = strip.block();
+        for square in Self::squares_of(&block) {
+            self.strips.entry(square).or_default().push(block);
+        }
     }
 
     /// The lots near a place.
@@ -276,7 +311,7 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
                 _ if road.half > 5.0 => dice.range(24.0, 29.0),
                 _ => dice.range(21.0, 26.0),
             };
-            sides.push(Side { way, side, depth, dice });
+            sides.push(Side { way, side, depth, dice, alleys: Alleys::new(way, side) });
         }
     }
     // Wide streets choose first.
@@ -285,16 +320,24 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
         half(b).total_cmp(&half(a)).then(a.way.cmp(&b.way))
     });
     landmarks(scene, land, &sides, &mut taken);
-    for side in &sides {
+    for side in &mut sides {
         front_row(scene, land, side, &mut taken);
     }
     // Then row after row behind them, all streets in turn, so that the rows from
     // opposite streets meet in the middle.
     let mut offsets: Vec<f32> = sides.iter().map(|side| side.depth).collect();
     for row in 0..6 {
-        for (side, offset) in sides.iter().zip(&mut offsets) {
+        for (side, offset) in sides.iter_mut().zip(&mut offsets) {
             *offset = inner_row(scene, land, side, row, *offset, &mut taken);
         }
+    }
+    for side in &sides {
+        let way = &land.network.ways[side.way];
+        let middle = way.course.at(0.5 * way.course.length).place;
+        let urban = town_at(&scene.towns, middle).map_or(0.2, |(town, share)| urban(town, share));
+        let mut dice = side.dice.fork(300);
+        let footing = footing(way, urban, dice.unit());
+        taken.paths.extend(side.alleys.paths(land, footing, dice.range(0.15, 0.85)));
     }
     taken
 }
@@ -307,9 +350,15 @@ struct Side {
     /// How deep the lots of its first row are.
     depth: f32,
     dice: Dice,
+    alleys: Alleys,
 }
 
 impl Side {
+    /// How deep the lots of a row behind the first one are.
+    fn row_depth(&self, row: usize) -> f32 {
+        self.dice.fork(100 + row as u32).range(12.5, 16.0)
+    }
+
     /// A lot at so many metres along the road, `behind` metres back from where
     /// lots begin. Without a kind and a height yet.
     fn lot(&self, land: &Land<'_>, along: f32, behind: f32, width: f32, depth: f32) -> Lot {
@@ -390,22 +439,24 @@ fn settle(land: &Land<'_>, lot: &mut Lot, taken: &Taken) -> bool {
     if uneven > 1.7 || land.sea.is_some_and(|sea| lot.low < sea + 1.7) {
         return false;
     }
-    let wet = |at: Vec2| {
-        let mut pools = land.pools.iter();
-        pools.any(|pool| land.ground(at) < pool.surface + 0.5 && pool.covers(at))
-    };
-    !corners.into_iter().any(wet)
+    !corners.into_iter().any(|at| land.is_wet(at))
+}
+
+/// From 0 in a village to 1 in the middle of a city, for a place that is some
+/// share of the way from the middle of a town to its edge.
+fn urban(town: &Town, share: f32) -> f32 {
+    let busy = (town.radius / 700.0).clamp(0.25, 1.0) * (0.35 + 0.65 * town.shops);
+    (busy * (1.25 - 0.6 * share)).clamp(0.0, 1.0)
 }
 
 /// Fills in what a lot knows about its town.
 fn belong(land: &Land<'_>, lot: &mut Lot, town: &Town, share: f32) {
-    let busy = (town.radius / 700.0).clamp(0.25, 1.0) * (0.35 + 0.65 * town.shops);
     lot.owner = town.id;
     lot.uphill = (land.summit - town.centre).normalize_or(Vec2::NEG_Y);
     lot.manner = Manner {
         tradition: town.tradition,
         floors: town.floors,
-        urban: (busy * (1.25 - 0.6 * share)).clamp(0.0, 1.0),
+        urban: urban(town, share),
         mess: town.mess,
         signs: town.signs,
     };
@@ -458,12 +509,13 @@ fn landmarks(scene: &Scene, land: &Land<'_>, sides: &[Side], taken: &mut Taken) 
 }
 
 /// Lots along a road, one next to the other.
-fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
+fn front_row(scene: &Scene, land: &Land<'_>, side: &mut Side, taken: &mut Taken) {
     let way = &land.network.ways[side.way];
     let mut dice = side.dice.fork(5);
     let length = way.course.length;
     let mut along = 0.0;
-    let mut until_alley = dice.range(30.0, 60.0);
+    // Every now and then a gang leads to the houses behind.
+    let mut until_gang = dice.range(10.0, 40.0);
     let mut last_billboard = f32::MIN;
     // Both sides of a street begin far apart in the row of all signs.
     let mut hand = way.id.0 % 211 * 53 + if side.side > 0.0 { 0 } else { 139 };
@@ -473,6 +525,11 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
             along += 12.0;
             continue;
         };
+        if until_gang < 0.0 && town.alleys > 0.0 && side.alleys.open(land, taken, along + 0.5 * ALLEY, side.depth) {
+            along += ALLEY;
+            until_gang = dice.range(36.0, 58.0);
+            continue;
+        }
         if !dice.chance(town.density) {
             // A garden, or land that waits for someone, where a billboard earns
             // some money until then.
@@ -489,6 +546,7 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
                 }
             }
             along += gap;
+            until_gang -= gap;
             continue;
         }
         let (kind, width) = choose(&mut dice, town, share, way);
@@ -517,81 +575,89 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
                 break;
             }
         }
-        match built {
-            Some(width) => {
-                along += width + 0.05;
-                until_alley -= width;
-                if until_alley < 0.0 {
-                    along += ALLEY;
-                    until_alley = dice.range(40.0, 65.0);
-                }
-            }
-            None => along += 3.0,
-        }
+        let step = built.map_or(3.0, |width| width + 0.05);
+        along += step;
+        until_gang -= step;
     }
 }
 
 /// Homes behind the first row, at an alley. Every other row faces away from the
-/// street, so that two rows stand back to back. Returns how far back the next
-/// row begins.
+/// street, so that two rows stand back to back, and two share an alley. They are
+/// only built where an alley can be reached. Returns how far back the next row
+/// begins.
 fn inner_row(
     scene: &Scene,
     land: &Land<'_>,
-    side: &Side,
+    side: &mut Side,
     row: usize,
     offset: f32,
     taken: &mut Taken,
 ) -> f32 {
-    let way = &land.network.ways[side.way];
-    let mut dice = side.dice.fork(100 + row as u32);
+    let mut dice = side.dice.fork(500 + row as u32);
     let away = row % 2 == 1;
-    let depth = dice.range(13.5, 17.0);
-    // An alley runs in front of every row that faces the street, and in front of
-    // every one that faces away.
-    let front = if away { offset + depth } else { offset + ALLEY };
-    let length = way.course.length;
-    let mut along = 0.5;
-    while along < length - 5.0 {
-        let place = side.lot(land, along + 5.0, front, 8.0, 8.0).front;
-        let Some((town, share)) = town_at(&scene.towns, place) else {
-            along += 12.0;
-            continue;
-        };
-        if !dice.chance((0.25 + 0.75 * town.density) * town.alleys) || town.density <= 0.0 {
-            along += dice.range(7.0, 12.0);
-            continue;
+    let depth = side.row_depth(row);
+    // Where its alley begins, and where its lots do.
+    let back = if away { offset + depth } else { offset };
+    let front = if away { back } else { back + ALLEY };
+    let runs = side.alleys.reachable(land, taken, row.div_ceil(2), back);
+    if !away {
+        // The next alley lies behind this row and the one after it.
+        let next = front + depth + side.row_depth(row + 1);
+        for run in &runs {
+            side.alleys.go_on(land, taken, run, next);
         }
-        let seed = dice.seed();
-        let wide = dice.range(8.5, 13.0);
-        let kinds = [
-            (BuildingKind::Cottage, 1.6),
-            (BuildingKind::House, 1.0 + town.floors * 0.3),
-            (BuildingKind::Compound, 0.9 * town.tradition),
-            (BuildingKind::Guesthouse, 0.12 * town.shops * town.floors),
-        ];
-        let kind = dice.weigh(&kinds);
-        let mut built = None;
-        for (width, depth) in [(wide, depth), (wide * 0.8, depth), (7.5, depth * 0.78)] {
-            if along + width > length + 1.0 {
+    }
+    for run in runs {
+        let mut gates: Option<(f32, f32)> = None;
+        let mut along = run.from.max(0.5);
+        while along < run.to - 5.0 {
+            let place = side.lot(land, along + 5.0, front, 8.0, 8.0).front;
+            let Some((town, share)) = town_at(&scene.towns, place) else {
+                along += 12.0;
+                continue;
+            };
+            if town.density <= 0.0 || !dice.chance((0.25 + 0.75 * town.density) * town.alleys) {
+                along += dice.range(7.0, 12.0);
                 continue;
             }
-            let mut lot = side.lot(land, along + 0.5 * width, front, width, depth);
-            if away {
-                lot.into = -lot.into;
+            let seed = dice.seed();
+            let wide = dice.range(8.5, 13.0);
+            let kinds = [
+                (BuildingKind::Cottage, 1.6),
+                (BuildingKind::House, 1.0 + town.floors * 0.3),
+                (BuildingKind::Compound, 0.9 * town.tradition),
+                (BuildingKind::Guesthouse, 0.12 * town.shops * town.floors),
+            ];
+            let kind = dice.weigh(&kinds);
+            let sizes = [(wide, depth), (wide * 0.8, depth), (wide * 0.9, depth * 0.78), (7.5, depth * 0.78), (7.5, 9.0)];
+            let mut built = None;
+            for (width, depth) in sizes {
+                if along + width > run.to + 1.0 {
+                    continue;
+                }
+                let middle = along + 0.5 * width;
+                let mut lot = side.lot(land, middle, front, width, depth);
+                if away {
+                    lot.into = -lot.into;
+                }
+                lot.inner = true;
+                if settle(land, &mut lot, taken) {
+                    belong(land, &mut lot, town, share);
+                    (lot.kind, lot.seed) = (fitting(kind, &lot), seed);
+                    taken.take(lot);
+                    built = Some(width);
+                    // Its gate can be anywhere in the middle of its front.
+                    let (first, last) = (middle - 0.38 * width, middle + 0.38 * width);
+                    gates = Some(gates.map_or((first, last), |it| (it.0.min(first), it.1.max(last))));
+                    break;
+                }
             }
-            lot.inner = true;
-            if settle(land, &mut lot, taken) {
-                belong(land, &mut lot, town, share);
-                (lot.kind, lot.seed) = (fitting(kind, &lot), seed);
-                taken.take(lot);
-                built = Some(width);
-                break;
-            }
+            along += built.map_or(2.0, |width| width + if dice.chance(0.14) { 1.6 } else { 0.05 });
         }
-        along += built.map_or(3.0, |width| width + if dice.chance(0.14) { 1.6 } else { 0.05 });
+        side.alleys.take(land, taken, run, gates);
     }
     // The next row begins behind this one, with an alley if this one faces it.
-    if away { front } else { front + depth }
+    if away { back } else { front + depth }
 }
 
 /// What is built on a lot at a street, and how wide it is.
@@ -711,6 +777,31 @@ mod tests {
         // Some stand at the street, others at alleys behind them.
         assert!(lots.iter().any(|it| it.inner) && lots.iter().any(|it| !it.inner));
         assert!(lots.iter().any(|it| it.kind == BuildingKind::Temple));
+    }
+
+    #[test]
+    fn a_path_leads_to_every_house() {
+        let (scene, ground) = town();
+        let network = Network::of(&scene);
+        let settled = crate::Settled::new(&scene, &network, &ground, &[]);
+        let behind = settled.lots.iter().filter(|it| it.inner).count();
+        assert!(behind > 50, "{behind}");
+        assert_eq!(settled.unreached(&network), Vec::<usize>::new());
+        // Without them nobody gets anywhere.
+        let mut cut_off = settled.clone();
+        cut_off.paths.clear();
+        assert!(cut_off.unreached(&network).len() > behind - 5);
+        // None of them runs through a house or a garden, and they are as wide as a
+        // motorbike needs.
+        for path in &settled.paths {
+            assert!(path.half >= 0.6);
+            for pair in path.points.windows(2) {
+                let middle = pair[0].0.midpoint(pair[1].0);
+                for lot in &settled.lots {
+                    assert!(lot.distance(middle) > 0.3 || pair[0].0.distance(pair[1].0) < 4.0, "{middle} {lot:?}");
+                }
+            }
+        }
     }
 
     #[test]

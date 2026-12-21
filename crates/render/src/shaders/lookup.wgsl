@@ -3,7 +3,7 @@
 
 // Side of the squares that roads are sorted into, and the circle that joins the
 // edges of two roads. They match network.rs.
-const ROAD_TILE = 16.0;
+const ROAD_TILE = 8.0;
 const CORNER = 6.0;
 const NO_WAY = 0xffffffffu;
 // Roads whose heights differ by more than this pass above each other.
@@ -16,6 +16,8 @@ struct RoadPlace {
     // Metres to the edge of the asphalt, negative on it. Corners are round
     // where roads meet.
     edge: f32,
+    // The same without the paths between houses, for lines on the road.
+    kerb: f32,
     // On the road that has the say here: how far along, how far to the right of
     // its middle, and half its width.
     along: f32,
@@ -44,7 +46,7 @@ fn verge_of(piece: Piece) -> f32 {
 // The radius of the round corner where two roads meet, from half the width of the
 // narrower one.
 fn corner(half: f32) -> f32 {
-    return CORNER * clamp(half / 3.6, 0.4, 1.0);
+    return CORNER * clamp(half / 3.6, 0.2, 1.0);
 }
 
 // Joins two edges with a round corner of a radius, if the roads meet at an angle.
@@ -55,6 +57,14 @@ fn rounded(a: f32, b: f32, angle: f32, widest: f32) -> f32 {
         return min(a, b);
     }
     return max(radius, min(a, b)) - length(max(vec2f(radius - a, radius - b), vec2f(0.0)));
+}
+
+// The edge of two roads that meet, with a round corner between them.
+fn cornered(one: Piece, two: Piece, at_one: f32, at_two: f32, edges: vec2f) -> f32 {
+    let a = station(one, at_one).zw;
+    let b = station(two, at_two).zw;
+    let radius = corner(min(half_at(one, at_one), half_at(two, at_two)));
+    return rounded(edges.x, edges.y, a.x * b.y - a.y * b.x, radius);
 }
 
 // `skip` are the flags of pieces that do not count.
@@ -68,7 +78,7 @@ fn roads_at_level(p: vec2f, skip: u32, height: f32) -> RoadPlace {
 }
 
 fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
-    var result = RoadPlace(1e3, 0.0, 0.0, 0.0, vec2f(1.0, 0.0), 0.0, 0.0, 0u, NO_WAY, 0u, 0.0, 0.0);
+    var result = RoadPlace(1e3, 1e3, 0.0, 0.0, 0.0, vec2f(1.0, 0.0), 0.0, 0.0, 0u, NO_WAY, 0u, 0.0, 0.0);
     let across = i32(round(2.0 * frame.half_size / ROAD_TILE));
     let cell = vec2i(floor((p + frame.half_size) / ROAD_TILE));
     if any(cell < vec2i(0)) || any(cell >= vec2i(across)) {
@@ -81,6 +91,9 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
     }
     let first = entry & 0xffffffu;
     var nearest = 1e3;
+    // The closest path between houses, with the piece and the place on it.
+    var path = 1e3;
+    var on_path = vec2f(0.0);
     // The two closest roads that pass the place, with the piece and the place on
     // it. Only they have a corner here: the end of a road has none.
     var edges = vec2f(1e3);
@@ -104,10 +117,18 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
         if height < heights.x || height > heights.y {
             continue;
         }
-        nearest = min(nearest, here.x);
         let spot = vec2f(f32(index), here.y);
-        if here.w > 1.5 {
-            // Beyond its end.
+        if (piece.flags & PATH) != 0u {
+            if here.x < path {
+                path = here.x;
+                // The end of a path has no corners.
+                on_path = select(vec2f(-1.0, 0.0), spot, here.w < 1.5);
+            }
+        } else {
+            nearest = min(nearest, here.x);
+        }
+        if here.w > 1.5 || (piece.flags & PATH) != 0u {
+            // Beyond its end, or a path.
         } else if piece.way == ways.x {
             if here.x < edges.x {
                 edges.x = here.x;
@@ -131,19 +152,22 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
             here_on_leader = here.yz;
         }
     }
-    if nearest > 900.0 {
+    if min(nearest, path) > 900.0 {
         return result;
     }
-    result.edge = nearest;
+    result.kerb = nearest;
     result.verge = verge_of(pieces[select(u32(spots[0].x), leader, edges.x > 900.0)]);
     if edges.y < CORNER {
         let one = pieces[u32(spots[0].x)];
         let two = pieces[u32(spots[1].x)];
         result.verge = mix(result.verge, verge_of(two), 0.5 * (1.0 - smoothstep(0.0, 2.5, edges.y - edges.x)));
-        let a = station(one, spots[0].y).zw;
-        let b = station(two, spots[1].y).zw;
-        let radius = corner(min(half_at(one, spots[0].y), half_at(two, spots[1].y)));
-        result.edge = min(nearest, rounded(edges.x, edges.y, a.x * b.y - a.y * b.x, radius));
+        result.kerb = min(nearest, cornered(one, two, spots[0].y, spots[1].y, edges));
+    }
+    result.edge = min(result.kerb, path);
+    if edges.x < CORNER && path < CORNER && on_path.x >= 0.0 {
+        let one = pieces[u32(spots[0].x)];
+        let two = pieces[u32(on_path.x)];
+        result.edge = min(result.edge, cornered(one, two, spots[0].y, on_path.y, vec2f(edges.x, path)));
     }
     let piece = pieces[leader];
     result.along = piece.before + here_on_leader.x;

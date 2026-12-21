@@ -479,7 +479,11 @@ fn shade(in: Varyings) -> @location(0) vec4f {
                 it = blended(it, beside.it, smoothstep(0.0, 1.0, t + 0.5 * t * (1.0 - t) * (beside.it.height - it.height)));
             }
         }
-        if paved > 0.001 {
+        if paved > 0.001 && (road.flags & PATH) != 0u {
+            // It lies on the ground as it is.
+            it = blended(it, path_surface(here, road), paved);
+            water *= 1.0 - paved;
+        } else if paved > 0.001 {
             it = blended(it, road_surface(here, road), paved);
             water *= 1.0 - paved;
             // The road is flatter than the samples of the ground around it.

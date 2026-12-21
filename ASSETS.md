@@ -28,7 +28,6 @@ All of them come from [Poly Haven](https://polyhaven.com) and are [CC0](https://
 | palm_tree_bark | coconut palms | Dimitrios Savva, Rico Cilliers |
 | chinese_hackberry_bark | broad-leaved trees | Charlotte Baglioni |
 | tarred_gravel, aerial_asphalt_01 | asphalt, up close and from further away | Dimitrios Savva; Rob Tuytel |
-| asphalt_02 | old, cracked asphalt | Rob Tuytel |
 | asphalt_pit_lane | patches of fresh asphalt | Dimitrios Savva |
 | road_damaged | potholes | Dimitrios Savva |
 | concrete_pavers | pavements in towns | Amal Kumar |
@@ -47,7 +46,7 @@ All of them come from [Poly Haven](https://polyhaven.com) and are [CC0](https://
 | boulder_01 | boulders | Rico Cilliers |
 | dead_tree_trunk | fallen logs | Rob Tuytel |
 
-Palms, banana plants, trees, grass and taro are made by the app itself, and so are the textures of their leaves.
+Palms, banana plants, trees, mast trees, frangipani, shrubs, grass and taro are made by the app itself, and so are the textures of their leaves. So are all houses, temples, bridges and the monument in Renon.
 
 ## Banners and signs
 

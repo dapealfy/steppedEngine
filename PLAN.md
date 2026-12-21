@@ -30,7 +30,16 @@ And on 2026-12-21:
 - The island gets a draft of its roads: one major city, and small towns everywhere else. One highway joins the city to the town on the peninsula, and it runs above the water.
 - Roads look Indonesian and worn: pebbles, patches, sand where the beach is near, white lines, zebra crossings "and all that".
 
-How that is read, following the user's own map in [docs/target-map.png](docs/target-map.png): Denpasar in the south is the city. Singaraja, Bedugul, Canggu, Ubud, Kuta, Uluwatu and Nusa Dua are towns. The highway stands on pillars in the eastern bay between Denpasar and Nusa Dua, like the toll road of the real Bali. Traffic keeps left, roads are narrow with two lanes, and kerbs in towns are painted black and white. Towns are level ground with streets. Buildings are in no milestone.
+How that is read, following the user's own map in [docs/target-map.png](docs/target-map.png): Denpasar in the south is the city. Singaraja, Bedugul, Canggu, Ubud, Kuta, Uluwatu and Nusa Dua are towns. The highway stands on pillars in the eastern bay between Denpasar and Nusa Dua, like the toll road of the real Bali. Traffic keeps left, roads are narrow with two lanes, and kerbs in towns are painted black and white. Towns are level ground with streets. Buildings came as milestone 9, which the user added later that day.
+
+And then, for milestone 9:
+
+- Houses and shops fill the towns, Balinese and modern ones, dense, and each a little different. Power lines and telecom lines reach every house, messy in places.
+- The highway has three ends: Denpasar, Nusa Dua, and an airport that comes later.
+- No motorbikes, cars or people in the studio. They belong into the game in Unity.
+- Rice fields on flat land even near the city, always lower than the roads beside them.
+- Renon in Denpasar with the Bajra Sandhi monument.
+- Every house can be reached on foot or by motorbike.
 
 Still open: driving a simple car over the bare island in Unity after milestone 4, to find out whether the size feels right, and building a Bali-like island as the final test instead of the brief's alpine valley.
 
@@ -54,6 +63,8 @@ egui-wgpu 0.38.1 and egui-winit 0.38.1 decide the rest:
 | `crates/render` | `studio-render` | camera, passes, reading images back |
 | `crates/app` | `terrain-studio` | window, interface, `--screenshot`, `--bench` |
 | `crates/mcp` | `studio-mcp` | tools and stdio bridge; created in milestone 2, when it has something in it |
+| `crates/town` | `studio-town` | where houses, poles and paths stand, and the mesh of each of them; no GPU, no files |
+| `crates/assets` | `studio-assets` | reads and prepares scans, makes the plants, packs everything for the GPU |
 
 The packages are prefixed because a crate called `core` would shadow Rust's own.
 
@@ -67,6 +78,9 @@ The packages are prefixed because a crate called `core` would shadow Rust's own.
 - **The scene is drawn at its own resolution** and scaled into the window in the final pass. Plain filtering and four samples per pixel along edges at first; temporal anti-aliasing with upscaling, or MetalFX, in milestone 8.
 - **Axes:** X east, Y up, Z south, right-handed, metres. A pixel test guards against mirroring from the start, since the Unity export depends on it.
 - **Frames are drawn on demand.** Full rate while something moves, otherwise a slow tick.
+- **Towns are worked out, not stored.** A town is a circle with some settings and a seed. Lots, houses, poles, cables and paths follow from it, from the roads and from the ground, within half a second, and the mesh of a square of the world is built when the camera comes near. So a project stays small, and moving a street moves its houses.
+- **Paths between houses are roads to whoever draws, and nothing to whoever plans.** `Network::with_paths` adds them to a copy of the network, which the ground shader, the kerbs and the plants look at. The terrain and the lots use the network without them, or each would wait for the other.
+- **The heights of a road are one problem of least squares** with limits for its grade and its curvature, fixed heights where it meets other roads, and a least height above water. Roads that matter more go first. Heights chosen point by point gave humps, double bridges and steps at junctions.
 
 ## Memory budget (2.5 GB normal, 3.5 GB limit)
 
@@ -83,7 +97,7 @@ Corrected after milestone 1, which used 380 MB in all for a 2 km world, and plan
 
 ## Milestones
 
-In the order 0, 1, 2, 5, 6, 7, 8, 3, 4: see the decisions of 2026-12-21 above.
+In the order 0, 1, 2, 5, 6, 7, 8, 3, 4, 9: see the decisions of 2026-12-21 above.
 
 0. **Skeleton.** Workspace, window, orbit and fly cameras, interface shell, performance readout, `--screenshot`.
 1. **Terrain.** Layer stack, noise and shapes on the GPU, CDLOD, cascaded shadows, physically based sky.
@@ -94,6 +108,7 @@ In the order 0, 1, 2, 5, 6, 7, 8, 3, 4: see the decisions of 2026-12-21 above.
 6. **Roads.** Splines that cut and fill the ground, junctions, bridges and viaducts, surfaces and markings. Then the draft of the island's network: the city, the towns, and the highway across the bay.
 7. **Rivers, lakes, waterfalls.**
 8. **Finish.** Atmosphere, upscaling, photo mode, other formats, presets, performance.
+9. **Towns.** Houses, shops, temples, lines, signs, pavements, rice fields, Renon, paths to every house, and their export to Unity.
 
 ## Main risks
 

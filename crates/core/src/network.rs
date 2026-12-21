@@ -55,6 +55,10 @@ impl PackedPiece {
     pub const BLOCKS: u32 = 1024;
     /// Somebody looks after its pavement.
     pub const CARED: u32 = 2048;
+    /// It is a path between houses. With `BLOCKS` it is made of those, with
+    /// `BARE_EARTH` of nothing at all, and else of concrete.
+    pub const PATH: u32 = 4096;
+    pub const BARE_EARTH: u32 = 8192;
 
     /// Half its width, so many metres from its start.
     pub fn half_at(&self, along: f32) -> f32 {
@@ -118,6 +122,29 @@ pub mod mark {
     pub const ISLAND: u32 = 64;
 }
 
+/// What a path is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Footing {
+    Concrete,
+    /// Paving blocks.
+    Blocks,
+    /// Trodden earth.
+    Earth,
+}
+
+/// A narrow way between houses, for people on foot and on motorbikes. It lies on
+/// the ground as it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pathway {
+    /// Places with the height of the ground there.
+    pub points: Vec<(Vec2, f32)>,
+    /// Half its width, in metres.
+    pub half: f32,
+    pub footing: Footing,
+    /// From 0 for a new one to 1 for one that is falling apart.
+    pub wear: f32,
+}
+
 /// Where a road goes on in a wider one, it widens towards that end.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Taper {
@@ -145,6 +172,8 @@ pub struct Way {
     pub bridges: Vec<Range<f32>>,
     /// Water, not a road.
     pub river: bool,
+    /// A path between houses, see [`Network::with_paths`].
+    pub path: bool,
     /// Poles and cables beside it.
     pub lines: Lines,
     pub pavement: Pavement,
@@ -255,7 +284,7 @@ pub const STOREY: f32 = 2.5;
 
 impl Network {
     /// Side of the squares of `near` and `wide`, in metres.
-    pub const NEAR_TILE: f32 = 16.0;
+    pub const NEAR_TILE: f32 = 8.0;
     pub const WIDE_TILE: f32 = 32.0;
     /// How far beyond the edge of a road each of them reaches.
     pub const NEAR_REACH: f32 = 9.0;
@@ -290,7 +319,7 @@ impl Network {
         let shown = falls.iter().filter(|fall| fall.visible);
         network.falls = shown.map(PackedFall::new).collect();
         let halves = |piece: &PackedPiece| piece.half.max(piece.half_at(piece.length));
-        network.near = network.tiles(Self::NEAR_TILE, &|it| halves(it) + Self::NEAR_REACH);
+        network.near = network.tiles(Self::NEAR_TILE, &Self::near_reach);
         network.wide = network.tiles(Self::WIDE_TILE, &|it| halves(it) + Self::WIDE_REACH);
         network.paint();
         network
@@ -298,6 +327,76 @@ impl Network {
 
     pub fn is_empty(&self) -> bool {
         self.ways.is_empty() && self.falls.is_empty()
+    }
+
+    /// The same network with paths between houses, for everything that only needs
+    /// to know what lies on the ground: they do not shape it, and roads take no
+    /// notice of them.
+    pub fn with_paths(&self, paths: &[Pathway]) -> Self {
+        let mut network = self.clone();
+        for path in paths {
+            let course = Course::through(&path.points);
+            if course.length < 0.5 {
+                continue;
+            }
+            let first = network.pieces.len();
+            let marks = network.marks.len();
+            let last = course.pieces.len() - 1;
+            for (index, piece) in course.pieces.iter().enumerate() {
+                let mut flags = RoadKind::Lane as u32 | PackedPiece::PATH;
+                for (bit, here) in [
+                    (PackedPiece::FIRST, index == 0),
+                    (PackedPiece::LAST, index == last),
+                    (PackedPiece::BLOCKS, path.footing == Footing::Blocks),
+                    (PackedPiece::BARE_EARTH, path.footing == Footing::Earth),
+                ] {
+                    flags |= if here { bit } else { 0 };
+                }
+                network.pieces.push(PackedPiece {
+                    start: piece.start.to_array(),
+                    ahead: piece.ahead.to_array(),
+                    bend: piece.bend,
+                    length: piece.length,
+                    from: piece.from,
+                    half: path.half,
+                    heights: piece.heights,
+                    grades: piece.grades,
+                    way: network.ways.len() as u32,
+                    flags,
+                    marks: marks as u32,
+                    wear: path.wear,
+                    widen: 0.0,
+                    median: 0.0,
+                });
+            }
+            network.marks.resize(marks + course.length.ceil() as usize + 1, 0);
+            network.ways.push(Way {
+                id: Id::default(),
+                kind: RoadKind::Lane,
+                half: path.half,
+                tapers: Default::default(),
+                pieces: first..first + course.pieces.len(),
+                marks: marks..network.marks.len(),
+                course,
+                bridges: Vec::new(),
+                river: false,
+                path: true,
+                lines: Lines::None,
+                pavement: Pavement::None,
+                surface: Surface::Asphalt,
+                median: 0.0,
+                trees: Trees::None,
+                damage: 0.0,
+            });
+        }
+        network.near = network.tiles(Self::NEAR_TILE, &Self::near_reach);
+        network
+    }
+
+    fn near_reach(piece: &PackedPiece) -> f32 {
+        // Paths hardly change what is beside them.
+        let beside = if piece.flags & PackedPiece::PATH != 0 { 3.5 } else { Self::NEAR_REACH };
+        piece.half.max(piece.half_at(piece.length)) + beside
     }
 
     fn add(&mut self, road: &Road, mut course: Course, tapers: [Taper; 2], joints: [bool; 2]) {
@@ -332,6 +431,7 @@ impl Network {
             course,
             bridges,
             river: false,
+            path: false,
             lines: road.lines,
             pavement: road.pavement(),
             surface: road.surface,
@@ -424,6 +524,7 @@ impl Network {
             marks: self.marks.len() - 1..self.marks.len(),
             bridges: Vec::new(),
             river: true,
+            path: false,
             lines: Lines::None,
             pavement: Pavement::None,
             surface: Surface::Asphalt,
@@ -598,8 +699,9 @@ impl Network {
     fn nearest(&self, roads: impl Iterator<Item = Close>) -> Option<Near> {
         let mut nearest: Option<Close> = None;
         // Only two roads that pass a place have a corner there. The end of a road
-        // has none.
+        // has none. The corners of a path are its own.
         let mut beside: [Option<Close>; 2] = [None; 2];
+        let mut path: Option<Close> = None;
         for it in roads {
             if nearest.is_none_or(|nearest| it.edge < nearest.edge) {
                 nearest = Some(it);
@@ -607,7 +709,9 @@ impl Network {
             if it.beyond {
                 continue;
             }
-            if beside[0].is_none_or(|first| it.edge < first.edge) {
+            if self.ways[it.way].path {
+                path = Some(path.filter(|path| path.edge < it.edge).unwrap_or(it));
+            } else if beside[0].is_none_or(|first| it.edge < first.edge) {
                 beside = [Some(it), beside[0]];
             } else if beside[1].is_none_or(|second| it.edge < second.edge) {
                 beside[1] = Some(it);
@@ -615,13 +719,15 @@ impl Network {
         }
         let nearest = nearest?;
         let mut edge = nearest.edge;
-        if let [Some(first), Some(second)] = beside
-            && second.edge < CORNER
-        {
-            let [a, b] = [first, second].map(|it| (&self.ways[it.way], it.along));
-            let angle = a.0.course.at(a.1).ahead.perp_dot(b.0.course.at(b.1).ahead);
-            let radius = corner(a.0.half_at(a.1).min(b.0.half_at(b.1)));
-            edge = edge.min(rounded(first.edge, second.edge, angle, radius));
+        for (first, second) in [(beside[0], beside[1]), (beside[0], path)] {
+            if let (Some(first), Some(second)) = (first, second)
+                && second.edge < CORNER
+            {
+                let [a, b] = [first, second].map(|it| (&self.ways[it.way], it.along));
+                let angle = a.0.course.at(a.1).ahead.perp_dot(b.0.course.at(b.1).ahead);
+                let radius = corner(a.0.half_at(a.1).min(b.0.half_at(b.1)));
+                edge = edge.min(rounded(first.edge, second.edge, angle, radius));
+            }
         }
         let way = &self.ways[nearest.way];
         Some(Near {
@@ -1055,7 +1161,7 @@ fn tapers(roads: &[(&Road, Course)]) -> Vec<[Taper; 2]> {
 /// The radius of the round corner where two roads meet, from half the width of the
 /// narrower one. Matches `corner` in lookup.wgsl.
 pub fn corner(half: f32) -> f32 {
-    CORNER * (half / 3.6).clamp(0.4, 1.0)
+    CORNER * (half / 3.6).clamp(0.2, 1.0)
 }
 
 /// Joins two edges with a round corner of a radius, if the roads meet at an angle.

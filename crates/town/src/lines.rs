@@ -3,7 +3,7 @@
 //! runs to every house. In a messy town nobody has ever taken one down.
 
 use glam::{Vec2, Vec3, vec3};
-use studio_core::{Pavement, RoadKind, right_of};
+use studio_core::{Network, Pavement, RoadKind, right_of};
 
 use crate::dice::Dice;
 use crate::layout::{Land, Lot, Taken, town_at};
@@ -107,8 +107,9 @@ pub struct Lines {
     pub cables: Vec<Cable>,
 }
 
-/// `facts` are those of the lots, in their order.
-pub fn lines(scene: &studio_core::Scene, land: &Land<'_>, taken: &Taken, facts: &[Facts]) -> Lines {
+/// `facts` are those of the lots, in their order, and `paths` is the network of
+/// roads with the paths between houses.
+pub fn lines(scene: &studio_core::Scene, land: &Land<'_>, paths: &Network, taken: &Taken, facts: &[Facts]) -> Lines {
     let mut made = Lines::default();
     let gates: Vec<(Vec2, f32)> = facts
         .iter()
@@ -120,7 +121,7 @@ pub fn lines(scene: &studio_core::Scene, land: &Land<'_>, taken: &Taken, facts: 
         })
         .collect();
     // Narrow gates only: a shop is open over its whole front, and its poles stand there anyway.
-    let gates = Gates::new(gates.into_iter().filter(|it| it.1 < 2.2).collect());
+    let gates = Gates::new(gates.into_iter().filter(|it| it.1 < 2.2).collect(), paths);
     for (index, way) in land.network.ways.iter().enumerate() {
         if way.river || way.lines == studio_core::Lines::None {
             continue;
@@ -141,20 +142,23 @@ pub fn lines(scene: &studio_core::Scene, land: &Land<'_>, taken: &Taken, facts: 
     made
 }
 
-/// The ways in from the street, which no pole may block.
-struct Gates(std::collections::HashMap<(i32, i32), Vec<(Vec2, f32)>>);
+/// The ways in from the street and the paths, which no pole may block.
+struct Gates<'a>(std::collections::HashMap<(i32, i32), Vec<(Vec2, f32)>>, &'a Network);
 
-impl Gates {
-    fn new(gates: Vec<(Vec2, f32)>) -> Self {
+impl<'a> Gates<'a> {
+    fn new(gates: Vec<(Vec2, f32)>, paths: &'a Network) -> Self {
         let mut squares: std::collections::HashMap<_, Vec<_>> = Default::default();
         for gate in gates {
             let cell = (gate.0 / 8.0).floor().as_ivec2();
             squares.entry((cell.x, cell.y)).or_default().push(gate);
         }
-        Self(squares)
+        Self(squares, paths)
     }
 
     fn block(&self, place: Vec2) -> bool {
+        if self.1.at(place).is_some_and(|near| near.edge < 0.3) {
+            return true;
+        }
         let cell = (place / 8.0).floor().as_ivec2();
         (-1..=1).any(|y| {
             (-1..=1).any(|x| {
@@ -175,7 +179,7 @@ impl Lines {
         side: f32,
         beside: f32,
         apart: f32,
-        gates: &Gates,
+        gates: &Gates<'_>,
         dice: &mut Dice,
     ) -> Vec<(f32, Vec2, Vec2)> {
         let way = &land.network.ways[index];
@@ -234,7 +238,7 @@ impl Lines {
         index: usize,
         side: f32,
         high: bool,
-        gates: &Gates,
+        gates: &Gates<'_>,
         mut dice: Dice,
     ) {
         let way = &land.network.ways[index];
@@ -292,7 +296,7 @@ impl Lines {
         }
     }
 
-    fn telecom(&mut self, scene: &studio_core::Scene, land: &Land<'_>, index: usize, side: f32, gates: &Gates, mut dice: Dice) {
+    fn telecom(&mut self, scene: &studio_core::Scene, land: &Land<'_>, index: usize, side: f32, gates: &Gates<'_>, mut dice: Dice) {
         let way = &land.network.ways[index];
         let beside = match way.kind {
             _ if way.pavement != Pavement::None => 0.42,
@@ -528,7 +532,8 @@ impl Lines {
     /// Puts a pole into the alley in front of a lot, and joins it to another one.
     fn alley_pole(&mut self, land: &Land<'_>, taken: &Taken, lot: &Lot, from: usize, dice: &mut Dice) -> Option<usize> {
         let half = 0.5 * lot.width;
-        let spots = [(-half + 0.15, -0.4), (half - 0.15, -0.4), (-half + 0.15, -0.9), (half - 0.15, -0.9), (0.0, -0.5)];
+        // As close to the wall as it goes, because people pass there.
+        let spots = [(-half + 0.15, -0.22), (half - 0.15, -0.22), (-half + 0.15, -0.4), (half - 0.15, -0.4)];
         let free = |place: &Vec2| {
             let clear = land.network.at(*place).is_none_or(|near| near.edge > 0.35);
             clear && taken.near(*place, 2.0).all(|it| it.distance(*place) > 0.12) && !land.network.river_within(*place, 0.4)

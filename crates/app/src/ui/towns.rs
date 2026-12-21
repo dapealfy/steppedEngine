@@ -78,7 +78,7 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
         let mut changed = town.clone();
         name_field(ui, &mut changed.name);
         match bench.houses.get(&id) {
-            Some(count) => empty(ui, &format!("{count} buildings along its streets and alleys.")),
+            Some(count) => empty(ui, &format!("{count} buildings along its streets and gangs. A path leads to every one.")),
             None => empty(ui, "Nothing is built here. Houses need streets, lanes or a main road."),
         }
         for setting in changed.settings() {

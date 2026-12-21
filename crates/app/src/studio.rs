@@ -834,7 +834,11 @@ impl Studio {
             let shares = self.material_shares(gpu);
             (shares.side, shares.texels.clone())
         });
-        let network = self.ground.network().clone();
+        // Kerbs open where the paths between houses begin.
+        let network = match kind {
+            crate::export::Kind::Meshes => self.settled(gpu).roads.clone(),
+            _ => self.ground.network().clone(),
+        };
         let scene = self.document.scene();
         crate::export::write(kind, &folder, scene, self.ground.heights(), &network, splat)
     }

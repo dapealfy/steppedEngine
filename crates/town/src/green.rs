@@ -176,8 +176,16 @@ fn row(way: &Way) -> (f32, f32, f32) {
     }
 }
 
-/// Trees along the roads that have any. They leave room for gates, poles and corners.
-pub fn street_trees(network: &Network, heights: &HeightField, poles: &[Pole], lots: &[Lot], facts: &[Facts]) -> Vec<Plant> {
+/// Trees along the roads that have any. They leave room for gates, poles, corners
+/// and paths, which are only in the second network.
+pub fn street_trees(
+    network: &Network,
+    paths: &Network,
+    heights: &HeightField,
+    poles: &[Pole],
+    lots: &[Lot],
+    facts: &[Facts],
+) -> Vec<Plant> {
     let flat = |at: glam::Vec3| vec2(at.x, at.z);
     let mut plants = Vec::new();
     for (index, way) in network.ways.iter().enumerate().filter(|(_, way)| !way.river && way.trees != Trees::None) {
@@ -203,7 +211,8 @@ pub fn street_trees(network: &Network, heights: &HeightField, poles: &[Pole], lo
                 along += apart + dice.range(0.0, 1.0) * loose;
                 let bridge = way.bridges.iter().any(|it| (it.start - 3.0..it.end + 3.0).contains(&along));
                 let room = if paved { 6.5 } else { 1.9 };
-                let corner = network.at_without(place, index).is_some_and(|near| near.edge < room);
+                let corner = network.at_without(place, index).is_some_and(|near| near.edge < room)
+                    || paths.at_without(place, index).is_some_and(|near| near.edge < 1.2);
                 let built = lots.iter().any(|it| it.distance(place) < 0.9);
                 let pole = poles.iter().any(|it| it.distance(place) < 2.4);
                 let gate = gates.iter().any(|[a, b]| {

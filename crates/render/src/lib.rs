@@ -358,7 +358,7 @@ impl Renderer {
         };
         gpu.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
-        self.roads.follow(gpu, world.roads);
+        self.roads.follow(gpu, self.towns.with_paths(world.roads));
         self.plants
             .census(gpu, &world, &self.roads.lists, &self.towns)
     }
@@ -421,14 +421,17 @@ impl Renderer {
         let mut views = vec![&seen];
         views.extend(&casting);
         let batches = self.ground.upload(gpu, &views);
-        self.roads.follow(gpu, world.roads);
-        self.built.follow(gpu, &world, view.settled);
-        self.water.upload(gpu, world.pools);
         // Through a long lens everything is closer.
         let zoom = (NORMAL_LENS / half_height).max(1.0);
-        self.built.look_closely(gpu, &world, camera.eye, zoom, view.settled);
         self.towns
             .follow(gpu, &world, camera.eye, zoom, view.settled);
+        // From here on there are paths between the houses, too.
+        let roads = self.towns.with_paths(world.roads).clone();
+        let world = World { roads: &roads, ..world };
+        self.roads.follow(gpu, world.roads);
+        self.built.follow(gpu, &world, view.settled);
+        self.built.look_closely(gpu, &world, camera.eye, zoom, view.settled);
+        self.water.upload(gpu, world.pools);
 
         let uniforms = FrameUniforms {
             view_projection,
