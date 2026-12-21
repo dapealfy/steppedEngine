@@ -1,6 +1,7 @@
-//! What grows beside and between roads: clipped hedges on the planted middle of
-//! a boulevard, some of them in flower, with small trees between them, and rows
-//! of trees along the pavements of the finest streets.
+//! What grows beside and between roads: shrubs on the planted middle of a
+//! boulevard, some of them in flower, with small trees and grass between them,
+//! rows of trees along the pavements of the finest streets, and weeds in the
+//! joints of the others.
 
 use glam::{Vec2, vec2, vec3};
 use studio_core::structures::{MEDIAN, median_lamps};
@@ -10,15 +11,11 @@ use crate::dice::Dice;
 use crate::lines::Pole;
 use crate::mesh::{Facts, Plant};
 
-/// The forms of the asset `hedge`: green ones, some with pink flowers, and one
-/// with orange leaves. See hedge.rs of studio-assets.
-const GREEN: [u32; 3] = [0, 1, 2];
-const FLOWERING: [u32; 2] = [3, 4];
-const ORANGE: [u32; 1] = [5];
+/// The forms of the asset `shrub`, as in library.rs of studio-assets: with small
+/// leaves, with flowers, with orange leaves, and with large leaves.
+const KINDS: [&[u32]; 4] = [&[0, 1, 2], &[3, 4], &[5], &[6, 7]];
 
 pub fn boulevards(network: &Network) -> Vec<Plant> {
-    /// From one piece of hedge to the next, which are a metre long.
-    const STEP: f32 = 0.93;
     let mut plants = Vec::new();
     for (index, way) in network.ways.iter().enumerate() {
         let runs = network.islands(index);
@@ -36,48 +33,125 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
             let place = station.place + station.right() * aside;
             vec3(place.x, station.height + MEDIAN - 0.05, place.y)
         };
+        // As far from its middle as there is earth.
+        let earth = way.median - 0.22;
         for run in runs {
             let mut dice = Dice::new(way.id.0.wrapping_mul(7919) ^ run.start as u32);
-            let (mut from, last) = (run.start + 0.75 * way.median, run.end - 0.75 * way.median);
+            let (first, last) = (run.start + 0.6 * way.median, run.end - 0.6 * way.median);
+            let mut turf = dice.fork(5);
+            let mut from = first + 0.3;
             while from < last - 1.0 {
-                let to = (from + dice.range(7.0, 18.0)).min(last);
-                let forms: &[u32] = dice.weigh(&[(&GREEN[..], 3.0), (&FLOWERING[..], 2.0), (&ORANGE[..], 0.45)]);
-                let mut along = from + 0.5;
-                while along + 0.4 < to {
-                    if rooted(along, 0.8) {
-                        let ahead = way.course.at(along).ahead;
-                        // Nobody notices that every other piece is turned round.
-                        let half_turn = if dice.chance(0.5) { std::f32::consts::PI } else { 0.0 };
+                // One kind of shrub for a while, and here and there another one.
+                let to = (from + dice.range(6.0, 17.0)).min(last - 0.3);
+                let main = dice.weigh(&[(0, 2.6), (1, 2.0), (2, 0.5), (3, 1.3)]);
+                let mut along = from + 0.35;
+                while along < to - 0.2 {
+                    let near_end = (along - from).min(to - along);
+                    // They get smaller towards both ends of their row.
+                    let size = dice.range(0.62, 1.08) * if near_end < 1.0 { 0.72 } else { 1.0 };
+                    let kind = if dice.chance(0.84) { main } else { dice.below(KINDS.len()) };
+                    let aside = dice.range(-0.42, 0.42) * earth;
+                    if rooted(along, 0.75) {
                         plants.push(Plant {
-                            asset: "hedge",
-                            form: dice.pick(forms),
-                            place: at(along, dice.range(-0.04, 0.04)),
-                            scale: dice.range(0.95, 1.04),
-                            turn: (-ahead.y).atan2(ahead.x) + half_turn,
+                            asset: "shrub",
+                            form: dice.pick(KINDS[kind]),
+                            place: at(along, aside),
+                            scale: size,
+                            turn: dice.range(0.0, 6.28),
                         });
                     }
-                    along += STEP;
+                    // A small one on the other side fills the gap.
+                    if dice.chance(0.5) && rooted(along, 0.6) {
+                        plants.push(Plant {
+                            asset: "shrub",
+                            form: dice.pick(KINDS[kind]),
+                            place: at(along + 0.3, -aside.signum() * dice.range(0.45, 0.75) * earth),
+                            scale: dice.range(0.34, 0.56),
+                            turn: dice.range(0.0, 6.28),
+                        });
+                    }
+                    along += dice.range(0.62, 1.02) * size.max(0.7);
                 }
-                let gap = dice.range(1.7, 2.6);
+                let gap = dice.range(1.8, 3.4);
                 let middle = to + 0.5 * gap;
                 if to + gap < last && rooted(middle, 1.6) {
-                    let tree = dice.weigh(&[("slim_tree", 1.6), ("round_tree", 1.0), ("", 0.5)]);
-                    let scale = if tree == "slim_tree" { dice.range(0.36, 0.52) } else { dice.range(0.24, 0.34) };
+                    let tree = dice.weigh(&[("slim_tree", 1.6), ("round_tree", 1.0), ("", 0.6)]);
+                    let scale = if tree == "slim_tree" { dice.range(0.36, 0.55) } else { dice.range(0.24, 0.36) };
                     if !tree.is_empty() {
                         plants.push(Plant { asset: tree, form: dice.next() % 8, place: at(middle, 0.0), scale, turn: dice.range(0.0, 6.28) });
                     }
-                    let below = dice.pick(&["calathea", "anthurium", "taro"]);
-                    for number in 0..3 {
+                    let below = dice.pick(&["calathea", "anthurium", "taro", "fern"]);
+                    for number in 0..4 {
                         plants.push(Plant {
                             asset: below,
                             form: dice.next() % 8,
-                            place: at(middle + (number as f32 - 1.0) * 0.55, dice.range(-0.45, 0.45)),
-                            scale: dice.range(0.55, 0.8) * if below == "taro" { 0.6 } else { 1.0 },
+                            place: at(middle + (number as f32 - 1.5) * 0.5, dice.range(-0.7, 0.7) * earth),
+                            scale: dice.range(0.45, 0.75) * if below == "taro" { 0.6 } else { 1.0 },
                             turn: dice.range(0.0, 6.28),
                         });
                     }
                 }
                 from = to + gap;
+            }
+            // Grass covers all of it, taller where the mower does not reach.
+            let mut along = run.start + 0.35;
+            while along < run.end - 0.35 {
+                // Its ends are round.
+                let round = (along - run.start).min(run.end - along).min(way.median) / way.median;
+                let reach = earth * (1.0 - (1.0 - round) * (1.0 - round)).sqrt();
+                let bridge = way.bridges.iter().any(|it| (it.start - 1.0..it.end + 1.0).contains(&along));
+                for _ in 0..if bridge { 0 } else { 8 } {
+                    let aside = turf.range(-1.0, 1.0);
+                    let kind = turf.weigh(&[("grass", 5.0), ("tall_grass", 0.9), ("weed", 0.18), ("fern", 0.12)]);
+                    let scale = match kind {
+                        "grass" => turf.range(0.55, 1.0),
+                        "tall_grass" => turf.range(0.32, 0.55),
+                        _ => turf.range(0.25, 0.45),
+                    };
+                    plants.push(Plant {
+                        asset: kind,
+                        form: turf.next() % 8,
+                        place: at(along + turf.range(-0.2, 0.2), aside * reach),
+                        scale,
+                        turn: turf.range(0.0, 6.28),
+                    });
+                }
+                along += 0.36;
+            }
+        }
+    }
+    plants
+}
+
+/// Weeds and grass in the joints of pavements that nobody looks after.
+pub fn weeds(network: &Network, heights: &HeightField) -> Vec<Plant> {
+    let mut plants = Vec::new();
+    for (index, way) in network.ways.iter().enumerate().filter(|(_, way)| way.damage > 0.0 && way.pavement != Pavement::None) {
+        for side in [-1.0, 1.0] {
+            let mut dice = Dice::new(way.id.0.wrapping_mul(613) ^ if side > 0.0 { 0x3eed } else { 0x5eed });
+            let mut along = 2.0;
+            while along < way.course.length - 2.0 {
+                let station = way.course.at(along);
+                // Behind the kerb, or along the wall.
+                let aside = if dice.chance(0.45) { dice.range(0.20, 0.30) } else { dice.range(1.52, 1.74) };
+                let place = station.place + station.right() * side * (way.half_at(along) + aside);
+                along += dice.range(3.0, 13.0) / (0.4 + way.damage);
+                let bridge = way.bridges.iter().any(|it| (it.start - 3.0..it.end + 3.0).contains(&along));
+                if bridge || network.at_without(place, index).is_some_and(|near| near.edge < 1.0) {
+                    continue;
+                }
+                let level = heights.height(place.x, place.y) + way.kerb();
+                for _ in 0..1 + dice.below(3) {
+                    let shift = station.ahead * dice.range(-0.3, 0.3);
+                    let kind = dice.weigh(&[("grass", 3.0), ("weed", 1.0), ("tall_grass", 0.8)]);
+                    plants.push(Plant {
+                        asset: kind,
+                        form: dice.next() % 8,
+                        place: vec3(place.x + shift.x, level - 0.02, place.y + shift.y),
+                        scale: dice.range(0.22, 0.50) * if kind == "tall_grass" { 0.7 } else { 1.0 },
+                        turn: dice.range(0.0, 6.28),
+                    });
+                }
             }
         }
     }
@@ -118,7 +192,7 @@ pub fn street_trees(network: &Network, heights: &HeightField, poles: &[Pole], fa
                 if bridge || corner || pole || gate || dice.chance(0.12) {
                     continue;
                 }
-                let level = heights.height(place.x, place.y) + way.pavement.kerb();
+                let level = heights.height(place.x, place.y) + way.kerb();
                 let (tree, scale) = if dice.chance(0.7) { ("slim_tree", dice.range(0.62, 0.86)) } else { ("round_tree", dice.range(0.38, 0.50)) };
                 plants.push(Plant { asset: tree, form: dice.next() % 8, place: vec3(place.x, level - 0.03, place.y), scale, turn: dice.range(0.0, 6.28) });
                 // A few leaves hide where it comes out of the pavement.

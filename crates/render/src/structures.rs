@@ -84,7 +84,7 @@ impl Built {
             array_stride: size_of::<Corner>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, 1 => Uint32, 2 => Float32x3, 3 => Float32, 4 => Float32
+                0 => Float32x3, 1 => Uint32, 2 => Snorm8x4, 3 => Float32, 4 => Float32
             ],
         };
         let pipeline = |layout, vertex: &str, shaded: bool| {

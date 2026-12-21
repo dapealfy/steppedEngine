@@ -20,6 +20,7 @@ const EDGE_STONE = 7u;
 const BRICK_PAVEMENT = 8u;
 const ORNATE_PAVEMENT = 9u;
 const EARTH = 10u;
+const RUBBLE = 11u;
 
 struct Varyings {
     @builtin(position) position: vec4f,
@@ -77,7 +78,10 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
     let here = Place(in.world, dx, dy, normal, away, 0.0);
     var it = Covering(vec3f(0.0), 0.0, vec3f(0.0), 0.9);
     var open = 0.55 + 0.4 * max(normal.y, 0.0);
-    switch in.material {
+    let material = in.material & 255u;
+    // How broken it is.
+    let damage = f32((in.material >> 8u) & 255u) / 255.0;
+    switch material {
         case DECK: {
             let road = roads_at_level(in.world.xz, RIVER, in.world.y);
             it = road_surface(here, road);
@@ -93,16 +97,28 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
             it = concrete(here);
             let fine = patches(in.world.xz / 1.1 + 2.9);
             let pixel = max(length(dx), length(dy));
-            it.colour = kerb_paint(in.along, pixel, 0.4, fine) * (0.85 + 0.3 * it.height);
+            let bare = it.colour;
+            it.colour = kerb_paint(in.along, pixel, 0.4 + 0.8 * damage, fine) * (0.85 + 0.3 * it.height);
+            // Where a corner broke off one sees the concrete, and dirt lies at its foot.
+            let chip = damage * smoothstep(0.60, 0.72, patches(in.world.xz / 0.13 + in.world.y * 5.0));
+            it.colour = mix(it.colour, bare * 1.1, 0.85 * chip);
+            it.colour *= 1.0 - 0.30 * damage * patches(in.world.xz / 0.45 + 3.0);
+        }
+        case RUBBLE: {
+            it = lay(SCREE, here);
+            if normal.y > 0.7 {
+                it = blended(lay(SOIL, here), it, smoothstep(0.35, 0.6, patches(in.world.xz / 0.3)));
+            }
+            open = 0.7;
         }
         case PAVEMENT, BRICK_PAVEMENT, ORNATE_PAVEMENT: {
             var pavement = BLOCK_PAVED;
-            if in.material == BRICK_PAVEMENT {
+            if material == BRICK_PAVEMENT {
                 pavement = BRICK_PAVED;
-            } else if in.material == ORNATE_PAVEMENT {
+            } else if material == ORNATE_PAVEMENT {
                 pavement = ORNATE;
             }
-            it = walkway(here, pavement, vec2f(in.along, in.across), 0.4, 7u);
+            it = walkway(here, pavement, vec2f(in.along, in.across), damage, 7u);
             open = 0.9;
         }
         case EDGE_STONE: {
@@ -110,14 +126,14 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
             it.colour *= 0.42 + 0.25 * patches(in.world.xz / 1.1 + 2.9);
         }
         case EARTH: {
-            it = blended(lay(SOIL, here), lay(GRASS, here), smoothstep(0.35, 0.6, patches(in.world.xz / 1.7 + 4.0)));
-            // Far away one only sees the hedges that grow on it.
+            it = blended(lay(SOIL, here), lay(GRASS, here), smoothstep(0.18, 0.40, patches(in.world.xz / 1.7 + 4.0)));
+            // Far away one only sees the shrubs that grow on it.
             it.colour = mix(it.colour, vec3f(0.030, 0.062, 0.014), smoothstep(120.0, 220.0, away));
             open = 0.6;
         }
         default: {
             it = concrete(here);
-            if in.material == PALE {
+            if material == PALE {
                 it.colour = it.colour * 0.7 + vec3f(0.36, 0.36, 0.34);
             }
             if normal.y > 0.9 {
@@ -136,7 +152,7 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
         lit = sun_reaches(in.world, normal);
     }
     var seen = reflected(it.colour, it.roughness, detailed, view, open, lit, 1.0);
-    if in.material == LAMP {
+    if material == LAMP {
         let dusk = 1.0 - smoothstep(0.02, 0.17, frame.sun.y);
         let around = light.ground.rgb + skylight(vec3f(0.0, 1.0, 0.0));
         seen += vec3f(1.0, 0.66, 0.30) * dusk * 8.0 * dot(around, vec3f(0.33));

@@ -3,9 +3,9 @@
 
 mod banana;
 mod grass;
-mod hedge;
 mod palm;
 mod rice;
+mod shrub;
 mod taro;
 mod tree;
 
@@ -13,9 +13,9 @@ use glam::vec3;
 
 pub use banana::banana;
 pub use grass::grass;
-pub use hedge::hedge;
 pub use palm::coconut_palm;
 pub use rice::rice;
+pub use shrub::shrub;
 pub use taro::taro;
 
 use crate::mesh::{Detail, Mesh, Skin};

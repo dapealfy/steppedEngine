@@ -18,7 +18,8 @@ struct Piece {
     way: u32,
     // Bits 0-1: kind. 2: first piece of its road. 3: last one. 4: on a bridge.
     // 5 and 6: a bridge begins before its start or behind its end. 7: water.
-    // 8-9: its pavement. 10: made of paving blocks.
+    // 8-9: its pavement. 10: made of paving blocks. 11: somebody looks after its
+    // pavement.
     flags: u32,
     // Where the marks of its road begin.
     marks: u32,
@@ -42,6 +43,7 @@ const BEFORE_BRIDGE = 64u;
 // Water, not a road. Its heights are those of the water, and `wear` its depth.
 const RIVER = 128u;
 const BLOCKS = 1024u;
+const CARED = 2048u;
 
 // What people walk on beside a road. Matches `Pavement` in road.rs.
 const UNPAVED = 0u;

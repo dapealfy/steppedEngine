@@ -71,7 +71,7 @@ pub const BUILT_IN: [BuiltIn; 19] = [
     built_in("calathea", "Prayer plant", Group::Plants, 2000.0),
     built_in("anthurium", "Anthurium", Group::Plants, 1500.0),
     built_in("weed", "Dock", Group::Plants, 3000.0),
-    built_in("hedge", "Clipped hedge", Group::Plants, 400.0),
+    built_in("shrub", "Shrub", Group::Plants, 700.0),
     built_in("grass", "Grass", Group::Grass, 90_000.0),
     built_in("tall_grass", "Tall grass", Group::Grass, 35_000.0),
     // Where it grows, the land is cut into paddies with low banks between them.

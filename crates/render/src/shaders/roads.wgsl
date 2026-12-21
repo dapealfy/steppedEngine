@@ -15,6 +15,7 @@ const ZEBRA = 4u;
 const STOP = 8u;
 const STOP_BACK = 16u;
 const JUNCTION = 32u;
+const ISLAND = 64u;
 
 // Further away than this the small things on a road are not drawn, in metres.
 const ROAD_DETAIL = 320.0;
@@ -117,7 +118,7 @@ fn yellow_line(road: RoadPlace, pixel: vec2f) -> f32 {
         return 0.0;
     }
     let mark = road_marks[road.marks + u32(max(road.along, 0.0))];
-    return stripe(abs(road.across) - road.median - 0.20, 0.05, pixel.y) * f32((mark & (JUNCTION | ZEBRA)) == 0u);
+    return stripe(abs(road.across) - road.median - 0.20, 0.05, pixel.y) * f32((mark & ISLAND) != 0u);
 }
 
 // One brick or block of a pavement.
@@ -223,9 +224,129 @@ fn ornaments(p: vec2f, pixel: f32) -> vec2f {
     return clamp(vec2f(white, grey), vec2f(0.0), vec2f(1.0));
 }
 
+// How broken the pavement beside a road is, from 0 to 1. Matches network.rs.
+fn damage_of(road: RoadPlace) -> f32 {
+    return select(min(1.25 * road.wear, 1.0), 0.0, (road.flags & CARED) != 0u);
+}
+
+// The glaze of broken tiles, by a number from 0 to 1.
+fn glaze(luck: f32) -> vec3f {
+    let colours = array<vec3f, 6>(
+        vec3f(0.62, 0.60, 0.55),
+        vec3f(0.40, 0.135, 0.065),
+        vec3f(0.115, 0.265, 0.400),
+        vec3f(0.540, 0.430, 0.270),
+        vec3f(0.070, 0.225, 0.165),
+        vec3f(0.300, 0.300, 0.290),
+    );
+    return colours[u32(luck * 5.999)];
+}
+
+// How far a place is from the nearest crack in a slab that broke into pieces, in
+// metres.
+fn crack_near(p: vec2f) -> f32 {
+    const SIZE = 0.62;
+    let q = p / SIZE;
+    let cell = floor(q);
+    var close = vec2f(9.0);
+    var other = vec2f(9.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let there = cell + vec2f(f32(x), f32(y));
+            let to = there + 0.1 + 0.8 * dice(vec2i(there), 71u).xy - q;
+            if dot(to, to) < dot(close, close) {
+                other = close;
+                close = to;
+            } else if dot(to, to) < dot(other, other) {
+                other = to;
+            }
+        }
+    }
+    return dot(0.5 * (close + other), normalize(other - close)) * SIZE;
+}
+
+// Pieces of tiles that lie around: how much of a place one covers, how close to
+// its edge that is, and two numbers of its own.
+fn shards(p: vec2f, often: f32, pixel: f32) -> vec4f {
+    const EVERY = 0.24;
+    let cell = floor(p / EVERY);
+    let luck = dice(vec2i(cell), 61u);
+    if luck.x > often {
+        return vec4f(0.0);
+    }
+    let at = p - (cell + 0.30 + 0.40 * luck.yz) * EVERY;
+    let sizes = dice(vec2i(cell), 67u);
+    var far = -1.0;
+    for (var side = 0; side < 5; side++) {
+        let own = fract(sizes[side & 3] * 7.0 + f32(side) * 0.37);
+        let angle = (f32(side) + 0.75 * own) * 1.2566 + luck.w * 6.0;
+        far = max(far, dot(at, vec2f(cos(angle), sin(angle))) - mix(0.010, 0.036, own));
+    }
+    let soft = max(0.5 * pixel, 0.001);
+    return vec4f(smoothstep(soft, -soft, far), smoothstep(-0.007, -0.002, far), sizes.x, sizes.y);
+}
+
+// What the years do to a pavement: here and there a crack, a smear of cement, a
+// few pebbles, and now and then a piece of a tile that somebody dropped.
+fn broken(paved: Covering, at: Place, p: vec2f, damage: f32, pixel: f32) -> Covering {
+    var it = paved;
+    let world = at.world.xz;
+    let fine = patches(world / 0.9 + 12.3) * 0.55 + patches(world / 0.23 + 1.7) * 0.45;
+    let near = 1.0 - smoothstep(28.0, 60.0, at.away);
+    // Where it was opened for a pipe, cement was smeared over it.
+    let slow = patches(world / 2.4 + 31.0) + 0.16 * (fine - 0.5);
+    let level = mix(1.0, 0.83, damage);
+    let smear = smoothstep(level, level + 0.012 + pixel, slow);
+    if smear > 0.0 {
+        var cement = lay(CONCRETE, at);
+        cement.colour *= 0.62 + 0.36 * fine;
+        it = blended(it, cement, smear);
+    }
+    // Now and then a part of it is cracked.
+    let here = near * smoothstep(0.62, 0.70, patches(world / 1.9 + 8.0) + 0.08 * damage);
+    if here > 0.0 {
+        let jagged = (vec2f(patches(world / 0.07), patches(world / 0.07 + 40.0)) - 0.5) * 0.030;
+        let crack = here * smoothstep(0.0045 + 0.6 * pixel, 0.0010, crack_near(world + jagged)) * min(0.007 / pixel, 1.0);
+        it.colour *= 1.0 - 0.80 * crack;
+        it.height -= 0.4 * crack;
+    }
+    // Holes down to the sand below it, most of them next to the kerb.
+    let hollow = patches(world / 1.05 + 77.0) * 0.72 + 0.28 * fine + 0.10 * smoothstep(0.7, 0.2, p.y);
+    let depth = mix(1.05, 0.69, damage);
+    let hole = smoothstep(depth, depth + 0.03 + pixel, hollow);
+    if hole > 0.0 {
+        var sand = blended(lay(SOIL, at), lay(SCREE, at), smoothstep(0.35, 0.65, fine));
+        sand.colour *= 1.25;
+        it = blended(it, sand, hole);
+    }
+    let rim = near * smoothstep(0.05, 0.0, abs(hollow - depth)) * f32(damage > 0.0);
+    it.colour *= 1.0 - 0.45 * rim;
+    // Pebbles lie in the holes, along the kerb, and wherever they were kicked.
+    let loose = clamp(0.85 * damage * (0.18 + smoothstep(0.60, 0.25, p.y) * fine + 0.45 * fine) + 0.75 * hole, 0.0, 1.0);
+    if near > 0.0 {
+        let spot = Spot(world, at.dx.xz, at.dy.xz);
+        let stones = scattered(materials[PEBBLES].scans.x, 0.95, spot);
+        let least = mix(0.95, 0.46, loose);
+        let shown = near * smoothstep(least, least + 0.05, stones.height);
+        it.colour *= 1.0 - 0.45 * near * smoothstep(least - 0.12, least, stones.height);
+        it.colour = mix(it.colour, stones.colour * 1.25, shown);
+        it.bump = mix(it.bump, vec3f(stones.lean.x, 0.0, -stones.lean.y) * 1.2, shown);
+        it.roughness = mix(it.roughness, 0.85, shown);
+        let shard = shards(world, 0.13 * damage * (0.35 + fine), pixel);
+        let piece = shard.x * near;
+        if piece > 0.0 {
+            let colour = mix(glaze(shard.z), vec3f(0.34, 0.22, 0.15), shard.y);
+            it.colour = mix(it.colour, colour * (0.75 + 0.35 * fine), piece);
+            it.bump = mix(it.bump, vec3f(shard.z - 0.5, 0.0, shard.w - 0.5) * 0.30, piece);
+            it.roughness = mix(it.roughness, mix(0.22, 0.9, shard.y), piece);
+        }
+    }
+    return it;
+}
+
 // What one walks on beside a road. `p` is how far along the road it is and how
 // far from its edge.
-fn walkway(at: Place, pavement: u32, p: vec2f, wear: f32, salt: u32) -> Covering {
+fn walkway(at: Place, pavement: u32, p: vec2f, damage: f32, salt: u32) -> Covering {
     let world = at.world.xz;
     let pixel = max(length(at.dx.xz), length(at.dy.xz));
     let broad = patches(world / 7.0 + 1.3);
@@ -233,6 +354,9 @@ fn walkway(at: Place, pavement: u32, p: vec2f, wear: f32, salt: u32) -> Covering
     if pavement == BLOCK_PAVED {
         var grey = lay(PAVING, at);
         grey.colour *= 0.75 + 0.4 * broad;
+        if damage > 0.0 {
+            return broken(grey, at, p, damage, pixel);
+        }
         return grey;
     }
     var it: Covering;
@@ -240,7 +364,7 @@ fn walkway(at: Place, pavement: u32, p: vec2f, wear: f32, salt: u32) -> Covering
         let one = bricks_in_rows(p, vec2f(0.215, 0.107), pixel);
         it = tinted(at, brick_colour(one.luck), one.joint);
         // What is left of a yellow line along its back.
-        let paint = stripe(p.y - 1.52, 0.055, pixel) * smoothstep(0.28, 0.60, 0.75 * fine + 0.35 * one.luck.w);
+        let paint = stripe(p.y - 1.52, 0.055, pixel) * smoothstep(0.28, 0.60, 0.75 * fine + 0.35 * one.luck.w - 0.35 * damage);
         it.colour = mix(it.colour, vec3f(0.58, 0.40, 0.090) * (0.7 + 0.4 * broad), 0.80 * paint);
     } else {
         let slab = bricks_in_rows(vec2f(p.x, p.y), vec2f(0.9, 0.45), pixel);
@@ -253,7 +377,10 @@ fn walkway(at: Place, pavement: u32, p: vec2f, wear: f32, salt: u32) -> Covering
     it.colour *= 0.74 + 0.46 * broad;
     // Dirt gathers along the wall, and sand where nobody walks.
     let dust = smoothstep(1.35, 1.75, p.y) * fine;
-    it.colour = mix(it.colour, materials[SOIL].colour * 0.9, 0.40 * dust * (0.4 + wear));
+    it.colour = mix(it.colour, materials[SOIL].colour * 0.9, 0.40 * dust * (0.8 + damage));
+    if damage > 0.0 {
+        it = broken(it, at, p, damage, pixel);
+    }
     let cover = manhole(p, salt);
     if cover.x < 0.02 {
         let rim = smoothstep(-0.010 - pixel, -0.010, cover.x) + stripe(cover.x + 0.095, 0.007, pixel);
@@ -469,7 +596,7 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     let calm = 1.0 - 0.75 * rolled;
     let spot = Spot(p, at.dx.xz, at.dy.xz);
     let near = detail * (1.0 - smoothstep(60.0, 130.0, at.away));
-    let usual = select(select(1.0, 0.5, kind == MAIN), 0.35, kind == HIGHWAY || blocks);
+    let usual = select(select(select(1.0, 0.5, kind == MAIN), 0.5, paved), 0.35, kind == HIGHWAY || blocks);
     let loose = clamp((0.85 * rim + 0.55 * age * broad - 0.05) * calm, 0.0, 1.0) * usual;
     if near > 0.0 && loose > 0.04 {
         // Half as large as on a beach.
@@ -516,7 +643,9 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
 // Kerbs in towns are painted black and white by turns.
 fn kerb_paint(along: f32, pixel: f32, age: f32, fine: f32) -> vec3f {
     let white = stripes(along, 0.6, 1.2, pixel);
-    let chipped = 0.25 * smoothstep(0.45, 0.7, fine + 0.3 * (age - 0.5));
+    let worn = clamp(1.4 * (age - 0.4), 0.0, 1.0);
+    // Old paint comes off in flakes, and the rest of it stays.
+    let chipped = mix(0.25, 0.55, worn) * smoothstep(mix(0.45, 0.60, worn), 0.70, fine + 0.3 * (age - 0.5) * (1.0 - 0.4 * worn));
     return mix(vec3f(0.045), vec3f(0.60, 0.59, 0.55), mix(white, 0.4, chipped));
 }
 
@@ -534,11 +663,12 @@ fn roadside(at: Place, road: RoadPlace) -> Roadside {
     let pavement = pavement_of(road.flags);
     if pavement != UNPAVED {
         let pixel = max(length(at.dx.xz), length(at.dy.xz));
-        var paved = walkway(at, pavement, vec2f(road.along, road.edge), road.wear, road.way);
+        let damage = damage_of(road);
+        var paved = walkway(at, pavement, vec2f(road.along, road.edge), damage, road.way);
         let kerb = smoothstep(0.17 + 0.5 * pixel, 0.17 - 0.5 * pixel, road.edge);
         var stone = vec3f(0.10, 0.098, 0.092);
-        if pavement == BLOCK_PAVED {
-            stone = kerb_paint(road.along, pixel, road.wear, fine);
+        if pavement == BLOCK_PAVED || damage > 0.0 {
+            stone = kerb_paint(road.along, pixel, 0.4 + 0.8 * damage, fine);
         }
         paved.colour = mix(paved.colour, stone, kerb);
         return Roadside(paved, 1.0 - smoothstep(1.75, 2.15, road.edge + 0.35 * (fine - 0.5)));

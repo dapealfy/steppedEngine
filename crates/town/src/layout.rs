@@ -334,9 +334,8 @@ fn level(land: &Land<'_>, lot: &mut Lot) -> f32 {
     let front = land.ground(lot.at(0.0, -0.4));
     // A pavement lies a little above the ground.
     let near = land.network.at(lot.at(0.0, -0.4));
-    let pavement = near.map_or(Pavement::None, |near| land.network.ways[near.way].pavement);
-    let paved = pavement != Pavement::None && !lot.inner;
-    lot.street = front + if paved { pavement.kerb() + 0.03 } else { 0.02 };
+    let kerb = near.map_or(0.0, |near| land.network.ways[near.way].kerb());
+    lot.street = front + if kerb > 0.0 && !lot.inner { kerb + 0.03 } else { 0.02 };
     lot.low = low;
     lot.level = (high + 0.05).max(lot.street + 0.03);
     high - low

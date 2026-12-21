@@ -52,6 +52,8 @@ impl PackedPiece {
     pub const PAVEMENT: u32 = 8;
     /// It is made of paving blocks instead of asphalt.
     pub const BLOCKS: u32 = 1024;
+    /// Somebody looks after its pavement.
+    pub const CARED: u32 = 2048;
 
     /// Half its width, so many metres from its start.
     pub fn half_at(&self, along: f32) -> f32 {
@@ -111,6 +113,8 @@ pub mod mark {
     pub const STOP_BACK: u32 = 16;
     /// Inside a junction.
     pub const JUNCTION: u32 = 32;
+    /// Beside its planted middle.
+    pub const ISLAND: u32 = 64;
 }
 
 /// Where a road goes on in a wider one, it widens towards that end.
@@ -144,9 +148,22 @@ pub struct Way {
     pub surface: Surface,
     /// Half the width of the planted strip in its middle, or 0.
     pub median: f32,
+    /// How broken its pavement is, from 0 to 1. Main roads and the finest streets
+    /// are looked after.
+    pub damage: f32,
 }
 
 impl Way {
+    /// How high the kerb beside it stands, in metres.
+    pub fn kerb(&self) -> f32 {
+        match self.pavement {
+            Pavement::None => 0.0,
+            // Side streets have a high one, or had it once.
+            _ if self.damage > 0.0 => 0.13,
+            pavement => pavement.kerb(),
+        }
+    }
+
     /// Half its width, so many metres from its beginning.
     pub fn half_at(&self, along: f32) -> f32 {
         let ends = [along, self.course.length - along];
@@ -267,6 +284,10 @@ impl Network {
         let marks = self.marks.len();
         let last = course.pieces.len() - 1;
         let metres = course.length.ceil() as usize + 1;
+        let cared = road.kind == RoadKind::Main
+            || road.width > 10.0
+            || road.middle() > 0.0
+            || road.pavement() == Pavement::Patterned;
         let way = Way {
             id: road.id,
             kind: road.kind,
@@ -281,6 +302,7 @@ impl Network {
             pavement: road.pavement(),
             surface: road.surface,
             median: 0.5 * road.middle(),
+            damage: if cared { 0.0 } else { (1.25 * road.wear).min(1.0) },
         };
         for (index, piece) in way.course.pieces.iter().enumerate() {
             let course = &way.course;
@@ -288,6 +310,9 @@ impl Network {
             let mut flags = road.kind as u32 | (way.pavement as u32) << PackedPiece::PAVEMENT;
             if way.surface == Surface::Blocks {
                 flags |= PackedPiece::BLOCKS;
+            }
+            if way.damage <= 0.0 {
+                flags |= PackedPiece::CARED;
             }
             let bridge = on_bridge(piece);
             let beside = |other: usize| !bridge && on_bridge(&course.pieces[other]);
@@ -368,6 +393,7 @@ impl Network {
             pavement: Pavement::None,
             surface: Surface::Asphalt,
             median: 0.0,
+            damage: 0.0,
         });
     }
 
@@ -566,6 +592,12 @@ impl Network {
             let marks = self.painted(index);
             let range = self.ways[index].marks.clone();
             self.marks[range].copy_from_slice(&marks);
+            let first = self.ways[index].marks.start;
+            for run in self.islands(index) {
+                for mark in &mut self.marks[first + run.start.ceil() as usize..first + run.end as usize] {
+                    *mark |= mark::ISLAND;
+                }
+            }
         }
     }
 

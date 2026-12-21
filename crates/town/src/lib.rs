@@ -78,6 +78,7 @@ impl Settled {
         let wanted = scene.towns.iter().any(|it| it.visible) || !scene.buildings.is_empty();
         let lined = network.ways.iter().any(|it| it.lines != studio_core::Lines::None);
         let mut green = green::boulevards(network);
+        green.extend(green::weeds(network, heights));
         if !wanted && !lined {
             return Self { green, ..Self::default() };
         }

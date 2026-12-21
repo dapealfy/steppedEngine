@@ -908,9 +908,10 @@ impl Plants {
         for (form, index) in self.models.forms.iter().zip(0..) {
             known.entry(form.asset.as_str()).or_default().push(index);
         }
-        // The hedges of a boulevard are seen from further away than a garden.
+        // The shrubs of a boulevard are seen from further away than a garden.
         let gardens = towns.gardens().map(|it| (it, 0.8));
-        for (plant, limit) in gardens.chain(towns.boulevards().iter().map(|it| (it, 3.2))) {
+        let far = |it: &studio_town::Plant| if find_built_in(it.asset).is_some_and(|it| it.group == Group::Grass) { 2.0 } else { 3.2 };
+        for (plant, limit) in gardens.chain(towns.boulevards().iter().map(|it| (it, far(it)))) {
             let Some(forms) = known.get(plant.asset) else {
                 continue;
             };

@@ -2,13 +2,15 @@
 //! bridges on pillars with their parapets. They are made on the processor, so
 //! that an export can take them along as they are drawn.
 
+mod sidewalk;
+
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
 
 use crate::{
-    CORNER, HeightField, Network, PackedFall, Pavement, Road, RoadKind, STOREY, Way, right_of,
+    HeightField, Network, PackedFall, Road, RoadKind, STOREY, Way, right_of,
 };
 
 /// A corner of a triangle. Matches structures.wgsl.
@@ -16,13 +18,20 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Corner {
     pub position: [f32; 3],
-    /// What it is made of: one of [`material`].
+    /// What it is made of: one of [`material`], and from the ninth bit on how
+    /// broken it is, up to 255.
     pub material: u32,
-    pub normal: [f32; 3],
+    /// In signed bytes. The last one is not used.
+    pub normal: [i8; 4],
     /// How far along its road it lies, for paint that changes along it.
     pub along: f32,
     /// How far from the edge of the road, on a pavement.
     pub across: f32,
+}
+
+fn packed(normal: Vec3) -> [i8; 4] {
+    let [x, y, z] = (normal * 127.0).round().to_array().map(|it| it as i8);
+    [x, y, z, 0]
 }
 
 /// What a corner can be made of.
@@ -45,6 +54,8 @@ pub mod material {
     pub const ORNATE: u32 = 9;
     /// The earth between the two directions of a road, where things grow.
     pub const EARTH: u32 = 10;
+    /// What lies in the joint behind a kerb that moved.
+    pub const RUBBLE: u32 = 11;
 }
 
 /// A part of the world, and what lies in it.
@@ -108,8 +119,18 @@ pub const PAVEMENT: f32 = 1.75;
 /// How high the kerb around a planted middle stands above the road.
 pub const MEDIAN: f32 = 0.27;
 
-/// Metres between the places where the outline of streets is looked for.
-const GRID: f32 = 1.0;
+/// The outline of a kerb from the back of its top over its round edge to where it
+/// meets the road, as metres from the road and up.
+fn rounded_edge(high: f32, wide: f32) -> Vec<Vec2> {
+    const STEPS: usize = 4;
+    let radius = (0.6 * high).min(0.5 * wide);
+    let mut points = vec![vec2(wide, high)];
+    for step in 0..=STEPS {
+        let (sin, cos) = (step as f32 / STEPS as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+        points.push(vec2(radius * (1.0 - sin), high - radius * (1.0 - cos)));
+    }
+    points
+}
 
 impl Structures {
     /// `ground` is the terrain that the roads have shaped, and `sea` the height
@@ -298,35 +319,50 @@ impl Structures {
     }
 
     /// The same with an outline for every station. They have the same number of
-    /// points, and the first one tells the materials.
+    /// points, and the first one tells the materials. Where it bends only a
+    /// little it looks round.
     fn loft(&mut self, stations: &[Frame], outlines: &[&[(Vec2, u32)]], closed: bool) {
+        const ROUND: f32 = 0.8;
         let count = outlines[0].len();
         let sides = if closed { count } else { count - 1 };
-        for side in 0..sides {
-            let next = (side + 1) % count;
-            let material = outlines[0][next].1;
-            let mut corners = Vec::with_capacity(stations.len() * 2);
+        let out = |outline: &[(Vec2, u32)], side: usize| {
+            let (a, b) = (outline[side % count].0, outline[(side + 1) % count].0);
+            vec2(b.y - a.y, a.x - b.x).normalize_or_zero()
+        };
+        let stuff = |side: usize| outlines[0][(side + 1) % count].1;
+        let mut from = 0;
+        while from < sides {
+            // As many sides as belong together share their corners.
+            let mut to = from + 1;
+            while to < sides
+                && stuff(to) == stuff(from)
+                && outlines.iter().all(|it| out(it, to - 1).dot(out(it, to)) > ROUND)
+            {
+                to += 1;
+            }
+            let row = (to - from + 1) as u32;
+            let mut corners = Vec::with_capacity(stations.len() * row as usize);
             for (frame, outline) in stations.iter().zip(outlines) {
-                let (a, b) = (outline[side].0, outline[next].0);
-                let out = vec2(b.y - a.y, a.x - b.x).normalize_or_zero();
-                let normal = frame.right * out.x + Vec3::Y * out.y;
-                for at in [a, b] {
+                for point in from..=to {
+                    let before = if point > from { out(outline, point - 1) } else { Vec2::ZERO };
+                    let after = if point < to { out(outline, point) } else { Vec2::ZERO };
+                    let out = (before + after).normalize_or(Vec2::Y);
+                    let at = outline[point % count].0;
                     corners.push(Corner {
                         position: (frame.place + frame.right * at.x + Vec3::Y * at.y).to_array(),
-                        material,
-                        normal: normal.to_array(),
+                        material: stuff(from),
+                        normal: packed((frame.right * out.x + Vec3::Y * out.y).normalize_or(Vec3::Y)),
                         along: frame.along,
                         across: at.x,
                     });
                 }
             }
             let triangles: Vec<[u32; 3]> = (0..stations.len() as u32 - 1)
-                .flat_map(|step| {
-                    let (a, b, c, d) = (2 * step, 2 * step + 1, 2 * step + 2, 2 * step + 3);
-                    [[a, c, b], [b, c, d]]
-                })
+                .flat_map(|station| (0..row - 1).map(move |side| station * row + side))
+                .flat_map(|a| [[a, a + row, a + 1], [a + 1, a + row, a + row + 1]])
                 .collect();
             self.add(&corners, &triangles);
+            from = to;
         }
     }
 
@@ -346,7 +382,7 @@ impl Structures {
                     [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(u, v)| Corner {
                         position: (face + other * u + axes[1] * v).to_array(),
                         material: material::CONCRETE,
-                        normal: (normal * sign).to_array(),
+                        normal: packed(normal * sign),
                         along,
                         across: 0.0,
                     });
@@ -358,7 +394,7 @@ impl Structures {
         let corners = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(u, v)| Corner {
             position: (top + axes[0] * u + axes[2] * v).to_array(),
             material: material::CONCRETE,
-            normal: [0.0, 1.0, 0.0],
+            normal: packed(Vec3::Y),
             along,
             across: 0.0,
         });
@@ -436,7 +472,7 @@ impl Structures {
         let corner = |at: Vec2| Corner {
             position: (frame.place + frame.right * at.x + Vec3::Y * at.y).to_array(),
             material: material::CONCRETE,
-            normal: ahead.to_array(),
+            normal: packed(ahead),
             along: frame.along,
             across: 0.0,
         };
@@ -694,7 +730,7 @@ impl Structures {
                 .map(|&it| Corner {
                     position: place(it, side).to_array(),
                     material: material::PALE,
-                    normal: (ahead * side).to_array(),
+                    normal: packed(ahead * side),
                     along,
                     across: 0.0,
                 })
@@ -710,7 +746,7 @@ impl Structures {
             let corners = [(a, -1.0), (b, -1.0), (a, 1.0), (b, 1.0)].map(|(it, side)| Corner {
                 position: place(it, side).to_array(),
                 material: material::PALE,
-                normal: normal.to_array(),
+                normal: packed(normal),
                 along,
                 across: 0.0,
             });
@@ -728,7 +764,7 @@ impl Structures {
                 [0, 1].map(|end| Corner {
                     position: (foot + out * radii[end] + Vec3::Y * tall * end as f32).to_array(),
                     material: stuff,
-                    normal: out.to_array(),
+                    normal: packed(out),
                     along,
                     across: 0.0,
                 })
@@ -749,19 +785,19 @@ impl Structures {
     fn boulevard(&mut self, network: &Network, index: usize) {
         const LONGEST: f32 = 120.0;
         const TURNS: usize = 8;
+        const RIM: f32 = 0.20;
         let way = &network.ways[index];
         let half = way.median;
         // From its right edge to its middle.
-        let mut outline = vec![
-            (vec2(half, -0.05), material::KERB),
-            (vec2(half, MEDIAN), material::KERB),
-            (vec2(half - 0.17, MEDIAN), material::KERB),
-            (vec2(half - 0.18, MEDIAN - 0.06), material::KERB),
-            (vec2(0.0, MEDIAN), material::EARTH),
-        ];
+        let mut outline = vec![(vec2(half, -0.05), material::KERB)];
+        let edge = rounded_edge(MEDIAN, RIM);
+        outline.extend(edge.iter().rev().map(|it| (vec2(half - it.x, it.y), material::KERB)));
+        outline.push((vec2(half - RIM - 0.01, MEDIAN - 0.06), material::KERB));
+        let earth = outline.len();
+        outline.push((vec2(0.0, MEDIAN + 0.02), material::EARTH));
         let quarter = outline.clone();
-        for index in (0..4).rev() {
-            let stuff = if index == 3 { material::EARTH } else { material::KERB };
+        for index in (0..earth).rev() {
+            let stuff = if index + 1 == earth { material::EARTH } else { material::KERB };
             outline.push((quarter[index].0 * vec2(-1.0, 1.0), stuff));
         }
         for run in network.islands(index) {
@@ -859,7 +895,7 @@ impl Structures {
                     |(end, x, y)| Corner {
                         position: corner(end, x, y).to_array(),
                         material: if face == 2 { under } else { stuff },
-                        normal: normal.normalize_or(Vec3::Y).to_array(),
+                        normal: packed(normal.normalize_or(Vec3::Y)),
                         along,
                         across: 0.0,
                     },
@@ -869,175 +905,6 @@ impl Structures {
         };
         bar(top - Vec3::Y * 0.05, tip, 0.07, 0.07, material::STEEL, material::STEEL);
         bar(tip - out * 0.15, tip + out * 0.55, 0.24, 0.10, material::STEEL, material::LAMP);
-    }
-
-    /// Kerbs and pavements along the outline of all streets, where it lies on
-    /// the ground. The outline is found where the edges of the roads cross a
-    /// grid, and then moved exactly onto them. Parts of the world are worked
-    /// out side by side.
-    fn kerbs(&mut self, network: &Network, ground: &HeightField) {
-        const PART: f32 = 128.0;
-        // Every square of the grid near the edge of a street. Where streets
-        // meet, the outline leaves their edges by up to a round corner.
-        let band = CORNER + 2.0 * GRID;
-        let mut cells: Vec<(i32, i32)> = Vec::new();
-        let streets = network
-            .ways
-            .iter()
-            .filter(|way| way.pavement != Pavement::None);
-        for way in streets {
-            for piece in &way.course.pieces {
-                let (low, high) = piece.bounds();
-                let (low, high) = (low - way.half - band, high + way.half + band);
-                let cell = |at: f32| (at / GRID).floor() as i32;
-                for z in cell(low.y)..=cell(high.y) {
-                    for x in cell(low.x)..=cell(high.x) {
-                        let middle = (vec2(x as f32, z as f32) + 0.5) * GRID;
-                        let (along, across) = piece.locate(middle);
-                        let beside = (-band..piece.length + band).contains(&along);
-                        if beside && (across.abs() - way.half).abs() < band {
-                            cells.push((x, z));
-                        }
-                    }
-                }
-            }
-        }
-        let per_part = (PART / GRID) as i32;
-        let part_of = |&(x, z): &(i32, i32)| (z.div_euclid(per_part), x.div_euclid(per_part));
-        cells.sort_by_key(|cell| (part_of(cell), cell.1, cell.0));
-        cells.dedup();
-        let mut parts: Vec<&[(i32, i32)]> = Vec::new();
-        let mut rest = &cells[..];
-        while let Some(first) = rest.first() {
-            let count = rest
-                .iter()
-                .take_while(|it| part_of(it) == part_of(first))
-                .count();
-            parts.push(&rest[..count]);
-            rest = &rest[count..];
-        }
-        let workers = std::thread::available_parallelism()
-            .map_or(4, |it| it.get())
-            .min(8);
-        let shares = parts.chunks(parts.len().div_ceil(workers).max(1));
-        let made: Vec<Self> = std::thread::scope(|scope| {
-            let jobs: Vec<_> = shares
-                .map(|share| {
-                    scope.spawn(move || {
-                        let mut made = Self::default();
-                        for cells in share {
-                            let first = made.indices.len();
-                            made.outline(network, ground, cells);
-                            made.part(first, 420.0);
-                        }
-                        made
-                    })
-                })
-                .collect();
-            jobs.into_iter()
-                .map(|job| job.join().expect("kerbs are made"))
-                .collect()
-        });
-        for other in made {
-            let shift = self.indices.len() as u32;
-            let first = self.corners.len() as u32;
-            self.corners.extend(other.corners);
-            self.indices
-                .extend(other.indices.iter().map(|index| index + first));
-            self.parts.extend(other.parts.into_iter().map(|part| Part {
-                indices: part.indices.start + shift..part.indices.end + shift,
-                ..part
-            }));
-        }
-    }
-
-    /// Kerbs wherever the outline of the streets crosses the given squares.
-    fn outline(&mut self, network: &Network, ground: &HeightField, cells: &[(i32, i32)]) {
-        let edge = |at: Vec2| {
-            let near = network.at(at)?;
-            (!near.bridge).then_some((near.edge, near.way, near.along))
-        };
-        // Each corner of the grid is shared by four squares.
-        let mut known: std::collections::HashMap<(i32, i32), f32> = Default::default();
-        let mut value = |x: i32, z: i32| {
-            *known
-                .entry((x, z))
-                .or_insert_with(|| edge(vec2(x as f32, z as f32) * GRID).map_or(1e3, |it| it.0))
-        };
-        for &(x, z) in cells {
-            let steps = [(0, 0), (1, 0), (1, 1), (0, 1)];
-            let corners = steps.map(|(dx, dz)| vec2((x + dx) as f32, (z + dz) as f32) * GRID);
-            let values = steps.map(|(dx, dz)| value(x + dx, z + dz));
-            // Where the outline crosses each side of the square.
-            let mut crossings = Vec::new();
-            for side in 0..4 {
-                let (a, b) = (values[side], values[(side + 1) % 4]);
-                if (a < 0.0) != (b < 0.0) && a.abs() < 100.0 && b.abs() < 100.0 {
-                    let t = a / (a - b);
-                    crossings.push(corners[side].lerp(corners[(side + 1) % 4], t));
-                }
-            }
-            for pair in crossings.chunks_exact(2) {
-                let ends = [pair[0], pair[1]].map(|at| onto_outline(&edge, at));
-                let [Some(mut a), Some(mut b)] = ends else { continue };
-                let Some(middle) = edge(0.5 * (a.0 + b.0)) else {
-                    continue;
-                };
-                // Between two roads the metres of one of them count for all of it.
-                if a.3 != b.3 {
-                    let long = 0.5 * a.0.distance(b.0);
-                    let known = if a.3 == middle.1 { a.2 } else { b.2 };
-                    let sign = if middle.2 >= known { 1.0 } else { -1.0 };
-                    let (first, second) = if a.3 == middle.1 { (-long, long) } else { (long, -long) };
-                    (a.2, b.2) = (middle.2 + sign * first, middle.2 + sign * second);
-                }
-                let pavement = |way: usize| network.ways[way].pavement;
-                if pavement(middle.1) != Pavement::None {
-                    // It slopes down to where there is none.
-                    let high = [a, b].map(|end| pavement(end.3).kerb());
-                    self.kerb(ground, [a, b].map(|end| (end.0, end.1, end.2)), high, pavement(middle.1));
-                }
-            }
-        }
-    }
-
-    /// A short piece of kerb and pavement between two places on the outline,
-    /// each with the way out of the road, how far along the road it is, and how
-    /// high the kerb is there.
-    fn kerb(
-        &mut self,
-        ground: &HeightField,
-        ends: [(Vec2, Vec2, f32); 2],
-        [mut high, mut other]: [f32; 2],
-        pavement: Pavement,
-    ) {
-        let (stone, wide, walk) = match pavement {
-            Pavement::Bricks => (material::EDGE, 0.12, material::BRICKS),
-            Pavement::Patterned => (material::EDGE, 0.15, material::ORNATE),
-            _ => (material::KERB, 0.18, material::PAVING),
-        };
-        let outline = |high: f32| {
-            [
-                (vec2(PAVEMENT, -0.35), material::CONCRETE),
-                (vec2(PAVEMENT, high + 0.03), material::CONCRETE),
-                (vec2(wide, high), walk),
-                (vec2(0.0, high), stone),
-                (vec2(0.0, -0.04), stone),
-            ]
-        };
-        // The outline is found in no particular direction. Seen along the kerb,
-        // the road has to lie on the left.
-        let [mut a, mut b] = ends;
-        if right_of(b.0 - a.0).dot(a.1 + b.1) < 0.0 {
-            (a, b) = (b, a);
-            (high, other) = (other, high);
-        }
-        let stations = [a, b].map(|(place, out, along)| Frame {
-            place: vec3(place.x, ground.height(place.x, place.y), place.y),
-            right: vec3(out.x, 0.0, out.y),
-            along,
-        });
-        self.loft(&stations, &[&outline(high), &outline(other)], false);
     }
 }
 
@@ -1125,34 +992,10 @@ fn frames(way: &Way, range: Range<f32>) -> Vec<Frame> {
     }
 }
 
-/// Moves a place onto the outline of the roads, and tells which way leads out
-/// of them there, how far along the road it lies, and which road that is.
-fn onto_outline(
-    edge: &dyn Fn(Vec2) -> Option<(f32, usize, f32)>,
-    mut at: Vec2,
-) -> Option<(Vec2, Vec2, f32, usize)> {
-    const STEP: f32 = 0.05;
-    let mut out = Vec2::ZERO;
-    for _ in 0..4 {
-        let here = edge(at)?.0;
-        let slope = vec2(
-            edge(at + vec2(STEP, 0.0))?.0 - edge(at - vec2(STEP, 0.0))?.0,
-            edge(at + vec2(0.0, STEP))?.0 - edge(at - vec2(0.0, STEP))?.0,
-        ) / (2.0 * STEP);
-        if slope.length_squared() < 1e-6 {
-            return None;
-        }
-        at -= slope * here / slope.length_squared();
-        out = slope.normalize();
-    }
-    let (_, way, along) = edge(at)?;
-    Some((at, out, along, way))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Id, Road, RoadPoint};
+    use crate::{CORNER, Id, Pavement, Road, RoadPoint};
 
     fn road(id: u32, kind: RoadKind, points: &[(f32, f32, f32, bool)]) -> Road {
         let points = points.iter().map(|&(x, z, height, bridge)| RoadPoint {
@@ -1212,7 +1055,7 @@ mod tests {
         assert!(gaps.fold(0.0, f32::max) < 1.01);
         // One walks on top of it, and its face looks at the road.
         for it in made.corners.iter().filter(|it| it.material == material::PAVING) {
-            assert!(it.normal[1] > 0.9, "{:?}", it.normal);
+            assert!(it.normal[1] > 114, "{:?}", it.normal);
         }
         // Round the corner it stays close to its circle.
         let corner = Vec2::splat(3.8 + CORNER);

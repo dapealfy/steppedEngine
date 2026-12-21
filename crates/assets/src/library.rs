@@ -478,8 +478,9 @@ pub fn prepare(
             false,
         ),
         ("rice", &[1, 2, 11, 12, 21, 22], plants::rice, false),
-        // Three green ones, two in flower, and one with orange leaves.
-        ("hedge", &[1, 2, 3, 11, 12, 21], plants::hedge, false),
+        // Three green ones, two in flower, one with orange leaves, and two with
+        // large ones. The town counts on this order.
+        ("shrub", &[1, 2, 3, 11, 12, 21, 31, 32], plants::shrub, false),
     ];
     for (asset, seeds, make, far) in grown {
         for &seed in seeds {
