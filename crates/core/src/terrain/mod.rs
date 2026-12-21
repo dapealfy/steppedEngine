@@ -11,7 +11,7 @@ use std::sync::{Arc, mpsc};
 
 use wgpu::util::DeviceExt;
 
-use crate::{Area, Gpu, Layer, Network, Picture, Raster, Scene};
+use crate::{Area, Gpu, Layer, Network, PackedPiece, Picture, Raster, Scene};
 use erosion::Erosion;
 use passes::{LayerViews, Parameters, Part, Pass, Passes};
 use steps::{Step, repainted, steps};
@@ -336,7 +336,7 @@ impl Terrain {
             let list = |label, contents: &[u8]| {
                 // A list can't be empty.
                 let mut contents = contents.to_vec();
-                contents.resize(contents.len().max(64), 0);
+                contents.resize(contents.len().max(size_of::<PackedPiece>()), 0);
                 gpu.device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some(label),

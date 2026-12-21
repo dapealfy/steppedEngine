@@ -172,6 +172,36 @@ impl Course {
         best.map(|(_, along, across)| (along, across))
     }
 
+    /// Splits the piece at a place into two that lead the same way, so that one
+    /// of them begins exactly there.
+    pub fn cut(&mut self, along: f32) {
+        let after = self.pieces.partition_point(|piece| piece.from <= along);
+        let Some(piece) = after.checked_sub(1).map(|index| self.pieces[index]) else {
+            return;
+        };
+        let before = along - piece.from;
+        if before < 0.05 || piece.length - before < 0.05 {
+            return;
+        }
+        let at = piece.at(before);
+        self.pieces[after - 1] = Piece {
+            length: before,
+            heights: [piece.heights[0], at.height],
+            grades: [piece.grades[0], at.grade],
+            ..piece
+        };
+        let rest = Piece {
+            start: at.place,
+            ahead: at.ahead,
+            length: piece.length - before,
+            from: along,
+            heights: [at.height, piece.heights[1]],
+            grades: [at.grade, piece.grades[1]],
+            ..piece
+        };
+        self.pieces.insert(after, rest);
+    }
+
     /// The smallest radius of its bends.
     pub fn tightest(&self) -> f32 {
         let bends = self.pieces.iter().map(|piece| piece.bend.abs());

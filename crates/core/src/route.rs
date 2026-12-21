@@ -160,6 +160,21 @@ pub fn direct(land: &Land<'_>, through: &[Vec2], wishes: &Wishes) -> Result<Plan
     plan(land, &whole, ends, wishes)
 }
 
+/// Runs exactly along a line, which may leave and join other roads in their own
+/// direction, as the ramps of a highway do. `ends` are the heights of the roads
+/// it meets.
+pub fn along(
+    land: &Land<'_>,
+    line: &[Vec2],
+    ends: [Option<f32>; 2],
+    wishes: &Wishes,
+) -> Result<Plan, String> {
+    if line.len() < 2 || line.iter().any(|place| !place.is_finite()) {
+        return Err("a road needs at least two places".into());
+    }
+    plan(land, &resampled(line, SAMPLE), ends, wishes)
+}
+
 /// Gives a road new heights that suit the ground as it is now. Where it meets
 /// other roads, it keeps to theirs.
 pub fn follow_ground(land: &Land<'_>, road: &Road, wishes: &Wishes) -> Result<Plan, String> {

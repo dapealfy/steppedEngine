@@ -2,13 +2,14 @@
 //! city, seven small towns, the roads between them and a highway across the
 //! bay. The island has them built in, from the file that this writes:
 //! `cargo run --release -p studio-core --example draft_roads`
-//! Run it again after the ground of the island has changed.
+//! Run it again after the ground of the island has changed. With `-- highway`
+//! it only lays the highway anew, and leaves everything else as it is.
 
 use std::sync::Arc;
 
 use glam::{Vec2, vec2};
 use serde_json::{Value, json};
-use studio_core::route::{Land, Plan, Wishes, direct, find, trace_river};
+use studio_core::route::{Land, Plan, Wishes, along, find, trace_river};
 use studio_core::*;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/island_works.json");
@@ -583,6 +584,269 @@ impl Draft {
     }
 }
 
+/// The names of everything that belongs to the highway.
+const HIGHWAY: [&str; 6] = [
+    "Jalan Pelabuhan Benoa",
+    "Jalan Tol Bali Mandara",
+    "Jalan Tol Nusa Dua",
+    "Jalan Bandara Ngurah Rai",
+    "Jalan Tol Ngurah Rai",
+    "Simpang Tol Nusa Dua",
+];
+
+/// A line that goes straight on and round bends, with a place every few metres.
+#[derive(Clone)]
+struct Line {
+    places: Vec<Vec2>,
+    at: Vec2,
+    ahead: Vec2,
+}
+
+impl Line {
+    const STEP: f32 = 4.0;
+
+    fn from(at: Vec2, ahead: Vec2) -> Self {
+        Self {
+            places: vec![at],
+            at,
+            ahead: ahead.normalize(),
+        }
+    }
+
+    fn straight(mut self, metres: f32) -> Self {
+        let steps = (metres / Self::STEP).ceil().max(1.0) as usize;
+        let from = self.at;
+        for step in 1..=steps {
+            self.at = from + self.ahead * metres * step as f32 / steps as f32;
+            self.places.push(self.at);
+        }
+        self
+    }
+
+    /// Bends to the right where `turn`, in radians, is positive.
+    fn bend(mut self, radius: f32, turn: f32) -> Self {
+        let steps = (radius * turn.abs() / Self::STEP).ceil().max(1.0) as usize;
+        let side = right_of(self.ahead) * turn.signum();
+        let (middle, ahead) = (self.at + side * radius, self.ahead);
+        for step in 1..=steps {
+            let turned = turn * step as f32 / steps as f32;
+            // To the right is the positive way round, because y runs south.
+            self.at = middle + Vec2::from_angle(turned).rotate(-side) * radius;
+            self.ahead = Vec2::from_angle(turned).rotate(ahead);
+            self.places.push(self.at);
+        }
+        self
+    }
+}
+
+/// Gives a plan points at even distances, exactly on the line it was made for,
+/// so that its bends are true circles.
+fn exact(plan: Plan, line: &Line) -> Plan {
+    const APART: f32 = 24.0;
+    let level: Vec<(Vec2, f32)> = line.places.iter().map(|&place| (place, 0.0)).collect();
+    let course = Course::through(&level);
+    let planned: Vec<(Vec2, f32)> = (plan.points.iter())
+        .map(|point| (point.place, point.height))
+        .collect();
+    let profile = Course::through(&planned);
+    let on = |place: Vec2| course.nearest(place).map_or(0.0, |it| it.0);
+    // Bridges begin and end where the plan says.
+    let changes: Vec<f32> = plan
+        .points
+        .windows(2)
+        .filter(|pair| pair[0].bridge != pair[1].bridge)
+        .map(|pair| on(pair[1].place))
+        .collect();
+    let count = (course.length / APART).round().max(1.0) as usize;
+    let mut stations: Vec<f32> = (0..=count)
+        .map(|index| course.length * index as f32 / count as f32)
+        .filter(|at| {
+            changes
+                .iter()
+                .all(|change| (at - change).abs() > 0.4 * APART)
+        })
+        .collect();
+    stations.extend(&changes);
+    stations.sort_by(f32::total_cmp);
+    let points = stations.into_iter().map(|along| {
+        let place = course.at(along).place;
+        let there = profile.nearest(place).map_or(0.0, |it| it.0);
+        let before = profile.points.partition_point(|&it| it <= there + 0.01);
+        RoadPoint {
+            place,
+            height: profile.at(there).height,
+            bridge: plan.points[before.saturating_sub(1)].bridge,
+        }
+    });
+    let points: Vec<RoadPoint> = points.collect();
+    let ends: Vec<(Vec2, f32)> = points.iter().map(|it| (it.place, it.height)).collect();
+    let course = Course::through(&ends);
+    Plan {
+        steepest: course.steepest(),
+        tightest: course.tightest(),
+        points,
+        ..plan
+    }
+}
+
+impl Draft {
+    /// Where a road ends, which way leads on from there, and how high it is.
+    fn end_of(&self, name: &str) -> (Vec2, Vec2, f32) {
+        let way = self.way(name);
+        let last = way.course.at(way.course.length);
+        (last.place, last.ahead, last.height)
+    }
+
+    fn way(&self, name: &str) -> &Way {
+        let index = self.roads.iter().position(|road| road.name == name);
+        &self.network.ways[index.unwrap_or_else(|| panic!("there is no {name}"))]
+    }
+
+    /// Builds a road exactly along a line.
+    fn lay(&mut self, name: &str, kind: RoadKind, width: f32, line: &Line, ends: [Option<f32>; 2]) {
+        let wishes = Wishes {
+            width,
+            clearance: if kind == RoadKind::Highway { 6.5 } else { 3.0 },
+            ..Wishes::of(kind)
+        };
+        let plan = along(&self.land(), &line.places, ends, &wishes).map(|plan| exact(plan, line));
+        self.build(name, kind, plan);
+        let road = self.roads.last_mut().expect("it was just built");
+        road.width = width;
+        if kind == RoadKind::Street {
+            road.wear = 0.3;
+        }
+        self.renew();
+    }
+
+    /// The highway across the bay, on its own pillars, with three ends: at the
+    /// avenue that leads into Denpasar, at the gate of Nusa Dua, and on the
+    /// narrow neck, where an airport will be. In the middle of the bay the
+    /// three legs meet in a triangle of ramps.
+    fn highway(&mut self) {
+        use RoadKind::{Highway, Street};
+        const AVENUE: f32 = 14.0;
+        let width = Highway.width();
+        // It goes on where the avenue ends, first as an avenue.
+        let (place, ahead, height) = self.end_of("Jalan Diponegoro");
+        let approach = Line::from(place, ahead).straight(96.0);
+        self.lay(
+            "Jalan Pelabuhan Benoa",
+            Street,
+            AVENUE,
+            &approach,
+            [Some(height), None],
+        );
+        let (_, _, height) = self.end_of("Jalan Pelabuhan Benoa");
+
+        // Nusa Dua: an avenue runs straight to where its main road begins.
+        let gate = self.way("Jalan Pantai Mengiat").course.at(0.0);
+        let shore = vec2(610.0, 2392.0);
+        let avenue =
+            Line::from(gate.place, shore - gate.place).straight(gate.place.distance(shore));
+        self.lay(
+            "Jalan Tol Nusa Dua",
+            Street,
+            AVENUE,
+            &avenue,
+            [Some(gate.height), None],
+        );
+        let (_, _, landing) = self.end_of("Jalan Tol Nusa Dua");
+
+        // Round a wide bend to the south, across the bay, and round another one
+        // to the shore. The two straight parts are as long as it takes.
+        const WIDE: f32 = 290.0;
+        let south = Vec2::from_angle(88_f32.to_radians());
+        let west = (gate.place - shore).normalize();
+        let first = Line::from(approach.at, approach.ahead).straight(36.0);
+        let first = first.clone().bend(WIDE, first.ahead.angle_to(south));
+        let second = Line::from(Vec2::ZERO, south).bend(WIDE, south.angle_to(west));
+        let rest = shore - first.at - second.at;
+        let long = rest.perp_dot(west) / south.perp_dot(west);
+        let last = south.perp_dot(rest) / south.perp_dot(west);
+        println!(
+            "the highway runs {long:.0} m straight over the bay, and {last:.0} m to the shore"
+        );
+        let main = first
+            .straight(long)
+            .bend(WIDE, south.angle_to(west))
+            .straight(last);
+        self.lay(
+            "Jalan Tol Bali Mandara",
+            Highway,
+            width,
+            &main,
+            [Some(height), Some(landing)],
+        );
+
+        // The third leg begins at a right angle to the road on the neck.
+        let bypass = self.way("Jalan Bypass Ngurah Rai").course.clone();
+        let (from, _) = bypass
+            .nearest(vec2(-340.0, 1850.0))
+            .expect("it has a length");
+        let neck = bypass.at(from);
+        let main = self.way("Jalan Tol Bali Mandara").course.clone();
+        let middle = main
+            .nearest(vec2(1070.0, 1810.0))
+            .expect("it has a length")
+            .0;
+        let ahead = (main.at(middle).place - neck.place).normalize();
+        let avenue = Line::from(neck.place, ahead).straight(118.0);
+        self.lay(
+            "Jalan Bandara Ngurah Rai",
+            Street,
+            AVENUE,
+            &avenue,
+            [Some(neck.height), None],
+        );
+        let (_, _, height) = self.end_of("Jalan Bandara Ngurah Rai");
+
+        // Each ramp is a single bend from the leg into the highway. The further
+        // away it joins, the wider it is.
+        const RAMP: f32 = 188.0;
+        let ramp = |sign: f32| {
+            let mut metres = 0.0;
+            loop {
+                metres += 1.0;
+                let at = main.at(middle + sign * metres);
+                let into = at.ahead * sign;
+                // Where the leg would meet the tangent of the highway.
+                let reach = (at.place - neck.place).perp_dot(into) / ahead.perp_dot(into);
+                let corner = neck.place + ahead * reach;
+                let turn = ahead.angle_to(into);
+                let arm = corner.distance(at.place);
+                let radius = arm / (0.5 * turn.abs()).tan();
+                if radius >= RAMP {
+                    return (reach - arm, radius, turn, at.height);
+                }
+            }
+        };
+        let (split, radius, turn, joined) = ramp(-1.0);
+        let leg = Line::from(avenue.at, ahead)
+            .straight(split - 118.0)
+            .bend(radius, turn);
+        self.lay(
+            "Jalan Tol Ngurah Rai",
+            Highway,
+            width,
+            &leg,
+            [Some(height), Some(joined)],
+        );
+        let (split, radius, turn, joined) = ramp(1.0);
+        let on = neck.place + ahead * split;
+        let leg = &self.way("Jalan Tol Ngurah Rai").course;
+        let height = leg.at(leg.nearest(on).expect("it has a length").0).height;
+        let other = Line::from(on, ahead).bend(radius, turn);
+        self.lay(
+            "Simpang Tol Nusa Dua",
+            Highway,
+            width,
+            &other,
+            [Some(height), Some(joined)],
+        );
+    }
+}
+
 fn at(x: f32, z: f32) -> Gate {
     Gate {
         place: vec2(x, z),
@@ -613,6 +877,18 @@ fn main() {
         falls: Vec::new(),
         network: Network::default(),
     };
+
+    if std::env::args().any(|it| it == "highway") {
+        let built = Scene::island();
+        (draft.rivers, draft.falls) = (built.rivers, built.waterfalls);
+        let kept = built.roads.into_iter();
+        draft.roads = kept
+            .filter(|it| !HIGHWAY.contains(&it.name.as_str()))
+            .collect();
+        draft.renew();
+        draft.highway();
+        return draft.write();
+    }
 
     // Rivers first, so that roads go over them on bridges.
     draft.river(
@@ -765,84 +1041,72 @@ fn main() {
         &[],
     );
 
-    // The highway stands in the bay on its own pillars.
-    let mut wishes = Wishes::of(RoadKind::Highway);
-    wishes.raised = true;
-    wishes.clearance = 6.5;
-    let land = draft.land();
-    let through: Vec<Vec2> = [
-        (560.0, 1330.0),
-        (700.0, 1400.0),
-        (880.0, 1540.0),
-        (1010.0, 1760.0),
-        (1010.0, 2010.0),
-        (870.0, 2220.0),
-        (690.0, 2340.0),
-        (500.0, 2420.0),
-    ]
-    .map(Vec2::from)
-    .to_vec();
-    let plan = direct(&land, &through, &wishes);
-    draft.build("Jalan Tol Bali Mandara", RoadKind::Highway, plan);
-    let end = draft.on("Jalan Tol Bali Mandara", (500.0, 2420.0));
-    draft.connect("Jalan Tol Nusa Dua", Main, [end, nusa_dua[LEFT]], &[]);
+    draft.highway();
+    draft.write();
+}
 
-    let length: f32 = draft.network.ways.iter().map(|way| way.course.length).sum();
-    println!(
-        "{} roads, {:.1} km in all",
-        draft.roads.len(),
-        length / 1000.0
-    );
-    let tidy = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
-    let roads = draft.roads.iter().map(|road| {
-        let points = road.points.iter().map(|point| {
-            let mut numbers = vec![tidy(point.place.x), tidy(point.place.y), tidy(point.height)];
-            if point.bridge {
-                numbers.push(1.0);
-            }
-            json!(numbers)
+impl Draft {
+    /// Writes the file that the island reads.
+    fn write(&self) {
+        let draft = self;
+        let length: f32 = draft.network.ways.iter().map(|way| way.course.length).sum();
+        println!(
+            "{} roads, {:.1} km in all",
+            draft.roads.len(),
+            length / 1000.0
+        );
+        let tidy = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
+        let roads = draft.roads.iter().map(|road| {
+            let points = road.points.iter().map(|point| {
+                let mut numbers =
+                    vec![tidy(point.place.x), tidy(point.place.y), tidy(point.height)];
+                if point.bridge {
+                    numbers.push(1.0);
+                }
+                json!(numbers)
+            });
+            json!({
+                "name": road.name,
+                "kind": road.kind,
+                "width": tidy(road.width),
+                "wear": tidy(road.wear),
+                "points": points.collect::<Vec<Value>>(),
+            })
         });
-        json!({
-            "name": road.name,
-            "kind": road.kind,
-            "width": tidy(road.width),
-            "wear": tidy(road.wear),
-            "points": points.collect::<Vec<Value>>(),
-        })
-    });
-    let rivers = draft.rivers.iter().map(|river| {
-        let points = river
-            .points
-            .iter()
-            .map(|point| json!([tidy(point.place.x), tidy(point.place.y), tidy(point.height)]));
-        json!({
-            "name": river.name,
-            "widths": river.widths.map(tidy),
-            "depth": tidy(river.depth),
-            "points": points.collect::<Vec<Value>>(),
-        })
-    });
-    let falls = draft.falls.iter().map(|fall| {
-        json!({
-            "name": fall.name,
-            "lip": [tidy(fall.lip.x), tidy(fall.lip.y)],
-            "top": tidy(fall.top),
-            "bearing": tidy(fall.bearing),
-            "height": tidy(fall.height),
-            "width": tidy(fall.width),
-            "flow": fall.flow,
-            "turbulence": fall.turbulence,
-        })
-    });
-    // One road on each line, so that changes can be read.
-    let line = |value: Value| value.to_string();
-    let lines = |values: Vec<String>| values.join(",\n");
-    let text = format!(
-        "{{\n\"rivers\": [\n{}\n],\n\"waterfalls\": [\n{}\n],\n\"roads\": [\n{}\n]\n}}\n",
-        lines(rivers.map(line).collect()),
-        lines(falls.map(line).collect()),
-        lines(roads.map(line).collect()),
-    );
-    std::fs::write(FILE, &text).expect("the file can be written");
-    println!("{FILE}: {} KB", text.len() / 1000);
+        let rivers = draft.rivers.iter().map(|river| {
+            let points = river
+                .points
+                .iter()
+                .map(|point| json!([tidy(point.place.x), tidy(point.place.y), tidy(point.height)]));
+            json!({
+                "name": river.name,
+                "widths": river.widths.map(tidy),
+                "depth": tidy(river.depth),
+                "points": points.collect::<Vec<Value>>(),
+            })
+        });
+        let falls = draft.falls.iter().map(|fall| {
+            json!({
+                "name": fall.name,
+                "lip": [tidy(fall.lip.x), tidy(fall.lip.y)],
+                "top": tidy(fall.top),
+                "bearing": tidy(fall.bearing),
+                "height": tidy(fall.height),
+                "width": tidy(fall.width),
+                "flow": fall.flow,
+                "turbulence": fall.turbulence,
+            })
+        });
+        // One road on each line, so that changes can be read.
+        let line = |value: Value| value.to_string();
+        let lines = |values: Vec<String>| values.join(",\n");
+        let text = format!(
+            "{{\n\"rivers\": [\n{}\n],\n\"waterfalls\": [\n{}\n],\n\"roads\": [\n{}\n]\n}}\n",
+            lines(rivers.map(line).collect()),
+            lines(falls.map(line).collect()),
+            lines(roads.map(line).collect()),
+        );
+        std::fs::write(FILE, &text).expect("the file can be written");
+        println!("{FILE}: {} KB", text.len() / 1000);
+    }
 }

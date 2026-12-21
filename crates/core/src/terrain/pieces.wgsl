@@ -10,7 +10,7 @@ struct Piece {
     length: f32,
     // Metres from the beginning of the road to its start.
     before: f32,
-    // Half the width of the road.
+    // Half the width of the road at its start.
     half: f32,
     // At its start and at its end.
     heights: vec2f,
@@ -22,6 +22,9 @@ struct Piece {
     // Where the marks of its road begin.
     marks: u32,
     wear: f32,
+    // How much half its width grows with every metre.
+    widen: f32,
+    pad: f32,
 }
 
 const HIGHWAY = 0u;
@@ -112,6 +115,11 @@ fn camber(across: f32) -> f32 {
     return 0.02 * (sqrt(across * across + 0.25) - 0.5);
 }
 
+// Half the width of a road, so many metres from the start of a piece.
+fn half_at(piece: Piece, along: f32) -> f32 {
+    return piece.half + piece.widen * clamp(along, 0.0, piece.length);
+}
+
 // How far a place lies outside a piece, how far along it, and how far to the
 // right. The last number is 0 if the piece has nothing to say about the place,
 // because another one of the same road lies closer. `ends` are the flags that
@@ -120,7 +128,7 @@ fn reach_of(piece: Piece, place: vec2f, ends: vec2u) -> vec4f {
     const SEAM = 0.01;
     let here = locate(piece, place);
     if here.x >= -SEAM && here.x <= piece.length + SEAM {
-        return vec4f(abs(here.y) - piece.half, here, 1.0);
+        return vec4f(abs(here.y) - half_at(piece, here.x), here, 1.0);
     }
     let end = select(ends.y, ends.x, here.x < 0.0);
     if (piece.flags & end) == 0u {
@@ -129,5 +137,5 @@ fn reach_of(piece: Piece, place: vec2f, ends: vec2u) -> vec4f {
     let along = clamp(here.x, 0.0, piece.length);
     let on = station(piece, along);
     let offset = place - on.xy;
-    return vec4f(length(offset) - piece.half, along, dot(offset, right_of(on.zw)), 1.0);
+    return vec4f(length(offset) - half_at(piece, along), along, dot(offset, right_of(on.zw)), 1.0);
 }

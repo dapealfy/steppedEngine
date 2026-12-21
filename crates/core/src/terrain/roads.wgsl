@@ -142,7 +142,7 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
         if here.w == 0.0 {
             continue;
         }
-        let height = crown(piece, here.y) - camber(min(abs(here.z), piece.half));
+        let height = crown(piece, here.y) - camber(min(abs(here.z), half_at(piece, here.y)));
         // A wide road of the same kind goes first.
         let rank = (3u - (piece.flags & 3u)) * 1000u + u32(piece.half * 10.0);
         var slot = 0u;
@@ -209,7 +209,7 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
             }
             continue;
         }
-        var height = crown(piece, here.y) - camber(min(abs(here.z), piece.half));
+        var height = crown(piece, here.y) - camber(min(abs(here.z), half_at(piece, here.y)));
         let away = max(here.x - flat, 0.0);
         // Slopes begin gently and get steeper, then flare out towards the top.
         let gentle = away * away / (away + 3.0);

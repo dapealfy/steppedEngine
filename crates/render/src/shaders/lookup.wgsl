@@ -102,7 +102,7 @@ fn roads_at(p: vec2f, skip: u32) -> RoadPlace {
     let piece = pieces[leader];
     result.along = piece.before + here_on_leader.x;
     result.across = here_on_leader.y;
-    result.half = piece.half;
+    result.half = half_at(piece, here_on_leader.x);
     result.ahead = station(piece, here_on_leader.x).zw;
     result.grade = grade_at(piece, here_on_leader.x);
     result.wear = piece.wear;

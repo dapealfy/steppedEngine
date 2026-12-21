@@ -86,6 +86,14 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
         }
         default: {
             it = concrete(here);
+            if normal.y > 0.9 {
+                // The rim of a deck that another road runs over belongs to that road.
+                let road = roads_at(in.world.xz, RIVER);
+                if road.edge < -0.05 {
+                    it = road_surface(here, road);
+                    open = 0.95;
+                }
+            }
         }
     }
     let detailed = normalize(normal + it.bump);

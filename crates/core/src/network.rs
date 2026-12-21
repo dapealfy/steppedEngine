@@ -20,7 +20,7 @@ pub struct PackedPiece {
     pub length: f32,
     /// Metres from the beginning of the road.
     pub from: f32,
-    /// Half its width.
+    /// Half its width at its start.
     pub half: f32,
     pub heights: [f32; 2],
     pub grades: [f32; 2],
@@ -30,6 +30,9 @@ pub struct PackedPiece {
     /// Where the marks of its road begin.
     pub marks: u32,
     pub wear: f32,
+    /// How much half its width grows with every metre.
+    pub widen: f32,
+    pub _pad: f32,
 }
 
 impl PackedPiece {
@@ -42,6 +45,11 @@ impl PackedPiece {
     pub const BEFORE_BRIDGE: u32 = 64;
     /// Water, not a road. Its heights are those of the water, and `wear` is its depth.
     pub const RIVER: u32 = 128;
+
+    /// Half its width, so many metres from its start.
+    pub fn half_at(&self, along: f32) -> f32 {
+        self.half + self.widen * along.clamp(0.0, self.length)
+    }
 }
 
 /// A waterfall for the GPU. Matches `Fall` in pieces.wgsl.
@@ -98,12 +106,23 @@ pub mod mark {
     pub const JUNCTION: u32 = 32;
 }
 
+/// Where a road goes on in a wider one, it widens towards that end.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Taper {
+    /// Half the width that it has at the very end.
+    pub half: f32,
+    /// Over so many metres it gets there, or 0 if its width stays the same.
+    pub over: f32,
+}
+
 /// A road of the network.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Way {
     pub id: Id,
     pub kind: RoadKind,
     pub half: f32,
+    /// At its beginning and at its end.
+    pub tapers: [Taper; 2],
     pub course: Course,
     /// Its pieces and its marks among those of all roads.
     pub pieces: Range<usize>,
@@ -112,6 +131,18 @@ pub struct Way {
     pub bridges: Vec<Range<f32>>,
     /// Water, not a road.
     pub river: bool,
+}
+
+impl Way {
+    /// Half its width, so many metres from its beginning.
+    pub fn half_at(&self, along: f32) -> f32 {
+        let ends = [along, self.course.length - along];
+        let wide = self.tapers.iter().zip(ends).map(|(taper, away)| {
+            let near = (1.0 - away / taper.over.max(1e-3)).clamp(0.0, 1.0);
+            self.half + (taper.half - self.half) * near
+        });
+        wide.fold(self.half, f32::max)
+    }
 }
 
 /// Lists which pieces lie near each square of the world. It starts with one
@@ -177,15 +208,20 @@ impl Network {
             size,
             ..Self::default()
         };
-        for road in roads.iter().filter(|road| road.visible) {
-            network.add(road);
+        let shown: Vec<(&Road, Course)> = (roads.iter().filter(|road| road.visible))
+            .map(|road| (road, road.course()))
+            .filter(|(_, course)| course.length >= 0.5)
+            .collect();
+        let tapers = tapers(&shown);
+        for ((road, course), tapers) in shown.into_iter().zip(tapers) {
+            network.add(road, course, tapers);
         }
         for river in rivers.iter().filter(|river| river.visible) {
             network.add_river(river);
         }
         let shown = falls.iter().filter(|fall| fall.visible);
         network.falls = shown.map(PackedFall::new).collect();
-        let halves = |piece: &PackedPiece| piece.half;
+        let halves = |piece: &PackedPiece| piece.half.max(piece.half_at(piece.length));
         network.near = network.tiles(Self::NEAR_TILE, &|it| halves(it) + Self::NEAR_REACH);
         network.wide = network.tiles(Self::WIDE_TILE, &|it| halves(it) + Self::WIDE_REACH);
         network.paint();
@@ -196,12 +232,11 @@ impl Network {
         self.ways.is_empty() && self.falls.is_empty()
     }
 
-    fn add(&mut self, road: &Road) {
-        let course = road.course();
-        if course.length < 0.5 {
-            return;
-        }
+    fn add(&mut self, road: &Road, mut course: Course, tapers: [Taper; 2]) {
         let half = 0.5 * road.width;
+        let [first, last] = tapers;
+        course.cut(first.over);
+        course.cut(course.length - last.over);
         let on_bridge = |piece: &Piece| road.points[piece.span].bridge;
         let mut bridges: Vec<Range<f32>> = Vec::new();
         for piece in course.pieces.iter().filter(|piece| on_bridge(piece)) {
@@ -214,7 +249,21 @@ impl Network {
         let first = self.pieces.len();
         let marks = self.marks.len();
         let last = course.pieces.len() - 1;
-        for (index, piece) in course.pieces.iter().enumerate() {
+        let metres = course.length.ceil() as usize + 1;
+        let way = Way {
+            id: road.id,
+            kind: road.kind,
+            half,
+            tapers,
+            pieces: first..first + course.pieces.len(),
+            marks: marks..marks + metres,
+            course,
+            bridges,
+            river: false,
+        };
+        for (index, piece) in way.course.pieces.iter().enumerate() {
+            let course = &way.course;
+            let (from, to) = (way.half_at(piece.from), way.half_at(piece.from + piece.length));
             let mut flags = road.kind as u32;
             let bridge = on_bridge(piece);
             let beside = |other: usize| !bridge && on_bridge(&course.pieces[other]);
@@ -236,27 +285,19 @@ impl Network {
                 bend: piece.bend,
                 length: piece.length,
                 from: piece.from,
-                half,
+                half: from,
                 heights: piece.heights,
                 grades: piece.grades,
                 way: self.ways.len() as u32,
                 flags,
                 marks: marks as u32,
                 wear: road.wear,
+                widen: (to - from) / piece.length,
+                _pad: 0.0,
             });
         }
-        let metres = course.length.ceil() as usize + 1;
         self.marks.resize(marks + metres, 0);
-        self.ways.push(Way {
-            id: road.id,
-            kind: road.kind,
-            half,
-            course,
-            pieces: first..self.pieces.len(),
-            marks: marks..marks + metres,
-            bridges,
-            river: false,
-        });
+        self.ways.push(way);
     }
 
     fn add_river(&mut self, river: &River) {
@@ -284,6 +325,8 @@ impl Network {
                 flags,
                 marks: self.marks.len() as u32,
                 wear: river.depth,
+                widen: 0.0,
+                _pad: 0.0,
             });
         }
         self.marks.push(0);
@@ -291,6 +334,7 @@ impl Network {
             id: river.id,
             kind: RoadKind::Lane,
             half: 0.5 * river.widths[0].max(river.widths[1]),
+            tapers: Default::default(),
             course,
             pieces: first..self.pieces.len(),
             marks: self.marks.len() - 1..self.marks.len(),
@@ -408,7 +452,8 @@ impl Network {
         self.at_without(place, usize::MAX)
     }
 
-    fn at_without(&self, place: Vec2, left_out: usize) -> Option<Near> {
+    /// The same, as if one of the roads were not there.
+    pub fn at_without(&self, place: Vec2, left_out: usize) -> Option<Near> {
         const NOTHING: (f32, usize, f32, f32) = (f32::MAX, 0, 0.0, 0.0);
         let (mut first, mut second) = (NOTHING, NOTHING);
         for it in self.roads_at(place).filter(|it| it.1 != left_out) {
@@ -569,6 +614,7 @@ impl Network {
             ways.any(|it| {
                 it.id == way.id
                     && it.half == way.half
+                    && it.tapers == way.tapers
                     && it.course == way.course
                     && it.bridges == way.bridges
             })
@@ -620,7 +666,7 @@ fn reach(piece: &Piece, packed: &PackedPiece, place: Vec2) -> Option<(f32, f32, 
     } else if along > piece.length + SEAM {
         along - piece.length
     } else {
-        return Some((across.abs() - packed.half, along, across));
+        return Some((across.abs() - packed.half_at(along), along, across));
     };
     let end = if over < 0.0 {
         PackedPiece::FIRST
@@ -634,7 +680,60 @@ fn reach(piece: &Piece, packed: &PackedPiece, place: Vec2) -> Option<(f32, f32, 
     let distance = on.place.distance(place);
     let side = (place - on.place).dot(on.right());
     let along = along.clamp(0.0, piece.length);
-    Some((distance - packed.half, along, side))
+    Some((distance - packed.half_at(along), along, side))
+}
+
+/// Finds the ends of roads that go on in another road of another width. The
+/// narrower one widens there, over the longer the more it has to.
+fn tapers(roads: &[(&Road, Course)]) -> Vec<[Taper; 2]> {
+    /// How close two ends have to be, and how straight one road goes on in the other.
+    const CLOSE: f32 = 1.0;
+    const STRAIGHT: f32 = -0.94;
+    /// Metres of road for each metre that it gets wider on one side.
+    const LONG: f32 = 13.0;
+    // Where each end lies, and which way leads out of the road there.
+    let ends: Vec<[(Vec2, Vec2); 2]> = roads
+        .iter()
+        .map(|(_, course)| {
+            let (first, last) = (course.at(0.0), course.at(course.length));
+            [(first.place, -first.ahead), (last.place, last.ahead)]
+        })
+        .collect();
+    let widest = |index: usize, end: usize| {
+        let (place, out) = ends[index][end];
+        let others = ends.iter().enumerate().flat_map(|(other, both)| {
+            both.iter()
+                .filter(move |it| it.0.distance(place) < CLOSE && it.1.dot(out) < STRAIGHT)
+                .map(move |it| (other, it.1.dot(out)))
+        });
+        let others = others.filter(|(other, _)| *other != index);
+        let best = others.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        Some(0.5 * roads[best.0].0.width)
+    };
+    let mut result = Vec::with_capacity(roads.len());
+    for (index, (road, course)) in roads.iter().enumerate() {
+        let half = 0.5 * road.width;
+        // Bridges keep their width.
+        let bridge = |piece: &&Piece| road.points[piece.span].bridge;
+        let mut pieces = course.pieces.iter();
+        let before = pieces.find(bridge).map_or(course.length, |it| it.from);
+        let after = course.pieces.iter().rev().find(bridge);
+        let after = after.map_or(course.length, |it| course.length - it.from - it.length);
+        let taper = |end: usize, free: f32| {
+            let wide = widest(index, end).filter(|wide| wide - half > 0.1);
+            let Some(wide) = wide else {
+                return Taper::default();
+            };
+            let over = (LONG * (wide - half)).max(8.0);
+            let over = over.min(0.45 * course.length).min(free - 2.0);
+            if over < 2.0 {
+                return Taper::default();
+            }
+            Taper { half: wide, over }
+        };
+        result.push([taper(0, before), taper(1, after)]);
+    }
+    result
 }
 
 /// Joins two edges with a round corner, if the roads meet at an angle. `angle`

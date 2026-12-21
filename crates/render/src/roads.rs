@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use studio_core::{Gpu, Network};
+use studio_core::{Gpu, Network, PackedPiece};
 use wgpu::util::DeviceExt;
 
 /// What shaders look up to find the roads near a place.
@@ -30,7 +30,11 @@ impl Lists {
         // Without roads, every square of the largest world is empty.
         let squares = (network.size.max(8192.0) / Network::NEAR_TILE) as usize;
         Self {
-            pieces: list("roads", bytemuck::cast_slice(&network.pieces), 64),
+            pieces: list(
+                "roads",
+                bytemuck::cast_slice(&network.pieces),
+                size_of::<PackedPiece>(),
+            ),
             tiles: list(
                 "where roads are",
                 bytemuck::cast_slice(&network.near.words),
