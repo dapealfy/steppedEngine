@@ -568,9 +568,9 @@ impl Scene {
         });
         // Those who built the highway heaped up sand to work from.
         for (seed, x, z, radius, height) in [
-            (21, 974.0, 1822.0, 30.0, 0.2),
-            (22, 902.0, 1762.0, 46.0, 0.6),
-            (23, 1010.0, 1868.0, 24.0, -0.8),
+            (21, 1012.0, 1822.0, 30.0, 0.2),
+            (22, 938.0, 1762.0, 46.0, 0.6),
+            (23, 1048.0, 1868.0, 24.0, -0.8),
         ] {
             scene.push(Layer {
                 blend: Blend::Highest,
