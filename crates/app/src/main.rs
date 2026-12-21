@@ -14,6 +14,7 @@ mod perf;
 mod studio;
 mod tools;
 mod ui;
+mod unity;
 mod window;
 
 use std::process::ExitCode;

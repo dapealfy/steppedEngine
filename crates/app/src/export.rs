@@ -24,15 +24,19 @@ pub enum Kind {
     SplatMaps,
     /// The ground, the roads and the water, as one GLB.
     Meshes,
+    /// A folder for a Unity project's Assets, and the script that builds the
+    /// scene there. See unity.rs.
+    Unity,
 }
 
 impl Kind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::HeightmapPng,
         Self::HeightmapRaw,
         Self::HeightmapExr,
         Self::SplatMaps,
         Self::Meshes,
+        Self::Unity,
     ];
 
     pub fn label(self) -> &'static str {
@@ -42,6 +46,7 @@ impl Kind {
             Self::HeightmapExr => "Heightmap as EXR",
             Self::SplatMaps => "Splat maps",
             Self::Meshes => "Meshes as GLB",
+            Self::Unity => "For Unity",
         }
     }
 }
@@ -118,6 +123,7 @@ pub fn write(
             }
             Ok((paths.to_vec(), note + "."))
         }
+        Kind::Unity => Err("the Unity export is made by the studio".into()),
         Kind::Meshes => {
             let path = file("scene.glb");
             meshes(ground, network, &path).map_err(problem)?;
@@ -372,7 +378,7 @@ mod tests {
         let texels: Vec<[u8; 8]> = (0..513 * 513_u32)
             .map(|it| std::array::from_fn(|channel| (it * 7 + channel as u32 * 31) as u8))
             .collect();
-        for kind in Kind::ALL {
+        for kind in Kind::ALL.into_iter().filter(|it| *it != Kind::Unity) {
             let splat = Some((513, texels.clone()));
             let (files, _) = write(kind, &folder, &scene, &ground, &network, splat).unwrap();
             assert!(

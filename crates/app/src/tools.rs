@@ -125,6 +125,7 @@ impl Desk<'_> {
                         ExportKind::HeightmapExr => export::Kind::HeightmapExr,
                         ExportKind::SplatMaps => export::Kind::SplatMaps,
                         ExportKind::Meshes => export::Kind::Meshes,
+                        ExportKind::Unity => export::Kind::Unity,
                     };
                     let (files, about) = self.studio.export(self.gpu, kind, &project)?;
                     written.push(json!({ "files": files, "about": about }));

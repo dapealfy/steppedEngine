@@ -728,6 +728,10 @@ impl Studio {
         project: &str,
     ) -> Result<(Vec<PathBuf>, String), String> {
         let folder = crate::export::folder(project).ok_or("there is no folder for projects")?;
+        if kind == crate::export::Kind::Unity {
+            let written = self.export_unity(gpu, &folder)?;
+            return Ok((written.files, written.note));
+        }
         self.ground.finish(gpu, self.document.scene());
         let splat = (kind == crate::export::Kind::SplatMaps).then(|| {
             let shares = self.material_shares(gpu);
@@ -781,6 +785,43 @@ impl Studio {
         let traces = Arc::new(Traces { side, values });
         self.traces = Some((revision, traces.clone()));
         traces
+    }
+
+    /// Writes the folder for a Unity project into `assets`, with the camera as
+    /// it is now for a picture to compare.
+    pub fn export_unity(
+        &mut self,
+        gpu: &Gpu,
+        assets: &Path,
+    ) -> Result<crate::unity::Written, String> {
+        let shares = self.material_shares(gpu);
+        let camera = self.view.camera;
+        let target = camera.eye + camera.forward() * 300.0;
+        let splat = crate::unity::Splat {
+            side: shares.side,
+            texels: &shares.texels,
+        };
+        let scene = self.document.scene();
+        let view = (camera.eye, target, camera.fov.to_degrees());
+        let mut written = crate::unity::write(assets, scene, self.ground.heights(), &splat, view)?;
+
+        // A picture from straight above, north at the top, for the game's mini-map.
+        let half = 0.5 * scene.size;
+        let area = studio_mcp::Bounds {
+            west: -half,
+            east: half,
+            north: -half,
+            south: half,
+        };
+        let lowest = self.ground.heights().range().0;
+        self.view.camera = crate::map::camera(&area, lowest);
+        let size = UVec2::splat(2048);
+        let pixels = self.picture(gpu, size, 4);
+        self.view.camera = camera;
+        let path = assets.join(crate::unity::FOLDER).join("minimap.png");
+        crate::export::photo(&path, size, &pixels)?;
+        written.note += " minimap.png shows the world from above, north at the top.";
+        Ok(written)
     }
 
     /// Gathers frames from the camera as it is now into a still as large as

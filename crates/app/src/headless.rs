@@ -29,6 +29,10 @@ pub fn screenshot(shot: &Shot) -> Result<(), Box<dyn Error>> {
         interface(&gpu, &mut studio, shot)
     } else {
         studio.view.camera = camera(shot, &studio, shot.size);
+        if let Some(folder) = &shot.unity {
+            let written = studio.export_unity(&gpu, folder)?;
+            println!("{}", written.note);
+        }
         studio.picture(&gpu, shot.size, shot.frames)
     };
     write_png(&shot.file, shot.size, &pixels)

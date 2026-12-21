@@ -10,7 +10,7 @@ Terrain Studio
 
   terrain-studio [PROJECT]            open the app, with a project folder if there is one
   terrain-studio --screenshot FILE    draw a PNG without opening a window
-      --world valley|island|coast|PROJECT   which example or project folder to draw
+      --world valley|island|coast|lopsided|PROJECT   which example or project folder to draw
       --ui                            include the interface
       --size WIDTHxHEIGHT             in pixels (1600x1000, or 2560x1600 with --ui)
       --eye X,Y,Z                     where the camera stands, in metres
@@ -19,6 +19,7 @@ Terrain Studio
   terrain-studio --bench SECONDS      open the app, fly over the scene, print measurements
       --resolution PERCENT            draw the scene smaller, from 25 to 100
       --frames COUNT                  gather this many frames into a screenshot, for smooth edges
+      --unity FOLDER                  also export the scene for Unity into FOLDER, seen from the same camera
       --world valley|island|coast|PROJECT   which example or project folder to fly over
 
 X points east, Y up and Z south. A height like +20 is measured from the ground.
@@ -41,6 +42,8 @@ pub enum World {
     Valley,
     Island,
     Coast,
+    /// A small world for proving that the Unity export mirrors nothing.
+    Lopsided,
     Project(PathBuf),
 }
 
@@ -50,6 +53,7 @@ impl World {
             Self::Valley => Ok(Scene::valley()),
             Self::Island => Ok(Scene::island()),
             Self::Coast => Ok(Scene::coast()),
+            Self::Lopsided => Ok(crate::unity::lopsided()),
             Self::Project(folder) => project::load(folder),
         }
     }
@@ -76,6 +80,8 @@ pub struct Shot {
     /// Frames gathered into the picture, from a camera that shakes by less
     /// than a pixel.
     pub frames: u32,
+    /// Where to export the scene for Unity as well.
+    pub unity: Option<PathBuf>,
 }
 
 /// A place in the world, whose height may count from the ground there.
@@ -94,6 +100,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
     let (mut resolution, mut world, mut project) = (None, None, None);
     let mut ui = false;
     let mut frames = None;
+    let mut unity = None;
     while let Some(name) = arguments.next() {
         let mut value = || {
             arguments
@@ -111,6 +118,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             "--eye" => eye = Some(spot(&value()?)?),
             "--target" => target = Some(spot(&value()?)?),
             "--sun" => sun = Some(sun_position(&value()?)?),
+            "--unity" => unity = Some(PathBuf::from(value()?)),
             "--frames" => {
                 let count: u32 = value()?
                     .parse()
@@ -136,9 +144,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
             || target.is_some()
             || sun.is_some()
             || frames.is_some()
+            || unity.is_some()
         {
             return Err(
-                "--ui, --size, --eye, --target, --sun and --frames only go with --screenshot"
+                "--ui, --size, --eye, --target, --sun, --frames and --unity only go with --screenshot"
                     .into(),
             );
         }
@@ -169,6 +178,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Str
         target,
         sun,
         frames: frames.unwrap_or(1),
+        unity,
     }))
 }
 
@@ -185,6 +195,7 @@ fn example(text: String) -> World {
         "valley" => World::Valley,
         "island" => World::Island,
         "coast" => World::Coast,
+        "lopsided" => World::Lopsided,
         _ => World::Project(text.into()),
     }
 }
@@ -287,6 +298,7 @@ mod tests {
                 elevation: 5.5,
             }),
             frames: 1,
+            unity: None,
         };
         assert_eq!(
             parse("--screenshot a.png --size 800x600 --eye -1.5,+20,3 --sun 120,5.5"),

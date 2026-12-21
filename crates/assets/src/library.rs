@@ -410,6 +410,14 @@ const SCANNED: [Scanned; 9] = [
     },
 ];
 
+/// Where a scanned asset comes from: the folder of its download, the pieces
+/// of its file that make up each form, and how much they are scaled. Each
+/// piece stands on its own origin. `None` for assets the studio builds itself.
+pub fn scanned(asset: &str) -> Option<(&'static str, &'static [&'static [&'static str]], f32)> {
+    let found = SCANNED.iter().find(|it| it.asset == asset)?;
+    Some((found.source, found.forms, found.scale))
+}
+
 /// Makes every plant and prepares every scan.
 pub fn prepare(
     downloads: &Path,

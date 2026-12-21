@@ -149,6 +149,8 @@ pub enum ExportKind {
     SplatMaps,
     /// The ground, kerbs, bridges and water as one binary glTF.
     Meshes,
+    /// A folder for a Unity project's Assets: terrain tiles, materials, models and the script that builds the scene with Terrain Studio > Build Scene.
+    Unity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]

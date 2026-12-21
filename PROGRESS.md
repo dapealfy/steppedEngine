@@ -2,11 +2,11 @@
 
 The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach is in [PLAN.md](PLAN.md).
 
-**Now:** milestones 5 to 8 and then 3 are done, each on its own branch; `milestone-3` holds all of them. Next comes milestone 4, the Unity export, as the user ordered on 2026-12-21. Nothing is merged into `main` yet: it stands at milestone 2.
+**Now:** milestones 5 to 8, 3 and 4 are done, each on its own branch; `milestone-4` holds all of them. What milestone 4 asks for, terrain, materials, the importer and the orientation test, works in Unity 6.7 with URP. Plants, roads and water, built in the milestones before it, don't go to Unity yet: that is next. Nothing is merged into `main` yet: it stands at milestone 2.
 
 ## Where to continue
 
-1. Milestone 4: the Unity export. `export.rs` already writes heightmaps, the baked splat maps (two pictures of four materials each, the ones the ground is drawn with) and GLB; roads, rivers and waterfalls have to go along as meshes. Installing the Unity Editor and signing in are for the user to do.
+1. The rest of the Unity export, since from milestone 4 on a feature is finished only when it reaches Unity: plants by rules as terrain trees and detail layers, the studio's own models (trees, palms, banana plants) as GLB with their forms, roads with their markings and rivers as meshes, a simple URP water shader and spray, and choosing a Unity project in the app so that the export goes straight into its Assets. `scripts/unity-test.sh` proves each step in a real Unity project.
 2. Run all tests and lint once when a milestone is finished, not after each step (the user's wish). In between, build and look at pictures.
 3. `crates/core/examples/build_timing.rs` holds an uncommitted change of the user's. Leave it alone.
 4. Set `CARGO_INCREMENTAL=0` for tests. Without it `target/` grows by some 3 GB, and the project folder has to stay below 10 GB.
@@ -26,6 +26,7 @@ The brief is [TERRAIN_STUDIO_PROMPT.md](TERRAIN_STUDIO_PROMPT.md), the approach 
 | Download textures and models | `scripts/fetch-assets.py` |
 | Prepare them for the app | `cargo run --release --bin prepare-assets` (`-- plants` or `-- ground` for one part) |
 | All checks | `cargo test --workspace` and `cargo clippy --workspace --all-targets` |
+| Prove the Unity export in a real Unity project | `scripts/unity-test.sh [WORLD] [UNITY PROJECT] [OUTPUT]` |
 
 ## Done
 
@@ -137,6 +138,18 @@ Sculpting brushes, painted masks, lakes, heightmaps, undo, saving with recovery 
 - Plants can follow flow, wear, sediment, moisture and the height above the sea as well.
 - The three starter scenes erode, and have standard materials of a warm or a cool climate. Projects of earlier formats get those when they are opened. The format is 5.
 
+### Milestone 4: the Unity export (2026-12-21)
+
+![The studio on the left and Unity on the right, from the same camera](docs/milestone-4-unity-far.jpg)
+
+![Up close, with the boulder that proves the orientation](docs/milestone-4-unity-near.jpg)
+
+- File → Export → For Unity, the MCP tool `export` with the kind `unity`, and `--unity FOLDER` beside `--screenshot` write a folder, `TerrainStudio`, for a Unity project's Assets. It holds the terrain in tiles of 1025 height samples (four by four on the island, 2 km each), eight material weights for each cell of 1024 a side, a terrain layer for each material with colour, normal and mask maps (metal, occlusion, height, smoothness from roughness), the scanned models that objects use, the sun, fog, the sea, a mini-map from above, a manifest, and the editor script.
+- The script, `crates/app/unity/TerrainStudioImporter.cs`, builds everything under one object with Terrain Studio > Build Scene. Building again replaces only that object and its own Generated folder. Without glTFast it installs it first and then carries on. Rocks get colliders.
+- Unity is left-handed with Z to the north. Places and turns are converted in one place, `unity.rs`. glTFast turns glTF's X round on its own, which makes the turn of a model half a turn about the vertical; Unity measured it so.
+- The orientation test: `scripts/unity-test.sh` exports a lopsided world, a ridge and a peak in the north-east and a boulder turned 35° and tilted in its corner, builds it in a Unity project with URP in batch mode, and compares. Every height matches the studio's to the centimetre, and the boulder's box to within 5 cm: it lands in the same spot, facing the same way, on terrain that isn't mirrored.
+- Unity 6000.7.1f1 was installed and licensed already, so nothing waited for the user. The test project is made from the Editor's own URP template; glTFast came from Unity's registry, a few MB.
+
 ## Measurements
 
 Release build, default window (2560×1600 pixels), camera moving throughout.
@@ -165,6 +178,9 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 
 ## Known problems
 
+- In Unity each material has one scale, and its terrain repeats textures in a grid. A few hundred metres away the ground shows its average colour, where the studio blends a second, larger scan; up close the repetition shows. A terrain shader of our own with two scales and broken-up tiling would close the gap.
+- The Unity export doesn't carry plants by rules, the studio's own models (trees, palms, banana plants), roads, rivers or waterfalls yet; its note lists what was left out. The sea in Unity is a plain glossy plane, and the scene's own directional light, if it has one, is left alone beside ours.
+- The textures for Unity come from the downloads in the repository, so the app bundle can't export them yet.
 - Clouds cost 3.4 ms a frame at 1600×1248, because their shadow is worked out anew for every pixel. Working it out once a frame into a map would save most of that.
 - Water that reaches a closed hollow stays there in the erosion, so streams drain at most about half a square kilometre. The large rivers are rivers of their own. Filling hollows for the water's way would give longer streams and deeper valleys.
 - Erosion runs all over again when anything below it changes. While sculpting below it, the draft shows a quick erosion; the full one follows a second or two after the stroke.

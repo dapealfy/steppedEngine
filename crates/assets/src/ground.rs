@@ -229,6 +229,73 @@ pub fn prepare(downloads: &Path, to: &Path, mut tell: impl FnMut(&str)) -> Resul
     })
 }
 
+/// The files of a terrain layer for Unity, and how many metres it covers.
+pub struct UnityLayer {
+    pub colour: String,
+    pub normal: String,
+    pub mask: String,
+    pub metres: f32,
+}
+
+/// Writes one of the natural materials into a folder as Unity's terrain reads
+/// it: the colours the studio shows, normals the way they were downloaded, and
+/// a mask with metal, occlusion, height and smoothness. Names begin with `name`.
+pub fn unity_layer(
+    downloads: &Path,
+    index: usize,
+    folder: &Path,
+    name: &str,
+) -> Result<UnityLayer, String> {
+    let material = &MATERIALS[index];
+    let source = downloads.join(material.near.source);
+    let [colours, _] = textures(&source, material)?;
+    let open = Image::read(&source.join("arm.jpg"))?;
+    let (colour, normal, mask) = (
+        format!("{name}_colour.png"),
+        format!("{name}_normal.jpg"),
+        format!("{name}_mask.png"),
+    );
+    let rgb: Vec<u8> = colours.pixels.iter().flat_map(|it| [it[0], it[1], it[2]]).collect();
+    write_png(&folder.join(&colour), colours.width, colours.height, png::ColorType::Rgb, &rgb)?;
+    std::fs::copy(source.join("nor_gl.jpg"), folder.join(&normal))
+        .map_err(|error| format!("{}: {error}", source.display()))?;
+    // Half as fine is plenty for these: metal, occlusion, height, smoothness.
+    let packed = Image {
+        pixels: colours
+            .pixels
+            .iter()
+            .zip(&open.pixels)
+            .map(|(colour, open)| [0, open[0], colour[3], 255 - open[1]])
+            .collect(),
+        ..colours
+    };
+    let half = packed.halved(Content::Numbers);
+    let rgba: Vec<u8> = half.pixels.iter().flatten().copied().collect();
+    write_png(&folder.join(&mask), half.width, half.height, png::ColorType::Rgba, &rgba)?;
+    Ok(UnityLayer {
+        colour,
+        normal,
+        mask,
+        metres: material.near.metres,
+    })
+}
+
+fn write_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    colour: png::ColorType,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let problem = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    let file = std::fs::File::create(path).map_err(|error| problem(&error))?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(colour);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|error| problem(&error))?;
+    writer.write_image_data(bytes).map_err(|error| problem(&error))
+}
+
 /// Colours with the height in alpha, and normals.
 fn textures(folder: &Path, material: &Material) -> Result<[Image; 2], String> {
     let wanted = material.colour;
