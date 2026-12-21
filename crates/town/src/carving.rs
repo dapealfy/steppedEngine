@@ -231,21 +231,26 @@ impl Kit<'_> {
             }
             return tall;
         }
-        let tiers = if self.sees(0.15) { 3 } else { 2 };
+        let tiers = if self.near() { 4 } else { 2 };
+        let shrink = if tiers == 4 { 0.74 } else { 0.6 };
         let mut low = 0.0;
-        let mut size = 0.86;
-        let mut high = tall * 0.42;
+        let mut size = 0.88;
+        let mut high = tall * if tiers == 4 { 0.27 } else { 0.42 };
         for tier in 0..tiers {
             let outline = Outline::rectangle(half * size);
             let unit = half.min_element() * 2.0 * size;
             let step = |height: f32, grow: f32, paint: Paint| Step { height, grow: grow * unit, paint };
             let steps = [
-                step(0.0, 0.0, body),
-                step(high * 0.45, 0.0, trim),
-                step(high * 0.45, 0.10, trim),
-                step(high * 0.7, 0.10, trim),
-                step(high * 0.7, 0.16, trim),
-                step(high, 0.12, trim),
+                step(0.0, 0.06, trim),
+                step(high * 0.14, 0.06, trim),
+                step(high * 0.14, 0.0, body),
+                step(high * 0.48, 0.0, trim),
+                step(high * 0.48, 0.07, trim),
+                step(high * 0.62, 0.07, trim),
+                step(high * 0.62, 0.15, trim),
+                step(high * 0.80, 0.15, trim),
+                step(high * 0.80, 0.21, trim),
+                step(high, 0.18, trim),
             ];
             let foot = foot + Vec3::Y * low;
             self.stack(foot, &outline, &steps, [0.8, 1.0]);
@@ -254,16 +259,21 @@ impl Kit<'_> {
                 let mut kit = self.little();
                 for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                     let at = foot + vec3(reach.x * sx, high, reach.y * sz);
-                    kit.leaf(at, vec2(sx, sz).normalize(), 0.34 * unit.min(0.8), trim);
+                    kit.leaf(at, vec2(sx, sz).normalize(), (0.42 * unit).min(0.9 * high), trim);
+                }
+                for z in [-1.0, 1.0] {
+                    // One in the middle of each long side, where the eye goes first.
+                    let at = foot + vec3(0.0, high * 0.7, reach.y * z);
+                    kit.leaf(at, vec2(0.0, z), (0.55 * unit).min(high), trim);
                 }
             }
             low += high;
             if tier + 1 < tiers {
-                size *= 0.68;
-                high *= 0.72;
+                size *= shrink;
+                high *= 0.80;
             }
         }
-        let point = tall * 0.38;
+        let point = tall * 0.30;
         self.finial(foot + Vec3::Y * low, point, trim);
         low + point
     }

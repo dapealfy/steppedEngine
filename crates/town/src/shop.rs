@@ -96,12 +96,62 @@ impl Kit<'_> {
             let x = dice.range(0.3, 0.6);
             let (from, to) = (x0 + (x1 - x0) * x * 0.5, x0 + (x1 - x0) * (x * 0.5 + 0.42));
             kit.block_shaded(vec3(from, floor, z0 + 0.7), vec3(to, floor + 0.95, z0 + 1.25), wood, [0.35, 0.55], false);
-            // Sacks, boxes and crates in front.
-            for _ in 0..5 {
-                let at = vec3(dice.range(x0 + 0.4, x1 - 0.4), floor, dice.range(z0 + 0.25, z0 + 0.6));
-                let size = vec3(dice.range(0.3, 0.5), dice.range(0.2, 0.55), dice.range(0.3, 0.45));
-                let colour = dice.pick(&[[176, 134, 88], [44, 92, 150], [196, 52, 44], [214, 196, 150], [52, 116, 74]]);
-                kit.post(at, size, Paint::new(look::PAINT, colour).with([30, 0, 0]));
+            kit.goods([x0 + 0.3, z0 + 0.2, x1 - 0.3, z0 + 0.55], floor, 5, dice);
+        }
+    }
+
+    /// What a shop puts out in front: crates, sacks, cartons, racks and drums of water.
+    pub fn goods(&mut self, [x0, z0, x1, z1]: [f32; 4], floor: f32, count: usize, dice: &mut Dice) {
+        let mut kit = self.little();
+        let wide = (x1 - x0) / count as f32;
+        for one in 0..count {
+            if dice.chance(0.2) {
+                continue;
+            }
+            let x = x0 + wide * (one as f32 + dice.range(0.3, 0.7));
+            let foot = vec3(x, floor, dice.range(z0, z1));
+            match dice.below(6) {
+                0 | 1 => {
+                    // Crates with fruit in them, one on top of the other.
+                    let crate_paint = dice.pick(&[Paint::new(look::WOOD, [150, 116, 78]), Paint::new(look::PAINT, [58, 92, 128]).with([50, 0, 0]), Paint::new(look::PAINT, [128, 60, 48]).with([50, 0, 0])]);
+                    let fruit = dice.pick(&[[190, 130, 40], [120, 140, 50], [160, 50, 40], [196, 176, 90]]);
+                    for level in 0..1 + dice.below(3) {
+                        let foot = foot + Vec3::Y * 0.27 * level as f32;
+                        kit.post(foot, vec3(0.5, 0.25, 0.34), crate_paint);
+                        kit.post(foot + Vec3::Y * 0.22, vec3(0.44, 0.06, 0.28), Paint::new(look::PARAS, fruit).aged(0.2));
+                    }
+                }
+                2 => {
+                    // Sacks of rice.
+                    for level in 0..2 + dice.below(3) {
+                        let foot = foot + Vec3::Y * 0.13 * level as f32;
+                        let turn = 0.03 * (level % 2) as f32;
+                        kit.post(foot + vec3(turn, 0.0, -turn), vec3(0.62, 0.13, 0.36), Paint::new(look::PARAS, [206, 198, 176]).aged(0.15));
+                    }
+                }
+                3 => {
+                    // Cartons.
+                    for level in 0..1 + dice.below(4) {
+                        let size = vec3(dice.range(0.36, 0.46), 0.26, dice.range(0.28, 0.34));
+                        kit.post(foot + Vec3::Y * 0.26 * level as f32, size, Paint::new(look::PARAS, [164, 126, 88]).aged(0.1));
+                    }
+                }
+                4 => {
+                    // A rack.
+                    let half = 0.4;
+                    let tall = dice.range(1.1, 1.5);
+                    let shift = dice.unit();
+                    let front = foot.z - 0.14;
+                    kit.picture(vec2(x - half, front), vec2(x + half, front), floor + 0.08, floor + tall, [shift, 0.0, shift + 0.42, 0.625], Paint::new(look::SHELVES, [255; 3]));
+                    kit.block(vec3(x - half, floor, front + 0.01), vec3(x + half, floor + tall + 0.03, foot.z + 0.14), Paint::new(look::PAINT, [170, 172, 170]).with([80, 0, 0]));
+                }
+                _ => {
+                    let blue = Paint::new(look::PAINT, [86, 140, 176]).with([140, 0, 0]);
+                    for drum in 0..2 {
+                        let foot = foot + vec3(0.29 * drum as f32 - 0.14, 0.0, 0.0);
+                        kit.lathe(foot, &[(0.13, 0.0), (0.135, 0.3), (0.09, 0.37), (0.03, 0.41), (0.03, 0.46), (0.0, 0.46)], 9, blue);
+                    }
+                }
             }
         }
     }
@@ -125,7 +175,6 @@ impl Kit<'_> {
         if cloth && self.sees(0.22) {
             let (c, d) = (vec2(c.x, c.z), vec2(d.x, d.z));
             self.upright(c, d, high - drop - 0.24, high - drop, [0.8, 0.9], paint);
-            self.upright(d, c, high - drop - 0.24, high - drop, [0.6, 0.7], paint.shaded(0.8));
         }
         let steel = Paint::new(look::PAINT, [80, 80, 82]).with([70, 0, 0]);
         let mut kit = self.little();
@@ -181,8 +230,11 @@ pub fn shophouses(kit: &mut Kit<'_>, lot: &Lot) {
     let shared = Style::new(&dice.fork(1), &lot.manner, plan.chance(lot.manner.tradition));
     let most = lot.manner.floors.round().clamp(2.0, 4.0) as u32;
     let common = 2 + u32::from(most > 2 && plan.chance(0.5 * lot.manner.urban + 0.1));
-    let deep = plan.range(9.0, 12.0).min(depth - 1.5);
-    let z0 = 0.35;
+    // As many steps as it takes from the street up to the shops.
+    let drop = lot.street - lot.level;
+    let steps = ((-drop + 0.08) / 0.17).round().max(1.0);
+    let z0 = 0.35 + 0.28 * (steps - 1.0);
+    let deep = plan.range(9.0, 12.0).min(depth - z0 - 1.2);
     let ground_high = plan.range(3.3, 3.8);
     let upper_high = plan.range(3.0, 3.3);
     let mut left = 0;
@@ -198,11 +250,31 @@ pub fn shophouses(kit: &mut Kit<'_>, lot: &Lot) {
         left += count;
     }
     kit.way_in(-half, half);
-    let drop = lot.street - lot.level;
     if kit.sees(0.4) {
-        // One step up along all of them.
-        let step = Paint::new(look::FLOOR, [170, 164, 152]);
-        kit.block(vec3(-half, drop - 0.4, -0.15), vec3(half, 0.08, z0 + 0.02), step);
+        let paint = Paint::new(look::FLOOR, [170, 164, 152]);
+        let rise = (0.08 - drop) / steps;
+        for step in 0..steps as usize {
+            let front = -0.15 + 0.28 * step as f32;
+            kit.block(vec3(-half, drop - 0.4, front), vec3(half, drop + rise * (step + 1) as f32, z0 + 0.02), paint);
+        }
+    }
+    if !lot.inner {
+        // Customers park on the pavement, wherever there is a gap.
+        let mut parked = dice.fork(31);
+        let mut x = -half + parked.range(0.3, 2.0);
+        while x < half - 1.6 {
+            let count = 1 + parked.below(4);
+            let wide = 0.72 * count as f32;
+            if x + wide < half - 0.3 && parked.chance(0.35 + 0.35 * lot.manner.urban) {
+                let turn = parked.sign() * parked.range(0.0, 0.5);
+                kit.scooters(vec3(x, drop, -0.98), vec3(x + wide, drop, -0.98), count, turn, &mut parked);
+            }
+            x += wide + parked.range(1.2, 4.0);
+        }
+        if parked.chance(0.22) {
+            let sign = parked.pick(&[16, 34, 17, 33]);
+            kit.food_cart(vec3(parked.range(-half + 1.2, half - 1.2), drop, -0.75), 0.0, sign, &mut parked);
+        }
     }
     if depth - z0 - deep > 1.6 {
         let mut back = dice.fork(7);
@@ -244,6 +316,7 @@ fn block_of_shops(
     let wall = style.wall;
     let top = floor + ground_high + upper_high * (floors - 1) as f32;
     let mut plan = dice.fork(5);
+    let mut last_sign = usize::MAX;
     let ornate = plan.chance(0.3 + 0.6 * lot.manner.tradition);
     // Shops: a pier on each side, and between them whatever the shop has.
     for unit in 0..units {
@@ -272,8 +345,14 @@ fn block_of_shops(
             }
             // Half shut.
             3 => {
-                let up = shop.range(0.3, 0.6);
-                kit.wall(&front, &[Opening::new(0.5 * span, span, 0.0, head - floor, Fill::Shutter(paint, up))]);
+                let up = shop.range(0.35, 0.62);
+                if kit.sees(0.3) {
+                    kit.stocked(inside, floor, head, &mut shop);
+                    let edge = floor + (head - floor) * up;
+                    kit.picture(front.from, front.to, edge, head, [0.0, 0.0, span, head - edge], paint);
+                } else {
+                    kit.wall(&front, &[Opening::new(0.5 * span, span, 0.0, head - floor, Fill::Shutter(paint, up))]);
+                }
             }
             // Windows and a glass door.
             _ => {
@@ -290,7 +369,11 @@ fn block_of_shops(
             1 => &GOODS,
             _ => &SERVICES,
         };
-        let sign = shop.pick(kinds);
+        let mut sign = shop.pick(kinds);
+        while sign == last_sign {
+            sign = shop.pick(kinds);
+        }
+        last_sign = sign;
         let size = (span * shop.range(0.78, 1.0)).min((sign_high - 0.1) * 4.0);
         if shop.chance(0.9) {
             kit.sign(vec3(0.5 * (a + b), head + 0.5 * sign_high, z), size, sign, false);
@@ -305,11 +388,7 @@ fn block_of_shops(
         }
         if state == 1 && kit.near() {
             // What does not fit inside stands on the pavement.
-            for _ in 0..3 {
-                let at = vec3(shop.range(clear[0] + 0.3, clear[1] - 0.3), 0.08, z0 - shop.range(0.05, 0.25));
-                let colour = shop.pick(&[[196, 52, 44], [44, 92, 150], [214, 170, 60], [230, 226, 214]]);
-                kit.little().post(at, vec3(shop.range(0.3, 0.6), shop.range(0.4, 1.1), 0.32), Paint::new(look::PAINT, colour).with([70, 0, 0]));
-            }
+            kit.goods([clear[0] + 0.2, z0 - 0.3, clear[1] - 0.2, z0 - 0.02], 0.08, 4, &mut shop);
         }
     }
     for pier in 0..=units {
@@ -355,9 +434,7 @@ fn block_of_shops(
                         let colour = rooms.pick(&[[214, 210, 200], [60, 90, 140], [180, 60, 60], [90, 130, 100], [220, 180, 90], [50, 50, 56]]);
                         let cloth = Paint::new(look::CLOTH, colour);
                         let drop = rooms.range(0.5, 0.85);
-                        for (p, q) in [(vec2(x, z0 + 0.5), vec2(x + 0.5, z0 + 0.5)), (vec2(x + 0.5, z0 + 0.5), vec2(x, z0 + 0.5))] {
-                            wash.upright(p, q, y - drop, y, [0.6, 0.7], cloth);
-                        }
+                        wash.upright(vec2(x, z0 + 0.5), vec2(x + 0.5, z0 + 0.5), y - drop, y, [0.6, 0.7], cloth);
                     }
                 }
             } else if rooms.chance(0.6) {
@@ -386,9 +463,37 @@ fn block_of_shops(
         .map(|it| Opening::new((it as f32 + 0.5) * wide, 0.9, ground_high + 0.9, 1.1, Fill::Window { frame: style.frame, panes: [2, 1] }))
         .collect();
     let shade = Shade { ground: Some(floor), eaves: None };
-    kit.wall(&Wall { from: vec2(x1, z0), to: vec2(x1, z1), low: -0.3, high: top, paint: plain, shade, thick: 0.1 }, &[]);
     kit.wall(&Wall { from: vec2(x1, z1), to: vec2(x0, z1), low: 0.0, high: top, paint: plain, shade, thick: 0.1 }, &rows);
-    kit.wall(&Wall { from: vec2(x0, z1), to: vec2(x0, z0), low: -0.3, high: top, paint: plain, shade, thick: 0.1 }, &[]);
+    // The walls at both ends of the row can be seen from far away. Some have
+    // windows, others carry a painted advertisement.
+    let end = 0.5 * lot.width - 0.1;
+    let deep = z1 - z0;
+    for (side, from, to) in [(1.0, vec2(x1, z0), vec2(x1, z1)), (-1.0, vec2(x0, z1), vec2(x0, z0))] {
+        let wall = Wall { from, to, low: -0.3, high: top, paint: plain, shade, thick: 0.1 };
+        let outer = if side > 0.0 { x1 > end } else { x0 < -end };
+        let mut some = dice.fork(if side > 0.0 { 41 } else { 42 });
+        let mut windows = Vec::new();
+        let kind = some.below(5);
+        if outer && kind < 3 {
+            for level in 1..floors {
+                let sill = 0.3 + floor + ground_high + upper_high * (level - 1) as f32 + 1.0;
+                let count = 2 + some.below(2);
+                for one in 0..count {
+                    let at = deep * (one as f32 + 0.5) / count as f32;
+                    windows.push(Opening::new(at, 1.0, sill, 1.2, Fill::Window { frame: style.frame, panes: [2, 1] }));
+                }
+            }
+        }
+        kit.wall(&wall, &windows);
+        if outer && kind >= 3 && kit.sees(1.2) {
+            let sign = some.pick(&[1, 6, 8, 14, 19, 25, 26, 36]);
+            let size = (deep * some.range(0.6, 0.85)).min(8.0);
+            let y = floor + ground_high + 0.5 * (top - floor - ground_high) - 0.1;
+            let turn = if side > 0.0 { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
+            let x = if side > 0.0 { x1 } else { x0 };
+            kit.at(vec3(x, y, 0.5 * (z0 + z1)), turn).sign(Vec3::ZERO, size, sign, false);
+        }
+    }
 
     // A hipped roof with its ornaments, or a flat one behind a crowned parapet.
     if plan.chance(0.55) {
@@ -529,6 +634,12 @@ pub fn warung(kit: &mut Kit<'_>, lot: &Lot) {
         }
     }
     kit.hook(vec3(x0 + 0.2, top + 0.1, z0 - 0.4));
+    if !lot.inner {
+        let mut parked = dice.fork(31);
+        let count = parked.below(4);
+        let drop = lot.street - lot.level;
+        kit.scooters(vec3(x0 + 0.5, drop, -0.95), vec3(x0 + 0.5 + 0.75 * count as f32, drop, -0.95), count, 0.2, &mut parked);
+    }
     let mut green = dice.fork(6);
     garden(kit, &mut green, [-half + 0.8, z1 + 0.8, half - 0.8, depth - 0.8], 4);
 }
@@ -598,6 +709,10 @@ pub fn mini_mart(kit: &mut Kit<'_>, lot: &Lot) {
     for one in 0..3 {
         kit.at(vec3(x1, 0.4 + 0.9 * one as f32, z0 + 2.0), -std::f32::consts::FRAC_PI_2).cooler(Vec3::ZERO);
     }
+    let mut parked = dice.fork(31);
+    let count = 3 + parked.below(6);
+    let from = x0 + 1.4;
+    kit.scooters(vec3(from, 0.0, z0 - 2.6), vec3((from + 0.75 * count as f32).min(x1 - 2.0), 0.0, z0 - 2.6), count, 0.0, &mut parked);
     kit.hook(vec3(x1, top - 0.2, z0));
     let mut green = dice.fork(6);
     garden(kit, &mut green, [half - 0.7, 1.0, half - 0.5, z0 - 1.0], 2);
@@ -704,6 +819,9 @@ pub fn guesthouse(kit: &mut Kit<'_>, lot: &Lot) {
     });
     kit.hook(vec3(x1 - 0.2, top - 0.4, z0 - 0.05));
     let mut extras = dice.fork(8);
+    let count = 2 + extras.below(4);
+    let along = vec3(-half + 0.9, 0.0, z0 - 1.4);
+    kit.scooters(along, along + vec3(0.8 * count as f32, 0.0, 0.0), count, 0.1, &mut extras);
     kit.at(vec3(half - 1.4, 0.0, 1.9), 0.0).shrine(&mut dice.fork(9), masonry, 0.95, true);
     let z = z0 + deep;
     if depth - z > 4.5 {
@@ -808,6 +926,9 @@ pub fn office(kit: &mut Kit<'_>, lot: &Lot) {
     let sign = plan.pick(&[21, 25, 20, 2, 29, 24, 21]);
     kit.sign(vec3(0.0, floor + first + 0.55, z0 - 0.42), 4.6, sign, false);
     let mut extras = dice.fork(8);
+    let count = 4 + extras.below(6);
+    let along = vec3(-half + 0.8, 0.0, z0 - 2.0);
+    kit.scooters(along, along + vec3((0.75 * count as f32).min(half - 2.0), 0.0, 0.0), count, 0.0, &mut extras);
     if kit.sees(0.5) {
         // A flag in front.
         let steel = Paint::new(look::PAINT, [196, 198, 200]).with([120, 0, 0]);
@@ -815,9 +936,7 @@ pub fn office(kit: &mut Kit<'_>, lot: &Lot) {
         kit.tube(&[foot, foot + Vec3::Y * 7.5], &[0.05, 0.03], 6, steel);
         for (y, colour) in [(7.0, [186, 24, 30]), (6.6, [236, 234, 228])] {
             let cloth = Paint::new(look::CLOTH, colour);
-            for (a, b) in [(vec2(0.03, 1.8), vec2(1.25, 1.95)), (vec2(1.25, 1.95), vec2(0.03, 1.8))] {
-                kit.upright(a, b, y - 0.4, y, [0.95; 2], cloth);
-            }
+            kit.upright(vec2(0.03, 1.8), vec2(1.25, 1.95), y - 0.4, y, [0.95; 2], cloth);
         }
     }
     kit.at(vec3(half - 1.5, 0.0, 2.6), 0.0).shrine(&mut dice.fork(9), masonry, 1.1, true);
@@ -833,7 +952,7 @@ pub fn cafe(kit: &mut Kit<'_>, lot: &Lot) {
     let mut plan = dice.fork(2);
     let mut style = Style::new(&dice.fork(1), &lot.manner, true);
     if plan.chance(0.65) {
-        style.roof = Paint::new(look::THATCH, plan.pick(&[[152, 130, 96], [128, 112, 88]])).aged(0.5);
+        style.roof = Paint::new(look::THATCH, plan.pick(&[[130, 111, 82], [112, 99, 78]])).aged(0.5);
         style.ridge = style.roof.shaded(0.8);
     }
     let thatched = style.roof.look == look::THATCH;

@@ -278,9 +278,21 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
         let texel = textureSampleGrad(town_colours, scan_sampler, uv, paper, ux / skin.y, uy / skin.y);
         height = texel.a;
         let rubbed = select(1.0, 0.55 + 0.45 * age, look == PLASTERED || look == PARAS);
-        it.colour = tint * mix(vec3f(1.0), texel.rgb * 2.0, rubbed);
+        var pattern = texel.rgb * 2.0;
+        if look == FLOOR_TILES {
+            // Tiles come in other colours than those that were scanned.
+            pattern = vec3f(dot(pattern, vec3f(0.33)));
+        }
+        it.colour = tint * mix(vec3f(1.0), pattern, rubbed);
         if look == SHELVES {
             it.colour = texel.rgb;
+        } else if look == THATCH {
+            // It lies in courses, and each one's edge throws a little shadow.
+            let ragged = 0.35 * patches(in.uv * vec2f(5.0, 1.0)) + 0.25 * patches(in.uv * vec2f(17.0, 2.0));
+            let course = fract(in.uv.y / 0.34 + ragged);
+            let blur = smoothstep(0.06, 0.25, pixel);
+            it.colour *= mix(mix(0.62, 1.12, smoothstep(0.0, 0.35, course)) * (1.0 - 0.25 * smoothstep(0.9, 1.0, course)), 0.94, blur);
+            it.colour *= 0.78 + 0.44 * patches(in.uv * vec2f(2.3, 0.35) + 4.0);
         }
         if close > 0.0 {
             let relief = textureSampleGrad(town_normals, scan_sampler, uv, paper, ux / skin.y, uy / skin.y).xy * 2.0 - 1.0;
@@ -354,7 +366,7 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
         seen += light.sun * through * max(dot(-detailed, frame.sun), 0.0) * 0.6 * sun_reaches(in.world, normal);
     }
     if look == INSIDE {
-        seen = tint * 0.035 * surroundings(normal, 0.5) / PI;
+        seen = tint * 0.2 * surroundings(normal, 0.5) / PI;
     }
     seen += it.glow * dot(light.ground.rgb + skylight(vec3f(0.0, 1.0, 0.0)), vec3f(0.33)) * 0.6;
     let clip = frame.view_projection * vec4f(in.world, 1.0);

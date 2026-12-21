@@ -639,7 +639,7 @@ mod tests {
             for corner in lot.corners() {
                 assert!(network.at(corner).is_none_or(|near| near.edge > 1.5));
             }
-            assert!(lot.level >= 10.0 && lot.low == 10.0);
+            assert!(lot.level >= 10.0 && (lot.low - 10.0).abs() < 1e-3);
         }
         // Some stand at the street, others at alleys behind them.
         assert!(lots.iter().any(|it| it.inner) && lots.iter().any(|it| !it.inner));

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Blend, Building, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake,
-    Layer, LayerKind, Lines, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object,
+    Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object,
     Planting, Plateau, Ridge, River, RiverPoint, Road, RoadKind, RoadPoint, Share, Tile, Town,
     Waterfall,
 };
@@ -696,12 +696,6 @@ impl Scene {
             let id = self.next_id();
             self.roads.push(Road {
                 id,
-                // Only wires for the lamps climb to the crater lake.
-                lines: if it.name == "Jalan Danau Batur" {
-                    Lines::Power
-                } else {
-                    Lines::usual(it.kind)
-                },
                 name: it.name,
                 width: it.width,
                 wear: it.wear,

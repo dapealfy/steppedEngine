@@ -6,7 +6,7 @@ use glam::{Vec2, Vec3, vec3};
 use studio_core::{RoadKind, right_of};
 
 use crate::dice::Dice;
-use crate::layout::{Land, Taken, town_at};
+use crate::layout::{Land, Lot, Taken, town_at};
 use crate::mesh::{Facts, Kit, Paint, look};
 
 /// A cable that hangs between two places.
@@ -18,6 +18,15 @@ pub struct Cable {
     pub sag: f32,
     pub radius: f32,
     pub kind: CableKind,
+    /// The lot that it connects, and with what.
+    pub serves: Option<(u32, Service)>,
+}
+
+/// What a house gets from a cable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    Power,
+    Telecom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +63,8 @@ pub struct Pole {
     /// It carries a lamp, or a transformer.
     pub lamp: bool,
     pub transformer: bool,
+    /// It stands in an alley, and carries electricity as well.
+    pub alley: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +136,8 @@ pub fn lines(scene: &studio_core::Scene, land: &Land<'_>, taken: &Taken, facts: 
         }
     }
     made.join();
-    made.houses(taken, facts);
+    made.tangle();
+    made.houses(land, taken, facts);
     made
 }
 
@@ -180,8 +192,9 @@ impl Lines {
             if way.bridges.iter().any(|it| it.start - 1.0 < along && along < it.end + 1.0) {
                 return false;
             }
-            let clear = land.network.at_without(place, index);
-            if clear.is_some_and(|near| near.edge < 0.35) || land.network.river_within(place, 0.5) {
+            // Where streets meet, the edge runs around the corner.
+            let near = land.network.at(place);
+            if near.is_some_and(|near| near.edge < 0.3) || land.network.river_within(place, 0.5) {
                 return false;
             }
             !gates.block(place)
@@ -248,6 +261,7 @@ impl Lines {
                 mess,
                 lamp: town.is_some(),
                 transformer: high && town.is_some() && number % 6 == 3,
+                alley: false,
             };
             if let Some(last) = last {
                 self.span_power(&last, &pole, &mut dice);
@@ -265,16 +279,16 @@ impl Lines {
         if a.kind == PoleKind::High && b.kind == PoleKind::High {
             for (from, to) in a.wires().into_iter().zip(b.wires()) {
                 let sag = long * long * 0.00042 * dice.range(0.85, 1.25);
-                self.cables.push(Cable { from, to, sag, radius: 0.009, kind: CableKind::Wire });
+                self.cables.push(Cable { from, to, sag, radius: 0.009, kind: CableKind::Wire, serves: None });
             }
         }
         let sag = long * long * 0.0006 * dice.range(0.85, 1.4) + 0.1;
-        self.cables.push(Cable { from: a.bundle(), to: b.bundle(), sag, radius: 0.024, kind: CableKind::Rubber });
+        self.cables.push(Cable { from: a.bundle(), to: b.bundle(), sag, radius: 0.024, kind: CableKind::Rubber, serves: None });
         // In a messy town more bundles were added over the years.
         for extra in 0..(dice.unit() * 3.4 * a.mess.min(b.mess)) as usize {
             let down = Vec3::Y * (0.22 + 0.2 * extra as f32);
             let sag = sag * dice.range(1.1, 2.0);
-            self.cables.push(Cable { from: a.bundle() - down, to: b.bundle() - down, sag, radius: 0.017, kind: CableKind::Rubber });
+            self.cables.push(Cable { from: a.bundle() - down, to: b.bundle() - down, sag, radius: 0.017, kind: CableKind::Rubber, serves: None });
         }
     }
 
@@ -307,6 +321,7 @@ impl Lines {
                     mess,
                     lamp: false,
                     transformer: false,
+                    alley: false,
                 });
             }
             if let (Some(a), Some(b)) = (last.first(), here.first()) {
@@ -326,10 +341,19 @@ impl Lines {
     /// each with a sag of its own.
     fn span_telecom(&mut self, a: &Pole, b: &Pole, dice: &mut Dice) {
         let mess = 0.5 * (a.mess + b.mess);
-        let count = 2 + (mess * dice.range(5.0, 13.0)) as usize;
+        let count = 2 + (mess * dice.range(3.0, 7.0) + mess * mess * dice.range(4.0, 16.0)) as usize;
         for number in 0..count {
-            let down = 0.22 + 0.10 * number as f32 + dice.range(0.0, 0.08);
+            // They fill the pole from its top down to where one can reach.
+            let down = 0.2 + (0.10 * number as f32 + dice.range(0.0, 0.10)).min(2.1);
             self.strand(a, b, down, dice);
+        }
+        if mess > 0.35 && dice.chance(0.9 * mess) {
+            // Some are tied into a thick bundle.
+            let down = dice.range(0.5, 1.2);
+            let (from, to) = (a.at(a.tall - down), b.at(b.tall - down));
+            let long = from.distance(to);
+            let sag = (long * long * 0.0011 * dice.range(0.9, 1.7)).min(1.5);
+            self.cables.push(Cable { from, to, sag, radius: dice.range(0.025, 0.045), kind: CableKind::Rubber, serves: None });
         }
     }
 
@@ -346,7 +370,38 @@ impl Lines {
         let slack = if dice.chance(0.16 * mess) { dice.range(1.8, 3.6) } else { dice.range(0.8, 1.0 + 1.1 * mess) };
         let sag = (long * long * 0.00085 * slack + 0.05).min(0.42 * (from.y.min(to.y) - a.foot.y.max(b.foot.y)));
         let radius = dice.pick(&[0.005, 0.006, 0.008, 0.011, 0.016]);
-        self.cables.push(Cable { from, to, sag, radius, kind: CableKind::Rubber });
+        self.cables.push(Cable { from, to, sag, radius, kind: CableKind::Rubber, serves: None });
+    }
+
+    /// Cables that somebody has cut and left hanging, and others that take a
+    /// short way across the street.
+    fn tangle(&mut self) {
+        let mut dice = Dice::new(815);
+        let telecom: Vec<Pole> = self.poles.iter().filter(|it| it.kind == PoleKind::Telecom).copied().collect();
+        let power: Vec<Pole> = self.poles.iter().filter(|it| it.kind != PoleKind::Telecom).copied().collect();
+        for pole in &telecom {
+            if !dice.chance(1.4 * pole.mess * pole.mess) {
+                continue;
+            }
+            for _ in 0..1 + dice.below(2) {
+                // A loose end reaches down almost to the ground.
+                let from = pole.at(pole.tall - dice.range(0.3, 1.6));
+                let away = vec3(pole.along.x, 0.0, pole.along.y) * dice.range(-0.9, 0.9);
+                let to = from + away - Vec3::Y * dice.range(1.2, 3.4);
+                self.cables.push(Cable { from, to, sag: dice.range(0.1, 0.35), radius: 0.006, kind: CableKind::Rubber, serves: None });
+            }
+            // To the poles of the other company across the street.
+            let near = power.iter().filter(|it| (6.0..26.0).contains(&it.foot.distance(pole.foot)));
+            for other in near.take(1 + dice.below(2)) {
+                for _ in 0..1 + dice.below(3) {
+                    let from = pole.at(pole.tall - dice.range(0.2, 1.4));
+                    let to = other.at((pole.tall - dice.range(0.0, 0.9)).min(other.tall - 0.6));
+                    let long = from.distance(to);
+                    let sag = (long * long * 0.0016 * dice.range(0.7, 1.8)).min(0.9);
+                    self.cables.push(Cable { from, to, sag, radius: dice.range(0.005, 0.012), kind: CableKind::Rubber, serves: None });
+                }
+            }
+        }
     }
 
     /// Where the lines of a road end near another line, they are joined.
@@ -394,59 +449,156 @@ impl Lines {
         ends
     }
 
-    /// One cable for telecom to every house, and one for electricity to most.
-    fn houses(&mut self, taken: &Taken, facts: &[Facts]) {
-        const REACH: f32 = 78.0;
-        let square = |at: Vec2| (at / REACH).floor().as_ivec2();
-        let mut squares: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+    /// Every house gets a cable for telecom and one for electricity, from the
+    /// closest pole. Homes that no pole at a street can reach get poles of their
+    /// own in the alleys, each joined to the one before it.
+    fn houses(&mut self, land: &Land<'_>, taken: &Taken, facts: &[Facts]) {
+        /// How long a cable to a house may be, and how far apart poles in an
+        /// alley can stand, in metres.
+        const REACH: f32 = 42.0;
+        const SPAN: f32 = 58.0;
+        let mut poles = Near::default();
         for (index, pole) in self.poles.iter().enumerate() {
-            let cell = square(Vec2::new(pole.foot.x, pole.foot.z));
-            squares.entry((cell.x, cell.y)).or_default().push(index);
+            poles.add(pole, index);
         }
+        if poles.all == 0 {
+            return;
+        }
+        // From the streets inwards, so that the alleys fill up pole by pole.
+        let mut order: Vec<(f32, usize)> = facts
+            .iter()
+            .enumerate()
+            .filter_map(|(lot, facts)| {
+                let hook = *facts.hooks.first()?;
+                let (away, _) = poles.closest(&self.poles, hook, 160.0, &|it| it.kind == PoleKind::Telecom)?;
+                Some((away, lot))
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut loads: Vec<u32> = vec![0; self.poles.len()];
-        for (lot, facts) in taken.lots.iter().zip(facts) {
-            let Some(&hook) = facts.hooks.first() else { continue };
+        for (_, number) in order {
+            let (lot, facts) = (&taken.lots[number], &facts[number]);
+            let hook = facts.hooks[0];
             let mut dice = Dice::new(lot.seed ^ 0xcab1e);
-            let cell = square(Vec2::new(hook.x, hook.z));
-            let near: Vec<usize> = (-1..=1)
-                .flat_map(|y| (-1..=1).map(move |x| (cell.x + x, cell.y + y)))
-                .filter_map(|it| squares.get(&it))
-                .flatten()
-                .copied()
-                .collect();
-            let nearest = |telecom: bool, loads: &[u32]| {
-                near.iter()
-                    .copied()
-                    .filter(|&it| (self.poles[it].kind == PoleKind::Telecom) == telecom)
-                    // A pole that has many already is a little less attractive.
-                    .map(|it| (self.poles[it].foot.distance(hook) + 0.5 * loads[it] as f32, it))
-                    .filter(|it| it.0 < REACH)
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-            };
-            if let Some((_, index)) = nearest(true, &loads) {
+            for service in [Service::Telecom, Service::Power] {
+                // Poles in alleys carry both.
+                let fits = |it: &Pole| it.alley || (it.kind == PoleKind::Telecom) == (service == Service::Telecom);
+                let found = poles.closest(&self.poles, hook, REACH, &fits).map(|it| it.1).or_else(|| {
+                    let (_, from) = poles.closest(&self.poles, hook, SPAN + 30.0, &fits)?;
+                    let made = self.alley_pole(land, taken, lot, from, &mut dice)?;
+                    poles.add(&self.poles[made], made);
+                    loads.push(0);
+                    Some(made)
+                });
+                // As a last resort a long line over the roofs.
+                let found = found.or_else(|| poles.closest(&self.poles, hook, 160.0, &fits).map(|it| it.1));
+                let Some(index) = found else { continue };
                 loads[index] += 1;
-                let pole = self.poles[index];
-                let from = pole.at(pole.tall - dice.range(0.15, 0.7));
-                let long = from.distance(hook);
-                let slack = dice.range(0.7, 1.2 + 1.5 * pole.mess);
-                let sag = (long * long * 0.0011 * slack + 0.08).min(1.6);
-                self.cables.push(Cable { from, to: hook, sag, radius: dice.range(0.004, 0.006), kind: CableKind::Rubber });
-                // Shops have one for each unit, and offices order twice.
-                for &other in facts.hooks.iter().skip(1).take(5) {
-                    let sag = sag * dice.range(0.8, 1.6);
-                    self.cables.push(Cable { from: pole.at(pole.tall - dice.range(0.15, 0.9)), to: other, sag, radius: 0.005, kind: CableKind::Rubber });
+                self.connect(index, number as u32, service, facts, &mut dice);
+            }
+        }
+    }
+
+    /// Runs cables from a pole to the hooks of a house.
+    fn connect(&mut self, index: usize, lot: u32, service: Service, facts: &Facts, dice: &mut Dice) {
+        let pole = self.poles[index];
+        let hook = facts.hooks[0];
+        let serves = Some((lot, service));
+        match service {
+            Service::Telecom => {
+                // Shops have one for each unit.
+                for (number, &to) in facts.hooks.iter().take(6).enumerate() {
+                    let from = pole.at(pole.tall - dice.range(0.15, if number == 0 { 0.7 } else { 0.95 }));
+                    let long = from.distance(to);
+                    let slack = dice.range(0.7, 1.2 + 1.5 * pole.mess);
+                    let sag = (long * long * 0.0011 * slack + 0.08).min(1.6);
+                    self.cables.push(Cable { from, to, sag, radius: dice.range(0.004, 0.006), kind: CableKind::Rubber, serves });
                 }
             }
-            if let Some((_, index)) = nearest(false, &loads) {
-                loads[index] += 1;
-                let pole = self.poles[index];
-                let from = pole.bundle() - Vec3::Y * dice.range(0.05, 0.3);
+            Service::Power => {
+                let from = if pole.alley { pole.at(pole.tall - 0.25) } else { pole.bundle() - Vec3::Y * dice.range(0.05, 0.3) };
                 let to = hook + Vec3::Y * dice.range(0.1, 0.35);
                 let long = from.distance(to);
                 let sag = (long * long * 0.0009 * dice.range(0.8, 1.6) + 0.06).min(1.4);
-                self.cables.push(Cable { from, to, sag, radius: 0.009, kind: CableKind::Rubber });
+                self.cables.push(Cable { from, to, sag, radius: 0.009, kind: CableKind::Rubber, serves });
             }
         }
+    }
+
+    /// Puts a pole into the alley in front of a lot, and joins it to another one.
+    fn alley_pole(&mut self, land: &Land<'_>, taken: &Taken, lot: &Lot, from: usize, dice: &mut Dice) -> Option<usize> {
+        let half = 0.5 * lot.width;
+        let spots = [(-half + 0.15, -0.4), (half - 0.15, -0.4), (-half + 0.15, -0.9), (half - 0.15, -0.9), (0.0, -0.5)];
+        let free = |place: &Vec2| {
+            let clear = land.network.at(*place).is_none_or(|near| near.edge > 0.35);
+            clear && taken.near(*place, 2.0).all(|it| it.distance(*place) > 0.12) && !land.network.river_within(*place, 0.4)
+        };
+        let other = self.poles[from];
+        let near = |it: &Vec2| it.distance(Vec2::new(other.foot.x, other.foot.z));
+        let place = spots
+            .into_iter()
+            .map(|(x, z)| lot.at(x, z))
+            .filter(free)
+            .min_by(|a, b| near(a).total_cmp(&near(b)))?;
+        let along = lot.right();
+        let pole = Pole {
+            kind: PoleKind::Telecom,
+            seed: dice.seed(),
+            foot: vec3(place.x, land.heights.height(place.x, place.y), place.y),
+            along,
+            toward: -lot.into,
+            lean: Vec2::from_angle(dice.range(0.0, 6.28)) * dice.range(0.02, 0.1 + 0.3 * lot.manner.mess),
+            tall: dice.range(5.8, 6.8),
+            mess: 0.6 * lot.manner.mess,
+            lamp: false,
+            transformer: false,
+            alley: true,
+        };
+        let count = 2 + (4.0 * lot.manner.mess * dice.unit()) as usize;
+        for number in 0..count {
+            self.strand(&other, &pole, 0.25 + 0.12 * number as f32, dice);
+        }
+        // The bundle for electricity comes along.
+        let (a, b) = (other.at(other.tall.min(7.4) - 0.5), pole.at(pole.tall - 0.25));
+        let long = a.distance(b);
+        let sag = (long * long * 0.0008 + 0.1).min(1.6);
+        self.cables.push(Cable { from: a, to: b, sag, radius: 0.016, kind: CableKind::Rubber, serves: None });
+        self.poles.push(pole);
+        Some(self.poles.len() - 1)
+    }
+}
+
+/// Poles sorted into squares, to find the closest one quickly.
+#[derive(Default)]
+struct Near {
+    squares: std::collections::HashMap<(i32, i32), Vec<usize>>,
+    all: usize,
+}
+
+impl Near {
+    const SQUARE: f32 = 32.0;
+
+    fn add(&mut self, pole: &Pole, index: usize) {
+        let cell = (Vec2::new(pole.foot.x, pole.foot.z) / Self::SQUARE).floor().as_ivec2();
+        self.squares.entry((cell.x, cell.y)).or_default().push(index);
+        self.all += 1;
+    }
+
+    /// The closest pole to a place that fits, and how far away it is.
+    fn closest(&self, poles: &[Pole], place: Vec3, reach: f32, fits: &dyn Fn(&Pole) -> bool) -> Option<(f32, usize)> {
+        let at = Vec2::new(place.x, place.z);
+        let (low, high) = (
+            ((at - reach) / Self::SQUARE).floor().as_ivec2(),
+            ((at + reach) / Self::SQUARE).floor().as_ivec2(),
+        );
+        (low.y..=high.y)
+            .flat_map(|y| (low.x..=high.x).map(move |x| (x, y)))
+            .filter_map(|square| self.squares.get(&square))
+            .flatten()
+            .filter(|&&index| fits(&poles[index]))
+            .map(|&index| (Vec2::new(poles[index].foot.x, poles[index].foot.z).distance(at), index))
+            .filter(|it| it.0 < reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 }
 
@@ -474,7 +626,9 @@ impl Kit<'_> {
                     // Black and yellow at the height of a car, or a number on a plate.
                     let mut kit = self.little();
                     let plate = Paint::new(look::PAINT, dice.pick(&[[222, 184, 44], [40, 92, 150], [226, 224, 216]])).with([90, 0, 0]);
-                    kit.lathe(Vec3::Y * 1.9, &[(thick + 0.006, 0.0), (thick + 0.006, 0.32)], sides, plate);
+                    let radius = |height: f32| thick + (thin - thick) * height / pole.tall + 0.004;
+                    let foot = local(pole.at(1.9));
+                    kit.lathe(foot, &[(radius(1.9), 0.0), (radius(2.15), 0.25)], sides, plate);
                 }
                 if pole.kind == PoleKind::High && self.sees(0.9) {
                     // The arm with its braces, and an insulator below every wire.
@@ -537,7 +691,7 @@ impl Kit<'_> {
                     let mut kit = self.little();
                     kit.lathe(Vec3::NEG_Y * 0.05, &[(0.16, 0.0), (0.15, 0.2), (0.07, 0.24)], 8, Paint::new(look::CONCRETE, [168, 164, 154]).aged(0.6));
                     // Rolled up spare cable, and boxes where the houses are connected.
-                    for number in 0..(dice.unit() * (1.2 + 4.5 * pole.mess)) as usize {
+                    for number in 0..(dice.unit() * (1.0 + 3.0 * pole.mess) + 3.5 * pole.mess * pole.mess) as usize {
                         let at = local(pole.at(pole.tall - 0.5 - 0.28 * number as f32)) + toward * 0.08 * dice.sign();
                         kit.coil(at, along, dice.range(0.15, 0.31), 3 + dice.below(4), &mut dice);
                     }

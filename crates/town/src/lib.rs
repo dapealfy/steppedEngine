@@ -11,6 +11,7 @@ pub mod mesh;
 mod parts;
 mod roof;
 mod shop;
+mod street;
 mod style;
 mod temple;
 
@@ -20,7 +21,7 @@ use glam::{Vec2, Vec3, vec2, vec3};
 use studio_core::{BuildingKind, HeightField, Network, Pool, Scene};
 
 pub use layout::{Lot, Manner, setback, town_at};
-pub use lines::{Cable, CableKind, Pole, PoleKind};
+pub use lines::{Cable, CableKind, Pole, PoleKind, Service};
 pub use mesh::{Corner, Detail, Facts, Mesh, Plant};
 
 use layout::Land;
@@ -262,4 +263,116 @@ fn raise(mesh: &mut Mesh, detail: Detail, pole: &Pole) {
     // A kit whose axes are those of the world.
     let mut kit = Kit::new(mesh, detail, pole.foot, vec2(0.0, 1.0));
     kit.facing(-1.0).pole(pole);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use studio_core::{Id, Lines, Road, RoadKind, RoadPoint, Town};
+
+    /// A town at two streets that cross, on level ground.
+    fn town(mess: f32) -> (Scene, HeightField) {
+        let mut scene = Scene::new(1024.0);
+        let road = |id: u32, places: [(f32, f32); 2]| {
+            let points = places.map(|(x, z)| RoadPoint { place: vec2(x, z), height: 10.0, bridge: false });
+            Road { id: Id(id), ..Road::new(RoadKind::Street, points.to_vec()) }
+        };
+        scene.roads = vec![
+            road(901, [(-200.0, 0.0), (200.0, 0.0)]),
+            road(902, [(0.0, -180.0), (0.0, 180.0)]),
+        ];
+        scene.towns = vec![Town { id: Id(903), mess, ..Town::new("Desa", Vec2::ZERO, 220.0) }];
+        let ground = HeightField::new(1024.0, 1025, vec![10.0; 1025 * 1025]);
+        (scene, ground)
+    }
+
+    fn settled(scene: &Scene, ground: &HeightField) -> Settled {
+        Settled::new(scene, &Network::of(scene), ground, &[])
+    }
+
+    #[test]
+    fn every_house_has_a_cable_for_telecom_and_one_for_electricity() {
+        let (mut scene, ground) = town(0.4);
+        let built = settled(&scene, &ground);
+        assert!(built.lots.len() > 120);
+        for service in [Service::Telecom, Service::Power] {
+            for lot in 0..built.lots.len() as u32 {
+                let mut own = built.cables.iter().filter(|it| it.serves == Some((lot, service)));
+                let cable = own.next().unwrap_or_else(|| panic!("lot {lot} has no {service:?}"));
+                // It ends at the house, and begins at a pole.
+                assert!(built.facts[lot as usize].hooks.iter().any(|it| it.distance(cable.to) < 0.5));
+                assert!(built.poles.iter().any(|it| it.foot.with_y(0.0).distance(cable.from.with_y(0.0)) < 1.0));
+            }
+        }
+        // Without lines there are neither poles nor cables, but still houses.
+        for road in &mut scene.roads {
+            road.lines = Lines::None;
+        }
+        let bare = settled(&scene, &ground);
+        assert!(bare.poles.is_empty() && bare.cables.is_empty() && !bare.lots.is_empty());
+    }
+
+    #[test]
+    fn messy_towns_have_more_cables() {
+        let count = |mess| {
+            let (scene, ground) = town(mess);
+            settled(&scene, &ground).cables.len()
+        };
+        assert!(count(1.0) > count(0.0) * 3 / 2);
+    }
+
+    #[test]
+    fn poles_stand_beside_the_road_and_outside_of_every_lot() {
+        let (scene, ground) = town(0.8);
+        let network = Network::of(&scene);
+        let built = settled(&scene, &ground);
+        for pole in &built.poles {
+            let place = vec2(pole.foot.x, pole.foot.z);
+            assert!(network.at(place).is_none_or(|near| near.edge > 0.2), "{place}");
+            assert!(built.lots.iter().all(|lot| lot.distance(place) > 0.0), "{place}");
+        }
+    }
+
+    #[test]
+    fn every_kind_of_building_can_be_built_at_every_distance() {
+        for kind in BuildingKind::ALL {
+            for seed in 0..12 {
+                let size = kind.size();
+                let mut lot = Lot {
+                    kind,
+                    seed,
+                    front: vec2(100.0, 50.0),
+                    into: Vec2::from_angle(seed as f32),
+                    width: size.x * (0.8 + 0.05 * seed as f32),
+                    depth: size.y * (1.2 - 0.04 * seed as f32),
+                    level: 10.4,
+                    low: 10.0,
+                    street: 10.1,
+                    uphill: vec2(0.3, -0.9).normalize(),
+                    manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5 },
+                    inner: seed % 3 == 0,
+                };
+                if kind == BuildingKind::TollGate {
+                    lot.inner = false;
+                }
+                let mut last = usize::MAX;
+                for detail in Detail::ALL {
+                    let mut mesh = Mesh::default();
+                    build(&mut mesh, detail, &lot);
+                    assert!(!mesh.is_empty(), "{kind:?} {detail:?}");
+                    assert!(mesh.triangles() <= last, "{kind:?} {detail:?}");
+                    last = mesh.triangles();
+                    let whole = mesh.corners.iter().all(|it| it.position.iter().chain(&it.uv).all(|it| it.is_finite()));
+                    assert!(whole, "{kind:?} {detail:?} {seed}");
+                    let count = mesh.corners.len() as u32;
+                    assert!(mesh.indices.iter().chain(&mesh.small).all(|it| *it < count));
+                    // Nothing sticks far out of its land.
+                    for corner in &mesh.corners {
+                        let place = vec2(corner.position[0], corner.position[2]);
+                        assert!(lot.distance(place) < 4.0, "{kind:?} {detail:?} {seed}: {}", lot.distance(place));
+                    }
+                }
+            }
+        }
+    }
 }

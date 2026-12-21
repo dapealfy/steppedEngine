@@ -152,7 +152,6 @@ impl Kit<'_> {
             for x in [-0.3, 0.3] {
                 kit.beam(place + vec3(x, -0.03, -0.32), place + vec3(x, -0.03, 0.0), 0.03, 0.04, dark);
             }
-            kit.tube(&[place + vec3(0.36, 0.1, -0.05), place + vec3(0.42, -0.5, -0.03), place + vec3(0.42, -1.6, -0.03)], &[0.025], 5, white);
         }
     }
 
@@ -304,6 +303,19 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
         };
         let luck = green.seed();
         kit.plant(asset, vec3(at.x, -0.03, at.y), scale, luck);
+    }
+    if !lot.inner {
+        let mut feast = dice.fork(13);
+        if feast.chance(0.10 + 0.42 * lot.manner.tradition) {
+            // A pole of bamboo for the feast of Galungan beside the gate.
+            let side = feast.sign();
+            kit.festive_pole(vec3(gate + side * 2.1, lot.street - lot.level, -0.12), feast.range(6.6, 8.4), &mut feast);
+        }
+        if feast.chance(0.35) {
+            let count = 1 + feast.below(2);
+            let from = vec3(gate + 1.7, lot.street - lot.level, -0.75);
+            kit.scooters(from, from + vec3(0.8 * count as f32, 0.0, 0.0), count, 1.2, &mut feast);
+        }
     }
     let along = vec3(gate + 1.6, 0.0, front + 0.65);
     kit.pots(along, along + vec3((half - gate - 2.4).max(0.2), 0.0, 0.0), 3, &mut dice.fork(12));
@@ -551,7 +563,7 @@ impl Kit<'_> {
             }
         }
         self.block_shaded(vec3(-hx - 0.1, floor - 0.12, -hz - 0.1), vec3(hx + 0.1, floor + 0.05, hz + 0.1), style.wood, [0.5, 0.8], true);
-        let thatch = Paint::new(look::THATCH, [142, 122, 92]).aged(0.5);
+        let thatch = Paint::new(look::THATCH, [122, 105, 80]).aged(0.5);
         let line = [(1.3, 0.0), (1.55, 0.5), (1.5, 1.1), (1.2, 1.75), (0.68, 2.3), (0.0, 2.62)];
         let full: Vec<(f32, f32)> = line.iter().map(|&(x, y)| (x, y)).chain(line.iter().rev().skip(1).map(|&(x, y)| (-x, y))).collect();
         let long = hz + 0.45;
@@ -733,6 +745,15 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
         let side = -porch_side;
         kit.at(vec3(side * (half - 1.0), 0.0, 1.3), 0.0).shrine(&mut dice.fork(51), &style.masonry, 0.85, extras.chance(0.5));
     }
+    if extras.chance(0.7) {
+        // The family's scooters, under the roof of the porch or in the yard.
+        let count = 1 + extras.below(2);
+        let from = vec3(porch_side * -0.3 * half, 0.0, (z0 - 1.2).max(1.2));
+        kit.scooters(from, from + vec3(0.8 * count as f32, 0.0, 0.0), count, 0.3, &mut extras);
+    }
+    if !lot.inner && extras.chance(0.3) {
+        kit.rubbish(vec3(extras.range(-0.3, 0.3) * lot.width, lot.street - lot.level, -0.28), &mut extras);
+    }
     let mut green = dice.fork(52);
     kit.pots(vec3(px0 + 0.4, 0.0, z0 - 0.5), vec3(px1 - 0.4, 0.0, z0 - 0.5), 4, &mut green);
     garden(kit, &mut green, [-half + 0.8, 0.9, half - 0.8, (z0 - 0.9).max(1.2)], 2);
@@ -824,7 +845,7 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
     let (from, to) = if car < 0.0 { (b, half - 0.1) } else { (-half + 0.1, a) };
     let long = to - from;
     let gate = Opening::new(0.5 * long, 1.25, 0.0, 2.15, Fill::Door(style.door)).arched(if arched { 0.6 } else { 0.0 });
-    let wall = Wall { from: vec2(from, front - 0.12), to: vec2(to, front - 0.12), low: 0.0, high, paint: style.wall, shade: Shade { ground: Some(0.0), eaves: None }, thick: 0.24 };
+    let wall = Wall { from: vec2(from, front - 0.12), to: vec2(to, front - 0.12), low: 0.0, high, paint: style.wall, shade: Shade { ground: Some(0.0), eaves: None }, thick: 0.13 };
     kit.wall(&wall, &[gate]);
     kit.wall(&Wall { from: wall.to + vec2(0.0, 0.24), to: wall.from + vec2(0.0, 0.24), ..wall }, &[]);
     kit.level([from, front - 0.12, to, front + 0.12], high, 1.0, style.wall.shaded(0.95));
@@ -921,7 +942,7 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
         kit.level([q1 + 0.35, p0 - 0.35, half - 0.4, p1 + 0.35], 0.04, 0.95, deck);
         let mut rest = dice.fork(9);
         let mut small = style;
-        small.roof = Paint::new(look::THATCH, [150, 128, 94]).aged(0.4);
+        small.roof = Paint::new(look::THATCH, [128, 110, 82]).aged(0.4);
         small.ridge = small.roof.shaded(0.8);
         if p1 - p0 > 2.6 {
             kit.at(vec3(half - 2.0, 0.0, 0.5 * (p0 + p1)), 1.57).open_pavilion(&mut rest, vec2(2.5, 2.3), &small, false);
@@ -1005,6 +1026,10 @@ pub fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
     }
     kit.hook(vec3(x1 - 0.3, top - 0.15, z0));
     let mut green = dice.fork(5);
+    if green.chance(0.55) {
+        let place = vec3(green.range(-0.5, 0.5) * half, 0.0, z0 - 0.9);
+        kit.scooter(place, green.range(-1.2, 1.2), &mut green);
+    }
     if plan.chance(0.5) {
         kit.at(vec3(half - 0.9, 0.0, 1.1), 0.0).shrine(&mut dice.fork(6), &style.masonry, 0.72, false);
     }

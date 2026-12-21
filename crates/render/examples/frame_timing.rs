@@ -88,6 +88,16 @@ fn main() {
         }
         let settled = renderer.settled();
         println!("{} lots, {} poles, {} cables", settled.lots.len(), settled.poles.len(), settled.cables.len());
+        for service in [studio_render::Service::Telecom, studio_render::Service::Power] {
+            let served: std::collections::HashSet<u32> = (settled.cables.iter())
+                .filter_map(|it| it.serves.filter(|it| it.1 == service).map(|it| it.0))
+                .collect();
+            println!("{} lots have {service:?}", served.len());
+            let without = settled.lots.iter().zip(0..).filter(|(_, index)| !served.contains(index));
+            for (lot, _) in without.take(6) {
+                println!("  but not a {:?} at {:.0}", lot.kind, lot.front);
+            }
+        }
         let mut plants = std::collections::BTreeMap::new();
         for plant in settled.facts.iter().flat_map(|it| &it.plants) {
             *plants.entry(plant.asset).or_insert(0) += 1;
