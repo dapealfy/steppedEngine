@@ -88,8 +88,9 @@ fn room_beside_lots(p: vec2f) -> f32 {
     return textureSampleLevel(town_map, surface_sampler, on_map, 0.0).r * 12.0 - 4.0;
 }
 
-fn field_share(p: vec2f) -> f32 {
-    return textureSampleLevel(field_map, surface_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).r;
+// How far the rules of the rice accept a place, and the most of that around it.
+fn field_shares(p: vec2f) -> vec2f {
+    return textureSampleLevel(field_map, surface_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).rg;
 }
 
 fn has_fields() -> bool {
@@ -239,7 +240,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
         if away > models[choices[it.choices + it.count - 1u].model].reach * it.largest {
             return;
         }
-        let plot = plot_at(p);
+        let plot = field_at(p);
         // Fields that were just flooded or harvested have nothing standing in them.
         if plot.ripe < 0.09 || plot.ripe > 1.07 || plot.edge < plot.bank + 0.22 || !farmed(plot) {
             return;
@@ -269,18 +270,21 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     if room.x < beside * (0.6 + 0.8 * odds.x) || (tall > 1.5 && room.y < beside + 1.0) {
         return;
     }
+    if room.y < 0.8 && rough_height + tall > room.z - 1.4 {
+        return;
+    }
     // Nor does anything wild grow on somebody's land, or right in front of a door.
     let lots = room_beside_lots(p);
     if lots < 0.25 || (tall > 1.5 && lots < 1.2 + 0.45 * min(model.radius * size, 6.0)) || (tall > 0.25 && lots < 1.0) {
         return;
     }
-    if it.habit == RICE && (lots < 2.6 || room.x < 0.9) {
+    if it.habit == RICE && lots < 2.6 {
         return;
     }
-    if it.habit != RICE && has_fields() {
+    if it.habit != RICE && has_fields() && field_shares(p).g > 0.05 {
         // Between paddies only grass grows, on their banks, and a palm here and
         // there beside the tracks.
-        let plot = plot_at(p);
+        let plot = field_at(p);
         if farmed(plot) {
             let tracks = it.habit == SLENDER && plot.bank > 1.0 && plot.edge > 0.75 && odds.y < 0.5;
             let low = tall < 0.7 && (plot.bank < 1.0 || plot.edge > 0.5);
@@ -304,7 +308,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
             return;
         }
     }
-    let height = exact_height(p);
+    let height = terraced(p, exact_height(p), 0.25, false).y;
     // Nothing grows in water that is deeper than a step.
     let water = textureLoad(lakes, vec2i(uv * vec2f(textureDimensions(lakes))), 0).r;
     if height < water - 0.1 {
@@ -376,13 +380,29 @@ fn fields(@builtin(global_invocation_id) id: vec3u) {
     let height = height_sample(vec2i(round((p + frame.half_size) / frame.spacing)));
     let water = textureLoad(lakes, vec2i(uv * vec2f(textureDimensions(lakes))), 0).r;
     var share = 0.0;
+    if height > water + 0.4 {
+        share = tillable(p) * smoothstep(-1.0, 4.0, room_beside_lots(p));
+    }
+    // Plots reach further than the places that decide about them.
+    var around = share;
+    for (var i = 0; i < 8; i++) {
+        let way = f32(i) * 0.7853982;
+        around = max(around, tillable(p + vec2f(cos(way), sin(way)) * 30.0));
+    }
+    textureStore(cover_map, id.xy, vec4f(share, around, 0.0, 1.0));
+}
+
+// How far the rules of any rice accept a place.
+fn tillable(p: vec2f) -> f32 {
+    let uv = (p + frame.half_size + 0.5 * frame.spacing) / (2.0 * frame.half_size + frame.spacing);
+    let height = height_sample(vec2i(round((p + frame.half_size) / frame.spacing)));
+    var share = 0.0;
     for (var i = 0u; i < growth.plantings; i++) {
-        if plantings[i].habit == RICE && height >= plantings[i].lowest && height > water + 0.4 {
+        if plantings[i].habit == RICE && height >= plantings[i].lowest {
             share = max(share, accepted(i, p, height, uv));
         }
     }
-    share *= smoothstep(-1.0, 4.0, room_beside_lots(p));
-    textureStore(cover_map, id.xy, vec4f(share, 0.0, 0.0, 1.0));
+    return share;
 }
 
 // How much of the ground lies below trees, for the whole world. The ground is
@@ -405,7 +425,7 @@ fn cover(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     crowns *= smoothstep(1.5, 5.0, room_beside_lots(p));
-    if crowns > 0.0 && has_fields() && farmed(plot_at(p)) {
+    if crowns > 0.0 && has_fields() && farmed(field_at(p)) {
         crowns = 0.0;
     }
     textureStore(cover_map, id.xy, vec4f(1.0 - exp(-crowns), 0.0, 0.0, 1.0));

@@ -1,9 +1,12 @@
-// Rice fields. Level land is cut into districts with a track between them, each
-// district into strips, and each strip into plots with low banks of earth around
-// them. Nothing of it is stored: every place can work out which plot it is in.
+// Rice fields. The land is cut into districts with a track between them, each
+// district into strips, and each strip into plots with banks of earth around
+// them. Every plot is level, so on a slope they become terraces, and the strips
+// follow its contour lines. Nothing of it is stored: every place can work out
+// which plot it is in, and how high that is.
 //
-// Whoever includes this has a `field_share`, which says how far the rules of the
-// rice accept a place, and `right_of` from pieces.wgsl.
+// Whoever includes this has `heights` with `height_sample`, `surface` with its
+// sampler, `field_shares`, which says how far the rules of the rice accept a
+// place, and `room_beside_lots`.
 
 struct Plot {
     // Metres to the middle of the closest bank, and which way it lies.
@@ -43,6 +46,17 @@ fn field_dice(at: vec2i, salt: u32) -> vec4f {
     return vec4f(vec4u(a, b, c, d) >> vec4u(8u)) / 16777216.0;
 }
 
+fn field_share(p: vec2f) -> f32 {
+    return field_shares(p).r;
+}
+
+// How the land rises around a place, in metres for each metre to the east and to
+// the south, over some sixty metres.
+fn lie_of_land(p: vec2f) -> vec2f {
+    let uv = (p + frame.half_size + 0.5 * frame.spacing) / (2.0 * frame.half_size + frame.spacing);
+    return textureSampleLevel(surface, surface_sampler, uv, log2(64.0 / frame.spacing)).xy;
+}
+
 fn plot_at(p: vec2f) -> Plot {
     // Nobody lays out a field with a ruler.
     let bent = p + vec2f(
@@ -77,11 +91,18 @@ fn plot_at(p: vec2f) -> Plot {
     let border = dot(0.5 * (site + other) - bent, to_other);
 
     let dice = field_dice(home, 2u);
+    // Along the slope, a little askew, or any way at all where there is none.
+    let rise = lie_of_land(site);
+    let steep = length(rise);
+    let askew = (dice.x - 0.5) * 0.35;
+    let level = right_of(rise / max(steep, 1e-4));
     let turn = dice.x * 3.14159265;
-    let rows = vec2f(cos(turn), sin(turn));
+    let along = level * cos(askew) + right_of(level) * sin(askew);
+    let rows = select(vec2f(cos(turn), sin(turn)), along, steep > 0.007);
     let aside = right_of(rows);
     let local = vec2f(dot(bent - site, rows), dot(bent - site, aside));
-    let wide = mix(12.0, 20.0, dice.y);
+    // The steeper it is, the narrower the terraces are, so that no step gets too high.
+    let wide = clamp(min(mix(12.0, 20.0, dice.y), mix(0.55, 1.05, dice.w) / max(steep, 1e-3)), 4.4, 20.0);
     let strip = floor(local.y / wide);
     let own_strip = field_dice(home * 211 + vec2i(i32(strip), 7), 3u);
     let long = mix(24.0, 56.0, own_strip.x);
@@ -123,10 +144,28 @@ fn plot_at(p: vec2f) -> Plot {
     return plot;
 }
 
+// Fields keep this far away from the edge of a road, which runs on a bank above
+// them, and from the water of a river, in metres.
+const BESIDE_ROADS = 5.2;
+
+// The plot at a place, but ending where the bank of a road or a river begins.
+// Between there and the road its `edge` is negative.
+fn field_at(p: vec2f) -> Plot {
+    var plot = plot_at(p);
+    let near = beside_road(p);
+    let left = near.room - BESIDE_ROADS;
+    if left < plot.edge {
+        plot.edge = left;
+        plot.toward = near.toward;
+        plot.bank = 0.38;
+    }
+    return plot;
+}
+
 // Whether somebody farms a plot. It is all of it or nothing, so that fields end
 // at a bank.
 fn farmed(plot: Plot) -> bool {
-    if field_share(plot.middle) < 0.5 {
+    if plot.edge < 0.0 || field_share(plot.middle) < 0.5 {
         return false;
     }
     let along = plot.rows * 0.36 * plot.size.x;
@@ -134,4 +173,82 @@ fn farmed(plot: Plot) -> bool {
     let ends = min(field_share(plot.middle + along), field_share(plot.middle - along));
     let sides = min(field_share(plot.middle + aside), field_share(plot.middle - aside));
     return min(ends, sides) > 0.15;
+}
+
+// How high the roads around a plot allow it to be: water must not reach them.
+fn below_roads(place: vec2f) -> f32 {
+    let near = beside_road(place);
+    return select(near.height - 0.75, 1e6, near.river || near.room > 100.0);
+}
+
+// How high a plot is: as the land in its middle, and at both of its ends.
+fn level_of(plot: Plot) -> f32 {
+    let reach = plot.rows * 0.3 * plot.size.x;
+    let places = array<vec2f, 3>(plot.middle, plot.middle + reach, plot.middle - reach);
+    var sum = 0.0;
+    for (var i = 0; i < 3; i++) {
+        sum += height_sample(vec2i(round((places[i] + frame.half_size) / frame.spacing)));
+    }
+    let along = plot.rows * 0.5 * plot.size.x;
+    let aside = right_of(plot.rows) * 0.5 * plot.size.y;
+    let ends = min(below_roads(plot.middle + along), below_roads(plot.middle - along));
+    let sides = min(below_roads(plot.middle + aside), below_roads(plot.middle - aside));
+    return min(sum / 3.0, min(min(ends, sides), below_roads(plot.middle)));
+}
+
+// The ground with its terraces: every plot is level, and between two of them runs
+// a bank that is a little higher than the upper one. `natural` is how high the
+// ground is without them, and `quad` how finely it is drawn, in metres. Corners
+// of that grid move onto the top and the foot of a bank, or it would look like a
+// saw.
+fn terraced(p: vec2f, natural: f32, quad: f32, moves: bool) -> vec3f {
+    let plain = vec3f(p.x, natural, p.y);
+    if quad > 5.0 || textureDimensions(field_map).x <= 1u || field_shares(p).g < 0.05 {
+        return plain;
+    }
+    // Next to houses the ground stays as they need it, and so it does beside roads.
+    var share = 1.0 - smoothstep(2.5, 5.0, quad);
+    share *= smoothstep(2.4, 7.4, room_beside_lots(p));
+    if share <= 0.0 {
+        return plain;
+    }
+    let own = field_at(p);
+    if own.edge < -3.0 {
+        return plain;
+    }
+    let tilled = farmed(own);
+    var mine = natural;
+    if tilled {
+        mine = level_of(own);
+    }
+    var at = p;
+    var height = mine;
+    // So close to a bank, the corners of the grid belong to it.
+    let top = 0.71 * quad;
+    let end = 1.9 * quad;
+    // On the side of a road its border lies the other way.
+    let edge = abs(own.edge);
+    let way = own.toward * select(-1.0, 1.0, own.edge >= 0.0);
+    if edge < max(end, 2.0 * own.bank + 0.6) {
+        let beyond = field_at(p + way * (edge + 0.3));
+        let used = farmed(beyond);
+        if tilled || used {
+            var theirs = natural;
+            if used {
+                theirs = level_of(beyond);
+            }
+            // High steps need a wider bank to hold them.
+            let wide = max(own.bank, min(0.32 * abs(mine - theirs), 0.7));
+            let foot = 1.2 * wide;
+            var away = edge;
+            if moves && edge < end {
+                away = select(mix(min(foot, end), end, (edge - top) / (end - top)), 0.0, edge < top);
+                away = mix(edge, away, share);
+                at += way * (edge - away);
+            }
+            let crest = max(mine, theirs) + 0.17;
+            height = mix(crest, mine, smoothstep(0.45 * wide, foot, away));
+        }
+    }
+    return vec3f(at.x, mix(natural, height, share), at.y);
 }

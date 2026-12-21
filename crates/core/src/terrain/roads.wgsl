@@ -61,7 +61,7 @@ fn river_bounds(piece: Piece, here: vec4f, p: vec2f) -> vec2f {
     let bank = here.x;
     // Low banks keep it in. Further out the ground can do as it likes.
     let least = select(-1e9, surface + 0.3 - 0.5 * max(bank - 1.5, 0.0), bank < 4.0);
-    return vec2f(least, surface + 0.25 + 0.5 * bank + 0.02 * bank * bank);
+    return vec2f(least, surface + 0.25 + 0.7 * bank + 0.03 * bank * bank);
 }
 
 // The cliff of a waterfall, the gorge below it and the pool at its foot. It only

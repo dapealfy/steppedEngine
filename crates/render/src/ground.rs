@@ -145,10 +145,11 @@ impl Search<'_> {
             low,
             z as f32 * side - half_world,
         );
-        // The curve between samples can pass a little over and under them.
+        // The curve between samples can pass a little over and under them, and
+        // terraces more than that.
         (
-            corner - Vec3::Y * 0.5,
-            corner + vec3(side, high - low + 0.5, side),
+            corner - Vec3::Y * 1.5,
+            corner + vec3(side, high - low + 1.5, side),
         )
     }
 
@@ -202,10 +203,12 @@ impl Ground {
             label: Some("terrain maps"),
             entries: &[
                 texture_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, false),
-                texture_entry(1, wgpu::ShaderStages::FRAGMENT, true),
+                // Terraces step up and down with the slope, but not where roads and
+                // houses are, so all of that decides how high the ground is.
+                texture_entry(1, wgpu::ShaderStages::VERTEX_FRAGMENT, true),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -223,8 +226,14 @@ impl Ground {
                         min_binding_size: None,
                     },
                 ),
-                list(7),
-                list(8),
+                wgpu::BindGroupLayoutEntry {
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ..list(7)
+                },
+                wgpu::BindGroupLayoutEntry {
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ..list(8)
+                },
                 list(9),
                 // The sheets and the mist of waterfalls find their place with it.
                 wgpu::BindGroupLayoutEntry {
@@ -250,7 +259,7 @@ impl Ground {
                 // Buildings: their pictures, where their lots are, and their looks.
                 scans(13),
                 scans(14),
-                texture_entry(15, wgpu::ShaderStages::FRAGMENT, true),
+                texture_entry(15, wgpu::ShaderStages::VERTEX_FRAGMENT, true),
                 for_shading(
                     16,
                     wgpu::BindingType::Buffer {

@@ -144,9 +144,10 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
 }
 
 // How many metres a place is outside the closest road together with what belongs
-// to it, such as a pavement, and then the same for bridges.
-fn room_beside_roads(p: vec2f) -> vec2f {
-    var room = vec2f(1e3);
+// to it, such as a pavement, then the same for bridges, and how high the closest
+// bridge is.
+fn room_beside_roads(p: vec2f) -> vec3f {
+    var room = vec3f(1e3);
     let across = i32(round(2.0 * frame.half_size / ROAD_TILE));
     let cell = vec2i(floor((p + frame.half_size) / ROAD_TILE));
     if any(cell < vec2i(0)) || any(cell >= vec2i(across)) {
@@ -165,10 +166,48 @@ fn room_beside_roads(p: vec2f) -> vec2f {
             beside = -0.3;
         }
         if (piece.flags & BRIDGE) != 0u {
-            room.y = min(room.y, here.x);
+            if here.w != 0.0 && here.x < room.y {
+                room.y = here.x;
+                room.z = crown(piece, here.y);
+            }
         } else {
             room.x = min(room.x, here.x - beside);
         }
     }
     return room;
+}
+
+// The closest road or river on the ground, within a few metres.
+struct Beside {
+    // How far outside of it a place lies, and which way it is from there.
+    room: f32,
+    toward: vec2f,
+    // How high its surface is.
+    height: f32,
+    river: bool,
+}
+
+fn beside_road(p: vec2f) -> Beside {
+    var result = Beside(1e3, vec2f(1.0, 0.0), 1e6, false);
+    let across = i32(round(2.0 * frame.half_size / ROAD_TILE));
+    let cell = vec2i(floor((p + frame.half_size) / ROAD_TILE));
+    if any(cell < vec2i(0)) || any(cell >= vec2i(across)) {
+        return result;
+    }
+    let entry = road_tiles[cell.y * across + cell.x];
+    let count = entry >> 24u;
+    let first = entry & 0xffffffu;
+    for (var i = 0u; i < count; i++) {
+        let piece = pieces[road_tiles[first + i]];
+        if (piece.flags & BRIDGE) != 0u {
+            continue;
+        }
+        let here = reach_of(piece, p, vec2u(FIRST, LAST));
+        if here.w == 0.0 || here.x >= result.room {
+            continue;
+        }
+        let on = station(piece, here.y).xy - p;
+        result = Beside(here.x, on / max(length(on), 1e-3), crown(piece, here.y), (piece.flags & RIVER) != 0u);
+    }
+    return result;
 }

@@ -81,7 +81,7 @@ fn place(tile: Patch, cell: vec2f) -> vec3f {
         reach *= 2.0;
     }
     // By the grid it ended up on, so that neighbours of either level agree.
-    return vec3f(p.x, height_at(p, quad), p.y);
+    return terraced(p, height_at(p, quad), quad, true);
 }
 
 fn cell_of(index: u32) -> vec2f {
@@ -274,8 +274,15 @@ fn trodden(at: Place, natural: Covering) -> Covering {
 
 // Rice fields
 
-fn field_share(p: vec2f) -> f32 {
-    return textureSampleLevel(field_map, plant_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).r;
+// How far the rules of the rice accept a place, and the most of that around it.
+fn field_shares(p: vec2f) -> vec2f {
+    return textureSampleLevel(field_map, plant_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).rg;
+}
+
+// Metres to the nearest lot, negative on it. Further away than 8 m it stays the
+// same. Matches `Settled::map` in studio-town.
+fn room_beside_lots(p: vec2f) -> f32 {
+    return textureSampleLevel(town_map, surface_sampler, p / (2.0 * frame.half_size) + 0.5, 0.0).r * 12.0 - 4.0;
 }
 
 struct Paddy {
@@ -309,7 +316,8 @@ fn paddy(at: Place, plot: Plot) -> Paddy {
     let wet = 1.0 - smoothstep(0.35, 0.8, ripe);
     // Under water it is stirred up, and paler than its own wet colour.
     it.colour = mix(it.colour * 1.1, it.colour * 0.45 + vec3f(0.060, 0.050, 0.032), wet);
-    it.roughness = mix(0.95, 0.35, wet);
+    // Its shine is that of the water on it, which comes later.
+    it.roughness = 0.93;
 
     // Rows of plants. From further away than a row is wide only their average is left.
     let grown = smoothstep(0.05, 0.45, ripe) * (1.0 - bare);
@@ -358,7 +366,8 @@ fn paddy(at: Place, plot: Plot) -> Paddy {
         let near = 1.0 - smoothstep(0.1, 0.5, pixel);
         it.bump -= vec3f(plot.toward.x, 0.0, plot.toward.y) * 0.85 * falls * near;
     }
-    return Paddy(it, water, 0.9 * (1.0 - bank));
+    // From far away the sides of a bank are smaller than what draws them.
+    return Paddy(it, water, max(0.9 * (1.0 - bank), smoothstep(35.0, 110.0, at.away)));
 }
 
 // The measuring grid
@@ -434,15 +443,18 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         if paved < 0.999 {
             var plot: Plot;
             var field = false;
-            if textureDimensions(field_map).x > 1u {
-                plot = plot_at(in.world.xz);
+            if textureDimensions(field_map).x > 1u && field_shares(in.world.xz).g > 0.05 {
+                plot = field_at(in.world.xz);
                 field = farmed(plot);
             }
             if field {
-                let laid = paddy(here, plot);
+                // The bank of a terrace can be steep, and shows what lies on slopes.
+                var face = normalize(cross(dy, dx));
+                face *= sign(face.y + 1e-6);
+                let laid = paddy(Place(in.world, dx, dy, face, away, cover), plot);
                 it = trodden(here, laid.it);
                 water = laid.water;
-                normal = normalize(mix(normal, vec3f(0.0, 1.0, 0.0), laid.level));
+                normal = normalize(mix(face, vec3f(0.0, 1.0, 0.0), laid.level));
             } else {
                 it = trodden(here, covering(here));
             }
@@ -521,9 +533,12 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         var back = reflect(-view, surface);
         back.y = max(back.y, 0.02);
         let sky = sky_light(sky_map, smooth_sampler, normalize(back));
-        let mirrored = 0.03 + 0.97 * pow(1.0 - max(dot(surface, view), 0.0), 5.0);
-        let glint = min(pow(max(dot(normalize(back), frame.sun), 0.0), 900.0) * 26.0, 30.0) * lit;
-        seen = mix(seen, seen * 0.75 * (1.0 - mirrored) + sky * mirrored + light.sun * glint * 0.02, water);
+        // Mud makes it a dull mirror. Around the sun it would blind otherwise.
+        let mirrored = 0.03 + 0.62 * pow(1.0 - max(dot(surface, view), 0.0), 4.0);
+        let usual = skylight(vec3f(0.0, 1.0, 0.0)) * 0.9;
+        let seen_sky = min(sky, usual);
+        let glint = min(pow(max(dot(normalize(back), frame.sun), 0.0), 700.0) * 16.0, 16.0) * lit;
+        seen = mix(seen, seen * 0.8 * (1.0 - mirrored) + seen_sky * mirrored + light.sun * glint * 0.02, water);
     }
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;

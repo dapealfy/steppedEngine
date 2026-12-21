@@ -992,9 +992,22 @@ pub fn trace_river(land: &Land<'_>, source: Vec2) -> Result<Vec<RiverPoint>, Str
     river_through(land, &line)
 }
 
+/// How far the water of a river lies below its banks, in metres.
+const BANKS: f32 = 3.2;
+
 /// A river through places in turn, in a smooth curve. Its water only runs
-/// downhill: where the ground rises, it cuts a deeper bed.
+/// downhill, some metres below the land beside it: where the ground rises, it
+/// cuts a deeper bed.
 pub fn river_through(land: &Land<'_>, through: &[Vec2]) -> Result<Vec<RiverPoint>, String> {
+    river_to(land, through, None)
+}
+
+/// The same, for a river that ends at a waterfall, whose lip has a height.
+pub fn river_to(
+    land: &Land<'_>,
+    through: &[Vec2],
+    lip: Option<f32>,
+) -> Result<Vec<RiverPoint>, String> {
     if through.len() < 2 || through.iter().any(|it| !it.is_finite()) {
         return Err("a river needs at least two places".into());
     }
@@ -1034,9 +1047,40 @@ pub fn river_through(land: &Land<'_>, through: &[Vec2]) -> Result<Vec<RiverPoint
         .zip(&filled)
         .map(|(a, b)| 0.5 * (a + b))
         .collect();
-    let mut smooth = blurred(&middle, 3);
+    // From its source on it digs itself in, until it lies well below both banks.
+    let mut run = vec![0.0; count];
+    for index in 1..count {
+        run[index] = run[index - 1] + line[index].distance(line[index - 1]);
+    }
+    let sunk: Vec<f32> = (0..count)
+        .map(|index| {
+            let (before, behind) = (index.saturating_sub(1), (index + 1).min(count - 1));
+            let aside = right_of((line[behind] - line[before]).normalize_or(Vec2::X));
+            let beside = [-13.0, -8.0, 8.0, 13.0].map(|metres| {
+                let at = line[index] + aside * metres;
+                land.heights.height(at.x, at.y)
+            });
+            let bank = beside.into_iter().fold(f32::MAX, f32::min);
+            let ease = |metres: f32| {
+                let t = (metres / 60.0).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            };
+            let mut share = ease(run[index]);
+            if lip.is_some() {
+                share *= ease(run[count - 1] - run[index]);
+            }
+            let wanted = (bank - BANKS * share).min(middle[index]);
+            // It never lies below the water that it flows into.
+            let least = lip.or(land.water(line[index])).or(land.sea).unwrap_or(f32::MIN);
+            wanted.max(least)
+        })
+        .collect();
+    let mut smooth = blurred(&sunk, 3);
     for index in 1..count {
         smooth[index] = smooth[index].min(smooth[index - 1]);
+    }
+    if let Some(lip) = lip {
+        smooth[count - 1] = lip;
     }
     let bridge = vec![false; count];
     let points = thinned(&line, &smooth, &bridge);
@@ -1084,7 +1128,10 @@ mod rivers {
             .iter()
             .map(|point| (point.height - ground(point)).abs());
         let off = off.fold(0.0, f32::max);
-        assert!(off < 4.0, "{off} {river:?}");
+        assert!(off < BANKS + 4.0, "{off} {river:?}");
+        // Half way down it lies well below the land beside it.
+        let middle = &river[river.len() / 2];
+        assert!(ground(middle) - middle.height > 0.7 * BANKS, "{middle:?}");
         assert!(trace_river(&land, vec2(5000.0, 0.0)).is_err());
     }
 }

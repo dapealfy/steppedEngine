@@ -267,7 +267,7 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     let calm = 1.0 - 0.75 * rolled;
     let spot = Spot(p, at.dx.xz, at.dy.xz);
     let near = detail * (1.0 - smoothstep(60.0, 130.0, at.away));
-    let usual = select(1.0, 0.35, kind == HIGHWAY);
+    let usual = select(select(1.0, 0.5, kind == MAIN), 0.35, kind == HIGHWAY);
     let loose = clamp((0.85 * rim + 0.55 * age * broad - 0.05) * calm, 0.0, 1.0) * usual;
     if near > 0.0 && loose > 0.04 {
         // Half as large as on a beach.

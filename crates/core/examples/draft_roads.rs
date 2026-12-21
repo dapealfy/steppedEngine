@@ -4,12 +4,14 @@
 //! `cargo run --release -p studio-core --example draft_roads`
 //! Run it again after the ground of the island has changed. With `-- highway` or
 //! `-- shortcut` it only lays that anew, and leaves everything else as it is.
+//! `-- rivers` gives the rivers new heights, and their bridges with them, and
+//! `-- lift` raises roads above the level land that they cross.
 
 use std::sync::Arc;
 
 use glam::{Vec2, vec2};
 use serde_json::{Value, json};
-use studio_core::route::{Land, Plan, Wishes, along, direct, find, trace_river};
+use studio_core::route::{Land, Plan, Wishes, along, direct, find, river_to, trace_river};
 use studio_core::*;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/island_works.json");
@@ -1005,6 +1007,99 @@ impl Draft {
 }
 
 impl Draft {
+    /// Raises the roads between towns onto a low embankment wherever the land is
+    /// level enough for rice, so that no field floods them.
+    fn lift_roads(&mut self) {
+        let ease = |low: f32, high: f32, at: f32| {
+            let t = ((at - low) / (high - low)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        for index in 0..self.roads.len() {
+            let road = &self.roads[index];
+            let above = match road.kind {
+                RoadKind::Main => 1.1,
+                RoadKind::Lane if !road.name.starts_with("Gang") => 0.85,
+                RoadKind::Street if road.name == SHORTCUT => 0.6,
+                _ => continue,
+            };
+            let course = road.course();
+            let mut points = road.points.clone();
+            let mut most = 0.0_f32;
+            for point in &mut points {
+                let (along, _) = course.nearest(point.place).expect("it has a length");
+                // It meets other roads at their height.
+                let ends = ease(0.0, 70.0, along.min(course.length - along));
+                let around = |x: f32, z: f32| self.ground(point.place + vec2(x, z) * 24.0);
+                let rise = vec2(around(1.0, 0.0) - around(-1.0, 0.0), around(0.0, 1.0) - around(0.0, -1.0)) / 48.0;
+                let level = 1.0 - ease(6.0, 10.0, rise.length().atan().to_degrees());
+                let ground = self.ground(point.place);
+                let dry = ease(3.0, 5.0, ground);
+                let more = (ground + above - point.height).max(0.0) * ends * level * dry;
+                point.height += more;
+                most = most.max(more);
+            }
+            if most > 0.05 {
+                println!("{:32} raised by up to {most:.1} m", road.name);
+                self.roads[index].points = points;
+            }
+        }
+        self.renew();
+    }
+
+    /// Chooses new heights for the rivers where they run, and lays the bridges
+    /// of streets over them anew.
+    fn lower_rivers(&mut self) {
+        let old = std::mem::take(&mut self.rivers);
+        self.renew();
+        for mut river in old {
+            let places: Vec<Vec2> = river.points.iter().map(|it| it.place).collect();
+            let last = river.points[river.points.len() - 1];
+            let mut falls = self.falls.iter();
+            let lip = falls.find(|it| it.lip.distance(last.place) < 1.0).map(|it| it.top);
+            river.points = river_to(&self.land(), &places, lip)
+                .unwrap_or_else(|problem| panic!("{}: {problem}", river.name));
+            let below = river.points.iter().map(|it| self.level(it.place) - it.height);
+            let mut below: Vec<f32> = below.collect();
+            below.sort_by(f32::total_cmp);
+            println!("{:32} {:.1} m below the land in the middle, {:.1} m at most", river.name, below[below.len() / 2], below[below.len() - 1]);
+            self.rivers.push(river);
+        }
+        self.renew();
+        for index in 0..self.roads.len() {
+            let mut road = self.roads[index].clone();
+            // Short bridges over a river were put in after the road was planned.
+            let mut kept: Vec<RoadPoint> = Vec::new();
+            let mut skip = false;
+            for (at, point) in road.points.iter().enumerate() {
+                if std::mem::take(&mut skip) {
+                    continue;
+                }
+                let next = road.points.get(at + 1);
+                let added = point.bridge
+                    && next.is_some_and(|next| {
+                        let middle = point.place.midpoint(next.place);
+                        !next.bridge
+                            && point.place.distance(next.place) < 48.0
+                            && self.network.river_within(middle, 4.0)
+                    });
+                if added {
+                    skip = true;
+                } else {
+                    kept.push(*point);
+                }
+            }
+            let count = road.points.len() - kept.len();
+            if count == 0 || kept.len() < 2 {
+                continue;
+            }
+            road.points = kept;
+            self.bridge_rivers(&mut road);
+            println!("{:32} {} bridges over a river", road.name, count / 2);
+            self.roads[index] = road;
+        }
+        self.renew();
+    }
+
     /// The narrow street through the fields that cuts off a bend of the main
     /// road behind Canggu.
     fn shortcut(&mut self) {
@@ -1067,6 +1162,8 @@ fn main() {
         let (gone, lay): (&[&str], fn(&mut Draft)) = match part.as_str() {
             "highway" => (&HIGHWAY, Draft::highway),
             "shortcut" => (&[SHORTCUT], Draft::shortcut),
+            "rivers" => (&[], Draft::lower_rivers),
+            "lift" => (&[], Draft::lift_roads),
             _ => panic!("there is no part called {part}"),
         };
         let built = Scene::island();

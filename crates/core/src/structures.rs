@@ -476,7 +476,9 @@ impl Structures {
         }
         let edge = -camber(half);
         let rim = half + 0.55;
-        let thick = if highway { 0.45 } else { 0.8 };
+        // A short one is a slab with low beams, which leaves room for the water.
+        let short = !highway && range.end - range.start < 48.0;
+        let thick = if highway || short { 0.45 } else { 0.8 };
         let mut slab = vec![
             (vec2(-rim, edge - thick), material::CONCRETE),
             (vec2(rim, edge - thick), material::CONCRETE),
@@ -508,7 +510,11 @@ impl Structures {
         let girder = if highway { half - 0.9 } else { 0.62 * half };
         let narrow = if highway { 1.0 } else { 0.8 };
         let below = edge - thick;
-        let depth = if highway { 1.55 } else { 1.2 };
+        let depth = match (highway, short) {
+            (true, _) => 1.55,
+            (_, true) => 0.6,
+            _ => 1.2,
+        };
         let beam = [
             (vec2(-girder, below), material::CONCRETE),
             (vec2(-girder * narrow, below - depth), material::CONCRETE),

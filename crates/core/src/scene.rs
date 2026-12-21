@@ -1050,7 +1050,7 @@ impl Scene {
             smallest: 0.85,
             largest: 1.15,
             mask: vec![
-                rule(MaskBy::Slope, 0.0, 6.0, 2.6),
+                rule(MaskBy::Slope, 0.0, 9.0, 3.0),
                 rule(MaskBy::Height, 5.0, 268.0, 1.6),
                 MaskRule {
                     size: 380.0,

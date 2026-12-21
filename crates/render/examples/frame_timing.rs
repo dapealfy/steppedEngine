@@ -3,8 +3,9 @@
 //! `cargo run --release -p studio-render --example frame_timing`
 //! Behind `--`, `island` measures the large world, and parts of names after that
 //! leave only those plantings: `island Grass`, or `island -` for none. `city`
-//! goes through the streets of the island's city instead, and `city empty` does
-//! the same without its houses.
+//! goes through the streets of the island's city instead, and `shortcut` along
+//! a street between rice fields. `empty` behind them leaves out all houses, and
+//! `no Rice` the plantings with that in their name.
 
 use std::sync::Arc;
 
@@ -18,16 +19,24 @@ fn main() {
     let gpu = Gpu::open().expect("a GPU");
     // "island" as an argument measures the large world.
     let which = std::env::args().nth(1).unwrap_or_default();
-    let city = which == "city";
+    let street = match which.as_str() {
+        "city" => Some("Jalan Sudirman"),
+        "shortcut" => Some("Jalan Shortcut Canggu"),
+        _ => None,
+    };
     let mut scene = match which.as_str() {
-        "island" | "city" => Scene::island(),
+        "island" | "city" | "shortcut" => Scene::island(),
         _ => Scene::valley(),
     };
     // Further arguments leave only the plantings whose names contain one of them.
     let only: Vec<String> = std::env::args().skip(2).collect();
-    if city && !only.is_empty() {
-        scene.towns.clear();
-        scene.roads.iter_mut().for_each(|road| road.lines = studio_core::Lines::None);
+    if street.is_some() {
+        if only.first().is_some_and(|it| it == "empty") {
+            scene.towns.clear();
+            scene.roads.iter_mut().for_each(|road| road.lines = studio_core::Lines::None);
+        } else if only.len() > 1 {
+            scene.plantings.retain(|planting| !planting.name.contains(&only[1]));
+        }
     } else if !only.is_empty() {
         let named = |name: &str| only.iter().any(|part| name.contains(part.as_str()));
         scene.plantings.retain(|planting| named(&planting.name));
@@ -54,10 +63,10 @@ fn main() {
         println!("without textures: {problem}");
     }
 
-    if city {
-        // Along the main street at the height of a driver, and above the roofs.
-        let street = scene.roads.iter().find(|road| road.name == "Jalan Sudirman");
-        let course = street.expect("the city has a main street").course();
+    if let Some(street) = street {
+        // Along the street at the height of a driver, and above the roofs.
+        let street = scene.roads.iter().find(|road| road.name == street);
+        let course = street.expect("the island has this street").course();
         for (name, height, look) in [("driving", 1.6, 0.0), ("roofs", 35.0, -0.25), ("high", 220.0, -0.6)] {
             let mut slowest = (0.0_f32, 0.0);
             const STOPS: usize = 80;
