@@ -144,7 +144,7 @@ fn plot_at(p: vec2f) -> Plot {
     return plot;
 }
 
-// Fields keep this far away from the edge of a road, which runs on a bank above
+// Fields keep this far away from the edge of a road or a bridge, which run above
 // them, and from the water of a river, in metres.
 const BESIDE_ROADS = 5.2;
 
@@ -162,17 +162,32 @@ fn field_at(p: vec2f) -> Plot {
     return plot;
 }
 
+fn land_at(p: vec2f) -> f32 {
+    return height_sample(vec2i(round((p + frame.half_size) / frame.spacing)));
+}
+
+// By how much the land may rise from one side of a plot to the other, in metres.
+// More than that would take a wall instead of a bank.
+const MOST_STEP = 1.5;
+
 // Whether somebody farms a plot. It is all of it or nothing, so that fields end
 // at a bank.
 fn farmed(plot: Plot) -> bool {
     if plot.edge < 0.0 || field_share(plot.middle) < 0.5 {
         return false;
     }
-    let along = plot.rows * 0.36 * plot.size.x;
-    let aside = right_of(plot.rows) * 0.36 * plot.size.y;
-    let ends = min(field_share(plot.middle + along), field_share(plot.middle - along));
-    let sides = min(field_share(plot.middle + aside), field_share(plot.middle - aside));
-    return min(ends, sides) > 0.15;
+    let long = plot.rows * plot.size.x;
+    let wide = right_of(plot.rows) * plot.size.y;
+    let ends = min(field_share(plot.middle + 0.36 * long), field_share(plot.middle - 0.36 * long));
+    let sides = min(field_share(plot.middle + 0.36 * wide), field_share(plot.middle - 0.36 * wide));
+    if min(ends, sides) <= 0.15 {
+        return false;
+    }
+    // Where the land is too steep for it, or a road was cut into a slope, it stays
+    // as it is.
+    let up = land_at(plot.middle + 0.5 * wide) - land_at(plot.middle - 0.5 * wide);
+    let along = land_at(plot.middle + 0.42 * long) - land_at(plot.middle - 0.42 * long);
+    return max(abs(up), abs(along)) < MOST_STEP;
 }
 
 // How high the roads around a plot allow it to be: water must not reach them.
@@ -184,16 +199,14 @@ fn below_roads(place: vec2f) -> f32 {
 // How high a plot is: as the land in its middle, and at both of its ends.
 fn level_of(plot: Plot) -> f32 {
     let reach = plot.rows * 0.3 * plot.size.x;
-    let places = array<vec2f, 3>(plot.middle, plot.middle + reach, plot.middle - reach);
-    var sum = 0.0;
-    for (var i = 0; i < 3; i++) {
-        sum += height_sample(vec2i(round((places[i] + frame.half_size) / frame.spacing)));
-    }
+    let land = (land_at(plot.middle) + land_at(plot.middle + reach) + land_at(plot.middle - reach)) / 3.0;
     let along = plot.rows * 0.5 * plot.size.x;
     let aside = right_of(plot.rows) * 0.5 * plot.size.y;
     let ends = min(below_roads(plot.middle + along), below_roads(plot.middle - along));
     let sides = min(below_roads(plot.middle + aside), below_roads(plot.middle - aside));
-    return min(sum / 3.0, min(min(ends, sides), below_roads(plot.middle)));
+    let most = min(min(ends, sides), below_roads(plot.middle));
+    // Uphill of a road it lies above that. Nobody digs a pit there.
+    return select(min(land, most), land, land > most + 1.2);
 }
 
 // The ground with its terraces: every plot is level, and between two of them runs

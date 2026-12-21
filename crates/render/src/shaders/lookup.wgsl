@@ -41,10 +41,16 @@ fn verge_of(piece: Piece) -> f32 {
     return select(1.7, 0.75, piece.half < TWO_WAY);
 }
 
-// Joins two edges with a round corner, if the roads meet at an angle. `angle`
-// is the sine between them.
-fn rounded(a: f32, b: f32, angle: f32) -> f32 {
-    let radius = CORNER * smoothstep(0.35, 0.75, abs(angle));
+// The radius of the round corner where two roads meet, from half the width of the
+// narrower one.
+fn corner(half: f32) -> f32 {
+    return CORNER * clamp(half / 3.6, 0.4, 1.0);
+}
+
+// Joins two edges with a round corner of a radius, if the roads meet at an angle.
+// `angle` is the sine between them.
+fn rounded(a: f32, b: f32, angle: f32, widest: f32) -> f32 {
+    let radius = widest * smoothstep(0.35, 0.75, abs(angle));
     if radius < 0.01 {
         return min(a, b);
     }
@@ -74,7 +80,9 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
         return result;
     }
     let first = entry & 0xffffffu;
-    // The two closest roads, with the piece and the place on it.
+    var nearest = 1e3;
+    // The two closest roads that pass the place, with the piece and the place on
+    // it. Only they have a corner here: the end of a road has none.
     var edges = vec2f(1e3);
     var ways = vec2u(NO_WAY);
     var spots = array<vec2f, 2>();
@@ -96,8 +104,11 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
         if height < heights.x || height > heights.y {
             continue;
         }
+        nearest = min(nearest, here.x);
         let spot = vec2f(f32(index), here.y);
-        if piece.way == ways.x {
+        if here.w > 1.5 {
+            // Beyond its end.
+        } else if piece.way == ways.x {
             if here.x < edges.x {
                 edges.x = here.x;
                 spots[0] = spot;
@@ -120,17 +131,19 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
             here_on_leader = here.yz;
         }
     }
-    if edges.x > 900.0 {
+    if nearest > 900.0 {
         return result;
     }
-    result.edge = edges.x;
-    result.verge = verge_of(pieces[u32(spots[0].x)]);
+    result.edge = nearest;
+    result.verge = verge_of(pieces[select(u32(spots[0].x), leader, edges.x > 900.0)]);
     if edges.y < CORNER {
-        let other = verge_of(pieces[u32(spots[1].x)]);
-        result.verge = mix(result.verge, other, 0.5 * (1.0 - smoothstep(0.0, 2.5, edges.y - edges.x)));
-        let a = station(pieces[u32(spots[0].x)], spots[0].y).zw;
-        let b = station(pieces[u32(spots[1].x)], spots[1].y).zw;
-        result.edge = rounded(edges.x, edges.y, a.x * b.y - a.y * b.x);
+        let one = pieces[u32(spots[0].x)];
+        let two = pieces[u32(spots[1].x)];
+        result.verge = mix(result.verge, verge_of(two), 0.5 * (1.0 - smoothstep(0.0, 2.5, edges.y - edges.x)));
+        let a = station(one, spots[0].y).zw;
+        let b = station(two, spots[1].y).zw;
+        let radius = corner(min(half_at(one, spots[0].y), half_at(two, spots[1].y)));
+        result.edge = min(nearest, rounded(edges.x, edges.y, a.x * b.y - a.y * b.x, radius));
     }
     let piece = pieces[leader];
     result.along = piece.before + here_on_leader.x;
@@ -179,7 +192,7 @@ fn room_beside_roads(p: vec2f) -> vec3f {
     return room;
 }
 
-// The closest road or river on the ground, within a few metres.
+// The closest road, bridge or river, within a few metres.
 struct Beside {
     // How far outside of it a place lies, and which way it is from there.
     room: f32,
@@ -201,9 +214,6 @@ fn beside_road(p: vec2f) -> Beside {
     let first = entry & 0xffffffu;
     for (var i = 0u; i < count; i++) {
         let piece = pieces[road_tiles[first + i]];
-        if (piece.flags & BRIDGE) != 0u {
-            continue;
-        }
         let here = reach_of(piece, p, vec2u(FIRST, LAST));
         if here.w == 0.0 || here.x >= result.room {
             continue;

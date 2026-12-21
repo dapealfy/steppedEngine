@@ -5,14 +5,14 @@
 //! Run it again after the ground of the island has changed. With `-- highway`,
 //! `-- shortcut` or `-- renon` it only lays that anew, and leaves everything else
 //! as it is.
-//! `-- rivers` gives the rivers new heights, and their bridges with them, and
-//! `-- lift` raises roads above the level land that they cross.
+//! `-- rivers` gives the rivers new heights, and `-- mend` gives all roads new
+//! heights and bridges, so that they meet each other and the ground.
 
 use std::sync::Arc;
 
 use glam::{Vec2, vec2};
 use serde_json::{Value, json};
-use studio_core::route::{Land, Plan, Wishes, along, direct, find, river_to, trace_river};
+use studio_core::route::{Land, Plan, Wishes, along, direct, find, level_out, river_to, trace_river};
 use studio_core::*;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/island_works.json");
@@ -205,6 +205,7 @@ struct Draft {
     roads: Vec<Road>,
     rivers: Vec<River>,
     falls: Vec<Waterfall>,
+    towns: Vec<studio_core::Town>,
     network: Network,
 }
 
@@ -1041,50 +1042,115 @@ impl Draft {
 }
 
 impl Draft {
-    /// Raises the roads between towns onto a low embankment wherever the land is
-    /// level enough for rice, so that no field floods them.
-    fn lift_roads(&mut self) {
-        self.lift(&|_| true);
+    /// Gives every road new heights and new bridges, so that they meet each other
+    /// and the ground. Those that matter most go first, and the others keep to them.
+    /// Highways stay as they are.
+    fn mend(&mut self) {
+        self.reroute();
+        for road in &mut self.roads {
+            if road.kind != RoadKind::Highway {
+                without_short_bridges(road, &self.network);
+            }
+        }
+        // As the ground decides it, see roads.wgsl.
+        let mut order: Vec<usize> = (0..self.roads.len()).collect();
+        let rank = |road: &Road| (road.kind.rank(), (5.0 * road.width) as u32);
+        order.sort_by_key(|&index| (std::cmp::Reverse(rank(&self.roads[index])), index));
+        let mut done: Vec<Road> = Vec::new();
+        let (mut cuts, mut fills) = (0.0_f32, 0.0_f32);
+        for index in order {
+            let road = &self.roads[index];
+            if road.kind == RoadKind::Highway {
+                done.push(road.clone());
+                continue;
+            }
+            let network = Network::with_water(&done, &self.rivers, &self.falls, self.size);
+            let land = Land { heights: &self.heights, sea: self.sea, pools: &self.pools, roads: &network };
+            let wishes = Wishes { width: road.width, clearance: 2.6, ..Wishes::of(road.kind) };
+            let bank = |at: Vec2| self.embankment(road, at);
+            let plan = level_out(&land, road, &wishes, &bank).unwrap_or_else(|problem| panic!("{}: {problem}", road.name));
+            let bridges: Vec<String> = plan.bridges.iter().map(|long| format!("{long:.0}")).collect();
+            if !bridges.is_empty() || plan.steepest > 1.05 * wishes.steepest {
+                println!(
+                    "{:32} {:3} points, {:3.0} % at most, bridges {}",
+                    road.name,
+                    plan.points.len(),
+                    plan.steepest * 100.0,
+                    bridges.join(" "),
+                );
+            }
+            (cuts, fills) = (cuts.max(plan.deepest_cut), fills.max(plan.highest_fill));
+            self.roads[index].points = plan.points;
+            done.push(self.roads[index].clone());
+        }
+        let points: usize = self.roads.iter().map(|road| road.points.len()).sum();
+        println!("{points} points in all, cuts up to {cuts:.1} m deep and fills up to {fills:.1} m high");
+        self.renew();
     }
 
-    fn lift(&mut self, wanted: &dyn Fn(&str) -> bool) {
+    /// Leads streets away from rivers whose banks they ran along, and ends others
+    /// in front of the water.
+    fn reroute(&mut self) {
+        let level = |place: (f32, f32)| RoadPoint { place: place.into(), height: 0.0, bridge: false };
+        for road in &mut self.roads {
+            match (road.name.as_str(), road.kind) {
+                ("Gang 2, Ubud", _) => {
+                    road.points = [(-506.0, 406.3), (-508.5, 446.0), (-511.0, 488.35)].map(level).to_vec();
+                }
+                ("Jalan Raya Ubud", RoadKind::Street) => {
+                    road.points.retain(|it| it.place.x < -540.0);
+                    road.points.push(level((-506.0, 406.3)));
+                }
+                ("Jalan Hanoman", _) => {
+                    road.points.retain(|it| it.place.x < -580.0);
+                    road.points.push(level((-566.0, 556.3)));
+                }
+                ("Jalan Desa Sidemen", _) => {
+                    // It crossed the river twice only to follow it.
+                    let west = [
+                        (1874.69, 263.8),
+                        (1893.5, 277.5),
+                        (1917.0, 298.0),
+                        (1940.0, 326.0),
+                        (1957.0, 358.0),
+                        (1968.0, 395.0),
+                        (1977.0, 432.0),
+                        (1990.0, 470.0),
+                        (2003.0, 505.0),
+                        (2010.5, 542.0),
+                        (2006.0, 580.0),
+                        (1984.0, 612.0),
+                    ];
+                    let first = road.points.iter().position(|it| it.place.x < 1940.0 && it.place.y > 600.0);
+                    let rest = road.points.split_off(first.expect("it goes on"));
+                    road.points = west.map(level).into_iter().chain(rest).collect();
+                }
+                _ => {}
+            }
+        }
+        self.renew();
+    }
+
+    /// How far a road runs above the land at a place. Between towns it lies on a
+    /// low embankment wherever the land is level enough for rice, so that no field
+    /// floods it.
+    fn embankment(&self, road: &Road, at: Vec2) -> f32 {
+        let above = match road.kind {
+            RoadKind::Main => 1.1,
+            RoadKind::Lane if !in_town(&road.name) => 0.85,
+            RoadKind::Street if road.name == SHORTCUT => 0.6,
+            _ => return 0.0,
+        };
         let ease = |low: f32, high: f32, at: f32| {
             let t = ((at - low) / (high - low)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        for index in 0..self.roads.len() {
-            let road = &self.roads[index];
-            let above = match road.kind {
-                RoadKind::Main => 1.1,
-                RoadKind::Lane if !in_town(&road.name) => 0.85,
-                RoadKind::Street if road.name == SHORTCUT => 0.6,
-                _ => continue,
-            };
-            if !wanted(&road.name) {
-                continue;
-            }
-            let course = road.course();
-            let mut points = road.points.clone();
-            let mut most = 0.0_f32;
-            for point in &mut points {
-                let (along, _) = course.nearest(point.place).expect("it has a length");
-                // It meets other roads at their height.
-                let ends = ease(0.0, 70.0, along.min(course.length - along));
-                let around = |x: f32, z: f32| self.ground(point.place + vec2(x, z) * 24.0);
-                let rise = vec2(around(1.0, 0.0) - around(-1.0, 0.0), around(0.0, 1.0) - around(0.0, -1.0)) / 48.0;
-                let level = 1.0 - ease(6.0, 10.0, rise.length().atan().to_degrees());
-                let ground = self.ground(point.place);
-                let dry = ease(3.0, 5.0, ground);
-                let more = (ground + above - point.height).max(0.0) * ends * level * dry;
-                point.height += more;
-                most = most.max(more);
-            }
-            if most > 0.05 {
-                println!("{:32} raised by up to {most:.1} m", road.name);
-                self.roads[index].points = points;
-            }
-        }
-        self.renew();
+        let towns = self.towns.iter().filter(|it| it.visible && it.density > 0.0);
+        let outside = towns.fold(1.0_f32, |least, it| least.min(ease(it.radius - 30.0, it.radius + 40.0, at.distance(it.centre))));
+        let around = |x: f32, z: f32| self.ground(at + vec2(x, z) * 24.0);
+        let rise = vec2(around(1.0, 0.0) - around(-1.0, 0.0), around(0.0, 1.0) - around(0.0, -1.0)) / 48.0;
+        let level = 1.0 - ease(6.0, 10.0, rise.length().atan().to_degrees());
+        above * outside * level * ease(3.0, 5.0, self.ground(at))
     }
 
     /// Chooses new heights for the rivers where they run, and lays the bridges
@@ -1106,39 +1172,7 @@ impl Draft {
             self.rivers.push(river);
         }
         self.renew();
-        for index in 0..self.roads.len() {
-            let mut road = self.roads[index].clone();
-            // Short bridges over a river were put in after the road was planned.
-            let mut kept: Vec<RoadPoint> = Vec::new();
-            let mut skip = false;
-            for (at, point) in road.points.iter().enumerate() {
-                if std::mem::take(&mut skip) {
-                    continue;
-                }
-                let next = road.points.get(at + 1);
-                let added = point.bridge
-                    && next.is_some_and(|next| {
-                        let middle = point.place.midpoint(next.place);
-                        !next.bridge
-                            && point.place.distance(next.place) < 48.0
-                            && self.network.river_within(middle, 4.0)
-                    });
-                if added {
-                    skip = true;
-                } else {
-                    kept.push(*point);
-                }
-            }
-            let count = road.points.len() - kept.len();
-            if count == 0 || kept.len() < 2 {
-                continue;
-            }
-            road.points = kept;
-            self.bridge_rivers(&mut road);
-            println!("{:32} {} bridges over a river", road.name, count / 2);
-            self.roads[index] = road;
-        }
-        self.renew();
+        self.mend();
     }
 
     /// The narrow street through the fields that cuts off a bend of the main
@@ -1206,22 +1240,37 @@ impl Draft {
             road.wear = if kind == RoadKind::Lane { 0.3 } else { 0.35 };
             self.add(road);
         }
-        // Everything follows the ground, which was levelled there.
-        const MIDDLE: Vec2 = vec2(590.0, 845.0);
-        const REACH: f32 = 540.0;
-        let mut roads = std::mem::take(&mut self.roads);
-        for road in roads.iter_mut().filter(|it| it.kind != RoadKind::Highway) {
-            let bridges: Vec<bool> = road.points.iter().map(|it| it.bridge).collect();
-            for (index, point) in road.points.iter_mut().enumerate() {
-                let bridge = bridges[index] || (index > 0 && bridges[index - 1]);
-                if !bridge && point.place.distance(MIDDLE) < REACH {
-                    point.height = self.level(point.place);
-                }
-            }
-        }
-        self.roads = roads;
-        self.lift(&|name| name == "Jalan Raya Amlapura");
+        self.renew();
+        self.mend();
     }
+}
+
+/// Takes out the bridges over rivers that were put into a road after it was
+/// planned. They lie on straight lines between its points.
+fn without_short_bridges(road: &mut Road, network: &Network) {
+    let mut kept: Vec<RoadPoint> = Vec::new();
+    let mut skip = false;
+    for (at, point) in road.points.iter().enumerate() {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        let next = road.points.get(at + 1);
+        let added = at > 0
+            && at + 2 < road.points.len()
+            && point.bridge
+            && next.is_some_and(|next| {
+                let middle = point.place.midpoint(next.place);
+                !next.bridge
+                    && point.place.distance(next.place) < 48.0
+                    && network.river_within(middle, 4.0)
+            });
+        if added {
+            skip = true;
+        } else {
+            kept.push(*point);
+        }
+    }
+    road.points = kept;
 }
 
 /// Whether a lane lies between houses or in the park, where nobody grows rice.
@@ -1257,6 +1306,7 @@ fn main() {
         roads: Vec::new(),
         rivers: Vec::new(),
         falls: Vec::new(),
+        towns: scene.towns.clone(),
         network: Network::default(),
     };
 
@@ -1267,7 +1317,7 @@ fn main() {
             "shortcut" => (&[SHORTCUT], Draft::shortcut),
             "renon" => (&[], Draft::renon),
             "rivers" => (&[], Draft::lower_rivers),
-            "lift" => (&[], Draft::lift_roads),
+            "mend" => (&[], Draft::mend),
             _ => panic!("there is no part called {part}"),
         };
         let built = Scene::island();

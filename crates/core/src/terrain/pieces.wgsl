@@ -17,7 +17,7 @@ struct Piece {
     grades: vec2f,
     way: u32,
     // Bits 0-1: kind. 2: first piece of its road. 3: last one. 4: on a bridge.
-    // 5 and 6: a bridge begins before its start or behind its end. 7: water.
+    // 5 and 6: a bridge and the ground meet at its start or at its end. 7: water.
     // 8-9: its pavement. 10: made of paving blocks. 11: somebody looks after its
     // pavement.
     flags: u32,
@@ -137,13 +137,21 @@ fn half_at(piece: Piece, along: f32) -> f32 {
 
 // How far a place lies outside a piece, how far along it, and how far to the
 // right. The last number is 0 if the piece has nothing to say about the place,
-// because another one of the same road lies closer. `ends` are the flags that
-// make the piece speak for what lies before and behind it.
+// because another one of the same road lies closer, and 2 if it lies before the
+// beginning of the piece or behind its end. `ends` are the flags that make the
+// piece speak for what lies there. Roads have straight ends, but rivers round ones.
+// Matches `reach` in network.rs.
 fn reach_of(piece: Piece, place: vec2f, ends: vec2u) -> vec4f {
     const SEAM = 0.01;
     let here = locate(piece, place);
+    let river = (piece.flags & RIVER) != 0u;
     if here.x >= -SEAM && here.x <= piece.length + SEAM {
-        return vec4f(abs(here.y) - half_at(piece, here.x), here, 1.0);
+        var edge = abs(here.y) - half_at(piece, here.x);
+        if !river {
+            edge = select(edge, max(edge, -here.x), (piece.flags & ends.x) != 0u);
+            edge = select(edge, max(edge, here.x - piece.length), (piece.flags & ends.y) != 0u);
+        }
+        return vec4f(edge, here, 1.0);
     }
     let end = select(ends.y, ends.x, here.x < 0.0);
     if (piece.flags & end) == 0u {
@@ -152,5 +160,8 @@ fn reach_of(piece: Piece, place: vec2f, ends: vec2u) -> vec4f {
     let along = clamp(here.x, 0.0, piece.length);
     let on = station(piece, along);
     let offset = place - on.xy;
-    return vec4f(length(offset) - half_at(piece, along), along, dot(offset, right_of(on.zw)), 1.0);
+    let across = dot(offset, right_of(on.zw));
+    let half = half_at(piece, along);
+    let outside = length(vec2f(dot(offset, on.zw), max(abs(across) - half, 0.0)));
+    return vec4f(select(outside, length(offset) - half, river), along, across, 2.0);
 }

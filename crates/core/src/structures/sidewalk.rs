@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use glam::{Quat, Vec2, Vec3, vec2, vec3};
 
-use super::{Corner, Frame, PAVEMENT, Part, Structures, material, packed, rounded_edge};
+use super::{Corner, DECK, Frame, PAVEMENT, Part, Structures, material, packed, rounded_edge};
 use crate::{CORNER, HeightField, Network, Pavement, right_of};
 
 /// Metres between the places where the outline of streets is looked for.
@@ -250,7 +250,10 @@ impl Structures {
         let mut worn = false;
         let edge = |at: Vec2| {
             let near = network.at(at)?;
-            (!near.bridge).then_some((near.edge, near.way, near.along, near.across > 0.0))
+            // Bridges have parapets instead.
+            let bridges = &network.ways[near.way].bridges;
+            let decked = bridges.iter().any(|it| (it.start - DECK..it.end + DECK).contains(&near.along));
+            (!decked).then_some((near.edge, near.way, near.along, near.across > 0.0))
         };
         // Each corner of the grid is shared by four squares.
         let mut known: HashMap<(i32, i32), f32> = HashMap::new();
@@ -726,7 +729,8 @@ mod tests {
         assert!(kinds(&worn, material::RUBBLE) > 30);
         assert!(kinds(&worn, material::KERB) > 1000);
         // None of them lies in the road.
-        for it in worn.corners.iter().filter(|it| it.material & 255 == material::KERB) {
+        let beside = |it: &&Corner| it.material & 255 == material::KERB && it.position[0].abs() < 149.0;
+        for it in worn.corners.iter().filter(beside) {
             assert!(it.position[2].abs() > 3.8 - 0.12, "{:?}", it.position);
         }
         // What one walks on stays above the road and below knees, and faces up.

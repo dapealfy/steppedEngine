@@ -27,6 +27,8 @@ const TILE = 32.0;
 // So many metres beyond the edge the ground is as level as the road. It takes
 // more than one sample, or the edge of the road would bend.
 const VERGE = 1.7;
+// So many metres of the deck of a bridge lie on the ground. Matches structures.rs.
+const DECK = 3.0;
 // A road that joins a larger one takes on its surface over so many metres.
 const JOINING = 11.0;
 
@@ -62,6 +64,14 @@ fn river_bounds(piece: Piece, here: vec4f, p: vec2f) -> vec2f {
     // Low banks keep it in. Further out the ground can do as it likes.
     let least = select(-1e9, surface + 0.3 - 0.5 * max(bank - 1.5, 0.0), bank < 4.0);
     return vec2f(least, surface + 0.25 + 0.7 * bank + 0.03 * bank * bank);
+}
+
+// How far the ground lies below a road that goes on as a bridge, so many metres
+// before the bridge begins. It sinks slowly at first, while the deck covers it
+// already, or the smooth ground would rise out of the road in front of the drop.
+fn below_deck(before: f32) -> f32 {
+    let covered = clamp(DECK - before, 0.0, DECK);
+    return 0.06 * covered * covered + 1.3 * max(-before, 0.0);
 }
 
 // The cliff of a waterfall, the gorge below it and the pool at its foot. It only
@@ -193,7 +203,8 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
     var from_high = 0.0;
     for (var i = 0u; i < count; i++) {
         let piece = pieces[tiles[first + i]];
-        let here = reach_of(piece, p, ENDS);
+        let bridge = (piece.flags & BRIDGE) != 0u;
+        let here = reach_of(piece, p, select(ENDS, vec2u(FIRST, LAST), bridge));
         if here.w == 0.0 {
             continue;
         }
@@ -213,9 +224,14 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
         let away = max(here.x - flat, 0.0);
         // Slopes begin gently and get steeper, then flare out towards the top.
         let gentle = away * away / (away + 3.0);
-        if (piece.flags & BRIDGE) != 0u {
-            // Nothing may stick out of the road.
-            let most = height - 0.7 + 1.5 * away;
+        // How far it is to the ends of the piece where a bridge meets the ground.
+        let along = locate(piece, p).x;
+        let ends = vec2f(along, piece.length - along);
+        let meets = (vec2u(piece.flags) & vec2u(AFTER_BRIDGE, BEFORE_BRIDGE)) != vec2u(0u);
+        let next = min(select(1e6, ends.x, meets.x), select(1e6, ends.y, meets.y));
+        if bridge {
+            // Nothing may stick out of the road, or touch the beams below it.
+            let most = height - min(below_deck(-next), 1.25) + 1.5 * away;
             if most < high {
                 high = most;
                 from_high = away;
@@ -227,14 +243,15 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
                 height = near[j].height;
             }
         }
-        // Straight ahead of where a bridge begins, the ground falls away faster.
-        let aside = here.z / max(here.x + piece.half, 0.01);
-        let front = 1.0 - min(aside * aside, 1.0);
-        let least = height - gentle * (0.55 + 0.02 * away) * (1.0 + 1.6 * front);
-        let most = height + gentle * (0.95 + 0.03 * away);
+        // Behind the last ground before a bridge it falls away, below the deck.
+        let beside = select(here.x, abs(here.z) - half_at(piece, here.y), next < 0.0);
+        let aside = max(beside - flat, 0.0);
+        let sunk = below_deck(next);
+        let least = height - sunk - aside * aside / (aside + 3.0) * (0.55 + 0.02 * aside);
+        let most = height - select(sunk, 0.0, next < 0.0) + gentle * (0.95 + 0.03 * away);
         if least > low {
             low = least;
-            from_low = away;
+            from_low = aside;
         }
         if most < high {
             high = most;

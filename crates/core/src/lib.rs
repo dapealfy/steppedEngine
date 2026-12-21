@@ -17,6 +17,7 @@ pub mod project;
 mod raster;
 mod readback;
 mod road;
+mod profile;
 pub mod route;
 mod scene;
 pub mod sites;
@@ -33,7 +34,8 @@ pub use lake::{Lake, Pool};
 pub use material::{Look, Material};
 pub use layer::*;
 pub use network::{
-    CORNER, Junction, Near, Network, PackedFall, PackedPiece, STOREY, Taper, Tiles, Way, mark, rounded,
+    CORNER, Junction, Near, Network, PackedFall, PackedPiece, STOREY, Taper, Tiles, Way, corner, mark,
+    rounded,
 };
 pub use planting::{
     BUILT_IN, BuiltIn, Group, Import, Object, Planting, Share, find_built_in, key_for,

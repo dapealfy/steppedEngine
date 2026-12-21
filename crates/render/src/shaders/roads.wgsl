@@ -409,14 +409,15 @@ fn walkway(at: Place, pavement: u32, p: vec2f, damage: f32, salt: u32) -> Coveri
 // a place lies, which way its border is (along and across), and how old it is.
 fn repair(road: RoadPlace) -> vec4f {
     let at = vec2f(road.along, road.across);
-    let wobble = (patches(at * 3.1 + 5.0) - 0.5) * 0.09;
+    // It was cut with a saw, and only crumbled a little since.
+    let wobble = (patches(at * 1.7 + 5.0) - 0.5) * 0.030 + (patches(at * 9.0 + 3.0) - 0.5) * 0.020;
     var best = vec4f(1e3, 0.0, 0.0, 0.0);
     // Single holes that were squared off, and long trenches for pipes.
     for (var i = 0u; i < 2u; i++) {
         let long = select(7.0, 61.0, i == 1u);
         let cell = floor(at.x / long);
         let luck = dice(vec2i(i32(cell), 3 + i32(i)), road.way);
-        let odds = select(0.12 + 0.55 * road.wear, 0.10 + 0.35 * road.wear, i == 1u);
+        let odds = select(0.03 + 0.20 * road.wear, 0.03 + 0.18 * road.wear, i == 1u);
         if luck.x > odds {
             continue;
         }
@@ -436,6 +437,55 @@ fn repair(road: RoadPlace) -> vec4f {
         }
     }
     return best;
+}
+
+// Cracks in old asphalt: how much of a pixel they cover. There are few of them, and
+// each has a place, a direction, a length and a course of its own.
+fn cracks(road: RoadPlace, age: f32, pixel: f32) -> f32 {
+    const EVERY = 12.0;
+    var covered = 0.0;
+    let nearest = round(road.along / EVERY);
+    for (var i = 0; i < 2; i++) {
+        // The two closest ones.
+        let number = i32(nearest) - i * select(-1, 1, road.along < nearest * EVERY);
+        let luck = dice(vec2i(number, 83), road.way);
+        if luck.x > 0.55 * age * age {
+            continue;
+        }
+        let more = dice(vec2i(number, 89), road.way);
+        let middle = vec2f(
+            (f32(number) + 0.6 * (luck.y - 0.5)) * EVERY,
+            (2.0 * luck.z - 1.0) * max(road.half - 0.7, 0.2),
+        );
+        // Most of them follow the road, and some run across it.
+        let turn = select(1.1 * (luck.w - 0.5), 1.0 + 1.1 * luck.w, more.x < 0.3);
+        let way = vec2f(cos(turn), sin(turn));
+        let offset = vec2f(road.along, road.across) - middle;
+        let along = dot(offset, way);
+        let across = way.x * offset.y - way.y * offset.x;
+        let reach = mix(0.5, 3.6, more.y * more.y);
+        if abs(along) > reach || abs(across) > 1.2 {
+            continue;
+        }
+        let own = f32(number % 97) * 3.7 + 50.0 * more.z;
+        let course = 1.3 * (patches(vec2f(along * 0.45, own)) - 0.5)
+            + 0.30 * (patches(vec2f(along * 2.3, own + 11.0)) - 0.5)
+            + 0.07 * (patches(vec2f(along * 11.0, own + 23.0)) - 0.5);
+        // It gets finer towards both ends, and is closed here and there.
+        let wide = mix(0.0015, 0.0050, more.w) * (1.0 - smoothstep(0.35, 1.0, abs(along) / reach))
+            * smoothstep(0.25, 0.60, patches(vec2f(along * 1.6, own + 37.0)));
+        var line = stripe(across - course, wide, pixel);
+        // A finer one leaves it on one side.
+        let fork = (more.z - 0.5) * reach;
+        let from_there = along - fork;
+        if from_there > 0.0 {
+            let side = select(-1.0, 1.0, more.w > 0.5);
+            let branch = course + side * (0.55 * from_there + 0.25 * (patches(vec2f(along * 3.1, own + 61.0)) - 0.5) * min(from_there, 1.0));
+            line += stripe(across - branch, 0.6 * wide * (1.0 - smoothstep(0.2, 1.1, from_there)), pixel);
+        }
+        covered = max(covered, line);
+    }
+    return covered;
 }
 
 // A hole in the road: how deep it is here from 0 to 1, which way it falls, and
@@ -484,7 +534,6 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     let fine = patches(p / 1.7 + 2.9) * 0.55 + patches(p / 0.43 + 7.7) * 0.45;
     let age = clamp(road.wear + (broad - 0.5) * 0.9, 0.0, 1.0);
 
-    // Old asphalt is pale and cracked, but not everywhere.
     let blocks = (road.flags & BLOCKS) != 0u;
     let paved = pavement_of(road.flags) != UNPAVED;
     var it: Covering;
@@ -505,9 +554,13 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
         it = tinted(at, colour, joint);
     } else {
         it = lay(ASPHALT, at);
+        // The sun bleaches it with the years, but not everywhere.
         let old = smoothstep(0.42, 0.62, 0.75 * age + 0.35 * (fine - 0.5) + 0.12);
-        if old > 0.01 {
-            it = blended(it, lay(CRACKED, at), old);
+        it.colour *= mix(vec3f(1.0), materials[CRACKED].colour / materials[ASPHALT].colour, old);
+        if detail > 0.0 && open_road > 0.0 {
+            let crack = detail * cracks(road, age, max(pixel.x, pixel.y));
+            it.colour *= 1.0 - 0.72 * crack;
+            it.height -= 0.5 * crack;
         }
     }
     it.colour *= 0.80 + 0.40 * broad;
@@ -559,8 +612,8 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
             var fresh = lay(FRESH, at);
             fresh.colour *= mix(0.85, 2.2, patch_.w * patch_.w) * (0.85 + 0.3 * fine);
             it = blended(it, fresh, mended);
-            let seam = detail * stripe(patch_.x, 0.03, max(pixel.x, pixel.y)) * (0.4 + 0.6 * fine);
-            it.colour = mix(it.colour, vec3f(0.016), 0.85 * seam);
+            let seam = detail * stripe(patch_.x, 0.014, max(pixel.x, pixel.y)) * (0.3 + 0.7 * fine);
+            it.colour = mix(it.colour, vec3f(0.022), 0.60 * seam);
             it.roughness = mix(it.roughness, 0.55, seam);
             let way = road.ahead * patch_.y + right * patch_.z;
             it.bump += 0.30 * seam * vec3f(way.x, 0.0, way.y);

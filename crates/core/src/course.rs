@@ -202,6 +202,80 @@ impl Course {
         self.pieces.insert(after, rest);
     }
 
+    /// Leads two courses into each other through a bend. Each of them gives up its
+    /// last `short` metres and gets half of the bend instead. `last` says whether
+    /// it is the end of each that meets the other one, or its beginning. Returns
+    /// whether that was possible.
+    pub(crate) fn bend_into(&mut self, other: &mut Self, last: [bool; 2], short: f32) -> bool {
+        let (mut one, mut two) = (self.clone(), other.clone());
+        let (from, to) = (one.shorten(last[0], short), two.shorten(last[1], short));
+        // Out of the first, and into the second.
+        let to = Station { ahead: -to.ahead, grade: -to.grade, ..to };
+        let arcs = joined(from.place, from.ahead, to.place, to.ahead);
+        let [mut first, mut second] = arcs[..] else {
+            return false;
+        };
+        let long = first.length + second.length;
+        if long > 2.5 * short + 1.0 {
+            return false;
+        }
+        let (heights, grades) = ([from.height, to.height], [from.grade, to.grade]);
+        let (height, grade) = curve(first.length, long, heights, grades);
+        (first.heights, first.grades) = ([from.height, height], [from.grade, grade]);
+        (second.heights, second.grades) = ([height, to.height], [grade, to.grade]);
+        one.lengthen(last[0], first);
+        two.lengthen(last[1], second.turned());
+        (*self, *other) = (one, two);
+        true
+    }
+
+    /// Takes so many metres away from its end, or from its beginning. Returns the
+    /// place where it ends then, with the way that leads out of it.
+    fn shorten(&mut self, last: bool, metres: f32) -> Station {
+        let along = if last { self.length - metres } else { metres };
+        self.cut(along);
+        // Where two pieces meet already, it is cut there instead.
+        let starts = self.pieces.iter().map(|piece| piece.from);
+        let along = starts.min_by(|a, b| (a - along).abs().total_cmp(&(b - along).abs())).unwrap_or(0.0);
+        let at = self.at(along);
+        self.pieces.retain(|piece| (piece.from >= along) != last);
+        for point in &mut self.points {
+            *point = if last { point.min(along) } else { (*point - along).max(0.0) };
+        }
+        self.length = if last { along } else { self.length - along };
+        if last {
+            at
+        } else {
+            Station { ahead: -at.ahead, grade: -at.grade, ..at }
+        }
+    }
+
+    /// Adds a piece that leads away from its end, or from its beginning.
+    fn lengthen(&mut self, last: bool, piece: Piece) {
+        let next = if last { self.pieces.last() } else { self.pieces.first() };
+        let span = next.map_or(0, |next| next.span);
+        if last {
+            self.pieces.push(Piece { span, ..piece });
+        } else {
+            self.pieces.insert(0, Piece { span, ..piece.turned() });
+        }
+        let mut from = 0.0;
+        for piece in &mut self.pieces {
+            piece.from = from;
+            from += piece.length;
+        }
+        let ends = self.length;
+        for point in &mut self.points {
+            // Its first and its last point are its ends, wherever they are now.
+            match (last, *point <= 0.0, *point >= ends) {
+                (true, _, true) => *point = from,
+                (false, false, _) => *point += piece.length,
+                _ => {}
+            }
+        }
+        self.length = from;
+    }
+
     /// The smallest radius of its bends.
     pub fn tightest(&self) -> f32 {
         let bends = self.pieces.iter().map(|piece| piece.bend.abs());
@@ -245,6 +319,19 @@ impl Piece {
             ahead,
             height: height + (along - inside) * grade,
             grade,
+        }
+    }
+
+    /// The same piece, run through the other way.
+    fn turned(&self) -> Self {
+        let (start, ahead) = self.run(self.length);
+        Self {
+            start,
+            ahead: -ahead,
+            bend: -self.bend,
+            heights: [self.heights[1], self.heights[0]],
+            grades: [-self.grades[1], -self.grades[0]],
+            ..*self
         }
     }
 

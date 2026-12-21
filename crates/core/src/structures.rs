@@ -123,6 +123,10 @@ pub struct Structures {
 
 /// How wide the pavement beside a road is, with its kerb.
 pub const PAVEMENT: f32 = 1.75;
+/// So many metres of its deck lie on the ground at both ends of a bridge, and so
+/// much higher than the asphalt there.
+const DECK: f32 = 3.0;
+const LIP: f32 = 0.02;
 /// How high the kerb around a planted middle stands above the road.
 pub const MEDIAN: f32 = 0.27;
 
@@ -504,7 +508,7 @@ impl Structures {
         }
         let mut from = OPEN;
         let last = way.course.length - OPEN;
-        let bridges = way.bridges.iter().map(|it| it.start - 1.5..it.end + 1.5);
+        let bridges = way.bridges.iter().map(|it| it.start - DECK..it.end + DECK);
         for bridge in bridges.chain([last..last]) {
             if bridge.start.min(last) - from > 4.0 {
                 let first = self.indices.len();
@@ -530,9 +534,11 @@ impl Structures {
         let way = &network.ways[index];
         let half = way.half;
         let highway = way.kind == RoadKind::Highway;
-        // The deck reaches a little onto the ground at both ends.
-        let range = (range.start - 1.5).max(0.0)..(range.end + 1.5).min(way.course.length);
-        let camber = |x: f32| 0.02 * ((x * x + 0.25).sqrt() - 0.5);
+        // The deck reaches onto the ground at both ends, where it lies a hair above
+        // the asphalt.
+        let inner = range;
+        let range = (inner.start - DECK).max(0.0)..(inner.end + DECK).min(way.course.length);
+        let camber = |x: f32| 0.02 * ((x * x + 0.25).sqrt() - 0.5) - LIP;
         let mut top: Vec<(Vec2, u32)> = Vec::new();
         for step in (0..=8).rev() {
             let x = half * (step as f32 / 4.0 - 1.0);
@@ -541,7 +547,7 @@ impl Structures {
         let edge = -camber(half);
         let rim = half + 0.55;
         // A short one is a slab with low beams, which leaves room for the water.
-        let short = !highway && range.end - range.start < 48.0;
+        let short = !highway && inner.end - inner.start < 48.0;
         let thick = if highway || short { 0.45 } else { 0.8 };
         let mut slab = vec![
             (vec2(-rim, edge - thick), material::CONCRETE),
@@ -605,7 +611,10 @@ impl Structures {
                 let aside = side * (half + 0.3);
                 self.wall(network, index, from..to, aside, &parapet(side));
             }
-            self.sweep(&stations, &beam, false);
+            let hung = from.max(inner.start)..to.min(inner.end);
+            if hung.end - hung.start > 0.5 {
+                self.sweep(&frames(way, hung), &beam, false);
+            }
             if highway && half >= Road::TWO_WAY {
                 self.wall(network, index, from..to, 0.0, &BARRIER);
             }
@@ -615,7 +624,7 @@ impl Structures {
 
         // Pillars as far apart as a span of the bridge, and a wall at each end.
         let first = self.indices.len();
-        let long = range.end - range.start;
+        let long = inner.end - inner.start;
         // The ramps of a highway stand on many slender ones.
         let usual = match highway {
             true if half < Road::TWO_WAY => 11.0,
@@ -625,7 +634,7 @@ impl Structures {
         let spans = (long / usual).round().max(1.0);
         let span = long / spans;
         for number in 0..=spans as usize {
-            let along = range.start + number as f32 * span;
+            let along = inner.start + number as f32 * span;
             let end = number == 0 || number == spans as usize;
             if end && joins(along) {
                 continue;
@@ -1032,7 +1041,8 @@ mod tests {
             ),
         ];
         for road in &mut roads {
-            road.pavement = Some(Pavement::Blocks);
+            // Worn kerbs are a little off everywhere.
+            (road.pavement, road.wear) = (Some(Pavement::Blocks), 0.0);
         }
         let high = Pavement::Blocks.kerb();
         let network = Network::new(&roads, 1024.0);
@@ -1049,7 +1059,7 @@ mod tests {
         for top in &tops {
             let edge = network.at(*top).unwrap().edge;
             assert!(
-                edge.abs() < 0.02 || (edge - 0.18).abs() < 0.02,
+                edge.abs() < 0.02 || (edge - 0.21).abs() < 0.02,
                 "{top}: {edge}"
             );
         }
@@ -1071,9 +1081,9 @@ mod tests {
         let quarter = |it: &&Vec2| it.cmplt(corner).all() && it.min_element() > 0.0;
         let mut round = tops.iter().filter(quarter);
         assert!(round.clone().count() > 6);
-        // Its face on the circle, and the back of its top 18 cm further out.
+        // Its face on the circle, and the back of its top 21 cm further out.
         let on = |it: &Vec2, radius: f32| (it.distance(corner) - radius).abs() < 0.05;
-        assert!(round.all(|it| on(it, CORNER) || on(it, CORNER - 0.18)));
+        assert!(round.all(|it| on(it, CORNER) || on(it, CORNER - 0.21)));
     }
 
     #[test]
