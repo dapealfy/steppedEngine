@@ -467,3 +467,311 @@ def columns():
         it.write(0.5, 0.88, "25%", "anton", 0.24, WHITE if first else back)
         made.append(it.done())
     return made
+
+
+# The second lot: more of every kind, so that a street never shows the same one twice.
+
+
+def icon(it, name, x, y, s, ink, back):
+    """Small drawings for signs, about `s` wide."""
+    X, Y = it.at(x, y)
+    u = s * it.w
+    p = it.pen
+    if name == "burger":
+        p.pieslice([X - u * 0.5, Y - u * 0.5, X + u * 0.5, Y + u * 0.3], 180, 360, fill=(226, 160, 74))
+        for index, c in enumerate(((96, 160, 60), (120, 60, 36), (246, 200, 60))):
+            p.rounded_rectangle([X - u * 0.54, Y - u * 0.08 + index * u * 0.09, X + u * 0.54, Y + u * 0.02 + index * u * 0.09], u * 0.04, fill=c)
+        p.rounded_rectangle([X - u * 0.5, Y + u * 0.2, X + u * 0.5, Y + u * 0.38], u * 0.09, fill=(226, 160, 74))
+    elif name == "fish":
+        p.ellipse([X - u * 0.5, Y - u * 0.24, X + u * 0.3, Y + u * 0.24], fill=ink)
+        p.polygon([(X + u * 0.2, Y), (X + u * 0.54, Y - u * 0.26), (X + u * 0.54, Y + u * 0.26)], fill=ink)
+        p.ellipse([X - u * 0.36, Y - u * 0.1, X - u * 0.28, Y - u * 0.02], fill=back)
+    elif name == "ice":
+        p.polygon([(X - u * 0.24, Y), (X + u * 0.24, Y), (X, Y + u * 0.55)], fill=(214, 156, 84))
+        for dx, dy, c in ((-0.16, -0.1, (240, 130, 160)), (0.16, -0.1, (250, 236, 200)), (0, -0.3, (120, 80, 50))):
+            p.ellipse([X + (dx - 0.2) * u, Y + (dy - 0.2) * u, X + (dx + 0.2) * u, Y + (dy + 0.2) * u], fill=c)
+    elif name == "coconut":
+        p.ellipse([X - u * 0.4, Y - u * 0.3, X + u * 0.4, Y + u * 0.45], fill=(70, 150, 60))
+        p.ellipse([X - u * 0.24, Y - u * 0.34, X + u * 0.24, Y - u * 0.12], fill=(250, 246, 230))
+        p.line([(X + u * 0.05, Y - u * 0.2), (X + u * 0.3, Y - u * 0.62)], fill=(230, 60, 60), width=int(u * 0.06))
+    elif name == "board":
+        p.ellipse([X - u * 0.17, Y - u * 0.6, X + u * 0.17, Y + u * 0.6], fill=ink)
+        p.line([(X, Y - u * 0.56), (X, Y + u * 0.56)], fill=back, width=int(u * 0.03))
+    elif name == "tooth":
+        p.rounded_rectangle([X - u * 0.34, Y - u * 0.4, X + u * 0.34, Y + u * 0.1], u * 0.2, fill=ink)
+        p.polygon([(X - u * 0.33, Y - u * 0.05), (X - u * 0.02, Y - u * 0.05), (X - u * 0.2, Y + u * 0.45)], fill=ink)
+        p.polygon([(X + u * 0.33, Y - u * 0.05), (X + u * 0.02, Y - u * 0.05), (X + u * 0.2, Y + u * 0.45)], fill=ink)
+    elif name == "scissors":
+        for side in (-1, 1):
+            p.line([(X + side * u * 0.18, Y + u * 0.2), (X - side * u * 0.2, Y - u * 0.5)], fill=ink, width=int(u * 0.09))
+            p.ellipse([X + side * u * 0.22 - u * 0.15, Y + u * 0.14, X + side * u * 0.22 + u * 0.15, Y + u * 0.44], outline=ink, width=int(u * 0.07))
+    elif name == "paw":
+        p.ellipse([X - u * 0.26, Y - u * 0.02, X + u * 0.26, Y + u * 0.42], fill=ink)
+        for dx, dy in ((-0.34, -0.12), (-0.13, -0.32), (0.13, -0.32), (0.34, -0.12)):
+            p.ellipse([X + (dx - 0.11) * u, Y + (dy - 0.14) * u, X + (dx + 0.11) * u, Y + (dy + 0.14) * u], fill=ink)
+    elif name == "leaf":
+        p.pieslice([X - u * 0.7, Y - u * 0.4, X + u * 0.3, Y + u * 0.6], 270, 360, fill=ink)
+        p.pieslice([X - u * 0.2, Y - u * 0.4, X + u * 0.8, Y + u * 0.6], 90, 180, fill=ink)
+        p.line([(X - u * 0.3, Y + u * 0.5), (X + u * 0.26, Y - u * 0.34)], fill=back, width=int(u * 0.035))
+    elif name == "camera":
+        p.rounded_rectangle([X - u * 0.5, Y - u * 0.25, X + u * 0.5, Y + u * 0.36], u * 0.08, fill=ink)
+        p.rectangle([X - u * 0.2, Y - u * 0.36, X + u * 0.2, Y - u * 0.2], fill=ink)
+        p.ellipse([X - u * 0.22, Y - u * 0.16, X + u * 0.22, Y + u * 0.28], fill=back)
+        p.ellipse([X - u * 0.12, Y - u * 0.06, X + u * 0.12, Y + u * 0.18], fill=ink)
+    elif name == "house":
+        p.polygon([(X - u * 0.55, Y - u * 0.05), (X, Y - u * 0.5), (X + u * 0.55, Y - u * 0.05)], fill=ink)
+        p.rectangle([X - u * 0.4, Y - u * 0.06, X + u * 0.4, Y + u * 0.4], fill=ink)
+        p.rectangle([X - u * 0.1, Y + u * 0.08, X + u * 0.1, Y + u * 0.4], fill=back)
+    elif name == "shirt":
+        p.polygon([(X - u * 0.24, Y - u * 0.4), (X + u * 0.24, Y - u * 0.4), (X + u * 0.55, Y - u * 0.12), (X + u * 0.36, Y + u * 0.06), (X + u * 0.28, Y), (X + u * 0.28, Y + u * 0.45), (X - u * 0.28, Y + u * 0.45), (X - u * 0.28, Y), (X - u * 0.36, Y + u * 0.06), (X - u * 0.55, Y - u * 0.12)], fill=ink)
+        p.ellipse([X - u * 0.12, Y - u * 0.5, X + u * 0.12, Y - u * 0.3], fill=back)
+    elif name == "drop":
+        p.ellipse([X - u * 0.28, Y - u * 0.05, X + u * 0.28, Y + u * 0.48], fill=ink)
+        p.polygon([(X - u * 0.255, Y + u * 0.1), (X + u * 0.255, Y + u * 0.1), (X, Y - u * 0.5)], fill=ink)
+    elif name == "note":
+        for dx in (-0.25, 0.25):
+            p.ellipse([X + (dx - 0.16) * u, Y + u * 0.2, X + (dx + 0.1) * u, Y + u * 0.42], fill=ink)
+            p.line([(X + (dx + 0.07) * u, Y + u * 0.3), (X + (dx + 0.07) * u, Y - u * 0.4)], fill=ink, width=int(u * 0.06))
+        p.line([(X - u * 0.2, Y - u * 0.38), (X + u * 0.34, Y - u * 0.38)], fill=ink, width=int(u * 0.12))
+    elif name == "sun":
+        p.ellipse([X - u * 0.24, Y - u * 0.24, X + u * 0.24, Y + u * 0.24], fill=ink)
+        for step in range(12):
+            a = math.tau * step / 12
+            p.line([(X + math.cos(a) * u * 0.32, Y + math.sin(a) * u * 0.32), (X + math.cos(a) * u * 0.48, Y + math.sin(a) * u * 0.48)], fill=ink, width=int(u * 0.05))
+    elif name == "cup":
+        it.cup(x, y, s, ink, back)
+    elif name == "bowl":
+        it.bowl(x, y, s, ink, [(214, 70, 60), (120, 170, 60), (246, 190, 60)])
+    elif name == "flower":
+        it.flower(x, y, s * 0.5, ink, (250, 206, 80))
+    elif name == "palm":
+        it.palm(x, y - s * 0.2, s, ink)
+
+
+def more_posters():
+    made = []
+
+    def card(photo, title, line, foot, back, ink, font="heavy", **how):
+        """A picture between a name and what it is about."""
+        it = Sheet(256, 512, back)
+        it.write(0.5, 0.09, title, font, how.get("big", 0.14), ink)
+        it.photo(photo, 0, 0.18, 1, 0.74, tones=how.get("tones"), colour=1.15)
+        it.write(0.5, 0.82, line, "heavy", 0.09, ink)
+        it.write(0.5, 0.92, foot, "medium", 0.07, ink)
+        made.append(it.done())
+
+    def full(photo, title, line, foot, ink, edge, font="anton", **how):
+        """Letters on a picture that fills the poster."""
+        it = Sheet(256, 512, BLACK)
+        it.photo(photo, 0, 0, 1, 1, tones=how.get("tones"), colour=1.2, bright=how.get("bright", 1.0))
+        it.write(0.5, 0.12, title, font, how.get("big", 0.26), ink, edge=edge, thick=0.01)
+        it.write(0.5, 0.25, line, "heavy", 0.09, ink, edge=edge, thick=0.008)
+        it.box(0.1, 0.86, 0.9, 0.95, ink, 0.03)
+        it.write(0.5, 0.905, foot, "heavy", 0.07, edge)
+        made.append(it.done())
+
+    def plain(thing, title, line, price, back, ink, light, font="anton", **how):
+        """One drawing on one colour."""
+        it = Sheet(256, 512, back)
+        it.write(0.5, 0.12, title, font, how.get("big", 0.22), ink)
+        it.write(0.5, 0.24, line, "medium", 0.08, how.get("note", light))
+        it.ball(0.5, 0.52, 0.4, light)
+        icon(it, thing, 0.5, 0.52, 0.52, how.get("draw", back), light)
+        it.write(0.5, 0.88, price, "anton", 0.2, ink)
+        made.append(it.done())
+
+    card("paddy", "TERAS PADI", "GLAMPING", "breakfast in the fields", (246, 242, 226), (52, 84, 40), "serif")
+    full("street", "OPEN", "RUMAH MAKAN LUWES", "24 JAM", (255, 226, 90), (120, 20, 24))
+    plain("burger", "BURGER", "smashed & juicy", "45K", (228, 60, 44), WHITE, (255, 222, 130))
+    plain("ice", "GELATO", "14 flavours", "25K", (240, 214, 224), (150, 40, 90), WHITE, draw=(150, 40, 90), note=(150, 40, 90))
+    card("lake", "DANAU VIEW", "RESTO & CABIN", "0812 000 0000", (22, 54, 66), (232, 220, 180), "serif")
+    plain("board", "RENT", "surfboard & lessons", "80K", (30, 150, 190), WHITE, (252, 226, 110), draw=(230, 90, 60))
+    full("road", "TOUR", "ISLAND IN ONE DAY", "BOOK HERE", WHITE, (14, 70, 60))
+    plain("tooth", "SENYUM", "dental care", "FREE CHECK", (60, 170, 190), WHITE, (232, 248, 250), draw=(60, 170, 190), big=0.19)
+    card("leaves", "HIJAU", "PLANT NURSERY", "pots - soil - seeds", (28, 58, 38), (206, 230, 160), tones=((8, 26, 14), (170, 224, 110)))
+    plain("paw", "PET HOTEL", "day care & grooming", "CALL US", (250, 196, 60), (70, 44, 30), WHITE, draw=(70, 44, 30), big=0.17)
+    full("river", "RAFTING", "2 HOURS OF FUN", "FROM 250K", (250, 236, 80), (20, 46, 90), big=0.2)
+    plain("coconut", "ES KELAPA", "straight from the tree", "15K", (36, 130, 84), (250, 238, 160), (238, 246, 214), big=0.17)
+    card("sunset", "SENJA", "BAR & GRILL", "live acoustic nightly", (44, 20, 38), (255, 190, 110), "pacifico", big=0.2)
+    plain("note", "LIVE MUSIC", "Thu - Sat, 8 PM", "FREE", (34, 24, 70), (240, 90, 170), (120, 220, 230), draw=(34, 24, 70), big=0.17)
+    card("villa", "BUILD", "YOUR VILLA", "design - permits - build", (240, 240, 236), (196, 70, 40), "anton", big=0.2)
+    plain("shirt", "SALE", "beach wear", "70%", WHITE, (214, 30, 50), (250, 222, 60), draw=(214, 30, 50), big=0.3, note=(60, 60, 70))
+    return made
+
+
+def more_badges():
+    """Two pages. Fourteen round ones, seven that stand on a corner and eleven square."""
+
+    def round_one(thing, title, line, back, ink, font="heavy"):
+        it = Sheet(256, 256, back)
+        if thing:
+            icon(it, thing, 0.5, 0.36, 0.38, ink, back)
+            it.write(0.5, 0.70, title, font, 0.13, ink, most=0.76)
+        else:
+            it.write(0.5, 0.46, title, font, 0.24, ink, most=0.8)
+        if line:
+            it.write(0.5, 0.83 if thing else 0.70, line, "medium", 0.055, ink, most=0.6)
+        return it.done()
+
+    def corner(title, line, back, ink, font="heavy"):
+        it = Sheet(256, 256, back)
+        up = Sheet(256, 256, back)
+        up.write(0.5, 0.47, title, font, 0.2, ink, most=0.86)
+        if line:
+            up.write(0.5, 0.64, line, "medium", 0.06, ink, most=0.5)
+        it.image.paste(up.image.rotate(45, Image.BICUBIC, fillcolor=back))
+        return it.done()
+
+    def square(thing, title, line, back, ink, light, font="heavy"):
+        it = Sheet(256, 256, back)
+        it.box(0.04, 0.04, 0.96, 0.96, light, 0.05)
+        it.box(0.06, 0.06, 0.94, 0.94, back, 0.045)
+        if thing:
+            icon(it, thing, 0.5, 0.36, 0.42, ink, back)
+        it.write(0.5, 0.72 if thing else 0.40, title, font, 0.15 if thing else 0.26, ink, most=0.8)
+        if line:
+            it.write(0.5, 0.87 if thing else 0.70, line, "medium", 0.075, light, most=0.8)
+        return it.done()
+
+    cream = (248, 238, 214)
+    rounds = [
+        round_one("burger", "BAGUS", "BURGER", (40, 34, 36), cream),
+        round_one("fish", "SEGARA", "SEAFOOD GRILL", (20, 70, 110), WHITE, "serif"),
+        round_one("ice", "Manis", None, (250, 214, 226), (150, 40, 90), "pacifico"),
+        round_one("leaf", "DAUN", "SALAD BAR", (236, 242, 220), (40, 110, 56)),
+        round_one(None, "bika", "BAKED DAILY", (232, 176, 96), (90, 44, 20), "pacifico"),
+        round_one("sun", "SURYA", "ROOFTOP", (244, 120, 50), cream),
+        round_one(None, "ARAK", "COCKTAIL BAR", (24, 24, 28), (232, 190, 90), "serif"),
+        round_one("palm", "PANTAI", None, (96, 196, 186), WHITE, "anton"),
+        round_one("camera", "KLIK", "PHOTO STUDIO", (232, 232, 226), (40, 40, 48)),
+        round_one("shirt", "TENUN", "HANDWOVEN", (140, 40, 50), cream, "serif"),
+        round_one(None, "JEMPOL", "NASI CAMPUR", (250, 206, 40), (180, 30, 30), "anton"),
+        round_one("cup", "Rasa", None, (120, 74, 50), cream, "lobster"),
+        round_one("drop", "TIRTA", "LAUNDRY", (52, 140, 210), WHITE),
+        round_one("paw", "PAWS", "PET SHOP", (246, 246, 240), (226, 90, 60)),
+    ]
+    corners = [
+        corner("NEW", "OPENING", (214, 34, 60), WHITE),
+        corner("TACO", "TUESDAY", (250, 196, 50), (120, 30, 30), "anton"),
+        corner("Lokal", "GOODS", (36, 90, 70), cream, "pacifico"),
+        corner("ROOMS", "FROM 200K", (30, 60, 140), WHITE),
+        corner("INK", "TATTOO", (20, 20, 22), WHITE, "serif"),
+        corner("JUICE", "COLD PRESSED", (130, 190, 60), WHITE, "anton"),
+        corner("vegan", "KITCHEN", (240, 236, 220), (60, 120, 60), "pacifico"),
+    ]
+    squares = [
+        square("scissors", "BARBER", "WALK IN", (28, 30, 36), WHITE, (200, 60, 50)),
+        square("house", "KOST", "KAMAR KOSONG", (244, 240, 230), (40, 90, 150), (226, 90, 50)),
+        square(None, "ATM", "BANK SEGARA", (232, 90, 30), WHITE, (255, 230, 190)),
+        square("cup", "KOPI", "BUKA", (90, 56, 40), cream, (226, 160, 80)),
+        square(None, "GAS", "3 KG - 12 KG", (34, 130, 70), WHITE, (250, 220, 70), "anton"),
+        square("fish", "IKAN", "BAKAR", (22, 86, 130), WHITE, (120, 210, 230)),
+        square("tooth", "GIGI", "DOKTER", (238, 248, 250), (40, 150, 180), (40, 150, 180)),
+        square(None, "50%", "MIDNIGHT SALE", (214, 30, 50), WHITE, (255, 230, 90), "anton"),
+        square("note", "KARAOKE", "KELUARGA", (70, 30, 120), (250, 120, 200), (120, 220, 230)),
+        square("flower", "CANANG", "SETIAP HARI", (250, 226, 120), WHITE, (190, 60, 110)),
+        square("camera", "FOTO", "PASPOR", (40, 44, 60), (250, 206, 60), WHITE),
+    ]
+    first = rounds[:8] + corners[:4] + squares[:4]
+    second = rounds[8:] + corners[4:] + squares[4:]
+    return first, second
+
+
+def more_sponsors():
+    rows = [
+        ("SUSU SAPI", (240, 244, 250), (40, 80, 160), "TOKO", "PUTU", "drop"),
+        ("KERUPUK UDANG", (244, 130, 60), WHITE, "WARUNG", "BU EKA", "sun"),
+        ("ES KRIM POLAR", (120, 200, 236), (30, 60, 140), "KIOS", "TIGA SAUDARA", "ice"),
+        ("BERAS SUBAK", (60, 120, 50), (250, 240, 190), "AGEN", "WAYAN", "leaf"),
+        ("KECAP CAP IKAN", (30, 24, 24), (250, 200, 80), "DEPOT", "MAK YAH", "fish"),
+        ("DETERJEN WANGI", (150, 60, 180), WHITE, "LAUNDRY", "KILAT", "flower"),
+        ("KOPI SACHET 88", (140, 30, 30), (255, 226, 160), "ANGKRINGAN", "MAS JOKO", "cup"),
+        ("MINYAK KELAPA", (250, 214, 90), (90, 60, 20), "TOKO", "SUMBER REJEKI", "coconut"),
+        ("CAT WARNA WARNI", (30, 70, 150), WHITE, "BANGUNAN", "JAYA ABADI", "drop"),
+        ("BAN ANGIN", (36, 36, 40), (250, 210, 40), "BENGKEL", "GEDE", "sun"),
+        ("PAKET DATA", (220, 30, 60), WHITE, "PONSEL", "MANIA", "note"),
+        ("ROTI PAGI", (246, 224, 180), (130, 70, 30), "BAKERY", "SARI RASA", "cup"),
+        ("OBAT HERBAL", (34, 110, 70), (232, 246, 200), "APOTEK", "WARAS", "leaf"),
+        ("BAKSO URAT", (190, 40, 36), (255, 236, 190), "KEDAI", "PAK MIN", "bowl"),
+        ("SANDAL JEPIT", (40, 160, 150), (255, 246, 210), "OLEH OLEH", "KRISTA", "shirt"),
+        ("FOTO KILAT", (250, 190, 40), (30, 30, 40), "STUDIO", "KADEK", "camera"),
+    ]
+    made = []
+    for title, back, ink, kind, shop, thing in rows:
+        it = Sheet(512, 256, back)
+        dark = tuple(int(c * 0.8) for c in back)
+        it.shape([(0.7, 0), (1, 0), (1, 0.68), (0.6, 0.68)], dark)
+        icon(it, thing, 0.83, 0.34, 0.2, ink, dark)
+        it.write(0.35, 0.34, title, "heavy", 0.1, ink, most=0.6)
+        strip = [(250, 226, 60), (245, 245, 240), (30, 40, 90)][len(made) % 3]
+        letters = [(190, 26, 30), (24, 90, 60), (255, 226, 90)][len(made) % 3]
+        it.box(0, 0.68, 1, 1, strip)
+        it.write(0.22, 0.84, kind, "heavy", 0.05, letters, most=0.36)
+        it.write(0.68, 0.84, shop, "anton", 0.11, letters, most=0.56)
+        made.append(it.done())
+    return made
+
+
+def more_columns():
+    """Four more pylons, with two faces each."""
+    looks = [
+        ("SAGE", "HOME & LIVING", ("CERAMICS", "LINEN", "RATTAN"), "leaf", (118, 128, 90), (248, 240, 220), (226, 190, 120)),
+        ("OMBAK", "SURF CLUB", ("SURF", "SKATE", "COFFEE"), "board", (22, 96, 150), WHITE, (250, 200, 60)),
+        ("BESI", "GYM", ("LIFT", "YOGA", "SAUNA"), "sun", (30, 30, 34), WHITE, (236, 60, 50)),
+        ("MANIS", "GELATO", ("GELATO", "WAFFLES", "SHAKES"), "ice", (246, 190, 206), (120, 30, 70), WHITE),
+    ]
+    made = []
+    dice = random.Random(21)
+    for name, line, words, thing, back, ink, light in looks:
+        it = Sheet(256, 1024, back)
+        it.box(0, 0, 1, 0.16, ink)
+        it.write(0.5, 0.08, name, "anton", 0.26, back)
+        icon(it, thing, 0.5, 0.29, 0.6, light, back)
+        for index, word in enumerate(words):
+            it.write(0.5, 0.45 + index * 0.055, word, "heavy", 0.14, ink)
+        it.code(0.5, 0.71, 0.56, dice)
+        it.box(0, 0.86, 1, 1, light)
+        it.write(0.5, 0.93, "OPEN DAILY", "heavy", 0.12, back)
+        made.append(it.done())
+        it = Sheet(256, 1024, back)
+        for index, letter in enumerate(name):
+            it.write(0.5, 0.09 + index * 0.62 / max(len(name) - 1, 1) * 0.92, letter, "anton", 0.42, ink)
+        it.write(0.5, 0.80, line, "heavy", 0.1, light)
+        it.box(0.1, 0.87, 0.9, 0.94, light, 0.03)
+        it.write(0.5, 0.905, "50 M AHEAD", "heavy", 0.1, back)
+        made.append(it.done())
+    return made
+
+
+def boards():
+    """Sixty-four signs for above a shop: twenty for food, twenty-two for goods,
+    and as many for services. Four times as wide as high."""
+    food = ["AYAM GEPREK PAK JOS:bowl", "SOTO AYAM BU SRI:bowl", "MARTABAK TELOR:sun", "NASI GORENG GILA:bowl", "IKAN BAKAR SEGARA:fish", "RUJAK BULELENG:leaf", "LALAPAN MBAK YUNI:leaf", "SIOMAY BANG OJAK:bowl", "DAPUR KETUT:cup", "ROTI BAKAR 88:sun", "JUS BUAH SEGAR:coconut", "KOPI TUBRUK:cup", "GELATO PANTAI:ice", "BURGER LOKAL:burger", "VEGAN KITCHEN:leaf", "SUSHI SAWAH:fish", "TACO TERRACE:sun", "BREAKFAST CLUB:cup", "RAMEN DEWI:bowl", "BBQ RIBS:burger"]
+    goods = ["TOKO BAJU LARIS:shirt", "SEPATU KAKI SERIBU:sun", "BUTIK MELATI:flower", "SURF WEAR:board", "TOPI & KACAMATA:sun", "TOKO MAINAN CERIA:sun", "TOKO BUKU ILMU:leaf", "JAM ABADI:sun", "BOUTIQUE LUNA:shirt", "LINEN & LIVING:leaf", "KERAMIK TANAH:drop", "RATTAN HOUSE:leaf", "BATIK NUSANTARA:shirt", "TOKO PANCING:fish", "ALAT MUSIK NADA:note", "TOKO PLASTIK:drop", "AGEN TELUR:sun", "BERAS ORGANIK:leaf", "TOKO BESI KUAT:house", "LISTRIK TERANG:sun", "GROSIR KOSMETIK:flower", "MINUMAN DINGIN:coconut"]
+    services = ["TAMBAL BAN 24 JAM:sun", "CUCI MOTOR KINCLONG:drop", "SERVIS AC DINGIN:drop", "REPARASI HP:note", "LES PRIVAT PINTAR:leaf", "TK CERIA:sun", "RUMAH YOGA:flower", "PIJAT URUT:flower", "KLINIK GIGI SENYUM:tooth", "NOTARIS & PPAT:house", "KANTOR HUKUM:house", "STUDIO FOTO KLIK:camera", "PERCETAKAN WARNA:shirt", "EKSPEDISI KILAT:sun", "VILLA RENTAL:house", "PROPERTY OFFICE:house", "VISA AGENT:leaf", "SCUBA SCHOOL:fish", "COOKING CLASS:bowl", "RENTAL MOBIL:sun", "LAUNDRY EXPRESS:drop", "PET CARE:paw"]
+    looks = [
+        ((24, 60, 120), WHITE, "heavy"), ((250, 206, 50), (150, 24, 24), "anton"), ((34, 34, 38), (244, 200, 110), "serif"), ((236, 236, 228), (30, 96, 70), "heavy"),
+        ((170, 34, 40), (255, 240, 210), "anton"), ((40, 130, 120), WHITE, "lobster"), ((112, 72, 44), (250, 230, 190), "serif"), ((240, 120, 50), WHITE, "heavy"),
+        ((226, 232, 238), (190, 30, 60), "bebas"), ((60, 90, 50), (240, 240, 210), "lobster"), ((110, 50, 130), WHITE, "bebas"), ((252, 238, 220), (90, 40, 30), "pacifico"),
+        ((44, 150, 210), WHITE, "anton"),
+    ]
+    made = []
+    for index, text in enumerate(food + goods + services):
+        title, thing = text.split(":")
+        back, ink, font = looks[(index * 5 + index // 13) % len(looks)]
+        it = Sheet(512, 128, back)
+        style = index % 4
+        if style == 1:
+            it.box(0, 0, 0.2, 1, ink)
+            icon(it, thing, 0.1, 0.5, 0.13, back, ink)
+        elif style == 3:
+            it.ball(0.1, 0.5, 0.095, ink)
+            icon(it, thing, 0.1, 0.5, 0.12, back, ink)
+            it.box(0, 0.9, 1, 1, ink)
+        else:
+            icon(it, thing, 0.1, 0.5, 0.14, ink, back)
+            if style == 2:
+                it.pen.rectangle([8, 8, it.w - 8, it.h - 8], outline=ink, width=7)
+        it.write(0.59, 0.5, title, font, 0.105 if font in ("pacifico", "lobster") else 0.09, ink, most=0.72)
+        made.append(it.done())
+    return made

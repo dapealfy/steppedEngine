@@ -335,6 +335,10 @@ mod tests {
         assert!(built.lots.len() > 120);
         for service in [Service::Telecom, Service::Power] {
             for lot in 0..built.lots.len() as u32 {
+                // Nobody lives in a billboard.
+                if built.lots[lot as usize].kind == BuildingKind::Billboard {
+                    continue;
+                }
                 let mut own = built.cables.iter().filter(|it| it.serves == Some((lot, service)));
                 let cable = own.next().unwrap_or_else(|| panic!("lot {lot} has no {service:?}"));
                 // It ends at the house, and begins at a pole.
@@ -391,6 +395,7 @@ mod tests {
                     manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5, signs: 1.0 },
                     inner: seed % 3 == 0,
                     verge: 1.0 + 0.2 * (seed % 5) as f32,
+                    hand: seed * 7,
                 };
                 if kind == BuildingKind::TollGate {
                     lot.inner = false;

@@ -37,6 +37,9 @@ pub struct Lot {
     pub inner: bool,
     /// How far it is from its front to the edge of the road, in metres.
     pub verge: f32,
+    /// Counts the signs along its street, so that each lot gets others than those
+    /// next to it.
+    pub hand: u32,
 }
 
 /// What the town around a lot is like.
@@ -225,6 +228,7 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             manner: Manner { tradition: 0.6, floors: 3.0, urban: 0.5, mess: 0.4, signs: 0.5 },
             inner: false,
             verge: 1.8,
+            hand: building.seed.wrapping_mul(31) % 997,
         };
         level(land, &mut lot);
         if building.kind == BuildingKind::TollGate
@@ -309,6 +313,7 @@ impl Side {
             manner: Manner { tradition: 0.5, floors: 2.0, urban: 0.5, mess: 0.5, signs: 0.5 },
             inner: false,
             verge: setback(way.kind) + behind,
+            hand: 0,
         }
     }
 }
@@ -440,6 +445,8 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
     let mut along = 0.0;
     let mut until_alley = dice.range(30.0, 60.0);
     let mut last_billboard = f32::MIN;
+    // Both sides of a street begin far apart in the row of all signs.
+    let mut hand = way.id.0 % 211 * 53 + if side.side > 0.0 { 0 } else { 139 };
     while along < length - 5.0 {
         let place = way.course.at(along + 5.0).place;
         let Some((town, share)) = town_at(&scene.towns, place) else {
@@ -455,7 +462,8 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
                 let mut lot = side.lot(land, along + 0.5 * gap, 0.0, wide, dice.range(7.0, 11.0));
                 if settle(land, &mut lot, taken) {
                     belong(land, &mut lot, town, share);
-                    (lot.kind, lot.seed) = (BuildingKind::Billboard, dice.seed());
+                    (lot.kind, lot.seed, lot.hand) = (BuildingKind::Billboard, dice.seed(), hand);
+                    hand += 2;
                     taken.take(lot);
                     last_billboard = along;
                 }
@@ -482,7 +490,8 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
             let mut lot = side.lot(land, along + 0.5 * width, 0.0, width, depth.max(10.0));
             if settle(land, &mut lot, taken) {
                 belong(land, &mut lot, town, share);
-                (lot.kind, lot.seed) = (fitting(kind, &lot), seed);
+                (lot.kind, lot.seed, lot.hand) = (fitting(kind, &lot), seed, hand);
+                hand += (width / 4.3).round().max(1.0) as u32;
                 taken.take(lot);
                 built = Some(width);
                 break;

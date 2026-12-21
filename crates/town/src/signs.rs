@@ -12,17 +12,42 @@ use crate::layout::Lot;
 use crate::mesh::{Detail, Kit, Paint, look};
 
 // Pages of pictures, as make-signs.py fills them, and how many there are of each kind.
-const POSTER_PAGE: u8 = 4;
-const POSTERS: usize = 16;
-const BADGE_PAGE: u8 = 6;
-/// On the page of badges: round ones first, then those that stand on a corner,
-/// and then square ones.
-const ROUND: usize = 8;
-const DIAMONDS: usize = 3;
-const SQUARES: usize = 5;
-const SPONSOR_PAGE: u8 = 7;
-const SPONSORS: usize = 8;
-const PYLON_PAGE: u8 = 8;
+const POSTER_PAGES: [u8; 4] = [4, 5, 9, 10];
+const POSTERS: usize = 32;
+/// On the three pages of badges: round ones first, then those that stand on a
+/// corner, and then square ones. Each row tells its page and where they begin.
+const BADGE_PAGES: [(u8, [usize; 4]); 3] = [(6, [0, 8, 11, 16]), (11, [0, 8, 12, 16]), (12, [0, 6, 9, 16])];
+const ROUND: usize = 22;
+const DIAMONDS: usize = 10;
+const SQUARES: usize = 16;
+const SPONSOR_PAGES: [u8; 3] = [7, 13, 14];
+const SPONSORS: usize = 24;
+const PYLON_PAGES: [u8; 3] = [8, 15, 16];
+const PYLONS: usize = 6;
+
+/// Deals out designs like cards: whoever counts on along a street gets every one
+/// of them before any comes back.
+pub fn dealt(turn: u32, count: usize) -> usize {
+    let divides = |a: usize, b: usize| (2..=a.min(b)).any(|it| a % it == 0 && b % it == 0);
+    let mut step = (count * 3 / 8).max(1);
+    while divides(step, count) {
+        step += 1;
+    }
+    turn as usize % count * step % count
+}
+
+/// The page and the cell of a badge: `kind` is 0 for round ones, 1 for those on
+/// a corner, and 2 for square ones.
+fn badge_cell(kind: usize, mut which: usize) -> (u8, usize) {
+    for (page, starts) in BADGE_PAGES {
+        let count = starts[kind + 1] - starts[kind];
+        if which < count {
+            return (page, starts[kind] + which);
+        }
+        which -= count;
+    }
+    (BADGE_PAGES[0].0, BADGE_PAGES[0].1[kind])
+}
 
 /// A little inside of a picture's edges, so that its neighbour does not show.
 const RIM: f32 = 0.003;
@@ -57,7 +82,7 @@ impl Kit<'_> {
     /// A poster, twice as high as wide.
     fn poster(&mut self, middle: Vec3, wide: f32, which: usize, deep: f32, frame: Paint) {
         let which = which % POSTERS;
-        let page = POSTER_PAGE + (which / 8) as u8;
+        let page = POSTER_PAGES[which / 8];
         let part = part(which % 4, which % 8 / 4, 0.25, 0.5);
         self.panel_of(middle, vec2(wide, 2.0 * wide), page, part, deep, frame);
     }
@@ -65,21 +90,21 @@ impl Kit<'_> {
     /// A sponsor's board with the name of the shop, twice as wide as high.
     fn sponsor(&mut self, middle: Vec3, wide: f32, which: usize) {
         let which = which % SPONSORS;
-        let part = part(which % 2, which / 2, 0.5, 0.25);
-        self.panel_of(middle, vec2(wide, 0.5 * wide), SPONSOR_PAGE, part, 0.12, STEEL);
+        let part = part(which % 2, which % 8 / 2, 0.5, 0.25);
+        self.panel_of(middle, vec2(wide, 0.5 * wide), SPONSOR_PAGES[which / 8], part, 0.12, STEEL);
     }
 
     fn badge(&mut self, middle: Vec3, side: f32, which: usize) {
-        let which = ROUND + DIAMONDS + which % SQUARES;
-        let part = part(which % 4, which / 4, 0.25, 0.25);
-        self.panel_of(middle, Vec2::splat(side), BADGE_PAGE, part, 0.14, BLACK);
+        let (page, cell) = badge_cell(2, which % SQUARES);
+        let part = part(cell % 4, cell / 4, 0.25, 0.25);
+        self.panel_of(middle, Vec2::splat(side), page, part, 0.14, BLACK);
     }
 
     /// A square board that stands on one of its corners.
     fn diamond(&mut self, middle: Vec3, side: f32, which: usize) {
-        let which = ROUND + which % DIAMONDS;
-        let [left, top, right, bottom] = part(which % 4, which / 4, 0.25, 0.25);
-        let paint = Paint::new(look::SIGN, [255; 3]).with([BADGE_PAGE, 0, 0]);
+        let (page, cell) = badge_cell(1, which % DIAMONDS);
+        let [left, top, right, bottom] = part(cell % 4, cell / 4, 0.25, 0.25);
+        let paint = Paint::new(look::SIGN, [255; 3]).with([page, 0, 0]);
         let reach = side * std::f32::consts::FRAC_1_SQRT_2;
         let ends = [vec2(0.0, reach), vec2(reach, 0.0), vec2(0.0, -reach), vec2(-reach, 0.0)];
         let uvs = [vec2(left, top), vec2(right, top), vec2(right, bottom), vec2(left, bottom)];
@@ -100,9 +125,9 @@ impl Kit<'_> {
 
     /// A round box with a picture on both of its sides.
     fn disc(&mut self, middle: Vec3, radius: f32, which: usize, deep: f32, rim: Paint) {
-        let which = which % ROUND;
-        let centre = vec2(which as f32 % 4.0 + 0.5, (which / 4) as f32 + 0.5) * 0.25;
-        let paint = Paint::new(look::SIGN, [255; 3]).with([BADGE_PAGE, 0, 0]);
+        let (page, cell) = badge_cell(0, which % ROUND);
+        let centre = vec2(cell as f32 % 4.0 + 0.5, (cell / 4) as f32 + 0.5) * 0.25;
+        let paint = Paint::new(look::SIGN, [255; 3]).with([page, 0, 0]);
         let sides = match self.detail {
             Detail::Near => 28,
             Detail::Middle => 14,
@@ -134,7 +159,8 @@ impl Kit<'_> {
         let tall = 3.6 * wide;
         let half = 0.5 * wide;
         let low = foot.y + 0.35;
-        let paint = Paint::new(look::SIGN, [255; 3]).with([PYLON_PAGE, 0, 0]);
+        let which = which % PYLONS;
+        let paint = Paint::new(look::SIGN, [255; 3]).with([PYLON_PAGES[which / 2], 0, 0]);
         let around = [vec2(-half, -half), vec2(half, -half), vec2(half, half), vec2(-half, half)];
         for side in 0..4 {
             let (a, b) = (around[side], around[(side + 1) % 4]);
@@ -201,7 +227,7 @@ impl Kit<'_> {
         }
         let which = which % POSTERS;
         let [left, top, right, bottom] = part(which % 4, which % 8 / 4, 0.25, 0.5);
-        let paint = Paint::new(look::SIGN, [255; 3]).with([POSTER_PAGE + (which / 8) as u8, 0, 0]);
+        let paint = Paint::new(look::SIGN, [255; 3]).with([POSTER_PAGES[which / 8], 0, 0]);
         let mut kit = self.little();
         for side in [-1.0, 1.0] {
             let at = |x: f32, y: f32| foot + vec3(-side * x * 0.29, y * 1.05, side * (0.30 - 0.27 * y));
@@ -275,14 +301,17 @@ impl Kit<'_> {
                 continue;
             }
             let x = -half + wide * (place as f32 + dice.range(0.2, 0.8));
-            let one = dice.seed() as usize;
+            // Its number along the street decides which designs it gets.
+            let turn_of = lot.hand + place as u32;
+            let [poster, round, corner, square, sponsor, column, wide_one] =
+                [POSTERS, ROUND, DIAMONDS, SQUARES, SPONSORS, PYLONS, crate::shop::WIDE_SIGNS].map(|it| dealt(turn_of, it));
             // How far a board may reach over the pavement from its pole, which
             // stands close to the lot.
             let room = lot.verge - 0.3;
             let pole = -0.22;
             let most = (room + pole).min(1.3).max(0.4);
             let turn = FRAC_PI_2 + dice.range(-0.16, 0.16);
-            let kind = dice.weigh(&[(0, 3.2), (1, 2.4), (2, 2.4), (3, 1.3), (4, 1.0), (5, if lot.verge > 1.6 { 0.9 * signs } else { 0.0 }), (6, 1.0), (7, 1.0)]);
+            let kind = dice.weigh(&[(0, 3.2), (1, 2.4), (2, 2.4), (3, 1.3), (4, 1.0), (5, if lot.verge > 1.6 { 0.9 * signs } else { 0.0 }), (6, 0.7), (7, 0.9), (8, 1.1), (9, 1.0)]);
             self.way_in(x - 0.3, x + 0.3);
             let foot = vec3(x, ground, pole);
             match kind {
@@ -293,7 +322,7 @@ impl Kit<'_> {
                     let shift = (0.5 * size - 0.2).min(most - 0.5 * size).max(0.0);
                     let mut kit = self.at(foot, turn);
                     kit.mast(Vec3::NEG_Y * 0.2, low + 0.4, 0.07, BLACK);
-                    kit.poster(vec3(shift, low + size, 0.0), size, one, 0.2, BLACK);
+                    kit.poster(vec3(shift, low + size, 0.0), size, poster, 0.2, BLACK);
                     if dice.chance(0.5) {
                         for side in [-1.0, 1.0] {
                             kit.spot(vec3(shift, low + 2.0 * size, 0.0), vec3(shift, low + 2.0 * size + 0.35, side * 0.8));
@@ -307,15 +336,15 @@ impl Kit<'_> {
                     let mut kit = self.at(foot, turn);
                     kit.mast(Vec3::NEG_Y * 0.2, low + 0.2, 0.055, BLACK);
                     let rim = dice.pick(&[BLACK, STEEL, Paint::new(look::PAINT, [226, 224, 216]).with([140, 0, 0])]);
-                    kit.disc(vec3(0.0, low + radius, 0.0), radius, one, 0.18, rim);
+                    kit.disc(vec3(0.0, low + radius, 0.0), radius, round, 0.18, rim);
                     if dice.chance(0.6) {
                         let side = dice.range(0.7, 0.95);
                         if dice.chance(0.4) {
-                            kit.badge(vec3(0.0, low - 0.1 - 0.5 * side, 0.0), side, one / 7);
+                            kit.badge(vec3(0.0, low - 0.1 - 0.5 * side, 0.0), side, square);
                         } else {
                             // A small picture of what there is to eat.
                             let wide = 0.62 * side;
-                            kit.poster(vec3(0.0, low - 0.1 - wide, 0.0), wide, one / 7, 0.1, STEEL);
+                            kit.poster(vec3(0.0, low - 0.1 - wide, 0.0), wide, poster, 0.1, STEEL);
                         }
                     }
                 }
@@ -326,14 +355,14 @@ impl Kit<'_> {
                     let mut kit = self.at(foot, turn);
                     kit.mast(vec3(0.0, -0.2, 0.0), low + 0.3 + 0.5 * size, 0.06, STEEL);
                     let shift = (most - 0.5 * size).max(0.0);
-                    kit.sponsor(vec3(shift, low + 0.25 * size, -0.1), size, one);
+                    kit.sponsor(vec3(shift, low + 0.25 * size, -0.1), size, sponsor);
                     let side = dice.range(0.75, 1.05).min(most);
                     let below = low - 0.12;
                     match dice.below(5) {
                         0 => {}
-                        1 | 2 => kit.badge(vec3(0.35 * side, below - 0.5 * side, -0.1), side, one / 5),
-                        3 => kit.sponsor(vec3(0.2 * side, below - 0.3 * side, -0.1), 1.2 * side, one / 5),
-                        _ => kit.sign(vec3(0.3 * side, below - 0.2 * side, -0.1), 1.6 * side, one / 5, true),
+                        1 | 2 => kit.badge(vec3(0.35 * side, below - 0.5 * side, -0.1), side, square),
+                        3 => kit.sponsor(vec3(0.2 * side, below - 0.3 * side, -0.1), 1.2 * side, sponsor + 11),
+                        _ => kit.sign(vec3(0.3 * side, below - 0.2 * side, -0.1), 1.6 * side, wide_one, true),
                     }
                 }
                 3 => {
@@ -343,13 +372,12 @@ impl Kit<'_> {
                     let mut kit = self.at(foot, turn);
                     kit.block(vec3(-0.09, -0.2, -0.05), vec3(0.09, low + 0.1, 0.05), BLACK);
                     // Its own name on top, and a card or a wide sign below it.
-                    let own = [0, 1, 3][one % 3];
                     if dice.chance(0.5) {
-                        kit.badge(vec3(0.0, low + 0.31 * side, 0.0), side * 0.62, 2);
+                        kit.badge(vec3(0.0, low + 0.31 * side, 0.0), side * 0.62, square + 7);
                     } else {
-                        kit.sign(vec3(0.0, low + 0.31 * side, 0.0), 1.15 * side, one / 5, true);
+                        kit.sign(vec3(0.0, low + 0.31 * side, 0.0), 1.15 * side, wide_one, true);
                     }
-                    kit.badge(vec3(0.0, low + 1.16 * side, 0.0), side, own);
+                    kit.badge(vec3(0.0, low + 1.16 * side, 0.0), side, square);
                 }
                 4 => {
                     // One that stands on its corner, at the end of an arm.
@@ -359,12 +387,12 @@ impl Kit<'_> {
                     kit.mast(Vec3::NEG_Y * 0.2, high + 1.0, 0.055, BLACK);
                     let reach = (0.71 * side + 0.12).min(most - 0.2 * side);
                     kit.beam(vec3(0.0, high, 0.0), vec3(reach, high, 0.0), 0.06, 0.06, BLACK);
-                    kit.diamond(vec3(reach, high, -0.02), side, one);
+                    kit.diamond(vec3(reach, high, -0.02), side, corner);
                 }
                 5 => {
                     let size = dice.range(0.85, 1.2).min(most);
-                    let crowned = dice.chance(0.6).then_some(one / 3);
-                    self.at(vec3(x, ground, -0.55 * size - 0.1), turn).pylon(Vec3::ZERO, size, one, crowned);
+                    let crowned = dice.chance(0.6).then_some(round);
+                    self.at(vec3(x, ground, -0.55 * size - 0.1), turn).pylon(Vec3::ZERO, size, column, crowned);
                 }
                 6 => {
                     for number in 0..2 + dice.below(2) {
@@ -373,8 +401,32 @@ impl Kit<'_> {
                         self.at(at, turn).flag(Vec3::ZERO, tall, dice);
                     }
                 }
+                7 => {
+                    self.at(vec3(x, ground, -0.5), turn + dice.range(-0.3, 0.3)).easel(Vec3::ZERO, poster);
+                }
+                8 => {
+                    // Planks on one post, for everybody who lives down the alley.
+                    let count = 3 + dice.below(4);
+                    let size = dice.range(1.05, 1.35);
+                    let mut kit = self.at(foot, turn);
+                    kit.mast(Vec3::NEG_Y * 0.2, 2.2 + 0.32 * count as f32, 0.05, Paint::new(look::WOOD, [120, 84, 54]));
+                    for plank in 0..count {
+                        let shift = if (plank + place) % 2 == 0 { 0.18 } else { -0.18 };
+                        let high = 2.1 + 0.32 * plank as f32;
+                        kit.sign(vec3(shift, high, -0.08), size, wide_one + 29 * (plank + 1), true);
+                    }
+                }
                 _ => {
-                    self.at(vec3(x, ground, -0.5), turn + dice.range(-0.3, 0.3)).easel(Vec3::ZERO, one);
+                    // Printed cloth between two poles of bamboo, along the street.
+                    let size = dice.range(2.3, 3.2).min(0.9 * lot.width);
+                    let low = dice.range(1.9, 2.6);
+                    let bamboo = Paint::new(look::BAMBOO, [170, 146, 96]);
+                    let x = x.clamp(-half + 0.5 * size, half - 0.5 * size);
+                    let mut kit = self.at(vec3(x, ground, pole), dice.range(-0.06, 0.06));
+                    for side in [-0.5, 0.5] {
+                        kit.mast(vec3(side * size, -0.2, 0.0), low + 0.25 * size + 0.55, 0.035, bamboo);
+                    }
+                    kit.sign(vec3(0.0, low + 0.125 * size, 0.0), size - 0.1, wide_one, true);
                 }
             }
         }
@@ -394,7 +446,7 @@ pub fn billboard(kit: &mut Kit<'_>, lot: &Lot) {
     // It stands across the street's direction, a little turned towards it.
     let turn = FRAC_PI_2 + plan.sign() * plan.range(0.05, 0.4);
     let foot = vec3(plan.range(-0.25, 0.25) * half, 0.0, 0.5 * wide + plan.range(0.1, 0.5));
-    let which = plan.seed() as usize;
+    let which = dealt(lot.hand, POSTERS);
     {
         let mut kit = kit.at(foot, turn);
         for x in [-0.30, 0.30] {
@@ -439,7 +491,7 @@ pub fn billboard(kit: &mut Kit<'_>, lot: &Lot) {
     }
     if below.chance(0.6) {
         let at = vec3(below.range(-0.8, 0.8) * half, lot.street - lot.level, -0.35);
-        kit.at(at, FRAC_PI_2 + below.range(-0.4, 0.4)).easel(Vec3::ZERO, which / 3);
+        kit.at(at, FRAC_PI_2 + below.range(-0.4, 0.4)).easel(Vec3::ZERO, which + 13);
     }
 }
 
@@ -449,10 +501,17 @@ mod tests {
 
     #[test]
     fn pictures_lie_on_their_page() {
-        for which in 0..POSTERS {
-            let [left, top, right, bottom] = part(which % 4, which % 8 / 4, 0.25, 0.5);
-            assert!(left >= 0.0 && top >= 0.0 && right <= 1.0 && bottom <= 1.0);
+        for (kind, count) in [ROUND, DIAMONDS, SQUARES].into_iter().enumerate() {
+            let cells: std::collections::HashSet<_> = (0..count).map(|it| badge_cell(kind, it)).collect();
+            assert!(cells.len() == count && cells.iter().all(|it| it.1 < 16));
         }
-        assert_eq!(ROUND + DIAMONDS + SQUARES, 16);
+    }
+
+    #[test]
+    fn every_design_is_used_before_one_comes_back() {
+        for count in [POSTERS, ROUND, DIAMONDS, SQUARES, SPONSORS, PYLONS, 33, 37, 39, 112] {
+            let row: std::collections::HashSet<_> = (500..500 + count as u32).map(|it| dealt(it, count)).collect();
+            assert_eq!(row.len(), count);
+        }
     }
 }

@@ -25,7 +25,7 @@ enum Source {
 }
 
 /// Their order matches the layers in town.rs of studio-render.
-const SURFACES: [(&str, Source); 26] = [
+const SURFACES: [(&str, Source); 38] = [
     ("painted_plaster_wall", Source::Scan),
     ("worn_mossy_plasterwall", Source::Scan),
     ("red_brick", Source::Scan),
@@ -51,11 +51,24 @@ const SURFACES: [(&str, Source); 26] = [
     ("signs-7", Source::Picture),
     ("signs-8", Source::Picture),
     ("signs-9", Source::Picture),
+    ("signs-10", Source::Picture),
+    ("signs-11", Source::Picture),
+    ("signs-12", Source::Picture),
+    ("signs-13", Source::Picture),
+    ("signs-14", Source::Picture),
+    ("signs-15", Source::Picture),
+    ("signs-16", Source::Picture),
+    ("signs-17", Source::Picture),
+    ("signs-18", Source::Picture),
+    ("signs-19", Source::Picture),
+    ("signs-20", Source::Picture),
+    ("signs-21", Source::Picture),
     ("shelves", Source::Picture),
 ];
 
-/// What the pack says about itself. Each layer has two blocks: its colours with
-/// the height in alpha, and its normals, each with all mip levels.
+/// What the pack says about itself. It has a block for the colours of each layer,
+/// with the height in alpha, and then one for the normals of each layer that is
+/// not just a picture. Each has all mip levels.
 #[derive(Serialize, Deserialize)]
 pub struct TownIndex {
     pub side: u32,
@@ -63,8 +76,9 @@ pub struct TownIndex {
     pub layers: Vec<String>,
 }
 
-/// How many layers there are.
+/// How many layers there are, and how many of them have a relief. Those come first.
 pub const LAYERS: usize = SURFACES.len();
+pub const RELIEFS: usize = 16;
 
 /// Turns everything into one file that the GPU can read directly. `pictures` is
 /// where the drawn ones lie.
@@ -77,7 +91,8 @@ pub fn prepare(
 ) -> Result<(), String> {
     let mut pack = PackWriter::create(to)?;
     let mut count = 0;
-    for (name, source) in SURFACES {
+    let mut reliefs: Vec<Vec<u8>> = Vec::new();
+    for (index, (name, source)) in SURFACES.into_iter().enumerate() {
         tell(name);
         let [colours, normals] = match source {
             Source::Scan => scan(&downloads.join(name))?,
@@ -98,15 +113,18 @@ pub fn prepare(
             solid.pixels.iter_mut().for_each(|it| it[3] = 255);
             solid.write_for_viewing(&folder.join(format!("{name}.png")))?;
         }
-        for (image, content, format) in [
-            (colours, Content::Colour, Format::Colour),
-            (normals, Content::Normal, Format::Pair),
-        ] {
-            let levels = image.levels(content);
-            count = levels.len() as u32;
-            let blocks = levels.iter().flat_map(|level| compress(level, format));
-            pack.add(&blocks.collect::<Vec<u8>>())?;
+        let levels = colours.levels(Content::Colour);
+        count = levels.len() as u32;
+        let blocks = levels.iter().flat_map(|level| compress(level, Format::Colour));
+        pack.add(&blocks.collect::<Vec<u8>>())?;
+        if index < RELIEFS {
+            let levels = normals.levels(Content::Normal);
+            let blocks = levels.iter().flat_map(|level| compress(level, Format::Pair));
+            reliefs.push(blocks.collect());
         }
+    }
+    for relief in &reliefs {
+        pack.add(relief)?;
     }
     pack.finish(TownIndex {
         side: SIDE,

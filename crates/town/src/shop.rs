@@ -12,15 +12,27 @@ use crate::parts::{Fill, Opening, Rail, Shade, Wall};
 use crate::roof::{Crown, Roof, Under};
 use crate::style::Style;
 
-/// How many wide signs there are, 16 on a page, and how many square ones on the
-/// page after those. They match scripts/make-signs.py.
-const WIDE_SIGNS: usize = 48;
+/// How many wide signs there are, 16 on a page, and how many square ones on a
+/// page of their own. They match scripts/make-signs.py.
+pub const WIDE_SIGNS: usize = 112;
 const SQUARE_SIGNS: usize = 16;
 
 /// Signs that suit different kinds of business, by their number.
-const FOOD: [usize; 13] = [0, 12, 16, 17, 18, 32, 33, 34, 39, 41, 45, 0, 12];
-const GOODS: [usize; 15] = [1, 6, 15, 19, 22, 23, 26, 27, 13, 35, 37, 1, 6, 19, 32];
-const SERVICES: [usize; 17] = [2, 3, 4, 5, 7, 8, 14, 24, 25, 28, 29, 30, 31, 36, 40, 42, 47];
+const FOOD: [usize; 31] = [
+    0, 12, 16, 17, 18, 32, 33, 34, 39, 41, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67,
+];
+const GOODS: [usize; 32] = [
+    1, 6, 19, 22, 23, 26, 27, 13, 35, 37, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+];
+const SERVICES: [usize; 39] = [
+    2, 3, 4, 5, 7, 8, 14, 24, 25, 28, 29, 30, 31, 36, 40, 42, 47, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104,
+    105, 106, 107, 108, 109, 110, 111,
+];
+
+/// One of a list, by a number that counts along the street.
+fn next_of(list: &[usize], turn: u32) -> usize {
+    list[crate::signs::dealt(turn, list.len())]
+}
 
 impl Kit<'_> {
     /// A sign on a wall or a board, four times as wide as high.
@@ -29,7 +41,8 @@ impl Kit<'_> {
             return;
         }
         let which = which % WIDE_SIGNS;
-        let (page, spot) = (which / 16, which % 16);
+        // The second lot of them came later, on pages behind all others.
+        let (page, spot) = (which / 16 + if which < 48 { 0 } else { 14 }, which % 16);
         let (u, v) = ((spot % 2) as f32 * 0.5, (spot / 2) as f32 * 0.125);
         // A little inside its edges, so that no other sign shows.
         let part = [u + 0.004, v + 0.004, u + 0.496, v + 0.121];
@@ -306,7 +319,6 @@ fn block_of_shops(
     let wall = style.wall;
     let top = floor + ground_high + upper_high * (floors - 1) as f32;
     let mut plan = dice.fork(5);
-    let mut last_sign = usize::MAX;
     let ornate = plan.chance(0.3 + 0.6 * lot.manner.tradition);
     // Shops: a pier on each side, and between them whatever the shop has.
     for unit in 0..units {
@@ -359,11 +371,7 @@ fn block_of_shops(
             1 => &GOODS,
             _ => &SERVICES,
         };
-        let mut sign = shop.pick(kinds);
-        while sign == last_sign {
-            sign = shop.pick(kinds);
-        }
-        last_sign = sign;
+        let sign = next_of(kinds, lot.hand + ((0.5 * (a + b) + 0.5 * lot.width) / 4.0) as u32);
         let size = (span * shop.range(0.78, 1.0)).min((sign_high - 0.1) * 4.0);
         if shop.chance(0.9) {
             kit.sign(vec3(0.5 * (a + b), head + 0.5 * sign_high, z), size, sign, false);
@@ -600,7 +608,7 @@ pub fn warung(kit: &mut Kit<'_>, lot: &Lot) {
     let mut front = dice.fork(4);
     let reach = (z0 + front.range(-0.1, 0.5)).max(1.75);
     kit.awning(x0 - 0.1, x1 + 0.1, z0 - 0.05, top - 0.05, reach, &mut front);
-    let sign = front.pick(if food { &FOOD } else { &GOODS });
+    let sign = next_of(if food { &FOOD } else { &GOODS }, lot.hand);
     let size = (long * 0.72).min(3.4);
     if front.chance(0.5) {
         // On top of the roof's edge, on two posts.

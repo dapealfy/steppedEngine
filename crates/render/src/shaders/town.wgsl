@@ -294,7 +294,7 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
             it.colour *= mix(mix(0.62, 1.12, smoothstep(0.0, 0.35, course)) * (1.0 - 0.25 * smoothstep(0.9, 1.0, course)), 0.94, blur);
             it.colour *= 0.78 + 0.44 * patches(in.uv * vec2f(2.3, 0.35) + 4.0);
         }
-        if close > 0.0 {
+        if close > 0.0 && skin.w > 0.0 {
             let relief = textureSampleGrad(town_normals, scan_sampler, uv, paper, ux / skin.y, uy / skin.y).xy * 2.0 - 1.0;
             it.lean = relief * skin.w * close;
         }

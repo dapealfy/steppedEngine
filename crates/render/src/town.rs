@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use studio_assets::town::{LAYERS, TownIndex};
+use studio_assets::town::{LAYERS, RELIEFS, TownIndex};
 use studio_assets::{Format, Pack};
 use studio_core::{Building, Gpu, Network, Scene, Town};
 use studio_town::mesh::look;
@@ -65,7 +65,7 @@ const SKINS: [[f32; 4]; look::COUNT] = [
     [13.0, 1.8, 0.88, 0.8],  // pavers
     [-1.0, 1.0, 0.3, 0.0],   // joinery
     [-1.0, 1.0, 0.45, 0.0],  // sign
-    [25.0, 1.0, 0.8, 0.0],   // shelves
+    [37.0, 1.0, 0.8, 0.0],   // shelves
     [-1.0, 1.0, 0.9, 0.0],   // cloth
     [-1.0, 1.0, 0.05, 0.0],  // water
     [-1.0, 1.0, 0.95, 0.0],  // lawn
@@ -79,16 +79,16 @@ const SKINS: [[f32; 4]; look::COUNT] = [
 impl Skins {
     /// Plain colours, for when there are no pictures.
     fn plain(gpu: &Gpu) -> Self {
-        let texture = |label, format, texel: [u8; 4]| {
+        let texture = |label, format, layers: usize, texel: [u8; 4]| {
             gpu.device.create_texture_with_data(
                 &gpu.queue,
-                &descriptor(label, format, 1, 1),
+                &descriptor(label, format, layers, 1, 1),
                 wgpu::util::TextureDataOrder::LayerMajor,
-                &texel.repeat(LAYERS),
+                &texel.repeat(layers),
             )
         };
-        let colours = texture("town, colours", wgpu::TextureFormat::Rgba8UnormSrgb, [188, 188, 188, 128]);
-        let normals = texture("town, normals", wgpu::TextureFormat::Rgba8Unorm, [128; 4]);
+        let colours = texture("town, colours", wgpu::TextureFormat::Rgba8UnormSrgb, LAYERS, [188, 188, 188, 128]);
+        let normals = texture("town, normals", wgpu::TextureFormat::Rgba8Unorm, RELIEFS, [128; 4]);
         Self::new(gpu, &colours, &normals)
     }
 
@@ -100,13 +100,18 @@ impl Skins {
         if !fits || layers.len() != LAYERS {
             return Err(format!("{} was made by another version of the app", path.display()));
         }
-        let texture = |label, format| gpu.device.create_texture(&descriptor(label, format, side, levels));
-        let colours = texture("town, colours", wgpu::TextureFormat::Bc7RgbaUnormSrgb);
-        let normals = texture("town, normals", wgpu::TextureFormat::Bc5RgUnorm);
-        for layer in 0..LAYERS as u32 {
-            for (texture, format, block) in [(&colours, Format::Colour, 2 * layer), (&normals, Format::Pair, 2 * layer + 1)] {
-                crate::surfaces::upload(gpu, texture, layer, format, &pack.read(block as usize)?)?;
-            }
+        let texture = |label, format, layers| {
+            gpu.device.create_texture(&descriptor(label, format, layers, side, levels))
+        };
+        let colours = texture("town, colours", wgpu::TextureFormat::Bc7RgbaUnormSrgb, LAYERS);
+        let normals = texture("town, normals", wgpu::TextureFormat::Bc5RgUnorm, RELIEFS);
+        for block in 0..LAYERS + RELIEFS {
+            // The colours come first, and the reliefs after them.
+            let (texture, format, layer) = match block.checked_sub(LAYERS) {
+                None => (&colours, Format::Colour, block),
+                Some(layer) => (&normals, Format::Pair, layer),
+            };
+            crate::surfaces::upload(gpu, texture, layer as u32, format, &pack.read(block)?)?;
             // Lets go of the copy, so that not all of them pile up in memory.
             gpu.queue.submit([]);
             gpu.device
@@ -135,13 +140,19 @@ impl Skins {
     }
 }
 
-fn descriptor(label: &'static str, format: wgpu::TextureFormat, side: u32, levels: u32) -> wgpu::TextureDescriptor<'static> {
+fn descriptor(
+    label: &'static str,
+    format: wgpu::TextureFormat,
+    layers: usize,
+    side: u32,
+    levels: u32,
+) -> wgpu::TextureDescriptor<'static> {
     wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
             width: side,
             height: side,
-            depth_or_array_layers: LAYERS as u32,
+            depth_or_array_layers: layers as u32,
         },
         mip_level_count: levels,
         sample_count: 1,

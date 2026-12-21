@@ -223,6 +223,20 @@ def main():
     fill("signs-7", make_posters.badges(), (256, 256), 4, dice)
     fill("signs-8", make_posters.sponsors(), (512, 256), 2, dice)
     fill("signs-9", make_posters.columns(), (256, 1024), 4, dice)
+    posters = make_posters.more_posters()
+    fill("signs-10", posters[:8], (256, 512), 4, dice)
+    fill("signs-11", posters[8:], (256, 512), 4, dice)
+    for name, badges in zip(("signs-12", "signs-13"), make_posters.more_badges()):
+        fill(name, badges, (256, 256), 4, dice)
+    sponsors = make_posters.more_sponsors()
+    fill("signs-14", sponsors[:8], (512, 256), 2, dice)
+    fill("signs-15", sponsors[8:], (512, 256), 2, dice)
+    columns = make_posters.more_columns()
+    fill("signs-16", columns[:4], (256, 1024), 4, dice)
+    fill("signs-17", columns[4:], (256, 1024), 4, dice)
+    boards = make_posters.boards()
+    for number in range(4):
+        fill(f"signs-{18 + number}", boards[number * 16 : number * 16 + 16], (512, 128), 2, dice)
     for path in sorted(OUT.glob("*.png")):
         print(f"{path.relative_to(ROOT)}: {path.stat().st_size // 1000} KB")
 
