@@ -6,7 +6,7 @@ use egui::{
     Response, Slider, Stroke, TextEdit, Ui,
 };
 use glam::{Vec3, vec2, vec3};
-use studio_core::{Command, Lines, Road, RoadKind};
+use studio_core::{Command, Lines, Pavement, Road, RoadKind, Surface};
 
 use super::layers::list_row;
 use super::{Action, Workbench, empty, percent_slider, row, slider, title};
@@ -116,6 +116,48 @@ pub fn properties(ui: &mut Ui, bench: &mut Workbench<'_>) {
             .response
     })
     .on_hover_text("Poles with cables beside it. Telecom runs to every house");
+    if changed.kind != RoadKind::Highway {
+        let mut pavement = changed.pavement();
+        row(ui, "Sidewalk", |ui| {
+            ComboBox::from_id_salt("pavement of a road")
+                .selected_text(pavement.label())
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for one in Pavement::ALL {
+                        ui.selectable_value(&mut pavement, one, one.label());
+                    }
+                })
+                .response
+        })
+        .on_hover_text("What people walk on beside it");
+        if pavement != changed.pavement() {
+            changed.pavement = Some(pavement);
+        }
+        row(ui, "Surface", |ui| {
+            ComboBox::from_id_salt("surface of a road")
+                .selected_text(changed.surface.label())
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for one in Surface::ALL {
+                        ui.selectable_value(&mut changed.surface, one, one.label());
+                    }
+                })
+                .response
+        })
+        .on_hover_text("What cars drive on");
+    }
+    if matches!(changed.kind, RoadKind::Main | RoadKind::Street) {
+        slider(
+            ui,
+            "Planted middle",
+            Slider::new(&mut changed.median, 0.0..=8.0)
+                .fixed_decimals(1)
+                .suffix(" m"),
+        )
+        .on_hover_text(
+            "Hedges, small trees and lamps between the two directions, as long as a lane is left on both sides",
+        );
+    }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         if ui

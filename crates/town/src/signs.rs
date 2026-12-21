@@ -300,6 +300,12 @@ impl Kit<'_> {
         let half = 0.5 * lot.width;
         let ground = lot.street - lot.level;
         let signs = lot.manner.signs;
+        let mut guard = dice.fork(77);
+        if lot.width > 9.0 && guard.chance(0.4) {
+            let count = 2 + guard.below(4);
+            let from = guard.range(-half + 0.6, half - 1.35 * count as f32);
+            self.posts(vec3(from, ground, -0.16), count, &mut guard);
+        }
         let places = (lot.width / 4.3).round().max(1.0) as usize;
         let wide = lot.width / places as f32;
         for place in 0..places {

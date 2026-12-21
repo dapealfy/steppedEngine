@@ -433,7 +433,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         let pixel = abs(dot(dx.xz, right)) + abs(dot(dy.xz, right));
         var paved = 0.0;
         if road.edge < 3.5 {
-            let worn = mix(0.25, 1.1, road.wear) * f32((road.flags & 3u) != STREET);
+            let worn = mix(0.25, 1.1, road.wear) * f32(pavement_of(road.flags) == UNPAVED);
             let ragged = (patches(in.world.xz / 1.1 + 4.0) - 0.5) * 0.34
                 + (patches(in.world.xz / 0.27) - 0.5) * 0.17;
             let close = smoothstep(0.02 + 0.5 * pixel, -0.02 - 0.5 * pixel, road.edge + worn * ragged);

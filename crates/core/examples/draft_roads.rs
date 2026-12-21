@@ -89,11 +89,11 @@ const TOWNS: [Town; 8] = [
         gaps: 0.18,
         seed: 11,
         streets: &[
-            "Jalan Legian",
+            "Jalan Benesari",
             "Jalan Pantai Kuta",
             "Jalan Poppies",
             "Jalan Kartika Plaza",
-            "Jalan Benesari",
+            "Jalan Legian",
         ],
     },
     Town {

@@ -75,6 +75,71 @@ impl RoadKind {
 }
 
 /// A road runs through its points, in a smooth curve.
+/// What people walk on beside a road.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pavement {
+    /// Only gravel and grass.
+    None,
+    /// Reddish bricks that lie almost level with the road, as in most of Bali.
+    Bricks,
+    /// Grey blocks behind a kerb in black and white.
+    Blocks,
+    /// Dark slabs with white ornaments.
+    Patterned,
+}
+
+impl Pavement {
+    pub const ALL: [Self; 4] = [Self::None, Self::Bricks, Self::Blocks, Self::Patterned];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Bricks => "Red bricks",
+            Self::Blocks => "Grey blocks",
+            Self::Patterned => "Dark with ornaments",
+        }
+    }
+
+    /// What there is unless someone wants it otherwise.
+    pub fn usual(kind: RoadKind) -> Self {
+        match kind {
+            RoadKind::Street => Self::Bricks,
+            _ => Self::None,
+        }
+    }
+
+    /// How high its kerb stands above the road, in metres.
+    pub fn kerb(self) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::Bricks => 0.07,
+            Self::Blocks | Self::Patterned => 0.15,
+        }
+    }
+}
+
+/// What cars drive on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    #[default]
+    Asphalt,
+    /// Concrete blocks, with a red band along both edges.
+    Blocks,
+}
+
+impl Surface {
+    pub const ALL: [Self; 2] = [Self::Asphalt, Self::Blocks];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Asphalt => "Asphalt",
+            Self::Blocks => "Paving blocks",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Road {
     pub id: Id,
@@ -88,6 +153,15 @@ pub struct Road {
     /// Poles and cables beside it.
     #[serde(default)]
     pub lines: Lines,
+    /// What people walk on beside it. Without a choice it is as usual for its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pavement: Option<Pavement>,
+    #[serde(default)]
+    pub surface: Surface,
+    /// How wide the strip with hedges and trees between its two directions is,
+    /// in metres. It belongs to the width of the road, and 0 stands for none.
+    #[serde(default)]
+    pub median: f32,
     pub points: Vec<RoadPoint>,
 }
 
@@ -106,6 +180,8 @@ impl Road {
     /// A highway with less than this on either side of its middle is a ramp that
     /// leads one way, in metres. Matches roads.wgsl.
     pub const TWO_WAY: f32 = 6.0;
+    /// Anything narrower than this between two directions is not planted, in metres.
+    pub const NARROWEST_MEDIAN: f32 = 0.8;
     /// How far it may lie above or below zero, in metres.
     pub const HEIGHTS: std::ops::RangeInclusive<f32> = -1000.0..=4000.0;
 
@@ -124,7 +200,28 @@ impl Road {
                 RoadKind::Lane => 0.75,
             },
             lines: Lines::usual(kind),
+            pavement: None,
+            surface: Surface::Asphalt,
+            median: 0.0,
             points,
+        }
+    }
+
+    pub fn pavement(&self) -> Pavement {
+        match self.kind {
+            // Nobody walks there.
+            RoadKind::Highway => Pavement::None,
+            kind => self.pavement.unwrap_or(Pavement::usual(kind)),
+        }
+    }
+
+    /// How wide its planted middle can be, since both directions need a lane.
+    pub fn middle(&self) -> f32 {
+        const LANE: f32 = 2.8;
+        let wide = self.median.min(self.width - 2.0 * LANE);
+        match self.kind {
+            RoadKind::Main | RoadKind::Street if wide >= Self::NARROWEST_MEDIAN => wide,
+            _ => 0.0,
         }
     }
 
@@ -149,6 +246,13 @@ impl Road {
                 0.0..=1.0,
                 &mut self.wear,
                 "Cracks, patches and holes",
+            ),
+            Setting::new(
+                "Planted middle",
+                Unit::Metres,
+                0.0..=8.0,
+                &mut self.median,
+                "Hedges, trees and lamps between the two directions",
             ),
         ]
     }

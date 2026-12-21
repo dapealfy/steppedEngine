@@ -4,7 +4,7 @@ use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::structures::LAMPS;
-use crate::{Blend, Building, BuildingKind, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Raster, Ridge, River, RiverPoint, Road, RoadKind, RoadPoint, Share, Tile, Touch, Town, Waterfall};
+use crate::{Blend, Building, BuildingKind, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Raster, Ridge, River, RiverPoint, Pavement, Road, RoadKind, RoadPoint, Share, Surface, Tile, Touch, Town, Waterfall};
 
 /// Everything a project contains, as plain data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -802,6 +802,30 @@ impl Scene {
                 wear: it.wear,
                 ..Road::new(it.kind, points)
             });
+        }
+        // The looks of the streets that differ from the others.
+        for road in &mut self.roads {
+            match road.name.as_str() {
+                // Dark slabs with ornaments beside a road of paving blocks.
+                "Jalan Legian" => {
+                    (road.pavement, road.surface) = (Some(Pavement::Patterned), Surface::Blocks);
+                    road.wear = 0.3;
+                }
+                // Boulevards: the way from the toll road into town, and the
+                // avenues of the capital.
+                "Jalan Bypass Ngurah Rai" | "Jalan Sudirman" | "Jalan Teuku Umar" | "Jalan Diponegoro"
+                | "Jalan Tol Nusa Dua" | "Jalan Bandara Ngurah Rai" | "Jalan Pelabuhan Benoa" => {
+                    (road.width, road.median) = (16.6, 2.4);
+                    road.pavement = Some(Pavement::Bricks);
+                }
+                "Jalan Shortcut Canggu" | "Jalan Gajah Mada" | "Jalan Hayam Wuruk" => {
+                    road.pavement = Some(Pavement::Blocks);
+                }
+                // Main roads inside of towns.
+                "Jalan Raya Kuta" | "Jalan Raya Canggu" | "Jalan Raya Ubud" | "Jalan Raya Bedugul"
+                | "Jalan Kuta Selatan" => road.pavement = Some(Pavement::Bricks),
+                _ => {}
+            }
         }
     }
 

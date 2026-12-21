@@ -17,14 +17,16 @@ struct Piece {
     grades: vec2f,
     way: u32,
     // Bits 0-1: kind. 2: first piece of its road. 3: last one. 4: on a bridge.
-    // 5 and 6: a bridge begins before its start or behind its end.
+    // 5 and 6: a bridge begins before its start or behind its end. 7: water.
+    // 8-9: its pavement. 10: made of paving blocks.
     flags: u32,
     // Where the marks of its road begin.
     marks: u32,
     wear: f32,
     // How much half its width grows with every metre.
     widen: f32,
-    pad: f32,
+    // Half the width of the planted strip in its middle.
+    median: f32,
 }
 
 const HIGHWAY = 0u;
@@ -39,6 +41,17 @@ const AFTER_BRIDGE = 32u;
 const BEFORE_BRIDGE = 64u;
 // Water, not a road. Its heights are those of the water, and `wear` its depth.
 const RIVER = 128u;
+const BLOCKS = 1024u;
+
+// What people walk on beside a road. Matches `Pavement` in road.rs.
+const UNPAVED = 0u;
+const BRICK_PAVED = 1u;
+const BLOCK_PAVED = 2u;
+const ORNATE = 3u;
+
+fn pavement_of(flags: u32) -> u32 {
+    return (flags >> 8u) & 3u;
+}
 
 // A waterfall. Matches `PackedFall` in network.rs.
 struct Fall {

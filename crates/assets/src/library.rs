@@ -458,7 +458,7 @@ pub fn prepare(
     baker.texture(foliage::heart(TEXTURE), false);
 
     type Make = fn(u32, Detail) -> Mesh;
-    let grown: [(&str, &[u32], Make, bool); 9] = [
+    let grown: [(&str, &[u32], Make, bool); 10] = [
         ("canopy_tree", &[1, 2, 3], plants::canopy_tree, true),
         ("round_tree", &[4, 5, 6], plants::round_tree, true),
         ("slim_tree", &[7, 8], plants::slim_tree, true),
@@ -478,6 +478,8 @@ pub fn prepare(
             false,
         ),
         ("rice", &[1, 2, 11, 12, 21, 22], plants::rice, false),
+        // Three green ones, two in flower, and one with orange leaves.
+        ("hedge", &[1, 2, 3, 11, 12, 21], plants::hedge, false),
     ];
     for (asset, seeds, make, far) in grown {
         for &seed in seeds {

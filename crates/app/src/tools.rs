@@ -15,7 +15,7 @@ use studio_core::{
 };
 use studio_mcp::{
     Bounds, Call, CaptureView, CreateRiver, CreateRoad, CreateTown, CreateWaterfall, Edit,
-    ExportKind, FindSites, ImportAsset, LayerChange, PaintMask, PlaceBuilding, Point, QueryTerrain, Reply, RouteName, Scatter,
+    ExportKind, FindSites, ImportAsset, LayerChange, PaintMask, PlaceBuilding, Point, QueryTerrain, Reply, RoadLook, RouteName, Scatter,
     SculptTool, SetMaterials, SiteKind, Spot, StampName, UpdateObject, ViewKind, WorldName,
     layer_to_json, oneshot, replace_assets,
 };
@@ -944,6 +944,9 @@ impl Maker<'_> {
             road.wear = wear;
         }
         road.lines = create.lines.map_or(road.lines, Into::into);
+        if let Some(look) = &create.look {
+            dress(&mut road, look)?;
+        }
         let same = scene.roads.iter().filter(|it| it.kind == kind).count();
         road.name = create.name.clone().unwrap_or_else(|| match same {
             0 => kind.label().into(),
@@ -1104,7 +1107,7 @@ impl Maker<'_> {
             || update.assets.is_some();
         if foreign {
             return Err(format!(
-                "{} is a road. It has a name, a width, wear, lines, visible and follow_ground",
+                "{} is a road. It has a name, a width, wear, lines, look, visible and follow_ground",
                 road.id.0
             ));
         }
@@ -1114,6 +1117,9 @@ impl Maker<'_> {
         road.width = update.width.unwrap_or(road.width);
         road.wear = update.wear.unwrap_or(road.wear);
         road.lines = update.lines.map_or(road.lines, Into::into);
+        if let Some(look) = &update.look {
+            dress(&mut road, look)?;
+        }
         road.visible = update.visible.unwrap_or(road.visible);
         let mut value = json!({});
         if update.follow_ground == Some(true) {
@@ -1766,6 +1772,26 @@ fn describe_building(building: &Building) -> Value {
     })
 }
 
+/// Gives a road what an AI tool wants it to look like.
+fn dress(road: &mut Road, look: &RoadLook) -> Result<(), String> {
+    if let Some(sidewalk) = look.sidewalk {
+        road.pavement = Some(sidewalk.into());
+    }
+    road.surface = look.surface.map_or(road.surface, Into::into);
+    if let Some(median) = look.median {
+        within("median", median, 0.0..=8.0)?;
+        road.median = median;
+        if median > 0.0 && road.middle() == 0.0 {
+            return Err(format!(
+                "a planted middle of {median} m does not fit into a {} that is {} m wide: both directions need 2.8 m, and highways and lanes have none",
+                road.kind.label().to_lowercase(),
+                road.width,
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn describe_road(road: &Road) -> Value {
     let course = road.course();
     let ends = |index: usize| road.points[index].place.to_array().map(tenth);
@@ -1776,6 +1802,7 @@ fn describe_road(road: &Road) -> Value {
         "kind": kind,
         "width": road.width,
         "lines": road.lines,
+        "look": { "sidewalk": road.pavement(), "surface": road.surface, "median": road.middle() },
         "length": course.length.round(),
         "from": ends(0),
         "to": ends(road.points.len() - 1),

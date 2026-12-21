@@ -64,10 +64,24 @@ fn markings(road: RoadPlace, pixel: vec2f) -> f32 {
         white = stripe(road.edge + road.verge, 0.075, pixel.y) + stripe(abs(t) - inner, 0.075, pixel.y)
             + stripe(abs(t) - 0.5 * (inner + outer), 0.06, pixel.y)
                 * stripes(road.along, 5.0, 13.0, pixel.x);
-    } else {
-        if kind == MAIN {
-            white = stripe(road.edge + 0.28, 0.055, pixel.y);
+    } else if (road.flags & BLOCKS) == 0u {
+        // Beside a gutter the line stands a little further in.
+        let paved = pavement_of(road.flags) != UNPAVED;
+        if kind == MAIN || (paved && road.half > 3.4) {
+            white = stripe(road.edge + select(0.28, 0.62, paved), 0.05, pixel.y);
         }
+    }
+    if road.median > 0.0 {
+        // Between the planted middle and the edge as many lanes as fit.
+        let inner = road.median + 0.32;
+        let room = road.half - 0.6 - inner;
+        let lanes = max(round(room / 3.0), 1.0);
+        let lane = (abs(t) - inner) / (room / lanes);
+        if (mark & JUNCTION) == 0u && lanes > 1.0 && lane > 0.5 && lane < lanes - 0.5 {
+            white += stripe((fract(lane + 0.5) - 0.5) * room / lanes, 0.05, pixel.y)
+                * stripes(road.along, 3.0, 8.0, pixel.x);
+        }
+    } else if (kind == MAIN || kind == STREET) && (road.flags & BLOCKS) == 0u {
         // Wide streets have two lanes each way, and a double line between them.
         let wide = road.half > 5.0;
         let offset = select(t, abs(t) - 0.12, wide);
@@ -95,6 +109,165 @@ fn markings(road: RoadPlace, pixel: vec2f) -> f32 {
         white = max(white, waiting);
     }
     return min(white, 1.0);
+}
+
+// The pale yellow line along both sides of a planted middle.
+fn yellow_line(road: RoadPlace, pixel: vec2f) -> f32 {
+    if road.median <= 0.0 {
+        return 0.0;
+    }
+    let mark = road_marks[road.marks + u32(max(road.along, 0.0))];
+    return stripe(abs(road.across) - road.median - 0.20, 0.05, pixel.y) * f32((mark & (JUNCTION | ZEBRA)) == 0u);
+}
+
+// One brick or block of a pavement.
+struct Brick {
+    // From 0 inside of it to 1 in the joints around it.
+    joint: f32,
+    // Numbers of its own.
+    luck: vec4f,
+}
+
+// `at` is a place on a brick of a size, from its corner.
+fn brick(at: vec2f, size: vec2f, cell: vec2i, pixel: f32) -> Brick {
+    const JOINT = 0.004;
+    let inward = min(at, size - at);
+    let soft = max(0.5 * pixel, 0.0015);
+    let joint = 1.0 - smoothstep(JOINT - soft, JOINT + soft, min(inward.x, inward.y));
+    // Seen from afar only their average is left.
+    let far = smoothstep(0.35, 1.0, pixel / min(size.x, size.y));
+    let usual = 2.0 * JOINT * (1.0 / size.x + 1.0 / size.y);
+    return Brick(mix(joint, usual, far), mix(dice(cell, 97u), vec4f(0.5), far));
+}
+
+// Rows along x, each of them shifted by half a brick against the last one.
+fn bricks_in_rows(p: vec2f, size: vec2f, pixel: f32) -> Brick {
+    let row = floor(p.y / size.y);
+    let x = p.x + size.x * fract(0.5 * row);
+    let column = floor(x / size.x);
+    return brick(vec2f(x - column * size.x, p.y - row * size.y), size, vec2i(i32(column), i32(row)), pixel);
+}
+
+// Blocks twice as long as wide that lie across each other like the bones of a
+// herring. `wide` is the short side.
+fn herringbone(p: vec2f, wide: f32, pixel: f32) -> Brick {
+    let cell = vec2i(floor(p / wide));
+    let at = p - vec2f(cell) * wide;
+    let phase = (cell.x - cell.y) & 3;
+    let flat = vec2f(2.0, 1.0) * wide;
+    if phase == 0 {
+        return brick(at, flat, cell, pixel);
+    } else if phase == 1 {
+        return brick(at + vec2f(wide, 0.0), flat, cell - vec2i(1, 0), pixel);
+    } else if phase == 2 {
+        return brick(at + vec2f(0.0, wide), flat.yx, cell - vec2i(0, 1), pixel);
+    }
+    return brick(at, flat.yx, cell, pixel);
+}
+
+// The reddish brown of old bricks, some of them grey or nearly black.
+fn brick_colour(luck: vec4f) -> vec3f {
+    var colour = mix(vec3f(0.170, 0.092, 0.066), vec3f(0.315, 0.180, 0.132), luck.x);
+    colour = mix(colour, vec3f(0.215, 0.180, 0.155), 0.75 * smoothstep(0.76, 0.94, luck.y));
+    return colour * mix(1.0, 0.62, smoothstep(0.86, 0.97, luck.z));
+}
+
+// Stone or concrete in a colour, with the grain of the scan of concrete.
+fn tinted(at: Place, colour: vec3f, joint: f32) -> Covering {
+    var it = lay(CONCRETE, at);
+    let grey = dot(it.colour, vec3f(0.333)) / max(dot(materials[CONCRETE].colour, vec3f(0.333)), 0.01);
+    it.colour = colour * mix(1.0, clamp(grey, 0.4, 1.7), 0.65);
+    // Sand and moss in the joints.
+    it.colour = mix(it.colour, vec3f(0.040, 0.036, 0.024), 0.85 * joint);
+    it.height -= 0.5 * joint;
+    return it;
+}
+
+// A square cover in the pavement, for whatever runs below it: how far outside
+// of it a place lies, and where on it that is.
+fn manhole(p: vec2f, salt: u32) -> vec3f {
+    const EVERY = 26.0;
+    let cell = floor(p.x / EVERY);
+    let luck = dice(vec2i(i32(cell), 53), salt);
+    if luck.x > 0.62 {
+        return vec3f(1e3, 0.0, 0.0);
+    }
+    let offset = p - vec2f((cell + 0.15 + 0.7 * luck.y) * EVERY, 0.84);
+    return vec3f(max(abs(offset.x), abs(offset.y)) - 0.36, offset);
+}
+
+// The white and the grey ornaments of a dark pavement, along the road and from
+// its edge: long fields between triangles, a double line, and grey slabs.
+fn ornaments(p: vec2f, pixel: f32) -> vec2f {
+    const PERIOD = 2.7;
+    const SIGN = 0.76;
+    let u = p.x - floor(p.x / PERIOD) * PERIOD;
+    let soft = max(0.6 * pixel, 0.003);
+    let inside = smoothstep(0.0, soft, u) * smoothstep(SIGN + soft, SIGN, u);
+    let field = smoothstep(SIGN + 0.05, SIGN + 0.05 + soft, u) * smoothstep(PERIOD - 0.05, PERIOD - 0.05 - soft, u);
+    let band = stripe(p.y - 0.46, 0.20, pixel);
+    let q = vec2f(u / SIGN * 2.0 - 1.0, (p.y - 0.46) / 0.20);
+    let blur = soft / 0.20;
+    // Two triangles whose points touch, with a dark diamond on that place.
+    let wings = smoothstep(-blur, blur, abs(q.x) - abs(q.y));
+    let diamond = smoothstep(-blur, blur, 0.42 - abs(q.x) - abs(q.y));
+    let spark = smoothstep(-blur, blur, 0.17 - abs(q.x) - abs(q.y));
+    var white = band * (field + inside * max(wings * (1.0 - diamond), spark));
+    // The double line has a zigzag between it below every ornament.
+    white += stripe(p.y - 0.78, 0.020, pixel) + stripe(p.y - 0.93, 0.020, pixel);
+    let saw = abs(fract(u / 0.19) - 0.5) * 2.0;
+    white += inside * stripe(p.y - 0.80 - 0.11 * saw, 0.016, pixel);
+    let slab = stripe(p.y - 1.22, 0.19, pixel);
+    let teeth = smoothstep(-blur, blur, saw - (p.y - 1.03) / 0.38);
+    let grey = slab * (field + inside * teeth);
+    return clamp(vec2f(white, grey), vec2f(0.0), vec2f(1.0));
+}
+
+// What one walks on beside a road. `p` is how far along the road it is and how
+// far from its edge.
+fn walkway(at: Place, pavement: u32, p: vec2f, wear: f32, salt: u32) -> Covering {
+    let world = at.world.xz;
+    let pixel = max(length(at.dx.xz), length(at.dy.xz));
+    let broad = patches(world / 7.0 + 1.3);
+    let fine = patches(world / 1.1 + 2.9) * 0.6 + patches(world / 0.31 + 7.7) * 0.4;
+    if pavement == BLOCK_PAVED {
+        var grey = lay(PAVING, at);
+        grey.colour *= 0.75 + 0.4 * broad;
+        return grey;
+    }
+    var it: Covering;
+    if pavement == BRICK_PAVED {
+        let one = bricks_in_rows(p, vec2f(0.215, 0.107), pixel);
+        it = tinted(at, brick_colour(one.luck), one.joint);
+        // What is left of a yellow line along its back.
+        let paint = stripe(p.y - 1.52, 0.055, pixel) * smoothstep(0.28, 0.60, 0.75 * fine + 0.35 * one.luck.w);
+        it.colour = mix(it.colour, vec3f(0.58, 0.40, 0.090) * (0.7 + 0.4 * broad), 0.80 * paint);
+    } else {
+        let slab = bricks_in_rows(vec2f(p.x, p.y), vec2f(0.9, 0.45), pixel);
+        it = tinted(at, vec3f(0.056, 0.056, 0.059) * (0.8 + 0.5 * slab.luck.x), slab.joint);
+        let shown = ornaments(p, pixel);
+        let left = smoothstep(0.20, 0.45, fine + 0.35 * slab.luck.y);
+        it.colour = mix(it.colour, vec3f(0.235, 0.232, 0.225) * (0.8 + 0.4 * broad), shown.y);
+        it.colour = mix(it.colour, vec3f(0.62, 0.61, 0.57) * (0.82 + 0.25 * broad), shown.x * mix(0.55, 1.0, left));
+    }
+    it.colour *= 0.74 + 0.46 * broad;
+    // Dirt gathers along the wall, and sand where nobody walks.
+    let dust = smoothstep(1.35, 1.75, p.y) * fine;
+    it.colour = mix(it.colour, materials[SOIL].colour * 0.9, 0.40 * dust * (0.4 + wear));
+    let cover = manhole(p, salt);
+    if cover.x < 0.02 {
+        let rim = smoothstep(-0.010 - pixel, -0.010, cover.x) + stripe(cover.x + 0.095, 0.007, pixel);
+        var stone = lay(CONCRETE, at);
+        stone.colour *= 0.85;
+        // A grate in the middle of its frame.
+        let grate = smoothstep(-0.095, -0.105, cover.x);
+        let slots = stripes(cover.y + 10.0, 0.028, 0.062, pixel) * smoothstep(0.215, 0.205, abs(cover.z));
+        stone.colour = mix(stone.colour, vec3f(0.085, 0.070, 0.058) * (0.7 + 0.6 * fine), grate);
+        stone.colour *= 1.0 - 0.85 * max(slots * grate, min(rim, 1.0));
+        stone.roughness = mix(stone.roughness, 0.6, grate);
+        it = blended(it, stone, smoothstep(0.004 + pixel, 0.0, cover.x));
+    }
+    return it;
 }
 
 // Where the road was cut open and filled in again: how far outside such a patch
@@ -177,10 +350,30 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     let age = clamp(road.wear + (broad - 0.5) * 0.9, 0.0, 1.0);
 
     // Old asphalt is pale and cracked, but not everywhere.
-    var it = lay(ASPHALT, at);
-    let old = smoothstep(0.42, 0.62, 0.75 * age + 0.35 * (fine - 0.5) + 0.12);
-    if old > 0.01 {
-        it = blended(it, lay(CRACKED, at), old);
+    let blocks = (road.flags & BLOCKS) != 0u;
+    let paved = pavement_of(road.flags) != UNPAVED;
+    var it: Covering;
+    if blocks {
+        // They lie at an angle to the road, with a band of red ones at its edges.
+        let size = max(pixel.x, pixel.y);
+        let across = road.half + road.across;
+        let turned = vec2f(road.along + across, across - road.along) * 0.7071;
+        let one = herringbone(turned, 0.112, size);
+        var colour = mix(vec3f(0.115, 0.113, 0.107), vec3f(0.200, 0.196, 0.185), one.luck.x);
+        var joint = one.joint;
+        let band = smoothstep(1.02 + 0.5 * size, 1.02 - 0.5 * size, inside);
+        if band > 0.0 {
+            let red = bricks_in_rows(vec2f(road.along, inside), vec2f(0.215, 0.107), size);
+            colour = mix(colour, brick_colour(red.luck), band);
+            joint = mix(joint, red.joint, band);
+        }
+        it = tinted(at, colour, joint);
+    } else {
+        it = lay(ASPHALT, at);
+        let old = smoothstep(0.42, 0.62, 0.75 * age + 0.35 * (fine - 0.5) + 0.12);
+        if old > 0.01 {
+            it = blended(it, lay(CRACKED, at), old);
+        }
     }
     it.colour *= 0.80 + 0.40 * broad;
     if kind == HIGHWAY {
@@ -192,10 +385,15 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     var lane = abs(abs(road.across) - 0.5 * road.half);
     if kind == HIGHWAY || road.half > 5.0 {
         let ramp = kind == HIGHWAY && road.half < TWO_WAY;
-        let inner = select(0.0, 0.95, kind == HIGHWAY && !ramp);
-        let outer = road.half - select(select(0.2, 1.7, kind == HIGHWAY), 0.75, ramp);
+        var inner = select(0.0, 0.95, kind == HIGHWAY && !ramp);
+        var outer = road.half - select(select(0.2, 1.7, kind == HIGHWAY), 0.75, ramp);
         // Of one lane.
-        let wide = select(0.5 * (outer - inner), outer, ramp);
+        var wide = select(0.5 * (outer - inner), outer, ramp);
+        if road.median > 0.0 {
+            inner = road.median + 0.32;
+            outer = road.half - 0.6;
+            wide = (outer - inner) / max(round((outer - inner) / 3.0), 1.0);
+        }
         lane = abs(fract((abs(road.across) - inner) / wide) - 0.5) * wide;
     } else if kind == LANE {
         lane = abs(road.across);
@@ -207,7 +405,7 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     it.roughness -= 0.13 * rolled + 0.06 * oil;
     it.bump *= 1.0 - 0.25 * rolled;
 
-    if kind == STREET {
+    if paved {
         // A gutter of concrete runs along the kerb.
         let gutter = smoothstep(0.35, 0.31, inside);
         if gutter > 0.0 {
@@ -218,7 +416,7 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     }
 
     var mended = 0.0;
-    if detail > 0.0 {
+    if detail > 0.0 && !blocks {
         let patch_ = repair(road);
         if patch_.x < 0.09 {
             mended = detail * smoothstep(0.012, -0.012, patch_.x);
@@ -244,8 +442,12 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
         it.roughness = mix(it.roughness, 0.62, white);
         it.bump *= 1.0 - 0.35 * white;
     }
+    let yellow = yellow_line(road, pixel) * mix(0.80, smoothstep(0.20, 0.48, 0.5 * it.height + 0.6 * fine), detail);
+    if yellow > 0.0 {
+        it.colour = mix(it.colour, vec3f(0.56, 0.40, 0.12) * (0.80 + 0.25 * broad), yellow * (1.0 - 0.95 * mended));
+    }
 
-    if detail > 0.0 {
+    if detail > 0.0 && !blocks {
         let hole = pothole(road, age * (1.0 - mended));
         if hole.x > 0.0 || any(hole.yz != vec2f(0.0)) {
             var base = lay(BROKEN, at);
@@ -263,11 +465,11 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     }
 
     // Whatever lies on the road gathers at its edges and between the wheels.
-    let rim = 1.0 - smoothstep(0.0, select(1.5, 0.9, kind == STREET), inside);
+    let rim = 1.0 - smoothstep(0.0, select(1.5, 0.9, paved), inside);
     let calm = 1.0 - 0.75 * rolled;
     let spot = Spot(p, at.dx.xz, at.dy.xz);
     let near = detail * (1.0 - smoothstep(60.0, 130.0, at.away));
-    let usual = select(select(1.0, 0.5, kind == MAIN), 0.35, kind == HIGHWAY);
+    let usual = select(select(1.0, 0.5, kind == MAIN), 0.35, kind == HIGHWAY || blocks);
     let loose = clamp((0.85 * rim + 0.55 * age * broad - 0.05) * calm, 0.0, 1.0) * usual;
     if near > 0.0 && loose > 0.04 {
         // Half as large as on a beach.
@@ -329,12 +531,16 @@ fn roadside(at: Place, road: RoadPlace) -> Roadside {
     let kind = road.flags & 3u;
     let broad = patches(p / 7.0 + 1.3);
     let fine = patches(p / 1.1 + 2.9) * 0.6 + patches(p / 0.31 + 7.7) * 0.4;
-    if kind == STREET {
+    let pavement = pavement_of(road.flags);
+    if pavement != UNPAVED {
         let pixel = max(length(at.dx.xz), length(at.dy.xz));
-        var paved = lay(PAVING, at);
-        paved.colour *= 0.75 + 0.4 * broad;
+        var paved = walkway(at, pavement, vec2f(road.along, road.edge), road.wear, road.way);
         let kerb = smoothstep(0.17 + 0.5 * pixel, 0.17 - 0.5 * pixel, road.edge);
-        paved.colour = mix(paved.colour, kerb_paint(road.along, pixel, road.wear, fine), kerb);
+        var stone = vec3f(0.10, 0.098, 0.092);
+        if pavement == BLOCK_PAVED {
+            stone = kerb_paint(road.along, pixel, road.wear, fine);
+        }
+        paved.colour = mix(paved.colour, stone, kerb);
         return Roadside(paved, 1.0 - smoothstep(1.75, 2.15, road.edge + 0.35 * (fine - 0.5)));
     }
     // Gravel and earth, with grass that grows into it.

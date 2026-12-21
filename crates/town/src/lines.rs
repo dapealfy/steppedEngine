@@ -3,7 +3,7 @@
 //! runs to every house. In a messy town nobody has ever taken one down.
 
 use glam::{Vec2, Vec3, vec3};
-use studio_core::{RoadKind, right_of};
+use studio_core::{Pavement, RoadKind, right_of};
 
 use crate::dice::Dice;
 use crate::layout::{Land, Lot, Taken, town_at};
@@ -239,7 +239,7 @@ impl Lines {
     ) {
         let way = &land.network.ways[index];
         let beside = match way.kind {
-            RoadKind::Street => 0.5,
+            _ if way.pavement != Pavement::None => 0.5,
             RoadKind::Lane => 0.45,
             _ => 1.7,
         };
@@ -295,7 +295,7 @@ impl Lines {
     fn telecom(&mut self, scene: &studio_core::Scene, land: &Land<'_>, index: usize, side: f32, gates: &Gates, mut dice: Dice) {
         let way = &land.network.ways[index];
         let beside = match way.kind {
-            RoadKind::Street => 0.42,
+            _ if way.pavement != Pavement::None => 0.42,
             RoadKind::Lane => 0.4,
             _ => 2.0,
         };

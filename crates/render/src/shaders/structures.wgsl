@@ -5,6 +5,7 @@ struct Corner {
     @location(1) material: u32,
     @location(2) normal: vec3f,
     @location(3) along: f32,
+    @location(4) across: f32,
 }
 
 // Matches `material` in structures.rs.
@@ -15,6 +16,10 @@ const PAVEMENT = 3u;
 const PALE = 4u;
 const STEEL = 5u;
 const LAMP = 6u;
+const EDGE_STONE = 7u;
+const BRICK_PAVEMENT = 8u;
+const ORNATE_PAVEMENT = 9u;
+const EARTH = 10u;
 
 struct Varyings {
     @builtin(position) position: vec4f,
@@ -22,6 +27,7 @@ struct Varyings {
     @location(1) normal: vec3f,
     @location(2) along: f32,
     @location(3) @interpolate(flat) material: u32,
+    @location(4) across: f32,
 }
 
 @vertex
@@ -32,6 +38,7 @@ fn structure(corner: Corner) -> Varyings {
         corner.normal,
         corner.along,
         corner.material,
+        corner.across,
     );
 }
 
@@ -88,10 +95,25 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
             let pixel = max(length(dx), length(dy));
             it.colour = kerb_paint(in.along, pixel, 0.4, fine) * (0.85 + 0.3 * it.height);
         }
-        case PAVEMENT: {
-            it = lay(PAVING, here);
-            it.colour *= 0.75 + 0.4 * patches(in.world.xz / 7.0 + 1.3);
+        case PAVEMENT, BRICK_PAVEMENT, ORNATE_PAVEMENT: {
+            var pavement = BLOCK_PAVED;
+            if in.material == BRICK_PAVEMENT {
+                pavement = BRICK_PAVED;
+            } else if in.material == ORNATE_PAVEMENT {
+                pavement = ORNATE;
+            }
+            it = walkway(here, pavement, vec2f(in.along, in.across), 0.4, 7u);
             open = 0.9;
+        }
+        case EDGE_STONE: {
+            it = concrete(here);
+            it.colour *= 0.42 + 0.25 * patches(in.world.xz / 1.1 + 2.9);
+        }
+        case EARTH: {
+            it = blended(lay(SOIL, here), lay(GRASS, here), smoothstep(0.35, 0.6, patches(in.world.xz / 1.7 + 4.0)));
+            // Far away one only sees the hedges that grow on it.
+            it.colour = mix(it.colour, vec3f(0.030, 0.062, 0.014), smoothstep(120.0, 220.0, away));
+            open = 0.6;
         }
         default: {
             it = concrete(here);

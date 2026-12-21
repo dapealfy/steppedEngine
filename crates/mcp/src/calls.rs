@@ -560,6 +560,9 @@ pub struct UpdateObject {
     pub water: Option<crate::WaterChange>,
     /// For roads: the poles and cables beside it.
     pub lines: Option<crate::LinesName>,
+    /// For roads: as `look` in `create_road`. What is left out stays as it is.
+    #[schemars(with = "Option<Map<String, Value>>")]
+    pub look: Option<crate::RoadLook>,
     /// For towns: as `settings` in `create_town`. What is left out stays as it is.
     #[schemars(with = "Option<Map<String, Value>>")]
     pub town: Option<crate::TownSettings>,

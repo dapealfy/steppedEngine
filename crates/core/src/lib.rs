@@ -40,7 +40,7 @@ pub use planting::{
 };
 pub use raster::{Area, Raster, Tile};
 pub use readback::{half_to_float, read_layer, read_texture};
-pub use road::{Road, RoadKind, RoadPoint};
+pub use road::{Pavement, Road, RoadKind, RoadPoint, Surface};
 pub use scene::{Scene, Sun};
 pub use terrain::{Atlas, EROSION_FACTOR, EROSION_FORMAT, HeightField, PIECES, Terrain};
 pub use town::{Building, BuildingKind, Lines, Town};

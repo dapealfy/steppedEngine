@@ -29,6 +29,8 @@ struct RoadPlace {
     marks: u32,
     // How far from the edge the line beside the lanes is painted.
     verge: f32,
+    // Half the width of the planted strip in its middle.
+    median: f32,
 }
 
 // How far from the edge of a piece's road the line beside its lanes is painted.
@@ -60,7 +62,7 @@ fn roads_at_level(p: vec2f, skip: u32, height: f32) -> RoadPlace {
 }
 
 fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
-    var result = RoadPlace(1e3, 0.0, 0.0, 0.0, vec2f(1.0, 0.0), 0.0, 0.0, 0u, NO_WAY, 0u, 0.0);
+    var result = RoadPlace(1e3, 0.0, 0.0, 0.0, vec2f(1.0, 0.0), 0.0, 0.0, 0u, NO_WAY, 0u, 0.0, 0.0);
     let across = i32(round(2.0 * frame.half_size / ROAD_TILE));
     let cell = vec2i(floor((p + frame.half_size) / ROAD_TILE));
     if any(cell < vec2i(0)) || any(cell >= vec2i(across)) {
@@ -140,6 +142,7 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
     result.flags = piece.flags;
     result.way = piece.way;
     result.marks = piece.marks;
+    result.median = piece.median;
     return result;
 }
 
@@ -159,8 +162,7 @@ fn room_beside_roads(p: vec2f) -> vec3f {
     for (var i = 0u; i < count; i++) {
         let piece = pieces[road_tiles[first + i]];
         let here = reach_of(piece, p, vec2u(FIRST, LAST));
-        let kind = piece.flags & 3u;
-        var beside = select(0.1, 2.0, kind == STREET);
+        var beside = select(0.1, 2.0, pavement_of(piece.flags) != UNPAVED);
         if (piece.flags & RIVER) != 0u {
             // Plants grow right up to the water.
             beside = -0.3;

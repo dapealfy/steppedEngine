@@ -4,6 +4,7 @@
 
 mod carving;
 mod dice;
+mod green;
 mod home;
 mod layout;
 mod lines;
@@ -52,6 +53,8 @@ pub struct Settled {
     pub facts: Vec<Facts>,
     pub poles: Vec<Pole>,
     pub cables: Vec<Cable>,
+    /// What grows between the two directions of boulevards.
+    pub green: Vec<Plant>,
     /// How many buildings each town has.
     pub counts: HashMap<Id, u32>,
     /// For each level of detail, the squares that hold something.
@@ -74,8 +77,9 @@ impl Settled {
     pub fn new(scene: &Scene, network: &Network, heights: &HeightField, pools: &[Pool]) -> Self {
         let wanted = scene.towns.iter().any(|it| it.visible) || !scene.buildings.is_empty();
         let lined = network.ways.iter().any(|it| it.lines != studio_core::Lines::None);
+        let mut green = green::boulevards(network);
         if !wanted && !lined {
-            return Self::default();
+            return Self { green, ..Self::default() };
         }
         let land = Land {
             network,
@@ -87,11 +91,13 @@ impl Settled {
         let taken = layout::lots(scene, &land);
         let facts = facts(&taken.lots);
         let made = lines::lines(scene, &land, &taken, &facts);
+        green.extend(green::street_trees(network, heights, &made.poles, &facts));
         let mut settled = Self {
             lots: taken.lots,
             facts,
             poles: made.poles,
             cables: made.cables,
+            green,
             counts: HashMap::new(),
             squares: Default::default(),
         };

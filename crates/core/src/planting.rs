@@ -59,7 +59,7 @@ const fn built_in(key: &'static str, name: &'static str, group: Group, density: 
     }
 }
 
-pub const BUILT_IN: [BuiltIn; 18] = [
+pub const BUILT_IN: [BuiltIn; 19] = [
     built_in("canopy_tree", "Rainforest giant", Group::Trees, 60.0),
     built_in("round_tree", "Round tree", Group::Trees, 110.0),
     built_in("slim_tree", "Young tree", Group::Trees, 200.0),
@@ -71,6 +71,7 @@ pub const BUILT_IN: [BuiltIn; 18] = [
     built_in("calathea", "Prayer plant", Group::Plants, 2000.0),
     built_in("anthurium", "Anthurium", Group::Plants, 1500.0),
     built_in("weed", "Dock", Group::Plants, 3000.0),
+    built_in("hedge", "Clipped hedge", Group::Plants, 400.0),
     built_in("grass", "Grass", Group::Grass, 90_000.0),
     built_in("tall_grass", "Tall grass", Group::Grass, 35_000.0),
     // Where it grows, the land is cut into paddies with low banks between them.

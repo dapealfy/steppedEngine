@@ -8,7 +8,9 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, vec2};
 
-use crate::{Course, Id, Lines, Piece, River, Road, RoadKind, Scene, Station, Waterfall};
+use crate::{
+    Course, Id, Lines, Pavement, Piece, River, Road, RoadKind, Scene, Station, Surface, Waterfall,
+};
 
 /// One piece of a road for the GPU. Matches `Piece` in pieces.wgsl.
 #[repr(C)]
@@ -32,7 +34,8 @@ pub struct PackedPiece {
     pub wear: f32,
     /// How much half its width grows with every metre.
     pub widen: f32,
-    pub _pad: f32,
+    /// Half the width of the planted strip in its middle.
+    pub median: f32,
 }
 
 impl PackedPiece {
@@ -45,6 +48,10 @@ impl PackedPiece {
     pub const BEFORE_BRIDGE: u32 = 64;
     /// Water, not a road. Its heights are those of the water, and `wear` is its depth.
     pub const RIVER: u32 = 128;
+    /// From this bit on, two bits for the kind of its pavement.
+    pub const PAVEMENT: u32 = 8;
+    /// It is made of paving blocks instead of asphalt.
+    pub const BLOCKS: u32 = 1024;
 
     /// Half its width, so many metres from its start.
     pub fn half_at(&self, along: f32) -> f32 {
@@ -133,6 +140,10 @@ pub struct Way {
     pub river: bool,
     /// Poles and cables beside it.
     pub lines: Lines,
+    pub pavement: Pavement,
+    pub surface: Surface,
+    /// Half the width of the planted strip in its middle, or 0.
+    pub median: f32,
 }
 
 impl Way {
@@ -267,11 +278,17 @@ impl Network {
             bridges,
             river: false,
             lines: road.lines,
+            pavement: road.pavement(),
+            surface: road.surface,
+            median: 0.5 * road.middle(),
         };
         for (index, piece) in way.course.pieces.iter().enumerate() {
             let course = &way.course;
             let (from, to) = (way.half_at(piece.from), way.half_at(piece.from + piece.length));
-            let mut flags = road.kind as u32;
+            let mut flags = road.kind as u32 | (way.pavement as u32) << PackedPiece::PAVEMENT;
+            if way.surface == Surface::Blocks {
+                flags |= PackedPiece::BLOCKS;
+            }
             let bridge = on_bridge(piece);
             let beside = |other: usize| !bridge && on_bridge(&course.pieces[other]);
             for (bit, here) in [
@@ -300,7 +317,7 @@ impl Network {
                 marks: marks as u32,
                 wear: road.wear,
                 widen: (to - from) / piece.length,
-                _pad: 0.0,
+                median: way.median,
             });
         }
         self.marks.resize(marks + metres, 0);
@@ -333,7 +350,7 @@ impl Network {
                 marks: self.marks.len() as u32,
                 wear: river.depth,
                 widen: 0.0,
-                _pad: 0.0,
+                median: 0.0,
             });
         }
         self.marks.push(0);
@@ -348,6 +365,9 @@ impl Network {
             bridges: Vec::new(),
             river: true,
             lines: Lines::None,
+            pavement: Pavement::None,
+            surface: Surface::Asphalt,
+            median: 0.0,
         });
     }
 
@@ -662,6 +682,52 @@ impl Network {
                     }
                     _ => found.push(junction),
                 }
+            }
+        }
+        found
+    }
+
+    /// Where the planted middle of a road runs, in metres from its beginning. It
+    /// is open where other streets join and where people cross. Alleys only lead
+    /// to the near side.
+    pub fn islands(&self, index: usize) -> Vec<Range<f32>> {
+        /// How far it ends before the edge of a road that joins, and the
+        /// shortest piece that is worth planting, in metres.
+        const CLEAR: usize = 4;
+        const SHORTEST: f32 = 9.0;
+        let way = &self.ways[index];
+        if way.median <= 0.0 || way.river {
+            return Vec::new();
+        }
+        let metres = way.marks.len();
+        let mut open = vec![false; metres];
+        for junction in self.junctions(index) {
+            let partner = &self.ways[junction.with];
+            if partner.kind == RoadKind::Lane && !junction.crossed && !junction.ends {
+                continue;
+            }
+            let from = junction.from.saturating_sub(CLEAR);
+            open[from..=(junction.to + CLEAR).min(metres - 1)].fill(true);
+        }
+        for (metre, mark) in self.marks[way.marks.clone()].iter().enumerate() {
+            if mark & mark::ZEBRA != 0 {
+                open[metre.saturating_sub(1)..=(metre + 1).min(metres - 1)].fill(true);
+            }
+        }
+        let mut found = Vec::new();
+        let mut from: Option<usize> = None;
+        for metre in 0..=metres {
+            let shut = metre < metres && !open[metre];
+            match (shut, from) {
+                (true, None) => from = Some(metre),
+                (false, Some(start)) => {
+                    let run = start as f32 + 1.0..(metre as f32 - 1.0).min(way.course.length - 1.0);
+                    if run.end - run.start > SHORTEST {
+                        found.push(run);
+                    }
+                    from = None;
+                }
+                _ => {}
             }
         }
         found

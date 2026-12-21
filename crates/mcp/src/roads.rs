@@ -2,7 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use studio_core::RoadKind;
+use studio_core::{Pavement, RoadKind, Surface};
 
 use crate::calls::Point;
 
@@ -31,6 +31,49 @@ pub struct CreateRoad {
     pub wear: Option<f32>,
     /// Poles and cables beside it. `both` if left out, and `none` for a highway.
     pub lines: Option<crate::LinesName>,
+    /// Its sidewalk, its surface and a planted middle.
+    pub look: Option<RoadLook>,
+}
+
+/// How a road looks. What is left out stays as it is, or as usual for its kind.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoadLook {
+    /// `bricks` are red and nearly level with the road, as usual for streets. `blocks` are grey, behind a black and white kerb. `patterned` is dark with white ornaments.
+    pub sidewalk: Option<PavementName>,
+    /// `asphalt` or paving `blocks`.
+    pub surface: Option<SurfaceName>,
+    /// Metres of hedges, trees and lamps between both directions, as on a boulevard. 0 for none. It counts towards the width, so make that about 16.
+    #[schemars(range(min = 0, max = 8))]
+    pub median: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PavementName {
+    None,
+    Bricks,
+    Blocks,
+    Patterned,
+}
+
+impl From<PavementName> for Pavement {
+    fn from(name: PavementName) -> Self {
+        Self::ALL[name as usize]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceName {
+    Asphalt,
+    Blocks,
+}
+
+impl From<SurfaceName> for Surface {
+    fn from(name: SurfaceName) -> Self {
+        Self::ALL[name as usize]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -58,4 +101,23 @@ impl From<RoadKindName> for RoadKind {
 pub enum RouteName {
     Find,
     Straight,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looks_are_called_the_same_as_in_the_scene() {
+        for pavement in Pavement::ALL {
+            let text = serde_json::to_value(pavement).unwrap();
+            let name: PavementName = serde_json::from_value(text).unwrap();
+            assert_eq!(Pavement::from(name), pavement);
+        }
+        for surface in Surface::ALL {
+            let text = serde_json::to_value(surface).unwrap();
+            let name: SurfaceName = serde_json::from_value(text).unwrap();
+            assert_eq!(Surface::from(name), surface);
+        }
+    }
 }

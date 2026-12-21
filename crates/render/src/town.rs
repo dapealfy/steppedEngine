@@ -389,6 +389,11 @@ impl Towns {
         self.shown.settled.facts.iter().flat_map(|it| &it.plants)
     }
 
+    /// The hedges and trees on boulevards.
+    pub fn boulevards(&self) -> &[Plant] {
+        &self.shown.settled.green
+    }
+
     /// Follows the scene, and finds out which squares to draw. `zoom` says how
     /// much closer a long lens brings everything. With `wait` all of it is ready
     /// afterwards. Returns whether another town is shown than before.

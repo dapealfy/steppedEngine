@@ -908,7 +908,9 @@ impl Plants {
         for (form, index) in self.models.forms.iter().zip(0..) {
             known.entry(form.asset.as_str()).or_default().push(index);
         }
-        for plant in towns.gardens() {
+        // The hedges of a boulevard are seen from further away than a garden.
+        let gardens = towns.gardens().map(|it| (it, 0.8));
+        for (plant, limit) in gardens.chain(towns.boulevards().iter().map(|it| (it, 3.2))) {
             let Some(forms) = known.get(plant.asset) else {
                 continue;
             };
@@ -919,7 +921,7 @@ impl Plants {
                 model: forms[plant.form as usize % forms.len()],
                 tone: (plant.form as f32 * 0.618).fract(),
                 phase: (plant.place.x * 0.13 + plant.place.z * 0.29).rem_euclid(1.0),
-                limit: 0.8,
+                limit,
             });
         }
         self.objects = instances.len() as u32;

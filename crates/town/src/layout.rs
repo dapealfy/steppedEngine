@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 use glam::{Vec2, vec2};
 use studio_core::structures::PAVEMENT;
-use studio_core::{BuildingKind, HeightField, Id, Network, Pool, RoadKind, Scene, Town, right_of};
+use studio_core::{
+    BuildingKind, HeightField, Id, Network, Pavement, Pool, RoadKind, Scene, Town, Way, right_of,
+};
 
 use crate::dice::Dice;
 
@@ -104,9 +106,10 @@ impl Lot {
 }
 
 /// How far from the edge of a road its lots begin.
-pub fn setback(kind: RoadKind) -> f32 {
-    match kind {
-        RoadKind::Street => PAVEMENT + 0.2,
+pub fn setback(way: &Way) -> f32 {
+    match way.kind {
+        _ if way.pavement != Pavement::None => PAVEMENT + 0.2,
+        RoadKind::Street => 1.2,
         RoadKind::Lane => 0.95,
         RoadKind::Main => 2.9,
         RoadKind::Highway => 12.0,
@@ -297,7 +300,7 @@ impl Side {
         let way = &land.network.ways[self.way];
         let at = way.course.at(along);
         let out = right_of(at.ahead) * self.side;
-        let edge = way.half_at(along) + setback(way.kind);
+        let edge = way.half_at(along) + setback(way);
         Lot {
             owner: Id::default(),
             kind: BuildingKind::House,
@@ -312,7 +315,7 @@ impl Side {
             uphill: Vec2::NEG_Y,
             manner: Manner { tradition: 0.5, floors: 2.0, urban: 0.5, mess: 0.5, signs: 0.5 },
             inner: false,
-            verge: setback(way.kind) + behind,
+            verge: setback(way) + behind,
             hand: 0,
         }
     }
@@ -331,8 +334,9 @@ fn level(land: &Land<'_>, lot: &mut Lot) -> f32 {
     let front = land.ground(lot.at(0.0, -0.4));
     // A pavement lies a little above the ground.
     let near = land.network.at(lot.at(0.0, -0.4));
-    let paved = near.is_some_and(|near| land.network.ways[near.way].kind == RoadKind::Street);
-    lot.street = front + if paved && !lot.inner { 0.18 } else { 0.02 };
+    let pavement = near.map_or(Pavement::None, |near| land.network.ways[near.way].pavement);
+    let paved = pavement != Pavement::None && !lot.inner;
+    lot.street = front + if paved { pavement.kerb() + 0.03 } else { 0.02 };
     lot.low = low;
     lot.level = (high + 0.05).max(lot.street + 0.03);
     high - low
@@ -356,7 +360,7 @@ fn settle(land: &Land<'_>, lot: &mut Lot, taken: &Taken) -> bool {
             let x = (i as f32 / across as f32 - 0.5) * lot.width;
             let place = lot.at(x, lot.depth * j as f32 / inward as f32);
             if let Some(near) = land.network.at(place) {
-                let margin = setback(land.network.ways[near.way].kind) - 0.2;
+                let margin = setback(&land.network.ways[near.way]) - 0.2;
                 if near.edge < margin {
                     return false;
                 }
@@ -471,7 +475,7 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
             along += gap;
             continue;
         }
-        let (kind, width) = choose(&mut dice, town, share, way.kind, way.half);
+        let (kind, width) = choose(&mut dice, town, share, way);
         let usual = side.depth;
         // Smaller ones where that does not fit.
         let sizes = [
@@ -575,10 +579,13 @@ fn inner_row(
 }
 
 /// What is built on a lot at a street, and how wide it is.
-fn choose(dice: &mut Dice, town: &Town, share: f32, road: RoadKind, half: f32) -> (BuildingKind, f32) {
+fn choose(dice: &mut Dice, town: &Town, share: f32, way: &Way) -> (BuildingKind, f32) {
     use BuildingKind::*;
-    let avenue = half > 5.0;
+    let road = way.kind;
+    let avenue = way.half > 5.0;
     let busy = match road {
+        // Nobody lays ornaments where there is nothing to buy.
+        _ if way.pavement == Pavement::Patterned => 1.6,
         RoadKind::Lane => 0.4,
         RoadKind::Main => 0.75,
         _ if avenue => 1.35,
