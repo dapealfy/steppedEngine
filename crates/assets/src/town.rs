@@ -25,7 +25,7 @@ enum Source {
 }
 
 /// Their order matches the layers in town.rs of studio-render.
-const SURFACES: [(&str, Source); 38] = [
+const SURFACES: [(&str, Source); RELIEFS] = [
     ("painted_plaster_wall", Source::Scan),
     ("worn_mossy_plasterwall", Source::Scan),
     ("red_brick", Source::Scan),
@@ -42,29 +42,16 @@ const SURFACES: [(&str, Source); 38] = [
     ("concrete_pavement", Source::Scan),
     ("carved bands", Source::Made(bands)),
     ("carved panel", Source::Made(panel)),
-    ("signs-1", Source::Picture),
-    ("signs-2", Source::Picture),
-    ("signs-3", Source::Picture),
-    ("signs-4", Source::Picture),
-    ("signs-5", Source::Picture),
-    ("signs-6", Source::Picture),
-    ("signs-7", Source::Picture),
-    ("signs-8", Source::Picture),
-    ("signs-9", Source::Picture),
-    ("signs-10", Source::Picture),
-    ("signs-11", Source::Picture),
-    ("signs-12", Source::Picture),
-    ("signs-13", Source::Picture),
-    ("signs-14", Source::Picture),
-    ("signs-15", Source::Picture),
-    ("signs-16", Source::Picture),
-    ("signs-17", Source::Picture),
-    ("signs-18", Source::Picture),
-    ("signs-19", Source::Picture),
-    ("signs-20", Source::Picture),
-    ("signs-21", Source::Picture),
-    ("shelves", Source::Picture),
 ];
+
+/// Pages of signs, `signs-1` and so on, which come after all surfaces. The goods
+/// on the shelves of shops are the last layer.
+const SIGN_PAGES: usize = 41;
+
+fn layers() -> impl Iterator<Item = (String, Source)> {
+    let pages = (1..=SIGN_PAGES).map(|page| format!("signs-{page}")).chain(["shelves".into()]);
+    SURFACES.map(|(name, source)| (name.to_string(), source)).into_iter().chain(pages.map(|it| (it, Source::Picture)))
+}
 
 /// What the pack says about itself. It has a block for the colours of each layer,
 /// with the height in alpha, and then one for the normals of each layer that is
@@ -77,7 +64,7 @@ pub struct TownIndex {
 }
 
 /// How many layers there are, and how many of them have a relief. Those come first.
-pub const LAYERS: usize = SURFACES.len();
+pub const LAYERS: usize = RELIEFS + SIGN_PAGES + 1;
 pub const RELIEFS: usize = 16;
 
 /// Turns everything into one file that the GPU can read directly. `pictures` is
@@ -92,13 +79,13 @@ pub fn prepare(
     let mut pack = PackWriter::create(to)?;
     let mut count = 0;
     let mut reliefs: Vec<Vec<u8>> = Vec::new();
-    for (index, (name, source)) in SURFACES.into_iter().enumerate() {
-        tell(name);
+    for (index, (name, source)) in layers().enumerate() {
+        tell(&name);
         let [colours, normals] = match source {
-            Source::Scan => scan(&downloads.join(name))?,
+            Source::Scan => scan(&downloads.join(&name))?,
             Source::Made(make) => make().finished(),
             Source::Picture => {
-                let mut image = Image::read(&pictures.join(name).with_extension("png"))?;
+                let mut image = Image::read(&pictures.join(&name).with_extension("jpg"))?;
                 image.pixels.iter_mut().for_each(|it| it[3] = 128);
                 let flat = vec![[128, 128, 255, 255]; image.pixels.len()];
                 let normals = Image { pixels: flat, ..image.clone() };
@@ -129,7 +116,7 @@ pub fn prepare(
     pack.finish(TownIndex {
         side: SIDE,
         levels: count,
-        layers: SURFACES.map(|it| it.0.to_string()).to_vec(),
+        layers: layers().map(|it| it.0).collect(),
     })
 }
 

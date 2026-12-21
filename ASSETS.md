@@ -33,6 +33,12 @@ All of them come from [Poly Haven](https://polyhaven.com) and are [CC0](https://
 | road_damaged | potholes | Dimitrios Savva |
 | concrete_pavers | pavements in towns | Amal Kumar |
 | dirty_concrete | kerbs, gutters, bridges | Rob Tuytel |
+| painted_plaster_wall, worn_mossy_plasterwall | walls of houses | Amal Kumar |
+| red_brick, stone_tile_wall, volcanic_rock_tiles | brick, stone and rubble walls | Rob Tuytel; Charlotte Baglioni; Charlotte Baglioni |
+| roof_09, roof_tiles, thatch_roof_angled | tiled and thatched roofs | Rob Tuytel; Stephan Seeliger; Rob Tuytel, Dimitrios Savva |
+| wood_planks, bamboo_wall_02 | wood and bamboo | Amal Kumar |
+| worn_corrugated_iron, painted_metal_shutter | iron roofs and shop shutters | Jenelle van Heerden, Dimitrios Savva; Dario Barresi, Rico Cilliers, Charlotte Baglioni |
+| terracotta_floor_tiles, concrete_pavement | floors and yards | Dimitrios Savva; Charlotte Baglioni |
 
 | Models | Used for | By |
 | --- | --- | --- |
@@ -42,3 +48,30 @@ All of them come from [Poly Haven](https://polyhaven.com) and are [CC0](https://
 | dead_tree_trunk | fallen logs | Rob Tuytel |
 
 Palms, banana plants, trees, grass and taro are made by the app itself, and so are the textures of their leaves.
+
+## Banners and signs
+
+Every business, brand and price on the signs is made up. `scripts/make-signs.py` draws the pages in `assets/town`, and they are kept in this repository.
+
+The food, drinks and other things on them were photographed for this app with [Blender](https://www.blender.org) by `scripts/products/render.py`, and the pictures are kept in `assets/town/products`. Most of what they show is modelled there. These parts are scans from [Poly Haven](https://polyhaven.com), all [CC0](https://creativecommons.org/publicdomain/zero/1.0/), which `scripts/products/fetch.py` downloads:
+
+| Models | By |
+| --- | --- |
+| food_apple_01, food_avocado_01, food_kiwi_01, food_lime_01, food_lychee_01, food_pomegranate_01 | Oliver Harries |
+| bananas, hamburger_buns | Alexander Shulha |
+| lemon, strawberry_chocolate_cake, wooden_bowl_02, wooden_cutting_board | Kuutti Siitonen |
+| croissant | Greg Zaal, Dario Barresi |
+| carved_wooden_plate | Jan Martens |
+| tea_set_01 | James Ray Cock, Rico Cilliers, Jurita Burger |
+| wine_bottles_01 | Rico Cilliers, Jurita Burger |
+| potted_plant_01 | Rico Cilliers |
+| Camera_01 | Rajil Jose Macatangay |
+| round_spectacles | Sean Buckley |
+| studio_small_09, the light of the studio | Sergej Majboroda |
+
+The landscapes on the signs are pictures of the app's own island. The lettering uses typefaces from [Google Fonts](https://github.com/google/fonts), which `scripts/banners/kit.py` downloads and which are not in this repository:
+
+| Typefaces | License |
+| --- | --- |
+| Abril Fatface, Alfa Slab One, Anton, Archivo Black, Bangers, Bebas Neue, Black Ops One, Bungee, Caveat Brush, DM Serif Display, Great Vibes, Kaushan Script, Knewave, Lilita One, Lobster, Pacifico, Playfair Display SC, Poppins, Righteous, Rye, Sacramento, Shrikhand, Staatliches, Titan One | SIL Open Font License 1.1 |
+| Luckiest Guy, Permanent Marker, Syncopate | Apache License 2.0 |

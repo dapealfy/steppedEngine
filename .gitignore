@@ -3,3 +3,4 @@
 .DS_Store
 /assets/downloads/
 /assets/library/
+__pycache__/

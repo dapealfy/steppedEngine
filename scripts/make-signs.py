@@ -5,11 +5,12 @@ that come with egui from cargo's folder. The pictures are kept in the
 repository, so it only has to run again to change them."""
 
 import random
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-import make_posters
+from banners import boards, posters, small
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "town"
@@ -148,12 +149,12 @@ def sign(size, title, line, name, dice):
     return image
 
 
-def weathered(image, dice):
-    """Sun and rain leave no sign as it was."""
+def weathered(image, new=False):
+    """Sun and rain leave no sign as it was, though new prints less so."""
     noise = Image.effect_noise((SIDE // 24, SIDE // 24), 90).resize(image.size, Image.BICUBIC)
     noise = noise.filter(ImageFilter.GaussianBlur(9))
     dark = Image.new("RGB", image.size, (84, 76, 62))
-    return Image.composite(image, dark, noise.point(lambda v: min(255, 205 + int(v * 0.32))))
+    return Image.composite(image, dark, noise.point(lambda v: min(255, 236 + v // 9 if new else 205 + int(v * 0.32))))
 
 
 def shelves(dice):
@@ -193,52 +194,49 @@ def shelves(dice):
     return image
 
 
-def fill(name, cells, size, across, dice):
-    """Puts pictures of one size next to each other."""
-    sheet = Image.new("RGB", (SIDE, SIDE))
-    for index, cell in enumerate(cells):
-        sheet.paste(cell, (index % across * size[0], index // across * size[1]))
-    weathered(sheet, dice).save(OUT / f"{name}.png", optimize=True)
+def keep(name, sheet):
+    sheet.save(OUT / f"{name}.jpg", quality=93, subsampling=0, optimize=True)
+
+
+def pages(cells, size, new=False):
+    """Puts pictures of one size next to each other, on as many pages as they fill."""
+    across, down = SIDE // size[0], SIDE // size[1]
+    for start in range(0, len(cells), across * down):
+        sheet = Image.new("RGB", (SIDE, SIDE))
+        for index, cell in enumerate(cells[start : start + across * down]):
+            sheet.paste(cell, (index % across * size[0], index // across * size[1]))
+        yield weathered(sheet, new)
+
+
+def badges(round_ones, diamonds, squares):
+    """Three pages with some of each kind, one kind after the other."""
+    for rounds, corners, rest in ((8, 3, 5), (8, 4, 4), (6, 3, 7)):
+        some = []
+        for kind, count in ((round_ones, rounds), (diamonds, corners), (squares, rest)):
+            some += [kind.pop(0) for _ in range(count)]
+        yield from pages(some, (256, 256), True)
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     dice = random.Random(7)
-    for page in range(3):
-        sheet = Image.new("RGB", (SIDE, SIDE))
-        for index, (title, line, name) in enumerate(WIDE[page * 16 : page * 16 + 16]):
-            made = sign((512, 128), title, line, name, dice)
-            sheet.paste(made, (index % 2 * 512, index // 2 * 128))
-        weathered(sheet, dice).save(OUT / f"signs-{page + 1}.png", optimize=True)
-    sheet = Image.new("RGB", (SIDE, SIDE))
-    for index, (title, name) in enumerate(SQUARE):
-        made = sign((256, 256), title, None, name, dice)
-        sheet.paste(made, (index % 4 * 256, index // 4 * 256))
-    weathered(sheet, dice).save(OUT / "signs-4.png", optimize=True)
-    shelves(dice).save(OUT / "shelves.png", optimize=True)
-    dice = random.Random(8)
-    posters = make_posters.posters()
-    fill("signs-5", posters[:8], (256, 512), 4, dice)
-    fill("signs-6", posters[8:], (256, 512), 4, dice)
-    fill("signs-7", make_posters.badges(), (256, 256), 4, dice)
-    fill("signs-8", make_posters.sponsors(), (512, 256), 2, dice)
-    fill("signs-9", make_posters.columns(), (256, 1024), 4, dice)
-    posters = make_posters.more_posters()
-    fill("signs-10", posters[:8], (256, 512), 4, dice)
-    fill("signs-11", posters[8:], (256, 512), 4, dice)
-    for name, badges in zip(("signs-12", "signs-13"), make_posters.more_badges()):
-        fill(name, badges, (256, 256), 4, dice)
-    sponsors = make_posters.more_sponsors()
-    fill("signs-14", sponsors[:8], (512, 256), 2, dice)
-    fill("signs-15", sponsors[8:], (512, 256), 2, dice)
-    columns = make_posters.more_columns()
-    fill("signs-16", columns[:4], (256, 1024), 4, dice)
-    fill("signs-17", columns[4:], (256, 1024), 4, dice)
-    boards = make_posters.boards()
-    for number in range(4):
-        fill(f"signs-{18 + number}", boards[number * 16 : number * 16 + 16], (512, 128), 2, dice)
-    for path in sorted(OUT.glob("*.png")):
-        print(f"{path.relative_to(ROOT)}: {path.stat().st_size // 1000} KB")
+    with ProcessPoolExecutor(4) as hands:
+        upright = list(hands.map(posters.one, range(len(posters.MADE))))
+    # The order of the pages is that in signs.rs and shop.rs of studio-town.
+    sheets = [
+        *pages([sign((512, 128), title, line, name, dice) for title, line, name in WIDE], (512, 128)),
+        *pages([sign((256, 256), title, None, name, dice) for title, name in SQUARE], (256, 256)),
+        *pages(upright, (512, 1024), True),
+        *badges(*small.finished()),
+        *pages(boards.sponsors() + boards.more_sponsors(), (512, 256)),
+        *pages(boards.columns() + boards.more_columns(), (256, 1024)),
+        *pages(boards.boards(), (512, 128)),
+    ]
+    for number, sheet in enumerate(sheets, 1):
+        keep(f"signs-{number}", sheet)
+    keep("shelves", shelves(dice))
+    size = sum(it.stat().st_size for it in OUT.glob("*.jpg"))
+    print(f"{len(sheets)} pages and the shelves, {size / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

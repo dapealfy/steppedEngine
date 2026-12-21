@@ -42,7 +42,7 @@ impl Kit<'_> {
         }
         let which = which % WIDE_SIGNS;
         // The second lot of them came later, on pages behind all others.
-        let (page, spot) = (which / 16 + if which < 48 { 0 } else { 14 }, which % 16);
+        let (page, spot) = (which / 16 + if which < 48 { 0 } else { 34 }, which % 16);
         let (u, v) = ((spot % 2) as f32 * 0.5, (spot / 2) as f32 * 0.125);
         // A little inside its edges, so that no other sign shows.
         let part = [u + 0.004, v + 0.004, u + 0.496, v + 0.121];

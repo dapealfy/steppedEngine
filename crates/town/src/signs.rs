@@ -12,17 +12,20 @@ use crate::layout::Lot;
 use crate::mesh::{Detail, Kit, Paint, look};
 
 // Pages of pictures, as make-signs.py fills them, and how many there are of each kind.
-const POSTER_PAGES: [u8; 4] = [4, 5, 9, 10];
-const POSTERS: usize = 32;
+/// The first page of posters, two on each.
+const POSTER_PAGE: u8 = 4;
+const POSTERS: usize = 48;
 /// On the three pages of badges: round ones first, then those that stand on a
 /// corner, and then square ones. Each row tells its page and where they begin.
-const BADGE_PAGES: [(u8, [usize; 4]); 3] = [(6, [0, 8, 11, 16]), (11, [0, 8, 12, 16]), (12, [0, 6, 9, 16])];
+const BADGE_PAGES: [(u8, [usize; 4]); 3] = [(28, [0, 8, 11, 16]), (29, [0, 8, 12, 16]), (30, [0, 6, 9, 16])];
 const ROUND: usize = 22;
 const DIAMONDS: usize = 10;
 const SQUARES: usize = 16;
-const SPONSOR_PAGES: [u8; 3] = [7, 13, 14];
+/// The first page of sponsors, eight on each.
+const SPONSOR_PAGE: u8 = 31;
 const SPONSORS: usize = 24;
-const PYLON_PAGES: [u8; 3] = [8, 15, 16];
+/// The first page of pylons, two on each with two faces side by side.
+const PYLON_PAGE: u8 = 34;
 const PYLONS: usize = 6;
 
 /// Deals out designs like cards: whoever counts on along a street gets every one
@@ -61,6 +64,12 @@ fn part(column: usize, row: usize, wide: f32, high: f32) -> [f32; 4] {
     [u + RIM, v + RIM, u + wide - RIM, v + high - RIM]
 }
 
+/// The page of a poster, and where it lies on it.
+fn poster_cell(which: usize) -> (u8, [f32; 4]) {
+    let which = which % POSTERS;
+    (POSTER_PAGE + which as u8 / 2, part(which % 2, 0, 0.5, 1.0))
+}
+
 impl Kit<'_> {
     /// A box with pictures on its front and its back, around a place.
     fn panel_of(&mut self, middle: Vec3, size: Vec2, page: u8, part: [f32; 4], deep: f32, frame: Paint) {
@@ -81,9 +90,7 @@ impl Kit<'_> {
 
     /// A poster, twice as high as wide.
     fn poster(&mut self, middle: Vec3, wide: f32, which: usize, deep: f32, frame: Paint) {
-        let which = which % POSTERS;
-        let page = POSTER_PAGES[which / 8];
-        let part = part(which % 4, which % 8 / 4, 0.25, 0.5);
+        let (page, part) = poster_cell(which);
         self.panel_of(middle, vec2(wide, 2.0 * wide), page, part, deep, frame);
     }
 
@@ -91,7 +98,7 @@ impl Kit<'_> {
     fn sponsor(&mut self, middle: Vec3, wide: f32, which: usize) {
         let which = which % SPONSORS;
         let part = part(which % 2, which % 8 / 2, 0.5, 0.25);
-        self.panel_of(middle, vec2(wide, 0.5 * wide), SPONSOR_PAGES[which / 8], part, 0.12, STEEL);
+        self.panel_of(middle, vec2(wide, 0.5 * wide), SPONSOR_PAGE + which as u8 / 8, part, 0.12, STEEL);
     }
 
     fn badge(&mut self, middle: Vec3, side: f32, which: usize) {
@@ -160,7 +167,7 @@ impl Kit<'_> {
         let half = 0.5 * wide;
         let low = foot.y + 0.35;
         let which = which % PYLONS;
-        let paint = Paint::new(look::SIGN, [255; 3]).with([PYLON_PAGES[which / 2], 0, 0]);
+        let paint = Paint::new(look::SIGN, [255; 3]).with([PYLON_PAGE + which as u8 / 2, 0, 0]);
         let around = [vec2(-half, -half), vec2(half, -half), vec2(half, half), vec2(-half, half)];
         for side in 0..4 {
             let (a, b) = (around[side], around[(side + 1) % 4]);
@@ -225,9 +232,8 @@ impl Kit<'_> {
         if !self.sees(0.45) {
             return;
         }
-        let which = which % POSTERS;
-        let [left, top, right, bottom] = part(which % 4, which % 8 / 4, 0.25, 0.5);
-        let paint = Paint::new(look::SIGN, [255; 3]).with([POSTER_PAGES[which / 8], 0, 0]);
+        let (page, [left, top, right, bottom]) = poster_cell(which);
+        let paint = Paint::new(look::SIGN, [255; 3]).with([page, 0, 0]);
         let mut kit = self.little();
         for side in [-1.0, 1.0] {
             let at = |x: f32, y: f32| foot + vec3(-side * x * 0.29, y * 1.05, side * (0.30 - 0.27 * y));
@@ -450,7 +456,7 @@ pub fn billboard(kit: &mut Kit<'_>, lot: &Lot) {
     {
         let mut kit = kit.at(foot, turn);
         for x in [-0.30, 0.30] {
-            kit.tube(&[vec3(x * wide, -0.4, 0.06), vec3(x * wide, low + 0.9 * tall, 0.06)], &[0.13], if kit.near() { 10 } else { 5 }, BLACK);
+            kit.tube(&[vec3(x * wide, -0.4, 0.0), vec3(x * wide, low + 0.9 * tall, 0.0)], &[0.13], if kit.near() { 10 } else { 5 }, BLACK);
         }
         kit.poster(vec3(0.0, low + 0.5 * tall, 0.0), wide, which, 0.34, Paint::new(look::PAINT, [206, 208, 210]).with([90, 0, 0]));
         // Lamps above it, or up along both of its edges.

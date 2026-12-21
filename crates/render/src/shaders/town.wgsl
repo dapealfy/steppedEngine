@@ -365,6 +365,14 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
         let through = it.colour * vec3f(1.2, 1.25, 0.6) / PI;
         seen += light.sun * through * max(dot(-detailed, frame.sun), 0.0) * 0.6 * sun_reaches(in.world, normal);
     }
+    if look == SIGN {
+        // Printed cloth lets some of the sun through from behind, if nothing
+        // but the board itself is in its way.
+        let behind = max(dot(-normal, frame.sun), 0.0);
+        if behind > 0.0 {
+            seen += light.sun * it.colour / PI * behind * 0.32 * sun_reaches(in.world - normal * 0.5, -normal);
+        }
+    }
     if look == INSIDE {
         seen = tint * 0.2 * surroundings(normal, 0.5) / PI;
     }
