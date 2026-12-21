@@ -3,12 +3,7 @@ use std::sync::Arc;
 use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    Blend, Building, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake,
-    Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object,
-    Planting, Plateau, Ridge, River, RiverPoint, Road, RoadKind, RoadPoint, Share, Tile, Town,
-    Waterfall,
-};
+use crate::{Blend, Building, BuildingKind, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, River, RiverPoint, Road, RoadKind, RoadPoint, Share, Tile, Town, Waterfall};
 
 /// Everything a project contains, as plain data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -572,6 +567,7 @@ impl Scene {
             ("Desa Pemuteran", 9, -1980.0, -1980.0, 330.0, [0.62, 0.15, 0.9, 1.0, 0.25]),
             ("Desa Pekutatan", 10, -2690.0, -460.0, 230.0, [0.62, 0.15, 0.85, 1.0, 0.25]),
             ("Desa Sidemen", 11, 2010.0, 520.0, 330.0, [0.62, 0.12, 0.95, 1.0, 0.25]),
+            ("Desa Songan", 13, 290.0, -505.0, 170.0, [0.6, 0.2, 0.85, 1.0, 0.25]),
             // Nothing is built here until the airport comes.
             ("Ground for the airport", 12, -330.0, 1870.0, 340.0, [0.0, 0.0, 0.0, 1.0, 0.0]),
         ] {
@@ -587,10 +583,55 @@ impl Scene {
                 ..Town::new(name, vec2(x, z), radius)
             });
         }
+
+        // The highway is paid for where it reaches land.
+        for (name, road, along) in [
+            ("Gerbang Tol Benoa", "Jalan Tol Bali Mandara", 52.0),
+            ("Gerbang Tol Nusa Dua", "Jalan Tol Bali Mandara", 1400.0),
+            ("Gerbang Tol Ngurah Rai", "Jalan Tol Ngurah Rai", 62.0),
+        ] {
+            let road = self.roads.iter().find(|it| it.name == road);
+            let at = road.expect("the draft has it").course().at(along);
+            let back = (-at.ahead.x).atan2(at.ahead.y).to_degrees();
+            let gate = Building::new(BuildingKind::TollGate, at.place, back.rem_euclid(360.0), 1);
+            self.put(name, gate);
+        }
+        // One temple stands above the cliffs, the other one at the crater lake.
+        for (name, x, z, facing) in [
+            ("Pura Luhur Uluwatu", -1110.0, 2976.0, 39.7),
+            ("Pura Ulun Danu", 95.0, -487.0, 174.0),
+        ] {
+            let temple = Building::new(BuildingKind::Temple, vec2(x, z), facing, 5);
+            self.put(name, temple);
+        }
+    }
+
+    fn put(&mut self, name: &str, building: Building) {
+        let id = self.next_id();
+        self.buildings.push(Building {
+            id,
+            name: name.into(),
+            ..building
+        });
     }
 
     /// Levels the ground below the towns of the island, but leaves its beaches.
     fn level_towns(&mut self) {
+        // A terrace above the cliffs, for a temple.
+        self.push(Layer {
+            blend: Blend::Level,
+            ..named(
+                "Ground of the temple",
+                1,
+                LayerKind::Plateau(Plateau {
+                    centre: vec2(-1110.0, 2976.0),
+                    radius: 55.0,
+                    height: 54.4,
+                    edge: 0.45,
+                    ruggedness: 0.0,
+                }),
+            )
+        });
         // Where they are, how far they reach, how high, and how level.
         for (name, x, z, radius, height, strength) in [
             ("Denpasar", 60.0, 1050.0, 1250.0, 13.0, 0.55),

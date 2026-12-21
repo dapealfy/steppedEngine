@@ -433,7 +433,10 @@ pub fn toll_gate(kit: &mut Kit<'_>, lot: &Lot) {
     let paras = Paint::new(look::PARAS, [150, 146, 136]).aged(0.3);
     let masonry = Masonry { body: Paint::new(look::BRICK, [172, 90, 62]).aged(0.3), trim: paras, foot: paras };
     let white = Paint::new(look::PLASTER, [222, 218, 208]).aged(0.2);
-    // The road lies at the height of the lot, and the islands stand on it.
+    // The road lies at the height of the lot, and the islands stand on it. It
+    // may rise or fall a little on the way through.
+    let grade = ((lot.level - lot.street) / middle).clamp(-0.1, 0.1);
+    let road = |z: f32| (z - middle) * grade;
     let clear = 5.6;
     let lanes = 4;
     let lane = 3.6;
@@ -443,9 +446,14 @@ pub fn toll_gate(kit: &mut Kit<'_>, lot: &Lot) {
             continue;
         }
         let concrete = Paint::new(look::CONCRETE, [170, 166, 158]);
-        kit.block(vec3(x - 0.65, -0.3, middle - 6.0), vec3(x + 0.65, 0.2, middle + 6.0), concrete);
+        for part in 0..4 {
+            let z = middle - 6.0 + 3.0 * part as f32;
+            let rise = road(z + 1.5);
+            kit.block(vec3(x - 0.65, rise - 0.35, z), vec3(x + 0.65, rise + 0.2, z + 3.0), concrete);
+        }
         for z in [-3.2, 3.2] {
-            kit.pillar(vec3(x, 0.2, middle + z), Vec2::splat(0.32), clear - 0.3, &masonry, 0.0);
+            let foot = road(middle + z) + 0.12;
+            kit.pillar(vec3(x, foot, middle + z), Vec2::splat(0.32), clear - 0.1 - foot, &masonry, 0.0);
         }
         let outer = island == 0 || island == lanes;
         if !outer && kit.sees(0.5) {
@@ -461,8 +469,9 @@ pub fn toll_gate(kit: &mut Kit<'_>, lot: &Lot) {
             let black = Paint::new(look::PAINT, [34, 34, 36]).with([60, 0, 0]);
             for ring in 0..4 {
                 let z = middle - 5.8 + 0.001 * ring as f32;
+                let rise = road(z);
                 let paint = if ring % 2 == 0 { yellow } else { black };
-                kit.block(vec3(x - 0.45, 0.2 + 0.22 * ring as f32, z - 0.2), vec3(x + 0.45, 0.42 + 0.22 * ring as f32, z + 0.1), paint);
+                kit.block(vec3(x - 0.45, rise + 0.2 + 0.22 * ring as f32, z - 0.2), vec3(x + 0.45, rise + 0.42 + 0.22 * ring as f32, z + 0.1), paint);
             }
             if island < lanes {
                 // A barrier over the lane.

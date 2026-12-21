@@ -225,8 +225,10 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
         if building.kind == BuildingKind::TollGate
             && let Some(near) = land.network.at(building.place)
         {
-            // It stands on the road itself.
-            (lot.level, lot.street) = (near.station.height, near.station.height);
+            // It stands on the road itself, and rises with it.
+            lot.level = near.station.height;
+            let front = land.network.at(lot.front);
+            lot.street = front.map_or(lot.level, |near| near.station.height);
         }
         taken.take(lot);
     }

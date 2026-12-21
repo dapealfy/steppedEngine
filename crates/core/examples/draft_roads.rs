@@ -998,7 +998,7 @@ fn main() {
     draft.connect(
         "Jalan Pura Uluwatu",
         Lane,
-        [uluwatu[BACK], at(-1120.0, 2990.0)],
+        [uluwatu[BACK], at(-1090.48, 2952.47)],
         &[],
     );
     let beach = draft.beach(canggu[RIGHT].place, (-1830.0, 860.0));
