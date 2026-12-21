@@ -2790,6 +2790,7 @@ dependencies = [
 name = "terrain-studio"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "egui",
  "egui-wgpu",
  "egui-winit",
@@ -2807,6 +2808,7 @@ dependencies = [
  "studio-core",
  "studio-mcp",
  "studio-render",
+ "studio-town",
  "wgpu",
  "winit",
 ]

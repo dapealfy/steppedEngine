@@ -129,6 +129,8 @@ pub struct Land<'a> {
     pub pools: &'a [Pool],
     /// The highest place in the world.
     pub summit: Vec2,
+    /// Circles where nobody builds: the middle of each, and how far it reaches.
+    pub free: Vec<(Vec2, f32)>,
 }
 
 impl Land<'_> {
@@ -145,6 +147,12 @@ impl Land<'_> {
 
     fn ground(&self, place: Vec2) -> f32 {
         self.heights.height(place.x, place.y)
+    }
+
+    /// The land of towns that have no houses at all.
+    pub fn free_of(towns: &[Town]) -> Vec<(Vec2, f32)> {
+        let empty = towns.iter().filter(|it| it.visible && it.density <= 0.0);
+        empty.map(|it| (it.centre, it.radius)).collect()
     }
 }
 
@@ -202,9 +210,9 @@ impl Taken {
 }
 
 /// The town that a place belongs to: the one it is closest to the middle of,
-/// measured by their size.
+/// measured by their size. Towns without houses don't count.
 pub fn town_at(towns: &[Town], place: Vec2) -> Option<(&Town, f32)> {
-    let shares = towns.iter().filter(|town| town.visible).map(|town| {
+    let shares = towns.iter().filter(|town| town.visible && town.density > 0.0).map(|town| {
         let share = place.distance(town.centre) / town.radius;
         (town, share)
     });
@@ -357,7 +365,7 @@ fn settle(land: &Land<'_>, lot: &mut Lot, taken: &Taken) -> bool {
     if corners.iter().any(|at| at.abs().max_element() > half_world) {
         return false;
     }
-    if !taken.is_free(lot) {
+    if !taken.is_free(lot) || land.free.iter().any(|it| it.0.distance(lot.middle()) < it.1) {
         return false;
     }
     // Along its edge and across its inside no other road may come close.
@@ -681,7 +689,7 @@ mod tests {
 
     fn built(scene: &Scene, ground: &HeightField) -> Vec<Lot> {
         let network = Network::of(scene);
-        let land = Land { network: &network, heights: ground, sea: None, pools: &[], summit: vec2(0.0, -400.0) };
+        let land = Land { network: &network, heights: ground, sea: None, pools: &[], summit: vec2(0.0, -400.0), free: Land::free_of(&scene.towns) };
         lots(scene, &land).lots
     }
 
@@ -710,6 +718,11 @@ mod tests {
         let (mut scene, ground) = town();
         let once = built(&scene, &ground);
         assert_eq!(once, built(&scene, &ground));
+        // A field between its houses stays free.
+        let field = Town { id: Id(904), density: 0.0, ..Town::new("Sawah", vec2(60.0, 60.0), 40.0) };
+        scene.towns.push(field);
+        let fewer = built(&scene, &ground);
+        assert!(fewer.len() < once.len() - 5 && fewer.iter().all(|it| it.middle().distance(vec2(60.0, 60.0)) >= 40.0));
         scene.towns[0].density = 0.0;
         assert!(built(&scene, &ground).is_empty(), "nobody builds where nothing is wanted");
     }

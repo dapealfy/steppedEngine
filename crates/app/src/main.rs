@@ -6,6 +6,7 @@ mod export;
 mod files;
 mod ground;
 mod headless;
+mod houses;
 mod macos;
 mod map;
 mod models;

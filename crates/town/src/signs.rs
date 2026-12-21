@@ -410,7 +410,7 @@ impl Kit<'_> {
                     for number in 0..2 + dice.below(2) {
                         let at = foot + vec3(0.9 * number as f32 - 0.9, 0.0, 0.0);
                         let tall = dice.range(3.2, 4.4);
-                        self.at(at, turn).flag(Vec3::ZERO, tall, dice);
+                        self.at(at, turn).flag(Vec3::ZERO, tall, &mut dice.fork(600 + number as u32));
                     }
                 }
                 7 => {
@@ -487,9 +487,13 @@ pub fn billboard(kit: &mut Kit<'_>, lot: &Lot) {
     match below.below(4) {
         0 | 1 => {
             let size = below.range(2.6, 3.8).min(lot.width - 1.4);
-            kit.stall(vec3(below.range(-0.3, 0.3) * half, ground, back.min(0.5 * wide + 3.0)), size, &mut below);
+            let at = vec3(below.range(-0.3, 0.3) * half, ground, back.min(0.5 * wide + 3.0));
+            kit.stall(at, size, &mut below.fork(1));
         }
-        2 => kit.rubble(vec3(below.sign() * 0.45 * half, ground, back), below.range(1.8, 3.0), &mut below),
+        2 => {
+            let at = vec3(below.sign() * 0.45 * half, ground, back);
+            kit.rubble(at, below.range(1.8, 3.0), &mut below.fork(2));
+        }
         _ => {
             // Stacks of blocks for a wall.
             let blocks = Paint::new(look::BRICK, [150, 150, 146]).aged(0.3);

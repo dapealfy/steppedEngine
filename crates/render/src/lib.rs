@@ -34,6 +34,7 @@ pub use camera::Camera;
 pub use plants::{Portrait, turn};
 pub use studio_assets::library::Form;
 pub use timer::GpuTimer;
+pub use town::SKINS;
 pub use studio_town::{Detail, Lot, Manner, Service, Settled};
 
 /// Light is added up in linear HDR and turned into display colours at the very end.

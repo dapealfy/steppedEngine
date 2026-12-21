@@ -24,18 +24,22 @@ pub enum Kind {
     SplatMaps,
     /// The ground, the roads and the water, as one GLB.
     Meshes,
+    /// Houses, monuments, poles and cables, as a glTF for every square of the
+    /// world that has some. See houses.rs.
+    Buildings,
     /// A folder for a Unity project's Assets, and the script that builds the
     /// scene there. See unity.rs.
     Unity,
 }
 
 impl Kind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::HeightmapPng,
         Self::HeightmapRaw,
         Self::HeightmapExr,
         Self::SplatMaps,
         Self::Meshes,
+        Self::Buildings,
         Self::Unity,
     ];
 
@@ -46,6 +50,7 @@ impl Kind {
             Self::HeightmapExr => "Heightmap as EXR",
             Self::SplatMaps => "Splat maps",
             Self::Meshes => "Meshes as GLB",
+            Self::Buildings => "Buildings as glTF",
             Self::Unity => "For Unity",
         }
     }
@@ -123,7 +128,7 @@ pub fn write(
             }
             Ok((paths.to_vec(), note + "."))
         }
-        Kind::Unity => Err("the Unity export is made by the studio".into()),
+        Kind::Unity | Kind::Buildings => Err("the studio makes this export itself".into()),
         Kind::Meshes => {
             let path = file("scene.glb");
             meshes(ground, network, scene.sea, &path).map_err(problem)?;

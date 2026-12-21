@@ -338,7 +338,7 @@ fn block_of_shops(
             // Open to the street.
             1 => {
                 if kit.sees(0.3) {
-                    kit.stocked(inside, floor, head, &mut shop);
+                    kit.stocked(inside, floor, head, &mut shop.fork(61));
                     let rolled = head - 0.35;
                     kit.block_shaded(vec3(clear[0], rolled, z0 + 0.1), vec3(clear[1], head, z0 + 0.4), paint, [0.5, 0.6], true);
                 } else {
@@ -349,7 +349,7 @@ fn block_of_shops(
             3 => {
                 let up = shop.range(0.35, 0.62);
                 if kit.sees(0.3) {
-                    kit.stocked(inside, floor, head, &mut shop);
+                    kit.stocked(inside, floor, head, &mut shop.fork(61));
                     let edge = floor + (head - floor) * up;
                     kit.picture(front.from, front.to, edge, head, [0.0, 0.0, span, head - edge], paint);
                 } else {
@@ -376,17 +376,18 @@ fn block_of_shops(
         if shop.chance(0.9) {
             kit.sign(vec3(0.5 * (a + b), head + 0.5 * sign_high, z), size, sign, false);
         }
-        if shop.chance(0.4) && kit.sees(0.5) {
+        let (other, which) = (shop.chance(0.4), shop.below(SQUARE_SIGNS));
+        if other {
             // Another one sticks out above the pavement.
             let mut side = kit.at(vec3(b - 0.1, head + 1.25, z0 - 0.62), std::f32::consts::FRAC_PI_2);
-            side.square_sign(Vec3::ZERO, 0.85, shop.below(SQUARE_SIGNS), true);
+            side.square_sign(Vec3::ZERO, 0.85, which, true);
         }
         if shop.chance(0.55) {
-            kit.awning(a + 0.05, b - 0.05, z0, head + 0.05, shop.range(1.0, 1.7), &mut shop);
+            kit.awning(a + 0.05, b - 0.05, z0, head + 0.05, shop.range(1.0, 1.7), &mut shop.fork(62));
         }
         if state == 1 && kit.near() {
             // What does not fit inside stands on the pavement.
-            kit.goods([clear[0] + 0.2, z0 - 0.3, clear[1] - 0.2, z0 - 0.02], 0.08, 4, &mut shop);
+            kit.goods([clear[0] + 0.2, z0 - 0.3, clear[1] - 0.2, z0 - 0.02], 0.08, 4, &mut shop.fork(63));
         }
     }
     for pier in 0..=units {

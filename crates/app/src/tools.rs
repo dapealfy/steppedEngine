@@ -125,6 +125,7 @@ impl Desk<'_> {
                         ExportKind::HeightmapExr => export::Kind::HeightmapExr,
                         ExportKind::SplatMaps => export::Kind::SplatMaps,
                         ExportKind::Meshes => export::Kind::Meshes,
+                        ExportKind::Buildings => export::Kind::Buildings,
                         ExportKind::Unity => export::Kind::Unity,
                     };
                     let (files, about) = self.studio.export(self.gpu, kind, &project)?;
@@ -2463,6 +2464,43 @@ mod tests {
         assert_eq!(rig.studio.scene().roads.len(), 1);
         rig.ok("undo", json!({ "steps": 4 }));
         assert!(rig.studio.scene().roads.is_empty());
+    }
+
+    #[test]
+    fn parks_and_monuments_are_built_where_they_are_wanted() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let lane = json!({
+            "through": [[-200, 0], [200, 0]], "kind": "lane", "route": "straight", "lines": "none",
+            "look": { "surface": "blocks", "trees": "columns" },
+        });
+        let lane = rig.ok("create_road", lane);
+        assert_eq!(lane["road"]["look"]["trees"], "columns", "{lane}");
+        let made = rig.ok(
+            "place_building",
+            json!({ "buildings": [
+                { "kind": "monument", "place": [0, -120], "name": "Monumen" },
+                { "kind": "park", "place": [0, 0], "pose": { "facing": 180, "width": 380, "depth": 390 } },
+                { "kind": "field", "place": [100, 120] },
+                { "kind": "office", "place": [-100, 120], "pose": { "width": 60, "depth": 36 } },
+            ] }),
+        );
+        let buildings = made["buildings"].as_array().unwrap();
+        assert_eq!((&buildings[0]["name"], &buildings[0]["width"]), (&json!("Monumen"), &json!(132.0)));
+        // Benches and lamps stand along the lane, and trees grow around them.
+        rig.studio.ground.finish(&rig.gpu, rig.studio.document.scene());
+        let ground = &rig.studio.ground;
+        let settled = Settled::new(rig.studio.document.scene(), ground.network(), ground.heights(), ground.pools());
+        assert!(settled.pieces.len() > 20, "{}", settled.pieces.len());
+        for tree in ["column_tree", "round_tree", "frangipani"] {
+            assert!(settled.green.iter().any(|it| it.asset == tree), "there is no {tree}");
+        }
+        // A house is never as wide as a park.
+        let wide = json!({ "buildings": [{ "kind": "house", "place": [0, 300], "pose": { "width": 300 } }] });
+        rig.refused("place_building", wide);
+        let bare = json!({ "id": lane["road"]["id"], "look": { "trees": "none" } });
+        assert_eq!(rig.ok("update_object", bare)["road"]["look"]["trees"], "none");
+        rig.ok("undo", json!({ "steps": 3 }));
+        assert!(rig.studio.scene().buildings.is_empty() && rig.studio.scene().roads.is_empty());
     }
 
     #[test]

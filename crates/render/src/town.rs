@@ -45,7 +45,7 @@ pub struct Skins {
 
 /// For each look, in the order of `look` in mesh.rs: the layer of its picture,
 /// how many metres that covers, its roughness, and the strength of its relief.
-const SKINS: [[f32; 4]; look::COUNT] = [
+pub const SKINS: [[f32; 4]; look::COUNT] = [
     [0.0, 2.0, 0.86, 0.7],   // plaster
     [1.0, 1.9, 0.92, 0.9],   // paras
     [2.0, 1.25, 0.9, 0.9],   // brick

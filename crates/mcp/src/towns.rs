@@ -22,7 +22,7 @@ pub struct TownSettings {
     /// How far it reaches, in metres. 300 if left out.
     #[schemars(range(min = 30, max = 3000))]
     pub radius: Option<f32>,
-    /// From 0 for nothing at all to 1 for wall to wall.
+    /// From 0 for nothing at all to 1 for wall to wall. A town with 0 keeps its land free even inside another town, for a field or a square between the houses.
     #[schemars(range(min = 0, max = 1))]
     pub density: Option<f32>,
     /// Share of the houses at its streets that are shops.

@@ -21,7 +21,7 @@ Work in a loop: look, change, look again. Begin with get_scene, which gives the 
 
 The ground is a stack of layers. Each one changes what the layers below it made. Put large forms first (island, mountains, canyons), then noise for detail, with masks to keep it off beaches and building sites, then sculpting on top. Coordinates on a captured map are exact enough to place things with.
 
-Water and roads come next: `create_river` traces a river downhill, `create_waterfall` cuts a cliff and a pool for one, and `create_road` finds a way that is not too steep, joins other roads where it ends on them, and bridges rivers made before it. Towns come after roads: `create_town` lines every street around a place with houses, shops and temples and fills the land behind them, with poles and cables to every house, and `place_building` puts a single building where you want it. Plants and rocks come after the ground. `scatter` lets thousands grow by rules of height, slope and patches, and they follow the ground when it changes. `place_object` puts single things where you want them. Look at a planted area from close to the ground, because a map does not show whether it feels right.
+Water and roads come next: `create_river` traces a river downhill, `create_waterfall` cuts a cliff and a pool for one, and `create_road` finds a way that is not too steep, joins other roads where it ends on them, and bridges rivers made before it. Towns come after roads: `create_town` lines every street around a place with houses, shops and temples and fills the land behind them, with poles and cables to every house, and `place_building` puts a single building, a monument, a park or a sports ground where you want it. Plants and rocks come after the ground. `scatter` lets thousands grow by rules of height, slope and patches, and they follow the ground when it changes. `place_object` puts single things where you want them. Look at a planted area from close to the ground, because a map does not show whether it feels right.
 
 The person may change the scene as well, so look again before you rely on what you saw earlier. Do not remove or undo what you did not make unless you are asked to. Use batch for changes that only make sense together. Save only when asked to, or when the project already has a name.";
 
@@ -129,7 +129,7 @@ pub fn tools() -> Vec<Tool> {
         tool::<PlaceBuilding>(
             "place_building",
             "Place single buildings",
-            "Puts buildings exactly where you say, such as a temple on a cliff or a toll gate over a highway. Towns keep clear of them.",
+            "Puts buildings exactly where you say, such as a temple on a cliff, a toll gate over a highway, or a monument. Parks, sports grounds and paved squares are placed the same way. Towns keep clear of all of them. A park plants trees by itself, and benches and lamps along the lanes that run through it, so build those with create_road, best with paving blocks and no lines. Level the ground first with a plateau layer that blends with `level`.",
             Changes,
         ),
         tool::<Nothing>(

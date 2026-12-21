@@ -15,6 +15,7 @@ use glam::{EulerRot, Quat, Vec2, Vec3, vec2, vec3};
 use serde_json::{Value, json};
 use studio_assets::model::Model;
 use studio_core::{HeightField, Scene};
+use studio_render::Settled;
 
 pub const SCRIPT: &str = include_str!("../unity/TerrainStudioImporter.cs");
 /// The folder that goes into a Unity project's Assets.
@@ -60,13 +61,14 @@ pub struct Splat<'a> {
 }
 
 /// Writes everything into `assets/TerrainStudio`, replacing what was there.
-/// `camera` is the eye and the point it looks at, with the vertical angle of
+/// `settled` is what was built in the scene, and `camera` is the eye and the point it looks at, with the vertical angle of
 /// view in degrees, for a picture to compare.
 pub fn write(
     assets: &Path,
     scene: &Scene,
     heights: &HeightField,
     splat: &Splat<'_>,
+    settled: &Settled,
     camera: (Vec3, Vec3, f32),
 ) -> Result<Written, String> {
     let folder = assets.join(FOLDER);
@@ -87,7 +89,27 @@ pub fn write(
     let (tiles, cells, tile_size, samples) =
         write_tiles(&folder, heights, splat, (lowest, highest))?;
     let layers = write_layers(&folder, scene)?;
-    let (models, objects, boxes) = write_objects(&folder, scene, heights, &mut left_out)?;
+    let (mut models, mut objects, mut boxes) = write_objects(&folder, scene, heights, &mut left_out)?;
+    if !settled.is_empty() {
+        let built = crate::houses::write(&folder.join("Models/Buildings"), settled, crate::houses::pictures().as_deref())?;
+        for tile in &built {
+            models.push(json!({ "key": tile.name, "file": format!("Models/Buildings/{}", tile.file) }));
+            objects.push(json!({
+                "name": tile.name,
+                "model": tile.name,
+                "keep": "",
+                "position": to_unity(tile.origin).to_array(),
+                "rotation": turn_to_unity(Quat::IDENTITY).to_array(),
+                "scale": 1.0,
+                "collides": true,
+            }));
+            let (one, other) = (to_unity(tile.low), to_unity(tile.high));
+            boxes.push(json!({ "name": tile.name, "min": one.min(other).to_array(), "max": one.max(other).to_array() }));
+        }
+    }
+    if !settled.green.is_empty() || settled.facts.iter().any(|it| !it.plants.is_empty()) {
+        left_out.push("plants in gardens, parks and along roads".into());
+    }
 
     let half = scene.size * 0.5;
     let mut probes: Vec<Vec2> = vec![Vec2::ZERO];
@@ -382,10 +404,10 @@ fn file_name(name: &str) -> String {
 }
 
 /// A world for proving that nothing is mirrored on its way to Unity: a ridge
-/// that runs to the north-east, a peak there, and a boulder turned and tilted
-/// in the north-eastern corner.
+/// that runs to the north-east, a peak there, a boulder turned and tilted in the
+/// north-eastern corner, and a village at a street in the south-west.
 pub fn lopsided() -> Scene {
-    use studio_core::{Command, Document, Layer, LayerKind, Mountain, Object, Ridge};
+    use studio_core::{Building, BuildingKind, Command, Document, Layer, LayerKind, Mountain, Object, Ridge, Road, RoadKind, RoadPoint, Town};
     let mut document = Document::new(Scene::new(1024.0));
     let ridge = LayerKind::Ridge(Ridge {
         start: vec2(-100.0, 100.0),
@@ -422,6 +444,13 @@ pub fn lopsided() -> Scene {
     document
         .apply(Command::AddObject(boulder))
         .expect("a valid object");
+    let point = |x: f32, z: f32| RoadPoint { place: vec2(x, z), height: 0.0, bridge: false };
+    let street = Road::new(RoadKind::Street, vec![point(-420.0, 170.0), point(-300.0, 200.0), point(-190.0, 260.0)]);
+    document.apply(Command::AddRoad(street)).expect("a valid road");
+    let village = Town::new("Lopsided village", vec2(-300.0, 210.0), 110.0);
+    document.apply(Command::AddTown(village)).expect("a valid town");
+    let temple = Building::new(BuildingKind::Temple, vec2(-120.0, 330.0), 300.0, 3);
+    document.apply(Command::AddBuilding(temple)).expect("a valid building");
     document.scene().clone()
 }
 
@@ -456,7 +485,7 @@ mod tests {
             side: 513,
             texels: &texels,
         };
-        write(&folder, &scene, &heights, &splat, (Vec3::ZERO, Vec3::X, 45.0)).unwrap();
+        write(&folder, &scene, &heights, &splat, &Settled::default(), (Vec3::ZERO, Vec3::X, 45.0)).unwrap();
         let ours = folder.join(FOLDER);
         let manifest: Value =
             serde_json::from_str(&fs::read_to_string(ours.join("manifest.json")).unwrap()).unwrap();

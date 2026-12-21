@@ -395,10 +395,44 @@ namespace TerrainStudio
                 var r = placed.rotation;
                 made.transform.SetPositionAndRotation(Vector(placed.position), new Quaternion(r[0], r[1], r[2], r[3]));
                 made.transform.localScale = Vector3.one * placed.scale;
+                var solid = AddLevels(made);
                 if (placed.collides)
-                    foreach (var filter in made.GetComponentsInChildren<MeshFilter>())
+                    foreach (var filter in solid.GetComponentsInChildren<MeshFilter>())
                         filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
             }
+        }
+
+        /// Children called LOD0, LOD1 and so on are the same thing for different
+        /// distances. Returns what one should bump into: the second of them, which
+        /// has walls and floors but no window frames, or everything if there are none.
+        static GameObject AddLevels(GameObject made)
+        {
+            // How much of the screen's height each covers before the next takes over.
+            var shares = new[] { 0.80f, 0.30f, 0.02f };
+            var levels = new List<LOD>();
+            Transform second = null;
+            for (var index = 0; index < shares.Length; index++)
+            {
+                Transform level = null;
+                foreach (var child in made.GetComponentsInChildren<Transform>())
+                    if (child.name == "LOD" + index)
+                        level = child;
+                if (level == null)
+                    break;
+                if (index == 1)
+                    second = level;
+                levels.Add(new LOD(shares[index], level.GetComponentsInChildren<Renderer>()));
+            }
+            if (levels.Count < 2)
+                return made;
+            // The coarsest one stays until it is too small to see.
+            var last = levels[levels.Count - 1];
+            last.screenRelativeTransitionHeight = shares[shares.Length - 1];
+            levels[levels.Count - 1] = last;
+            var group = made.AddComponent<LODGroup>();
+            group.SetLODs(levels.ToArray());
+            group.RecalculateBounds();
+            return second.gameObject;
         }
 
         static Vector3 Vector(float[] numbers)
@@ -466,6 +500,9 @@ namespace TerrainStudio
             camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
             var target = new RenderTexture(width, height, 24);
             camera.targetTexture = target;
+            // Right after building, Unity draws its first frame with the same
+            // pictures on everything. Nobody sees that one.
+            camera.Render();
             camera.Render();
             RenderTexture.active = target;
             var picture = new Texture2D(width, height, TextureFormat.RGB24, false);

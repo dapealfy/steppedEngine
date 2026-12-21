@@ -611,6 +611,8 @@ impl Scene {
             ("Denpasar", 1, 80.0, 1050.0, 960.0, [0.96, 0.62, 0.42, 4.0, 0.75, 0.5, 1.0]),
             // The quarter of the government is tidier than the rest of the capital.
             ("Renon", 15, 740.0, 800.0, 430.0, [0.95, 0.34, 0.5, 3.0, 0.35, 0.25, 1.0]),
+            // A block between its streets where rice still grows.
+            ("Sawah Renon", 16, 228.0, 914.0, 46.0, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
             ("Kuta", 2, -880.0, 1425.0, 330.0, [0.95, 0.72, 0.30, 3.0, 1.0, 0.95, 1.0]),
             ("Canggu", 3, -1640.0, 690.0, 340.0, [0.86, 0.55, 0.25, 2.0, 0.85, 0.75, 0.9]),
             ("Bedugul", 4, -2010.0, 0.0, 320.0, [0.78, 0.35, 0.7, 2.0, 0.3, 0.15, 0.9]),
@@ -704,6 +706,7 @@ impl Scene {
             ("Kantor Pos Renon", Office, 374.0, 908.0, EAST, 42.0, 34.0),
             ("Dinas Pariwisata", Office, 374.0, 954.0, EAST, 44.0, 34.0),
             ("Balai Lingkungan Hidup", Office, 374.0, 1000.0, EAST, 42.0, 34.0),
+            ("Rumah Sakit Renon", Office, 322.0, 1045.0, SOUTH, 52.0, 36.0),
         ]) {
             let building = Building::new(kind, vec2(x, z), facing, seed);
             self.put(name, Building { width, depth, ..building });

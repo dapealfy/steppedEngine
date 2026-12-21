@@ -1108,8 +1108,8 @@ impl Document {
 mod tests {
     use super::*;
     use crate::{
-        Crater, LayerKind, MaskBy, MaskRule, Mountain, RiverPoint, RoadKind, RoadPoint, Smoothing,
-        Terraces,
+        BuildingKind, Crater, LayerKind, MaskBy, MaskRule, Mountain, Pavement, RiverPoint, RoadKind,
+        RoadPoint, Smoothing, Surface, Terraces, Trees,
     };
     use glam::{vec2, vec3};
 
@@ -1192,7 +1192,8 @@ mod tests {
         // The layer gets the first new ID, and then come the others in turn.
         let new = |count: u32| Id(scenes[0].last_id + 1 + count);
         let (lake_id, planting_id, object_id, road_id) = (new(1), new(2), new(3), new(4));
-        let (river_id, fall_id) = (new(5), new(6));
+        let (river_id, fall_id, town_id, building_id) = (new(5), new(6), new(7), new(8));
+        let monument = Building::new(BuildingKind::Monument, vec2(40.0, 60.0), 180.0, 1);
         let river = |depth: f32| {
             let point = |x: f32, height: f32| RiverPoint {
                 place: vec2(x, 0.3 * x),
@@ -1260,6 +1261,15 @@ mod tests {
             Command::RemoveObject(object_id),
             Command::AddRoad(road(3.0)),
             Command::SetRoad(road(4.0)),
+            Command::SetRoad(Road {
+                kind: RoadKind::Street,
+                width: 16.6,
+                median: 2.4,
+                pavement: Some(Pavement::Patterned),
+                surface: Surface::Blocks,
+                trees: Some(Trees::Columns),
+                ..road(4.0)
+            }),
             Command::RemoveRoad(road_id),
             Command::AddRiver(river(1.6)),
             Command::SetRiver(River {
@@ -1274,6 +1284,21 @@ mod tests {
                 ..Waterfall::new(vec2(10.0, 10.0), 40.0, 90.0)
             }),
             Command::RemoveWaterfall(fall_id),
+            Command::AddTown(Town::new("Desa", vec2(5.0, 5.0), 120.0)),
+            Command::SetTown(Town {
+                id: town_id,
+                mess: 0.9,
+                ..Town::new("Desa", vec2(5.0, 5.0), 140.0)
+            }),
+            Command::RemoveTown(town_id),
+            Command::AddBuilding(monument.clone()),
+            Command::SetBuilding(Building {
+                id: building_id,
+                kind: BuildingKind::Park,
+                width: 300.0,
+                ..monument
+            }),
+            Command::RemoveBuilding(building_id),
         ] {
             document.apply(command).unwrap();
             assert_ne!(Some(document.scene()), scenes.last());

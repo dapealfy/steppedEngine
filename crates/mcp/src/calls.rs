@@ -132,7 +132,7 @@ pub struct CaptureView {
 #[serde(deny_unknown_fields)]
 pub struct Export {
     /// What to write, into the user's folder for exports of this project.
-    #[schemars(length(min = 1, max = 5))]
+    #[schemars(length(min = 1, max = 7))]
     pub what: Vec<ExportKind>,
 }
 
@@ -149,7 +149,9 @@ pub enum ExportKind {
     SplatMaps,
     /// The ground, kerbs, bridges and water as one binary glTF.
     Meshes,
-    /// A folder for a Unity project's Assets: terrain tiles, materials, models and the script that builds the scene with Terrain Studio > Build Scene.
+    /// Houses, monuments, poles and cables: a glTF with three levels of detail for every 256 m that have some, and a list of where each belongs.
+    Buildings,
+    /// A folder for a Unity project's Assets: terrain tiles, materials, models, buildings and the script that builds the scene with Terrain Studio > Build Scene.
     Unity,
 }
 

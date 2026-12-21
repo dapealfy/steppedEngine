@@ -95,6 +95,7 @@ impl Settled {
             sea: scene.sea,
             pools,
             summit: Land::summit_of(heights),
+            free: Land::free_of(&scene.towns),
         };
         let taken = layout::lots(scene, &land);
         let facts = facts(&taken.lots);
@@ -421,32 +422,70 @@ mod tests {
         }
     }
 
+    /// A piece of land for a kind of building. No two seeds have the same.
+    fn some_lot(kind: BuildingKind, seed: u32) -> Lot {
+        let size = kind.size();
+        Lot {
+            owner: Id::default(),
+            kind,
+            seed,
+            front: vec2(100.0, 50.0),
+            into: Vec2::from_angle(seed as f32),
+            width: size.x * (0.8 + 0.05 * (seed % 12) as f32),
+            depth: size.y * (1.2 - 0.04 * (seed % 12) as f32),
+            level: 10.4,
+            low: 10.0,
+            street: 10.1,
+            uphill: vec2(0.3, -0.9).normalize(),
+            manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5, signs: 1.0 },
+            inner: seed % 3 == 0 && kind != BuildingKind::TollGate,
+            in_park: seed % 5 == 0,
+            verge: 1.0 + 0.2 * (seed % 5) as f32,
+            hand: seed * 7,
+        }
+    }
+
+    /// Whoever walks up to a house must not see its signs or its colours change.
+    #[test]
+    fn buildings_look_the_same_from_near_and_far() {
+        use std::collections::HashSet;
+        let mut problems = Vec::new();
+        for kind in BuildingKind::ALL {
+            for seed in 0..40 {
+                let lot = some_lot(kind, seed);
+                let seen = |detail: Detail| {
+                    let mut mesh = Mesh::default();
+                    build(&mut mesh, detail, &lot);
+                    // Signs by their page and the part of it they show, roofs by their colour.
+                    let part = |it: f32| (it * 4.0).floor() as i32;
+                    let about = mesh.corners.iter().filter_map(|it| match it.look[0] {
+                        mesh::look::SIGN => Some((u32::from(it.look[1]), [part(it.uv[0]), part(it.uv[1]), 0, 0])),
+                        mesh::look::TILES | mesh::look::FINE_TILES | mesh::look::IRON => {
+                            let [r, g, b, _] = it.tint.map(i32::from);
+                            Some((1000 + u32::from(it.look[0]), [r, g, b, 0]))
+                        }
+                        _ => None,
+                    });
+                    about.collect::<HashSet<_>>()
+                };
+                let mut near = seen(Detail::Near);
+                for detail in [Detail::Middle, Detail::Far] {
+                    let far = seen(detail);
+                    if let Some(new) = far.difference(&near).next() {
+                        problems.push(format!("{kind:?} {seed}: {new:?} only at {detail:?}"));
+                    }
+                    near = far;
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{} differ:\n{}", problems.len(), problems.join("\n"));
+    }
+
     #[test]
     fn every_kind_of_building_can_be_built_at_every_distance() {
         for kind in BuildingKind::ALL {
             for seed in 0..12 {
-                let size = kind.size();
-                let mut lot = Lot {
-                    owner: Id::default(),
-                    kind,
-                    seed,
-                    front: vec2(100.0, 50.0),
-                    into: Vec2::from_angle(seed as f32),
-                    width: size.x * (0.8 + 0.05 * seed as f32),
-                    depth: size.y * (1.2 - 0.04 * seed as f32),
-                    level: 10.4,
-                    low: 10.0,
-                    street: 10.1,
-                    uphill: vec2(0.3, -0.9).normalize(),
-                    manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5, signs: 1.0 },
-                    inner: seed % 3 == 0,
-                    in_park: seed % 5 == 0,
-                    verge: 1.0 + 0.2 * (seed % 5) as f32,
-                    hand: seed * 7,
-                };
-                if kind == BuildingKind::TollGate {
-                    lot.inner = false;
-                }
+                let lot = some_lot(kind, seed);
                 let mut last = usize::MAX;
                 for detail in Detail::ALL {
                     let mut mesh = Mesh::default();

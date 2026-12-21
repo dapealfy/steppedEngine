@@ -826,6 +826,9 @@ impl Studio {
             let written = self.export_unity(gpu, &folder)?;
             return Ok((written.files, written.note));
         }
+        if kind == crate::export::Kind::Buildings {
+            return self.export_buildings(gpu, &folder);
+        }
         self.ground.finish(gpu, self.document.scene());
         let splat = (kind == crate::export::Kind::SplatMaps).then(|| {
             let shares = self.material_shares(gpu);
@@ -834,6 +837,34 @@ impl Studio {
         let network = self.ground.network().clone();
         let scene = self.document.scene();
         crate::export::write(kind, &folder, scene, self.ground.heights(), &network, splat)
+    }
+
+    /// Everything that was built on the finished ground.
+    fn settled(&mut self, gpu: &Gpu) -> Arc<studio_render::Settled> {
+        self.ground.finish(gpu, self.document.scene());
+        // A small picture waits until every house stands.
+        self.picture(gpu, UVec2::splat(64), 1);
+        self.renderer.settled().clone()
+    }
+
+    fn export_buildings(&mut self, gpu: &Gpu, folder: &Path) -> Result<(Vec<PathBuf>, String), String> {
+        let settled = self.settled(gpu);
+        let to = folder.join("Buildings");
+        let tiles = crate::houses::write(&to, &settled, crate::houses::pictures().as_deref())?;
+        if tiles.is_empty() {
+            std::fs::remove_dir_all(&to).map_err(|error| error.to_string())?;
+            return Err("nothing is built in this world: there are no towns, buildings or poles".into());
+        }
+        let triangles: usize = tiles.iter().map(|it| it.triangles[0]).sum();
+        let note = format!(
+            "{} buildings and {} poles in {} files, {:.1} million triangles, with three levels of detail each, LOD0 to LOD2. places.json says where each file belongs. Y is up, Z is south.",
+            settled.lots.len(),
+            settled.poles.len(),
+            tiles.len(),
+            triangles as f32 / 1e6,
+        );
+        crate::houses::write_places(&to, &tiles)?;
+        Ok((vec![to], note))
     }
 
     /// What lies at every texel of the finished ground: texels along each side,
@@ -889,6 +920,7 @@ impl Studio {
         assets: &Path,
     ) -> Result<crate::unity::Written, String> {
         let shares = self.material_shares(gpu);
+        let settled = self.settled(gpu);
         let camera = self.view.camera;
         let target = camera.eye + camera.forward() * 300.0;
         let splat = crate::unity::Splat {
@@ -897,7 +929,7 @@ impl Studio {
         };
         let scene = self.document.scene();
         let view = (camera.eye, target, camera.fov.to_degrees());
-        let mut written = crate::unity::write(assets, scene, self.ground.heights(), &splat, view)?;
+        let mut written = crate::unity::write(assets, scene, self.ground.heights(), &splat, &settled, view)?;
 
         // A picture from straight above, north at the top, for the game's mini-map.
         let half = 0.5 * scene.size;

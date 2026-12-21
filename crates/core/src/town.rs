@@ -151,7 +151,8 @@ pub struct Town {
     /// East and south.
     pub centre: Vec2,
     pub radius: f32,
-    /// From a few homes between gardens to wall to wall.
+    /// From a few homes between gardens to wall to wall. With 0 its land is kept
+    /// free, also inside of another town.
     pub density: f32,
     /// How many of the houses along its streets are shops.
     pub shops: f32,
@@ -212,7 +213,7 @@ impl Town {
                 Unit::Share,
                 0.0..=1.0,
                 &mut self.density,
-                "From a few homes between gardens to wall to wall",
+                "From a few homes between gardens to wall to wall. At 0 the land is kept free, even inside another town",
             ),
             Setting::new(
                 "Shops",
