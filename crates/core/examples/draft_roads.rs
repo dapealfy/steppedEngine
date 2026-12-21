@@ -2,14 +2,14 @@
 //! city, seven small towns, the roads between them and a highway across the
 //! bay. The island has them built in, from the file that this writes:
 //! `cargo run --release -p studio-core --example draft_roads`
-//! Run it again after the ground of the island has changed. With `-- highway`
-//! it only lays the highway anew, and leaves everything else as it is.
+//! Run it again after the ground of the island has changed. With `-- highway` or
+//! `-- shortcut` it only lays that anew, and leaves everything else as it is.
 
 use std::sync::Arc;
 
 use glam::{Vec2, vec2};
 use serde_json::{Value, json};
-use studio_core::route::{Land, Plan, Wishes, along, find, trace_river};
+use studio_core::route::{Land, Plan, Wishes, along, direct, find, trace_river};
 use studio_core::*;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/island_works.json");
@@ -584,6 +584,8 @@ impl Draft {
     }
 }
 
+const SHORTCUT: &str = "Jalan Shortcut Canggu";
+
 /// The names of everything that belongs to the highway, also of what an older
 /// draft of it had.
 const HIGHWAY: [&str; 10] = [
@@ -1002,6 +1004,33 @@ impl Draft {
     }
 }
 
+impl Draft {
+    /// The narrow street through the fields that cuts off a bend of the main
+    /// road behind Canggu.
+    fn shortcut(&mut self) {
+        const WIDTH: f32 = 5.8;
+        let start = self.on("Jalan Pantai Batu Bolong", (-1426.6, 731.9)).place;
+        let end = self.on("Jalan Raya Canggu", (-1262.0, 1100.0)).place;
+        let places = [
+            start,
+            vec2(-1362.0, 752.0),
+            vec2(-1285.0, 790.0),
+            vec2(-1226.0, 858.0),
+            vec2(-1203.0, 945.0),
+            vec2(-1220.0, 1032.0),
+            end,
+        ];
+        let wishes = Wishes {
+            width: WIDTH,
+            ..Wishes::of(RoadKind::Street)
+        };
+        let plan = direct(&self.land(), &places, &wishes);
+        self.build(SHORTCUT, RoadKind::Street, plan);
+        self.roads.last_mut().expect("it was just built").width = WIDTH;
+        self.renew();
+    }
+}
+
 fn at(x: f32, z: f32) -> Gate {
     Gate {
         place: vec2(x, z),
@@ -1033,15 +1062,19 @@ fn main() {
         network: Network::default(),
     };
 
-    if std::env::args().any(|it| it == "highway") {
+    // Only a part of it, and everything else as it is.
+    if let Some(part) = std::env::args().nth(1) {
+        let (gone, lay): (&[&str], fn(&mut Draft)) = match part.as_str() {
+            "highway" => (&HIGHWAY, Draft::highway),
+            "shortcut" => (&[SHORTCUT], Draft::shortcut),
+            _ => panic!("there is no part called {part}"),
+        };
         let built = Scene::island();
         (draft.rivers, draft.falls) = (built.rivers, built.waterfalls);
         let kept = built.roads.into_iter();
-        draft.roads = kept
-            .filter(|it| !HIGHWAY.contains(&it.name.as_str()))
-            .collect();
+        draft.roads = kept.filter(|it| !gone.contains(&it.name.as_str())).collect();
         draft.renew();
-        draft.highway();
+        lay(&mut draft);
         return draft.write();
     }
 
@@ -1197,6 +1230,7 @@ fn main() {
     );
 
     draft.highway();
+    draft.shortcut();
     draft.write();
 }
 

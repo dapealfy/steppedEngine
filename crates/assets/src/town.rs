@@ -25,7 +25,7 @@ enum Source {
 }
 
 /// Their order matches the layers in town.rs of studio-render.
-const SURFACES: [(&str, Source); 21] = [
+const SURFACES: [(&str, Source); 26] = [
     ("painted_plaster_wall", Source::Scan),
     ("worn_mossy_plasterwall", Source::Scan),
     ("red_brick", Source::Scan),
@@ -46,6 +46,11 @@ const SURFACES: [(&str, Source); 21] = [
     ("signs-2", Source::Picture),
     ("signs-3", Source::Picture),
     ("signs-4", Source::Picture),
+    ("signs-5", Source::Picture),
+    ("signs-6", Source::Picture),
+    ("signs-7", Source::Picture),
+    ("signs-8", Source::Picture),
+    ("signs-9", Source::Picture),
     ("shelves", Source::Picture),
 ];
 

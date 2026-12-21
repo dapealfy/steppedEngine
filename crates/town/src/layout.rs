@@ -35,6 +35,8 @@ pub struct Lot {
     pub manner: Manner,
     /// It lies at an alley behind other houses.
     pub inner: bool,
+    /// How far it is from its front to the edge of the road, in metres.
+    pub verge: f32,
 }
 
 /// What the town around a lot is like.
@@ -45,6 +47,8 @@ pub struct Manner {
     /// From 0 in a village to 1 in the middle of a city.
     pub urban: f32,
     pub mess: f32,
+    /// How many banners stand along its streets.
+    pub signs: f32,
 }
 
 impl Lot {
@@ -218,8 +222,9 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             low: 0.0,
             street: 0.0,
             uphill: (land.summit - building.place).normalize_or(Vec2::NEG_Y),
-            manner: Manner { tradition: 0.6, floors: 3.0, urban: 0.5, mess: 0.4 },
+            manner: Manner { tradition: 0.6, floors: 3.0, urban: 0.5, mess: 0.4, signs: 0.5 },
             inner: false,
+            verge: 1.8,
         };
         level(land, &mut lot);
         if building.kind == BuildingKind::TollGate
@@ -301,8 +306,9 @@ impl Side {
             low: 0.0,
             street: 0.0,
             uphill: Vec2::NEG_Y,
-            manner: Manner { tradition: 0.5, floors: 2.0, urban: 0.5, mess: 0.5 },
+            manner: Manner { tradition: 0.5, floors: 2.0, urban: 0.5, mess: 0.5, signs: 0.5 },
             inner: false,
+            verge: setback(way.kind) + behind,
         }
     }
 }
@@ -376,6 +382,7 @@ fn belong(land: &Land<'_>, lot: &mut Lot, town: &Town, share: f32) {
         floors: town.floors,
         urban: (busy * (1.25 - 0.6 * share)).clamp(0.0, 1.0),
         mess: town.mess,
+        signs: town.signs,
     };
 }
 
@@ -432,6 +439,7 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
     let length = way.course.length;
     let mut along = 0.0;
     let mut until_alley = dice.range(30.0, 60.0);
+    let mut last_billboard = f32::MIN;
     while along < length - 5.0 {
         let place = way.course.at(along + 5.0).place;
         let Some((town, share)) = town_at(&scene.towns, place) else {
@@ -439,8 +447,20 @@ fn front_row(scene: &Scene, land: &Land<'_>, side: &Side, taken: &mut Taken) {
             continue;
         };
         if !dice.chance(town.density) {
-            // A garden, or land that waits for someone.
-            along += dice.range(8.0, 15.0);
+            // A garden, or land that waits for someone, where a billboard earns
+            // some money until then.
+            let gap = dice.range(8.0, 15.0);
+            if along - last_billboard > 28.0 && dice.chance(0.9 * town.signs * town.signs) {
+                let wide = dice.range(6.5, 9.0);
+                let mut lot = side.lot(land, along + 0.5 * gap, 0.0, wide, dice.range(7.0, 11.0));
+                if settle(land, &mut lot, taken) {
+                    belong(land, &mut lot, town, share);
+                    (lot.kind, lot.seed) = (BuildingKind::Billboard, dice.seed());
+                    taken.take(lot);
+                    last_billboard = along;
+                }
+            }
+            along += gap;
             continue;
         }
         let (kind, width) = choose(&mut dice, town, share, way.kind, way.half);
@@ -508,7 +528,7 @@ fn inner_row(
             along += 12.0;
             continue;
         };
-        if !dice.chance(0.25 + 0.75 * town.density) || town.density <= 0.0 {
+        if !dice.chance((0.25 + 0.75 * town.density) * town.alleys) || town.density <= 0.0 {
             along += dice.range(7.0, 12.0);
             continue;
         }
@@ -583,6 +603,7 @@ fn choose(dice: &mut Dice, town: &Town, share: f32, road: RoadKind, half: f32) -
         (House, 1.6 * (1.2 - 0.8 * traditional)),
         (Villa, 0.9 * (1.1 - traditional) * (1.4 - town.mess * 0.5)),
         (Cottage, 0.35 + if floors < 1.5 { 0.8 } else { 0.0 }),
+        (Unfinished, 0.05 * floors),
     ]);
     let width = match kind {
         Compound => dice.range(17.0, 24.0),
@@ -607,7 +628,8 @@ fn fitting(kind: BuildingKind, lot: &Lot) -> BuildingKind {
         Shophouses if fits(8.0, 11.0) => Shophouses,
         House if fits(9.0, 12.5) => House,
         Compound | Villa | Guesthouse | Office | MiniMart if fits(9.0, 12.5) => House,
-        Temple | Hall | TollGate | Warung => kind,
+        Temple | Hall | TollGate | Billboard | Warung => kind,
+        Unfinished if fits(9.0, 12.5) => Unfinished,
         _ => Cottage,
     }
 }

@@ -258,6 +258,7 @@ pub fn shophouses(kit: &mut Kit<'_>, lot: &Lot) {
             kit.block(vec3(-half, drop - 0.4, front), vec3(half, drop + rise * (step + 1) as f32, z0 + 0.02), paint);
         }
     }
+    kit.banners(lot, &mut dice.fork(32));
     if !lot.inner {
         let mut cart = dice.fork(31);
         if cart.chance(0.22) {
@@ -534,6 +535,7 @@ fn block_of_shops(
 /// A food stall or a small shop under a sheet of iron, with a home behind it.
 pub fn warung(kit: &mut Kit<'_>, lot: &Lot) {
     let dice = Dice::new(lot.seed);
+    kit.banners(lot, &mut dice.fork(32));
     let mut plan = dice.fork(2);
     let mut style = Style::new(&dice.fork(1), &lot.manner, plan.chance(0.4));
     if plan.chance(0.5) {
@@ -630,6 +632,7 @@ pub fn warung(kit: &mut Kit<'_>, lot: &Lot) {
 /// A small supermarket with glass across its front and a wide band of colour.
 pub fn mini_mart(kit: &mut Kit<'_>, lot: &Lot) {
     let dice = Dice::new(lot.seed);
+    kit.banners(lot, &mut dice.fork(32));
     let mut plan = dice.fork(2);
     let style = Style::new(&dice.fork(1), &lot.manner, false);
     let (half, depth) = (0.5 * lot.width, lot.depth);
@@ -700,6 +703,7 @@ pub fn mini_mart(kit: &mut Kit<'_>, lot: &Lot) {
 /// Rooms along open corridors, on two or three floors under a Balinese roof.
 pub fn guesthouse(kit: &mut Kit<'_>, lot: &Lot) {
     let dice = Dice::new(lot.seed);
+    kit.banners(lot, &mut dice.fork(32));
     let mut plan = dice.fork(2);
     let style = Style::new(&dice.fork(1), &lot.manner, true);
     let (half, depth) = (0.5 * lot.width, lot.depth);
@@ -815,6 +819,7 @@ pub fn guesthouse(kit: &mut Kit<'_>, lot: &Lot) {
 /// A bank or an office: columns and glass below a roof with all its ornaments.
 pub fn office(kit: &mut Kit<'_>, lot: &Lot) {
     let dice = Dice::new(lot.seed);
+    kit.banners(lot, &mut dice.fork(32));
     let mut plan = dice.fork(2);
     let style = Style::new(&dice.fork(1), &lot.manner, plan.chance(0.6));
     let (half, depth) = (0.5 * lot.width, lot.depth);
@@ -922,6 +927,7 @@ pub fn office(kit: &mut Kit<'_>, lot: &Lot) {
 /// A hall of wood without walls, under thatch or tiles, with tables on a deck.
 pub fn cafe(kit: &mut Kit<'_>, lot: &Lot) {
     let dice = Dice::new(lot.seed);
+    kit.banners(lot, &mut dice.fork(32));
     let mut plan = dice.fork(2);
     let mut style = Style::new(&dice.fork(1), &lot.manner, true);
     if plan.chance(0.65) {

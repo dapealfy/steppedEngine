@@ -36,10 +36,14 @@ pub enum BuildingKind {
     Hall,
     /// A roof over the lanes of a highway, with booths.
     TollGate,
+    /// A huge billboard on an empty plot, with a stall or rubble below it.
+    Billboard,
+    /// A building of bare concrete that nobody has finished yet.
+    Unfinished,
 }
 
 impl BuildingKind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::Compound,
         Self::House,
         Self::Villa,
@@ -53,6 +57,8 @@ impl BuildingKind {
         Self::Temple,
         Self::Hall,
         Self::TollGate,
+        Self::Billboard,
+        Self::Unfinished,
     ];
 
     pub fn label(self) -> &'static str {
@@ -70,6 +76,8 @@ impl BuildingKind {
             Self::Temple => "Temple",
             Self::Hall => "Village hall",
             Self::TollGate => "Toll gate",
+            Self::Billboard => "Billboard",
+            Self::Unfinished => "Building site",
         }
     }
 
@@ -89,6 +97,8 @@ impl BuildingKind {
             Self::Temple => (36.0, 48.0),
             Self::Hall => (22.0, 24.0),
             Self::TollGate => (34.0, 14.0),
+            Self::Billboard => (8.0, 9.0),
+            Self::Unfinished => (13.0, 17.0),
         };
         Vec2::new(width, depth)
     }
@@ -116,9 +126,23 @@ pub struct Town {
     pub floors: f32,
     /// How messy the cables above its streets are.
     pub mess: f32,
+    /// How many banners and billboards stand along its streets.
+    #[serde(default = "Town::usual_signs")]
+    pub signs: f32,
+    /// How much of the land behind the houses at its streets is built on.
+    #[serde(default = "Town::usual_alleys")]
+    pub alleys: f32,
 }
 
 impl Town {
+    fn usual_signs() -> f32 {
+        0.4
+    }
+
+    fn usual_alleys() -> f32 {
+        1.0
+    }
+
     /// A town that is not part of a scene yet. Adding it gives it an ID.
     pub fn new(name: &str, centre: Vec2, radius: f32) -> Self {
         Self {
@@ -133,6 +157,8 @@ impl Town {
             tradition: 0.5,
             floors: 3.0,
             mess: 0.5,
+            signs: Self::usual_signs(),
+            alleys: Self::usual_alleys(),
         }
     }
 
@@ -180,6 +206,20 @@ impl Town {
                 0.0..=1.0,
                 &mut self.mess,
                 "How messy the cables above its streets are",
+            ),
+            Setting::new(
+                "Banners",
+                Unit::Share,
+                0.0..=1.0,
+                &mut self.signs,
+                "How many banners and billboards stand along its streets",
+            ),
+            Setting::new(
+                "Alleys",
+                Unit::Share,
+                0.0..=1.0,
+                &mut self.alleys,
+                "How much of the land behind the houses at its streets is built on",
             ),
         ]
     }

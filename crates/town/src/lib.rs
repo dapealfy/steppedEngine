@@ -11,6 +11,7 @@ pub mod mesh;
 mod parts;
 mod roof;
 mod shop;
+mod signs;
 mod street;
 mod style;
 mod temple;
@@ -285,6 +286,8 @@ pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
         BuildingKind::Temple => temple::temple(&mut kit, lot),
         BuildingKind::Hall => temple::hall(&mut kit, lot),
         BuildingKind::TollGate => temple::toll_gate(&mut kit, lot),
+        BuildingKind::Billboard => signs::billboard(&mut kit, lot),
+        BuildingKind::Unfinished => home::unfinished(&mut kit, lot),
     }
 }
 
@@ -385,8 +388,9 @@ mod tests {
                     low: 10.0,
                     street: 10.1,
                     uphill: vec2(0.3, -0.9).normalize(),
-                    manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5 },
+                    manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5, signs: 1.0 },
                     inner: seed % 3 == 0,
+                    verge: 1.0 + 0.2 * (seed % 5) as f32,
                 };
                 if kind == BuildingKind::TollGate {
                     lot.inner = false;

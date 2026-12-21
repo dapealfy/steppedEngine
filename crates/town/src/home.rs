@@ -1022,3 +1022,91 @@ pub fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
     garden(kit, &mut green, [-half + 0.7, 0.8, half - 0.7, z0 - 0.6], 2);
     garden(kit, &mut green, [-half + 0.7, z1 + 0.5, half - 0.7, depth - 0.6], 3);
 }
+
+/// A building of bare concrete that waits for more money: columns with their
+/// steel sticking out at the top, floors, walls of grey blocks here and there,
+/// and poles of bamboo that hold up what was poured last.
+pub fn unfinished(kit: &mut Kit<'_>, lot: &Lot) {
+    let dice = Dice::new(lot.seed);
+    let mut plan = dice.fork(1);
+    let (half, depth) = (0.5 * lot.width, lot.depth);
+    kit.yard(lot, Paint::new(look::EARTH, [122, 104, 82]).aged(0.5));
+    let concrete = Paint::new(look::CONCRETE, [168, 166, 160]).aged(0.35);
+    let blocks = Paint::new(look::BRICK, [152, 152, 148]).aged(0.35);
+    let steel = Paint::new(look::PAINT, [104, 62, 42]).with([30, 0, 0]);
+    let bamboo = Paint::new(look::BAMBOO, [170, 146, 96]);
+    let (x0, x1) = (-half + 0.5, half - 0.5);
+    let z0 = plan.range(0.9, 2.2);
+    let z1 = (z0 + plan.range(7.0, 11.0)).min(depth - 1.0);
+    let across = ((x1 - x0) / 3.8).round().max(1.0) as usize;
+    let along = ((z1 - z0) / 3.8).round().max(1.0) as usize;
+    let floors = 1 + plan.below(lot.manner.floors.round().clamp(1.0, 3.0) as usize);
+    let high = 3.2;
+    let x = |step: usize| x0 + (x1 - x0) * step as f32 / across as f32;
+    let z = |step: usize| z0 + (z1 - z0) * step as f32 / along as f32;
+    let top = floors as f32 * high;
+    for column in 0..=across {
+        for row in 0..=along {
+            let foot = vec3(x(column), -0.4, z(row));
+            let tall = top + 0.4 + if plan.chance(0.6) { 0.0 } else { plan.range(0.4, 1.3) };
+            kit.block(foot - vec3(0.15, 0.0, 0.15), foot + vec3(0.15, tall, 0.15), concrete);
+            if kit.near() {
+                let mut kit = kit.little();
+                for (dx, dz) in [(-0.1, -0.1), (0.1, -0.1), (0.1, 0.1), (-0.1, 0.1)] {
+                    let rod = foot + vec3(dx, tall - 0.05, dz);
+                    kit.beam(rod, rod + vec3(plan.range(-0.08, 0.08), plan.range(0.5, 0.95), plan.range(-0.08, 0.08)), 0.018, 0.018, steel);
+                }
+            }
+        }
+    }
+    for floor in 1..=floors {
+        let level = floor as f32 * high;
+        kit.block_shaded(vec3(x0 - 0.35, level - 0.16, z0 - 0.35), vec3(x1 + 0.35, level, z1 + 0.35), concrete, [0.6, 0.9], true);
+        // Beams under it, along both ways.
+        if kit.sees(0.3) {
+            for row in 0..=along {
+                kit.block_shaded(vec3(x0, level - 0.45, z(row) - 0.1), vec3(x1, level - 0.16, z(row) + 0.1), concrete, [0.45, 0.5], true);
+            }
+        }
+        // Walls, as far as the blocks lasted.
+        let base = level - high;
+        let mut wall = |kit: &mut Kit<'_>, from: Vec2, to: Vec2| {
+            if !plan.chance(if floor == 1 { 0.62 } else { 0.4 }) {
+                return;
+            }
+            let tall = if plan.chance(0.6) { high - 0.45 } else { plan.range(0.8, 2.2) };
+            let out = crate::mesh::out_of(from, to) * 0.06;
+            kit.upright(from + out, to + out, base, base + tall, [0.55, 0.8], blocks);
+            kit.upright(to - out, from - out, base, base + tall, [0.35, 0.5], blocks);
+        };
+        for step in 0..across {
+            wall(kit, vec2(x(step), z0), vec2(x(step + 1), z0));
+            wall(kit, vec2(x(step + 1), z1), vec2(x(step), z1));
+        }
+        for step in 0..along {
+            wall(kit, vec2(x1, z(step)), vec2(x1, z(step + 1)));
+            wall(kit, vec2(x0, z(step + 1)), vec2(x0, z(step)));
+        }
+    }
+    // Bamboo in front of it, and under the floor that was poured last.
+    if kit.near() {
+        let mut props = dice.fork(2);
+        let mut kit = kit.little();
+        let base = top - high;
+        for column in 0..across * 3 {
+            for row in 0..2 {
+                let at = vec3(x0 + (x1 - x0) * (column as f32 + 0.5) / (across * 3) as f32, base, z0 + 0.7 + 1.4 * row as f32);
+                kit.tube(&[at, at + vec3(props.range(-0.1, 0.1), high - 0.16, props.range(-0.1, 0.1))], &[0.04], 5, bamboo);
+            }
+        }
+        for column in 0..=across * 2 {
+            let at = vec3(x0 + (x1 - x0) * column as f32 / (across * 2) as f32, -0.1, z0 - 0.75);
+            kit.tube(&[at, at + vec3(props.range(-0.05, 0.05), top + 1.0, 0.0)], &[0.04], 5, bamboo);
+        }
+        for level in 1..=(top / 1.7) as usize {
+            let y = 1.7 * level as f32;
+            kit.tube(&[vec3(x0 - 0.5, y, z0 - 0.75), vec3(x1 + 0.5, y + 0.05, z0 - 0.75)], &[0.04], 5, bamboo);
+        }
+    }
+    kit.hook(vec3(x1, top - 0.5, z0));
+}

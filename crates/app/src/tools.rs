@@ -1733,6 +1733,8 @@ fn describe_town(town: &Town) -> Value {
         "tradition": town.tradition,
         "floors": town.floors,
         "tangle": town.mess,
+        "banners": town.signs,
+        "alleys": town.alleys,
         "seed": town.seed,
     });
     if !town.visible {

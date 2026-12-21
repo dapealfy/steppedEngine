@@ -605,22 +605,25 @@ impl Scene {
     /// The narrow neck stays free, because an airport will be there.
     fn settle(&mut self) {
         // Where each is, how far it reaches, how dense it is, how much of it
-        // shops, traditional homes, floors, and how messy its cables are.
-        for (name, seed, x, z, radius, [density, shops, tradition, floors, mess]) in [
-            ("Denpasar", 1, 80.0, 1050.0, 960.0, [0.96, 0.62, 0.42, 4.0, 0.75]),
-            ("Kuta", 2, -880.0, 1425.0, 330.0, [0.97, 0.72, 0.30, 3.0, 1.0]),
-            ("Canggu", 3, -1640.0, 690.0, 340.0, [0.86, 0.5, 0.25, 2.0, 0.85]),
-            ("Bedugul", 4, -2010.0, 0.0, 320.0, [0.78, 0.35, 0.7, 2.0, 0.3]),
-            ("Ubud", 5, -640.0, 470.0, 340.0, [0.88, 0.55, 0.92, 2.0, 0.6]),
-            ("Singaraja", 6, 1150.0, -2250.0, 420.0, [0.88, 0.5, 0.5, 3.0, 0.55]),
-            ("Nusa Dua", 7, 330.0, 2610.0, 330.0, [0.82, 0.35, 0.4, 3.0, 0.15]),
-            ("Uluwatu", 8, -800.0, 2570.0, 300.0, [0.74, 0.35, 0.55, 2.0, 0.4]),
-            ("Desa Pemuteran", 9, -1980.0, -1980.0, 330.0, [0.62, 0.15, 0.9, 1.0, 0.25]),
-            ("Desa Pekutatan", 10, -2690.0, -460.0, 230.0, [0.62, 0.15, 0.85, 1.0, 0.25]),
-            ("Desa Sidemen", 11, 2010.0, 520.0, 330.0, [0.62, 0.12, 0.95, 1.0, 0.25]),
-            ("Desa Songan", 13, 290.0, -505.0, 170.0, [0.6, 0.2, 0.85, 1.0, 0.25]),
+        // shops, traditional homes, floors, how messy its cables are, how many
+        // banners there are, and how much is built behind its streets.
+        for (name, seed, x, z, radius, [density, shops, tradition, floors, mess, signs, alleys]) in [
+            ("Denpasar", 1, 80.0, 1050.0, 960.0, [0.96, 0.62, 0.42, 4.0, 0.75, 0.5, 1.0]),
+            ("Kuta", 2, -880.0, 1425.0, 330.0, [0.95, 0.72, 0.30, 3.0, 1.0, 0.95, 1.0]),
+            ("Canggu", 3, -1640.0, 690.0, 340.0, [0.86, 0.55, 0.25, 2.0, 0.85, 0.75, 0.9]),
+            ("Bedugul", 4, -2010.0, 0.0, 320.0, [0.78, 0.35, 0.7, 2.0, 0.3, 0.15, 0.9]),
+            ("Ubud", 5, -640.0, 470.0, 340.0, [0.88, 0.55, 0.92, 2.0, 0.6, 0.45, 0.9]),
+            ("Singaraja", 6, 1150.0, -2250.0, 420.0, [0.88, 0.5, 0.5, 3.0, 0.55, 0.35, 1.0]),
+            ("Nusa Dua", 7, 330.0, 2610.0, 330.0, [0.82, 0.35, 0.4, 3.0, 0.15, 0.2, 0.8]),
+            ("Uluwatu", 8, -800.0, 2570.0, 300.0, [0.74, 0.35, 0.55, 2.0, 0.4, 0.4, 0.8]),
+            ("Desa Pemuteran", 9, -1980.0, -1980.0, 330.0, [0.62, 0.15, 0.9, 1.0, 0.25, 0.05, 0.7]),
+            ("Desa Pekutatan", 10, -2690.0, -460.0, 230.0, [0.62, 0.15, 0.85, 1.0, 0.25, 0.05, 0.7]),
+            ("Desa Sidemen", 11, 2010.0, 520.0, 330.0, [0.62, 0.12, 0.95, 1.0, 0.25, 0.05, 0.7]),
+            ("Desa Songan", 13, 290.0, -505.0, 170.0, [0.6, 0.2, 0.85, 1.0, 0.25, 0.05, 0.7]),
+            // One row of cafés and billboards on each side, and rice behind them.
+            ("Shortcut Canggu", 14, -1255.0, 900.0, 235.0, [0.8, 0.96, 0.2, 2.0, 1.0, 1.0, 0.0]),
             // Nothing is built here until the airport comes.
-            ("Ground for the airport", 12, -330.0, 1870.0, 340.0, [0.0, 0.0, 0.0, 1.0, 0.0]),
+            ("Ground for the airport", 12, -330.0, 1870.0, 340.0, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
         ] {
             let id = self.next_id();
             self.towns.push(Town {
@@ -631,6 +634,8 @@ impl Scene {
                 tradition,
                 floors,
                 mess,
+                signs,
+                alleys,
                 ..Town::new(name, vec2(x, z), radius)
             });
         }

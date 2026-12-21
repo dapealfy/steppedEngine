@@ -9,6 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+import make_posters
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "town"
 FONTS = next((Path.home() / ".cargo/registry/src").glob("*/epaint_default_fonts-*/fonts"))
@@ -191,6 +193,14 @@ def shelves(dice):
     return image
 
 
+def fill(name, cells, size, across, dice):
+    """Puts pictures of one size next to each other."""
+    sheet = Image.new("RGB", (SIDE, SIDE))
+    for index, cell in enumerate(cells):
+        sheet.paste(cell, (index % across * size[0], index // across * size[1]))
+    weathered(sheet, dice).save(OUT / f"{name}.png", optimize=True)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     dice = random.Random(7)
@@ -206,6 +216,13 @@ def main():
         sheet.paste(made, (index % 4 * 256, index // 4 * 256))
     weathered(sheet, dice).save(OUT / "signs-4.png", optimize=True)
     shelves(dice).save(OUT / "shelves.png", optimize=True)
+    dice = random.Random(8)
+    posters = make_posters.posters()
+    fill("signs-5", posters[:8], (256, 512), 4, dice)
+    fill("signs-6", posters[8:], (256, 512), 4, dice)
+    fill("signs-7", make_posters.badges(), (256, 256), 4, dice)
+    fill("signs-8", make_posters.sponsors(), (512, 256), 2, dice)
+    fill("signs-9", make_posters.columns(), (256, 1024), 4, dice)
     for path in sorted(OUT.glob("*.png")):
         print(f"{path.relative_to(ROOT)}: {path.stat().st_size // 1000} KB")
 

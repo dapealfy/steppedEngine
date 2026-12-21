@@ -37,6 +37,12 @@ pub struct TownSettings {
     /// How messy the cables above its streets are.
     #[schemars(range(min = 0, max = 1))]
     pub tangle: Option<f32>,
+    /// How many banners and billboards stand along its streets.
+    #[schemars(range(min = 0, max = 1))]
+    pub banners: Option<f32>,
+    /// How much of the land behind the houses at its streets is built on. 0 leaves fields there.
+    #[schemars(range(min = 0, max = 1))]
+    pub alleys: Option<f32>,
     /// Another number builds another town.
     pub seed: Option<u32>,
 }
@@ -50,6 +56,8 @@ impl TownSettings {
             (self.tradition, &mut town.tradition),
             (self.floors, &mut town.floors),
             (self.tangle, &mut town.mess),
+            (self.banners, &mut town.signs),
+            (self.alleys, &mut town.alleys),
         ] {
             *setting = value.unwrap_or(*setting);
         }
@@ -116,6 +124,8 @@ pub enum BuildingKindName {
     Temple,
     Hall,
     TollGate,
+    Billboard,
+    Unfinished,
 }
 
 impl From<BuildingKindName> for BuildingKind {
