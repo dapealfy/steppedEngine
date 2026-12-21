@@ -388,7 +388,7 @@ mod tests {
         let texels: Vec<[u8; 8]> = (0..513 * 513_u32)
             .map(|it| std::array::from_fn(|channel| (it * 7 + channel as u32 * 31) as u8))
             .collect();
-        for kind in Kind::ALL.into_iter().filter(|it| *it != Kind::Unity) {
+        for kind in Kind::ALL.into_iter().filter(|it| !matches!(it, Kind::Unity | Kind::Buildings)) {
             let splat = Some((513, texels.clone()));
             let (files, _) = write(kind, &folder, &scene, &ground, &network, splat).unwrap();
             assert!(

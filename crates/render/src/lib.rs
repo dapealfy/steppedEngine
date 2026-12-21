@@ -468,6 +468,7 @@ impl Renderer {
                 label: Some("sky maps"),
                 timestamp_writes: timer.map(GpuTimer::first_pass),
             }),
+            sky::Weather { time: view.time, sun, clouds: world.scene.clouds, size: heights.size() },
         );
         let pixels = size.y as f32 / (2.0 * half_height);
         let volumes = (&visible, &cascades[..]);

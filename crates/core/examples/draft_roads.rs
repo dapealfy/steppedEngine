@@ -243,7 +243,7 @@ fn noise(at: Vec2, seed: u32) -> f32 {
 impl Draft {
     /// The ground around a place, without its bumps.
     fn level(&self, place: Vec2) -> f32 {
-        let ring = (0..8).map(|step| Vec2::from_angle(step as f32 * 0.785) * 16.0);
+        let ring = (0..8).map(|step| Vec2::from_angle(step as f32 * std::f32::consts::FRAC_PI_4) * 16.0);
         let around: f32 = ring.map(|it| self.ground(place + it)).sum();
         0.2 * self.ground(place) + 0.1 * around
     }

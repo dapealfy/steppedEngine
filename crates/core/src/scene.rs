@@ -1236,12 +1236,16 @@ mod tests {
 
     #[test]
     fn scenes_survive_being_written_as_text() {
-        for scene in [
+        for mut scene in [
             Scene::new(1024.0),
             Scene::valley(),
             Scene::island(),
             Scene::coast(),
         ] {
+            // Painted maps get files of their own, see project.rs.
+            for rule in scene.plantings.iter_mut().flat_map(|it| &mut it.mask) {
+                rule.map = Default::default();
+            }
             let text = serde_json::to_string_pretty(&scene).unwrap();
             assert_eq!(serde_json::from_str::<Scene>(&text).unwrap(), scene);
         }

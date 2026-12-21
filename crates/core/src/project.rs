@@ -407,6 +407,10 @@ mod tests {
             },
         ];
         scene.materials[2].paint = painted(2049, 0.6);
+        // The island keeps its rice off painted places, on a map of its own size.
+        for planting in &mut scene.plantings {
+            planting.mask.retain(|rule| rule.by != MaskBy::Painted);
+        }
         scene
     }
 
@@ -452,9 +456,10 @@ mod tests {
             .into_iter()
             .find(|name| name.ends_with(".map"));
         let map = map.unwrap();
+        let format = format!("\"format\": {FORMAT}");
         for (from, to) in [
-            ("\"format\": 5", "\"format\": 999"),
-            ("\"format\": 5", "\"fromat\": 5"),
+            (format.as_str(), "\"format\": 999"),
+            (format.as_str(), "\"fromat\": 6"),
             ("\"size\": 2048.0", "\"size\": 2000.0"),
             ("\"size\": 2048.0", "\"size\": 1024.0"),
             ("\"ruggedness\": 0.55", "\"ruggedness\": 55"),

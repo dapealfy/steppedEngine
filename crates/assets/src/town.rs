@@ -281,7 +281,7 @@ impl Relief {
         };
         // How much lower a place lies than what is around it.
         let ring: Vec<(i32, i32)> = (0..12)
-            .map(|it| Vec2::from_angle(it as f32 * 0.5236) * if it % 2 == 0 { 9.0 } else { 20.0 })
+            .map(|it| Vec2::from_angle(it as f32 * std::f32::consts::FRAC_PI_6) * if it % 2 == 0 { 9.0 } else { 20.0 })
             .map(|it| (it.x as i32, it.y as i32))
             .collect();
         let grain = |x: i32, y: i32| {

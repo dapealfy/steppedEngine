@@ -58,7 +58,7 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                             form: dice.pick(KINDS[kind]),
                             place: at(along, aside),
                             scale: size,
-                            turn: dice.range(0.0, 6.28),
+                            turn: dice.range(0.0, std::f32::consts::TAU),
                         });
                     }
                     // A small one on the other side fills the gap.
@@ -68,7 +68,7 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                             form: dice.pick(KINDS[kind]),
                             place: at(along + 0.3, -aside.signum() * dice.range(0.45, 0.75) * earth),
                             scale: dice.range(0.34, 0.56),
-                            turn: dice.range(0.0, 6.28),
+                            turn: dice.range(0.0, std::f32::consts::TAU),
                         });
                     }
                     along += dice.range(0.62, 1.02) * size.max(0.7);
@@ -79,7 +79,7 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                     let tree = dice.weigh(&[("slim_tree", 1.6), ("round_tree", 1.0), ("", 0.6)]);
                     let scale = if tree == "slim_tree" { dice.range(0.36, 0.55) } else { dice.range(0.24, 0.36) };
                     if !tree.is_empty() {
-                        plants.push(Plant { asset: tree, form: dice.next() % 8, place: at(middle, 0.0), scale, turn: dice.range(0.0, 6.28) });
+                        plants.push(Plant { asset: tree, form: dice.next() % 8, place: at(middle, 0.0), scale, turn: dice.range(0.0, std::f32::consts::TAU) });
                     }
                     let below = dice.pick(&["calathea", "anthurium", "taro", "fern"]);
                     for number in 0..4 {
@@ -88,7 +88,7 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                             form: dice.next() % 8,
                             place: at(middle + (number as f32 - 1.5) * 0.5, dice.range(-0.7, 0.7) * earth),
                             scale: dice.range(0.45, 0.75) * if below == "taro" { 0.6 } else { 1.0 },
-                            turn: dice.range(0.0, 6.28),
+                            turn: dice.range(0.0, std::f32::consts::TAU),
                         });
                     }
                 }
@@ -118,7 +118,7 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                         form: turf.next() % 8,
                         place: at(along + turf.range(-0.2, 0.2), aside * reach),
                         scale,
-                        turn: turf.range(0.0, 6.28),
+                        turn: turf.range(0.0, std::f32::consts::TAU),
                     });
                 }
                 along += 0.40;
@@ -154,7 +154,7 @@ pub fn weeds(network: &Network, heights: &HeightField) -> Vec<Plant> {
                         form: dice.next() % 8,
                         place: vec3(place.x + shift.x, level - 0.02, place.y + shift.y),
                         scale: dice.range(0.22, 0.50) * if kind == "tall_grass" { 0.7 } else { 1.0 },
-                        turn: dice.range(0.0, 6.28),
+                        turn: dice.range(0.0, std::f32::consts::TAU),
                     });
                 }
             }
@@ -229,7 +229,7 @@ pub fn street_trees(
                     _ if dice.chance(0.7) => ("slim_tree", dice.range(0.62, 0.86)),
                     _ => ("round_tree", dice.range(0.38, 0.50)),
                 };
-                plants.push(Plant { asset: tree, form: dice.next() % 8, place: vec3(place.x, level - 0.03, place.y), scale, turn: dice.range(0.0, 6.28) });
+                plants.push(Plant { asset: tree, form: dice.next() % 8, place: vec3(place.x, level - 0.03, place.y), scale, turn: dice.range(0.0, std::f32::consts::TAU) });
                 // A few leaves hide where it comes out of the pavement.
                 for turn in 0..if paved { 3 } else { 0 } {
                     let foot = place + Vec2::from_angle(turn as f32 * 2.1 + dice.unit()) * dice.range(0.10, 0.22);
@@ -238,7 +238,7 @@ pub fn street_trees(
                         form: dice.next() % 8,
                         place: vec3(foot.x, level, foot.y),
                         scale: dice.range(0.34, 0.5),
-                        turn: dice.range(0.0, 6.28),
+                        turn: dice.range(0.0, std::f32::consts::TAU),
                     });
                 }
             }

@@ -394,8 +394,8 @@ impl Network {
     }
 
     fn near_reach(piece: &PackedPiece) -> f32 {
-        // Paths hardly change what is beside them.
-        let beside = if piece.flags & PackedPiece::PATH != 0 { 3.5 } else { Self::NEAR_REACH };
+        // Paths hardly change what is beside them, and have small corners.
+        let beside = if piece.flags & PackedPiece::PATH != 0 { 2.3 } else { Self::NEAR_REACH };
         piece.half.max(piece.half_at(piece.length)) + beside
     }
 
@@ -597,25 +597,31 @@ impl Network {
         let across = (self.size / tile).round().max(1.0) as usize;
         let mut found: Vec<(u32, u32)> = Vec::new();
         let corner = -0.5 * self.size;
+        let last = across as i64 - 1;
+        let cell = |metres: f32| ((metres - corner) / tile).floor() as i64;
         for way in &self.ways {
             for (piece, index) in way.course.pieces.iter().zip(way.pieces.clone()) {
-                let reach = reach(&self.pieces[index]) + tile * 0.708;
-                let (low, high) = piece.bounds();
-                let cell = |metres: f32| ((metres - corner) / tile).floor() as i64;
-                let last = across as i64 - 1;
-                for y in cell(low.y - reach).max(0)..=cell(high.y + reach).min(last) {
-                    for x in cell(low.x - reach).max(0)..=cell(high.x + reach).min(last) {
-                        let middle = (vec2(x as f32, y as f32) + 0.5) * tile + corner;
-                        let (along, _) = piece.locate(middle);
-                        let on = piece.at(along.clamp(0.0, piece.length));
-                        if on.place.distance(middle) < reach {
-                            found.push(((y * across as i64 + x) as u32, index as u32));
+                let reach = reach(&self.pieces[index]);
+                // Bends are looked at as a few straight lines.
+                let parts = ((piece.bend * piece.length).abs() / 0.3).ceil().max(1.0) as usize;
+                let step = piece.length / parts as f32;
+                let bow = 0.125 * step * step * piece.bend.abs();
+                for part in 0..parts {
+                    let (a, b) = (piece.at(part as f32 * step).place, piece.at((part + 1) as f32 * step).place);
+                    let (low, high) = (a.min(b) - reach, a.max(b) + reach);
+                    for y in cell(low.y).max(0)..=cell(high.y).min(last) {
+                        for x in cell(low.x).max(0)..=cell(high.x).min(last) {
+                            let square = vec2(x as f32, y as f32) * tile + corner;
+                            if apart(a, b, square, square + tile) < reach + bow {
+                                found.push(((y * across as i64 + x) as u32, index as u32));
+                            }
                         }
                     }
                 }
             }
         }
         found.sort_unstable();
+        found.dedup();
         let mut words = vec![0; across * across];
         for (tile, index) in found {
             let entry = &mut words[tile as usize];
@@ -916,9 +922,8 @@ impl Network {
         }
         let mut found = Vec::new();
         let mut from: Option<usize> = None;
-        for metre in 0..=metres {
-            let shut = metre < metres && !open[metre];
-            match (shut, from) {
+        for (metre, open) in open.into_iter().chain([true]).enumerate() {
+            match (!open, from) {
                 (true, None) => from = Some(metre),
                 (false, Some(start)) => {
                     let run = start as f32 + 1.0..(metre as f32 - 1.0).min(way.course.length - 1.0);
@@ -1105,6 +1110,27 @@ fn joints(roads: &mut [(&Road, Course)]) -> Vec<[bool; 2]> {
     result
 }
 
+/// How far a straight line is from a square between two corners.
+fn apart(a: Vec2, b: Vec2, low: Vec2, high: Vec2) -> f32 {
+    let along = b - a;
+    // The part of the line between both pairs of sides.
+    let (one, other) = ((low - a) / along, (high - a) / along);
+    let (enter, leave) = (one.min(other), one.max(other));
+    let between = |axis: usize| along[axis].abs() > 1e-6 || (low[axis]..=high[axis]).contains(&a[axis]);
+    let from = (0..2).filter(|&axis| along[axis].abs() > 1e-6).fold(0.0_f32, |from, axis| from.max(enter[axis]));
+    let to = (0..2).filter(|&axis| along[axis].abs() > 1e-6).fold(1.0_f32, |to, axis| to.min(leave[axis]));
+    if between(0) && between(1) && from <= to {
+        return 0.0;
+    }
+    let outside = |place: Vec2| (low - place).max(place - high).max(Vec2::ZERO).length();
+    let beside = |corner: Vec2| {
+        let t = ((corner - a).dot(along) / along.length_squared().max(1e-9)).clamp(0.0, 1.0);
+        (a + along * t).distance(corner)
+    };
+    let corners = [low, high, vec2(low.x, high.y), vec2(high.x, low.y)];
+    corners.into_iter().map(beside).fold(outside(a).min(outside(b)), f32::min)
+}
+
 /// Finds the ends of roads that go on in another road of another width. The
 /// narrower one widens there, over the longer the more it has to.
 fn tapers(roads: &[(&Road, Course)]) -> Vec<[Taper; 2]> {
@@ -1240,6 +1266,33 @@ mod tests {
         assert!(straight.edge.abs() < 1e-3);
         // Roads that go on in the same direction have no corner.
         assert_eq!(rounded(0.5, 0.5, 0.0, CORNER), 0.5);
+    }
+
+    #[test]
+    fn squares_list_every_road_that_matters_in_them() {
+        let network = crossing();
+        let mut listed = 0;
+        for y in 0..128 {
+            for x in 0..128 {
+                let place = (vec2(x as f32, y as f32) + 0.37) * Network::NEAR_TILE - 512.0;
+                let known: Vec<u32> = network.around(place).to_vec();
+                listed += known.len();
+                for (index, packed) in network.pieces.iter().enumerate() {
+                    let way = &network.ways[packed.way as usize];
+                    let piece = &way.course.pieces[index - way.pieces.start];
+                    let near = reach(piece, packed, place).is_some_and(|it| it.edge < Network::NEAR_REACH);
+                    assert!(!near || known.contains(&(index as u32)), "{place} {index}");
+                }
+            }
+        }
+        // And hardly any others.
+        assert!(listed < 2700, "{listed}");
+        let square = (vec2(0.0, 0.0), vec2(8.0, 8.0));
+        let away = |a: (f32, f32), b: (f32, f32)| apart(a.into(), b.into(), square.0, square.1);
+        assert_eq!(away((-5.0, 4.0), (20.0, 4.0)), 0.0);
+        assert_eq!(away((-5.0, -3.0), (20.0, -3.0)), 3.0);
+        assert_eq!(away((11.0, 12.0), (30.0, 40.0)), 5.0);
+        assert!((away((-4.0, 0.0), (0.0, -4.0)) - 8.0_f32.sqrt()).abs() < 1e-5);
     }
 
     #[test]

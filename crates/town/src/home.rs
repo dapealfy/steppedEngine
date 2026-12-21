@@ -934,7 +934,7 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
         small.roof = Paint::new(look::THATCH, [128, 110, 82]).aged(0.4);
         small.ridge = small.roof.shaded(0.8);
         if p1 - p0 > 2.6 {
-            kit.at(vec3(half - 2.0, 0.0, 0.5 * (p0 + p1)), 1.57).open_pavilion(&mut rest, vec2(2.5, 2.3), &small, false);
+            kit.at(vec3(half - 2.0, 0.0, 0.5 * (p0 + p1)), std::f32::consts::FRAC_PI_2).open_pavilion(&mut rest, vec2(2.5, 2.3), &small, false);
         }
     }
     let mut green = dice.fork(12);

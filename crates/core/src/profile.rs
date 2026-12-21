@@ -60,8 +60,8 @@ impl Bands {
                 side[index] -= self.after[index - 2] * side[index - 2];
             }
         }
-        for index in 0..count {
-            side[index] /= self.own[index];
+        for (value, own) in side.iter_mut().zip(&self.own) {
+            *value /= own;
         }
         for index in (0..count).rev() {
             if index + 1 < count {

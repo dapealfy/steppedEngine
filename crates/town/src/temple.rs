@@ -301,7 +301,7 @@ impl Kit<'_> {
             let at = t * steps as f32;
             let index = (at as usize).min(steps - 1);
             let place = line[index].lerp(line[index + 1], at - index as f32);
-            let out = Vec2::from_angle(dice.range(0.0, 6.28)) * dice.range(0.28, 0.5);
+            let out = Vec2::from_angle(dice.range(0.0, std::f32::consts::TAU)) * dice.range(0.28, 0.5);
             let drop = dice.range(0.4, 0.75);
             let paint = Paint::new(look::LEAF, dice.pick(&leaves));
             let wide = 0.07;

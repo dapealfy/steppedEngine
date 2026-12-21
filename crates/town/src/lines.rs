@@ -253,7 +253,7 @@ impl Lines {
             let town = town_at(&scene.towns, place).map(|it| it.0);
             let mess = town.map_or(0.15, |town| town.mess);
             let foot = vec3(place.x, land.heights.height(place.x, place.y), place.y);
-            let lean = Vec2::from_angle(dice.range(0.0, 6.28)) * dice.range(0.0, 0.10 + 0.16 * mess);
+            let lean = Vec2::from_angle(dice.range(0.0, std::f32::consts::TAU)) * dice.range(0.0, 0.10 + 0.16 * mess);
             let pole = Pole {
                 kind: if high { PoleKind::High } else { PoleKind::Low },
                 seed: dice.seed(),
@@ -320,7 +320,7 @@ impl Lines {
                     foot,
                     along: ahead,
                     toward: -right_of(ahead) * side,
-                    lean: Vec2::from_angle(dice.range(0.0, 6.28)) * dice.range(0.02, 0.08 + 0.42 * mess),
+                    lean: Vec2::from_angle(dice.range(0.0, std::f32::consts::TAU)) * dice.range(0.02, 0.08 + 0.42 * mess),
                     tall: dice.range(6.4, 7.4),
                     mess,
                     lamp: false,
@@ -552,7 +552,7 @@ impl Lines {
             foot: vec3(place.x, land.heights.height(place.x, place.y), place.y),
             along,
             toward: -lot.into,
-            lean: Vec2::from_angle(dice.range(0.0, 6.28)) * dice.range(0.02, 0.1 + 0.3 * lot.manner.mess),
+            lean: Vec2::from_angle(dice.range(0.0, std::f32::consts::TAU)) * dice.range(0.02, 0.1 + 0.3 * lot.manner.mess),
             tall: dice.range(5.8, 6.8),
             mess: 0.6 * lot.manner.mess,
             lamp: false,

@@ -31,7 +31,7 @@ const PYLONS: usize = 6;
 /// Deals out designs like cards: whoever counts on along a street gets every one
 /// of them before any comes back.
 pub fn dealt(turn: u32, count: usize) -> usize {
-    let divides = |a: usize, b: usize| (2..=a.min(b)).any(|it| a % it == 0 && b % it == 0);
+    let divides = |a: usize, b: usize| (2..=a.min(b)).any(|it| a.is_multiple_of(it) && b.is_multiple_of(it));
     let mut step = (count * 3 / 8).max(1);
     while divides(step, count) {
         step += 1;
@@ -253,9 +253,9 @@ impl Kit<'_> {
         let (front, back) = (dice.range(1.95, 2.15), dice.range(2.35, 2.7));
         let bamboo = Paint::new(look::BAMBOO, [168, 142, 92]);
         let half = 0.5 * wide;
-        for side in 0..2 {
+        for (side, colour) in colours.into_iter().enumerate() {
             // Two sheets that hang through a little between the poles.
-            let sheet = Paint::new(look::CLOTH, colours[side]);
+            let sheet = Paint::new(look::CLOTH, colour);
             let (a, b) = (-half + half * side as f32, half * side as f32);
             let sag = 0.10;
             let edge = |x: f32, y: f32, z: f32| middle + vec3(x, y, z);
@@ -321,7 +321,7 @@ impl Kit<'_> {
             // stands close to the lot.
             let room = lot.verge - 0.3;
             let pole = -0.22;
-            let most = (room + pole).min(1.3).max(0.4);
+            let most = (room + pole).clamp(0.4, 1.3);
             let turn = FRAC_PI_2 + dice.range(-0.16, 0.16);
             let kind = dice.weigh(&[(0, 3.2), (1, 2.4), (2, 2.4), (3, 1.3), (4, 1.0), (5, if lot.verge > 1.6 { 0.9 * signs } else { 0.0 }), (6, 0.7), (7, 0.9), (8, 1.1), (9, 1.0)]);
             self.way_in(x - 0.3, x + 0.3);

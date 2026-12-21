@@ -641,7 +641,7 @@ impl Structures {
     /// A lump of concrete with worn corners: a ball of twenty triangles that
     /// somebody has kicked.
     fn stone(&mut self, middle: Vec3, size: f32, luck: &mut Luck) {
-        let turn = Quat::from_rotation_y(luck.range(0.0, 6.28)) * Quat::from_rotation_x(luck.range(-0.6, 0.6));
+        let turn = Quat::from_rotation_y(luck.range(0.0, std::f32::consts::TAU)) * Quat::from_rotation_x(luck.range(-0.6, 0.6));
         let flat = vec3(luck.range(0.8, 1.3), luck.range(0.5, 0.85), luck.range(0.75, 1.1));
         // The corners of an icosahedron: two poles, and two rings of five.
         let mut corners = Vec::with_capacity(12);

@@ -457,8 +457,8 @@ mod tests {
             street: 10.1,
             uphill: vec2(0.3, -0.9).normalize(),
             manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5, signs: 1.0 },
-            inner: seed % 3 == 0 && kind != BuildingKind::TollGate,
-            in_park: seed % 5 == 0,
+            inner: seed.is_multiple_of(3) && kind != BuildingKind::TollGate,
+            in_park: seed.is_multiple_of(5),
             verge: 1.0 + 0.2 * (seed % 5) as f32,
             hand: seed * 7,
         }

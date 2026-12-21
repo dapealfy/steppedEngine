@@ -290,8 +290,8 @@ mod tests {
             .collect();
         sizes.sort_by(|a, b| b.cmp(a));
         let all: usize = sizes.iter().map(|it| it.0).sum();
-        // Milestone 3 added set_materials and erosion, some 5,000 characters, and
-        // towns and buildings add as many.
-        assert!(all < 59_000, "{all} characters: {sizes:?}");
+        // Milestone 3 added set_materials and erosion, some 5,000 characters. Towns,
+        // buildings, parks and the looks of roads add 8,000.
+        assert!(all < 62_000, "{all} characters: {sizes:?}");
     }
 }

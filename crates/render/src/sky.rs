@@ -16,7 +16,20 @@ pub struct Sky {
     /// How thick the clouds are in front of the sun.
     pub clouds: wgpu::TextureView,
     pub light: wgpu::Buffer,
-    every_frame: [Filling; 4],
+    every_frame: [Filling; 3],
+    fill_clouds: Filling,
+    /// What the shadows of the clouds were last worked out for.
+    cloudy: Option<Weather>,
+}
+
+/// Everything that moves the shadows of clouds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Weather {
+    pub time: f32,
+    pub sun: glam::Vec3,
+    pub clouds: f32,
+    /// How large the world is, in metres.
+    pub size: f32,
 }
 
 /// A compute pass that fills one map.
@@ -106,12 +119,12 @@ impl Sky {
             from_bounced,
         ];
         let with = |binding| [&lit_air[..], &[binding]].concat();
+        let fill_clouds = filling(
+            "fill_clouds",
+            &[from_frame.clone(), (5, TextureView(&clouds))],
+            [CLOUD_MAP / 8, CLOUD_MAP / 8, 1],
+        );
         let every_frame = [
-            filling(
-                "fill_clouds",
-                &[from_frame.clone(), (5, TextureView(&clouds))],
-                [CLOUD_MAP / 8, CLOUD_MAP / 8, 1],
-            ),
             filling("fill_sky", &with((5, TextureView(&sky))), [24, 14, 1]),
             filling("fill_air", &with((6, TextureView(&air))), [4, 4, 1]),
             filling(
@@ -136,6 +149,8 @@ impl Sky {
         drop(constant);
         Self {
             every_frame,
+            fill_clouds,
+            cloudy: None,
             transmittance,
             sky,
             air,
@@ -145,7 +160,14 @@ impl Sky {
     }
 
     /// Brings the maps up to date with the sun and the camera.
-    pub fn update(&self, pass: &mut wgpu::ComputePass<'_>) {
+    pub fn update(&mut self, pass: &mut wgpu::ComputePass<'_>, now: Weather) {
+        /// Seconds in which a cloud drifts by a tenth of a texel.
+        const STILL: f32 = 0.3;
+        let same = |last: Weather| (last.time - now.time).abs() < STILL && Weather { time: now.time, ..last } == now;
+        if !self.cloudy.is_some_and(same) {
+            self.fill_clouds.run(pass);
+            self.cloudy = Some(now);
+        }
         for filling in &self.every_frame {
             filling.run(pass);
         }
@@ -238,10 +260,11 @@ mod tests {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let sky = Sky::new(&gpu, &frame, &smooth);
+        let mut sky = Sky::new(&gpu, &frame, &smooth);
+        let weather = Weather { time: 0.0, sun, clouds: 0.0, size: 0.0 };
         let copy = buffer(wgpu::BufferUsages::MAP_READ, LIGHT_BYTES);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        sky.update(&mut encoder.begin_compute_pass(&Default::default()));
+        sky.update(&mut encoder.begin_compute_pass(&Default::default()), weather);
         encoder.copy_buffer_to_buffer(&sky.light, 0, &copy, 0, LIGHT_BYTES);
         encoder.map_buffer_on_submit(&copy, wgpu::MapMode::Read, .., |result| result.unwrap());
         gpu.queue.submit([encoder.finish()]);

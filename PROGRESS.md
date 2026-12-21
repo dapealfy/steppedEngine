@@ -214,12 +214,11 @@ Idle, the window uses under 1% of one processor core; hidden, none. macOS report
 - In Unity each material has one scale, and its terrain repeats textures in a grid. A few hundred metres away the ground shows its average colour, where the studio blends a second, larger scan; up close the repetition shows. A terrain shader of our own with two scales and broken-up tiling would close the gap.
 - The Unity export doesn't carry plants by rules, the studio's own models (trees, palms, banana plants), roads, paths, rivers, rice fields or waterfalls yet; its note lists what was left out. The sea in Unity is a plain glossy plane, and the scene's own directional light, if it has one, is left alone beside ours.
 - The textures for Unity come from the downloads in the repository, so the app bundle can't export them yet.
-- Clouds cost 3.4 ms a frame at 1600×1248, because their shadow is worked out anew for every pixel. Working it out once a frame into a map would save most of that.
 - Water that reaches a closed hollow stays there in the erosion, so streams drain at most about half a square kilometre. The large rivers are rivers of their own. Filling hollows for the water's way would give longer streams and deeper valleys.
 - Erosion runs all over again when anything below it changes. While sculpting below it, the draft shows a quick erosion; the full one follows a second or two after the stroke.
 - Erosion's finest detail is 8 m on the island, and materials change every 4 m; up close their edges are made ragged per pixel.
 - The materials panel sits below the long list of layers.
-- The MCP tools take 53,000 characters to describe, up from 48,000: `set_materials` and erosion are new.
+- The MCP tools take 61,000 characters to describe, up from 53,000: towns, buildings, parks and the looks of roads are new. `edit_layers` alone is 14,000.
 - The handles, the shelf and importing are tested with simulated input, not yet by hand.
 - From more than 2 km away forests are a pattern on the ground. From high up one can see where the trees end.
 - Lamps don't shine at night yet, and nothing can be entered: houses are seen from outside only.

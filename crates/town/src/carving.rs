@@ -52,7 +52,7 @@ impl Kit<'_> {
         if kit.near() {
             kit.lathe(foot, &profile.map(|(r, y)| (r * tall, y * tall)), sides, paint);
             for quarter in 0..4 {
-                let angle = quarter as f32 * std::f32::consts::FRAC_PI_2 + 0.785;
+                let angle = quarter as f32 * std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_4;
                 let out = Vec2::from_angle(angle);
                 let from = foot + vec3(out.x, 0.0, out.y) * 0.18 * tall + Vec3::Y * 0.08 * tall;
                 kit.leaf(from, out, 0.42 * tall, paint);

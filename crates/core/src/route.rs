@@ -847,9 +847,9 @@ fn plan(
     let mut bridge = bridges(&heights, &below, &stations);
     let mut higher = false;
     for run in runs(&bridge).into_iter().filter(|run| run.2 && stations[run.1] - stations[run.0] > LONG) {
-        for index in run.0..=run.1 {
-            if below.water[index].is_some() && wishes.kind != RoadKind::Highway && fixed.iter().all(|it| it.0 != index) {
-                aims[index].least += 0.9;
+        for (aim, water) in aims[run.0..=run.1].iter_mut().zip(&below.water[run.0..=run.1]) {
+            if water.is_some() && wishes.kind != RoadKind::Highway && aim.fixed.is_none() {
+                aim.least += 0.9;
                 higher = true;
             }
         }
