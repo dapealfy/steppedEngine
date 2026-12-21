@@ -6,6 +6,11 @@
 const ROAD_TILE = 16.0;
 const CORNER = 6.0;
 const NO_WAY = 0xffffffffu;
+// Roads whose heights differ by more than this pass above each other.
+const STOREY = 2.5;
+// A highway with less than this on either side of its middle is a ramp: two
+// lanes that lead one way. Matches road.rs.
+const TWO_WAY = 6.0;
 
 struct RoadPlace {
     // Metres to the edge of the asphalt, negative on it. Corners are round
@@ -22,6 +27,16 @@ struct RoadPlace {
     flags: u32,
     way: u32,
     marks: u32,
+    // How far from the edge the line beside the lanes is painted.
+    verge: f32,
+}
+
+// How far from the edge of a piece's road the line beside its lanes is painted.
+fn verge_of(piece: Piece) -> f32 {
+    if (piece.flags & 3u) != HIGHWAY {
+        return 0.28;
+    }
+    return select(1.7, 0.75, piece.half < TWO_WAY);
 }
 
 // Joins two edges with a round corner, if the roads meet at an angle. `angle`
@@ -36,7 +51,16 @@ fn rounded(a: f32, b: f32, angle: f32) -> f32 {
 
 // `skip` are the flags of pieces that do not count.
 fn roads_at(p: vec2f, skip: u32) -> RoadPlace {
-    var result = RoadPlace(1e3, 0.0, 0.0, 0.0, vec2f(1.0, 0.0), 0.0, 0.0, 0u, NO_WAY, 0u);
+    return roads_within(p, skip, vec2f(-1e9, 1e9));
+}
+
+// The same, for someone at a height: roads that pass above or below do not count.
+fn roads_at_level(p: vec2f, skip: u32, height: f32) -> RoadPlace {
+    return roads_within(p, skip, height + vec2f(-STOREY, STOREY));
+}
+
+fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
+    var result = RoadPlace(1e3, 0.0, 0.0, 0.0, vec2f(1.0, 0.0), 0.0, 0.0, 0u, NO_WAY, 0u, 0.0);
     let across = i32(round(2.0 * frame.half_size / ROAD_TILE));
     let cell = vec2i(floor((p + frame.half_size) / ROAD_TILE));
     if any(cell < vec2i(0)) || any(cell >= vec2i(across)) {
@@ -64,6 +88,10 @@ fn roads_at(p: vec2f, skip: u32) -> RoadPlace {
         }
         let here = reach_of(piece, p, vec2u(FIRST, LAST));
         if here.w == 0.0 {
+            continue;
+        }
+        let height = crown(piece, here.y);
+        if height < heights.x || height > heights.y {
             continue;
         }
         let spot = vec2f(f32(index), here.y);
@@ -94,7 +122,10 @@ fn roads_at(p: vec2f, skip: u32) -> RoadPlace {
         return result;
     }
     result.edge = edges.x;
+    result.verge = verge_of(pieces[u32(spots[0].x)]);
     if edges.y < CORNER {
+        let other = verge_of(pieces[u32(spots[1].x)]);
+        result.verge = mix(result.verge, other, 0.5 * (1.0 - smoothstep(0.0, 2.5, edges.y - edges.x)));
         let a = station(pieces[u32(spots[0].x)], spots[0].y).zw;
         let b = station(pieces[u32(spots[1].x)], spots[1].y).zw;
         result.edge = rounded(edges.x, edges.y, a.x * b.y - a.y * b.x);

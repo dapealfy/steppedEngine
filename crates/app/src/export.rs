@@ -126,7 +126,7 @@ pub fn write(
         Kind::Unity => Err("the Unity export is made by the studio".into()),
         Kind::Meshes => {
             let path = file("scene.glb");
-            meshes(ground, network, &path).map_err(problem)?;
+            meshes(ground, network, scene.sea, &path).map_err(problem)?;
             Ok((
                 vec![path],
                 "The ground, every 4 m, and the kerbs, bridges and water of roads and rivers. Y is up, Z is south.".into(),
@@ -232,7 +232,12 @@ fn splat_maps(
 }
 
 /// One mesh for each part, in one binary glTF file.
-fn meshes(ground: &HeightField, network: &Network, path: &Path) -> std::io::Result<()> {
+fn meshes(
+    ground: &HeightField,
+    network: &Network,
+    sea: Option<f32>,
+    path: &Path,
+) -> std::io::Result<()> {
     const STEP: f32 = 4.0;
     let mut buffer: Vec<u8> = Vec::new();
     let mut accessors = Vec::new();
@@ -295,7 +300,7 @@ fn meshes(ground: &HeightField, network: &Network, path: &Path) -> std::io::Resu
     }
     add("Ground", &places, &triangles);
 
-    let made = Structures::new(network, ground);
+    let made = Structures::new(network, ground, sea);
     let places: Vec<Vec3> = made
         .corners
         .iter()

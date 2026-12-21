@@ -421,8 +421,7 @@ impl Renderer {
         views.extend(&casting);
         let batches = self.ground.upload(gpu, &views);
         self.roads.follow(gpu, world.roads);
-        self.built
-            .follow(gpu, world.roads, heights, world.revision, view.settled);
+        self.built.follow(gpu, &world, view.settled);
         self.water.upload(gpu, world.pools);
         // Through a long lens everything is closer.
         let zoom = (NORMAL_LENS / half_height).max(1.0);

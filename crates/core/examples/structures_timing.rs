@@ -15,7 +15,7 @@ fn main() {
     terrain.build(&gpu, &scene.layers);
     let ground = terrain.heights_now(&gpu);
     let started = Instant::now();
-    let made = Structures::new(&network, ground);
+    let made = Structures::new(&network, ground, scene.sea);
     println!(
         "network {:.1} ms, structures {:.1} ms: {} triangles in {} parts",
         roads.as_secs_f64() * 1000.0,

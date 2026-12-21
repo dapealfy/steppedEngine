@@ -311,11 +311,6 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
             let side = feast.sign();
             kit.festive_pole(vec3(gate + side * 2.1, lot.street - lot.level, -0.12), feast.range(6.6, 8.4), &mut feast);
         }
-        if feast.chance(0.35) {
-            let count = 1 + feast.below(2);
-            let from = vec3(gate + 1.7, lot.street - lot.level, -0.75);
-            kit.scooters(from, from + vec3(0.8 * count as f32, 0.0, 0.0), count, 1.2, &mut feast);
-        }
     }
     let along = vec3(gate + 1.6, 0.0, front + 0.65);
     kit.pots(along, along + vec3((half - gate - 2.4).max(0.2), 0.0, 0.0), 3, &mut dice.fork(12));
@@ -745,12 +740,6 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
         let side = -porch_side;
         kit.at(vec3(side * (half - 1.0), 0.0, 1.3), 0.0).shrine(&mut dice.fork(51), &style.masonry, 0.85, extras.chance(0.5));
     }
-    if extras.chance(0.7) {
-        // The family's scooters, under the roof of the porch or in the yard.
-        let count = 1 + extras.below(2);
-        let from = vec3(porch_side * -0.3 * half, 0.0, (z0 - 1.2).max(1.2));
-        kit.scooters(from, from + vec3(0.8 * count as f32, 0.0, 0.0), count, 0.3, &mut extras);
-    }
     if !lot.inner && extras.chance(0.3) {
         kit.rubbish(vec3(extras.range(-0.3, 0.3) * lot.width, lot.street - lot.level, -0.28), &mut extras);
     }
@@ -1026,10 +1015,6 @@ pub fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
     }
     kit.hook(vec3(x1 - 0.3, top - 0.15, z0));
     let mut green = dice.fork(5);
-    if green.chance(0.55) {
-        let place = vec3(green.range(-0.5, 0.5) * half, 0.0, z0 - 0.9);
-        kit.scooter(place, green.range(-1.2, 1.2), &mut green);
-    }
     if plan.chance(0.5) {
         kit.at(vec3(half - 0.9, 0.0, 1.1), 0.0).shrine(&mut dice.fork(6), &style.masonry, 0.72, false);
     }

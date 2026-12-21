@@ -12,6 +12,9 @@ const DECK = 0u;
 const STONE = 1u;
 const KERB_STONE = 2u;
 const PAVEMENT = 3u;
+const PALE = 4u;
+const STEEL = 5u;
+const LAMP = 6u;
 
 struct Varyings {
     @builtin(position) position: vec4f,
@@ -69,9 +72,15 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
     var open = 0.55 + 0.4 * max(normal.y, 0.0);
     switch in.material {
         case DECK: {
-            let road = roads_at(in.world.xz, RIVER);
+            let road = roads_at_level(in.world.xz, RIVER, in.world.y);
             it = road_surface(here, road);
             open = 0.95;
+        }
+        case STEEL: {
+            it = Covering(vec3f(0.36, 0.38, 0.39), 0.5, vec3f(0.0), 0.45);
+        }
+        case LAMP: {
+            it = Covering(vec3f(0.75), 0.5, vec3f(0.0), 0.3);
         }
         case KERB_STONE: {
             it = concrete(here);
@@ -86,9 +95,12 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
         }
         default: {
             it = concrete(here);
+            if in.material == PALE {
+                it.colour = it.colour * 0.7 + vec3f(0.36, 0.36, 0.34);
+            }
             if normal.y > 0.9 {
                 // The rim of a deck that another road runs over belongs to that road.
-                let road = roads_at(in.world.xz, RIVER);
+                let road = roads_at_level(in.world.xz, RIVER, in.world.y);
                 if road.edge < -0.05 {
                     it = road_surface(here, road);
                     open = 0.95;
@@ -101,7 +113,12 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
     if dot(detailed, frame.sun) > 0.0 {
         lit = sun_reaches(in.world, normal);
     }
-    let seen = reflected(it.colour, it.roughness, detailed, view, open, lit, 1.0);
+    var seen = reflected(it.colour, it.roughness, detailed, view, open, lit, 1.0);
+    if in.material == LAMP {
+        let dusk = 1.0 - smoothstep(0.02, 0.17, frame.sun.y);
+        let around = light.ground.rgb + skylight(vec3f(0.0, 1.0, 0.0));
+        seen += vec3f(1.0, 0.66, 0.30) * dusk * 8.0 * dot(around, vec3f(0.33));
+    }
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
     return vec4f(through_air(seen, screen, away) * light.exposure, 1.0);

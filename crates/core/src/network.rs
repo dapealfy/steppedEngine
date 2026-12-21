@@ -188,6 +188,10 @@ pub struct Network {
 /// Where the edges of two roads meet, they are joined by a circle this large.
 pub const CORNER: f32 = 6.0;
 
+/// Roads whose heights differ by more than this pass above each other, in
+/// metres. Matches lookup.wgsl.
+pub const STOREY: f32 = 2.5;
+
 impl Network {
     /// Side of the squares of `near` and `wide`, in metres.
     pub const NEAR_TILE: f32 = 16.0;
@@ -472,9 +476,32 @@ impl Network {
 
     /// The same, as if one of the roads were not there.
     pub fn at_without(&self, place: Vec2, left_out: usize) -> Option<Near> {
+        self.nearest(self.roads_at(place).filter(|it| it.1 != left_out))
+    }
+
+    /// The same, for someone at a height: roads that pass above or below do not
+    /// count.
+    pub fn at_level(&self, place: Vec2, height: f32, left_out: usize) -> Option<Near> {
+        let level = |it: &(f32, usize, f32, f32)| {
+            let there = self.ways[it.1].course.at(it.2).height;
+            it.1 != left_out && (there - height).abs() < STOREY
+        };
+        self.nearest(self.roads_at(place).filter(level))
+    }
+
+    /// How many metres a place lies outside of all roads whose heights are in a
+    /// range. Those further away than a few metres are not known.
+    pub fn room(&self, place: Vec2, heights: Range<f32>) -> f32 {
+        self.roads_at(place)
+            .filter(|it| heights.contains(&self.ways[it.1].course.at(it.2).height))
+            .fold(f32::MAX, |room, it| room.min(it.0))
+    }
+
+    /// Of the closest places of several roads, what the nearest ones say.
+    fn nearest(&self, roads: impl Iterator<Item = (f32, usize, f32, f32)>) -> Option<Near> {
         const NOTHING: (f32, usize, f32, f32) = (f32::MAX, 0, 0.0, 0.0);
         let (mut first, mut second) = (NOTHING, NOTHING);
-        for it in self.roads_at(place).filter(|it| it.1 != left_out) {
+        for it in roads {
             if it.0 < first.0 {
                 (first, second) = (it, first);
             } else if it.0 < second.0 {
@@ -603,7 +630,11 @@ impl Network {
                     continue;
                 }
                 let partner = &self.ways[other];
-                let angle = here.ahead.perp_dot(partner.course.at(there).ahead).abs();
+                let on_partner = partner.course.at(there);
+                if (on_partner.height - here.height).abs() > STOREY {
+                    continue;
+                }
+                let angle = here.ahead.perp_dot(on_partner.ahead).abs();
                 // One that goes on in the same direction is no junction.
                 if angle < 0.35 {
                     continue;

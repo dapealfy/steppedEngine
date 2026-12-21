@@ -3,6 +3,7 @@ use std::sync::Arc;
 use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
+use crate::structures::LAMPS;
 use crate::{Blend, Building, BuildingKind, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, River, RiverPoint, Road, RoadKind, RoadPoint, Share, Tile, Town, Waterfall};
 
 /// Everything a project contains, as plain data.
@@ -536,6 +537,56 @@ impl Scene {
                 }),
             ));
         }
+        // The bay that the highway crosses is shallow, with banks of sand.
+        scene.push(Layer {
+            blend: Blend::Highest,
+            ..named(
+                "Floor of the bay",
+                5,
+                LayerKind::Plateau(Plateau {
+                    centre: vec2(610.0, 1890.0),
+                    radius: 1000.0,
+                    height: -7.5,
+                    edge: 0.4,
+                    ruggedness: 0.8,
+                }),
+            )
+        });
+        scene.push(Layer {
+            mask: vec![range_rule(MaskBy::Height, -9.5, -5.0, 1.5)],
+            ..named(
+                "Uneven floor",
+                14,
+                LayerKind::Noise(Noise {
+                    height: 5.0,
+                    size: 330.0,
+                    detail: 5.0,
+                    warp: 0.6,
+                    ..Noise::new(NoiseStyle::Hills)
+                }),
+            )
+        });
+        // Those who built the highway heaped up sand to work from.
+        for (seed, x, z, radius, height) in [
+            (21, 974.0, 1822.0, 30.0, 0.2),
+            (22, 902.0, 1762.0, 46.0, 0.6),
+            (23, 1010.0, 1868.0, 24.0, -0.8),
+        ] {
+            scene.push(Layer {
+                blend: Blend::Highest,
+                ..named(
+                    "Heap of sand",
+                    seed,
+                    LayerKind::Plateau(Plateau {
+                        centre: vec2(x, z),
+                        radius,
+                        height,
+                        edge: 0.85,
+                        ruggedness: 0.9,
+                    }),
+                )
+            });
+        }
         scene.level_towns();
         let id = scene.next_id();
         scene.lakes.push(Lake {
@@ -584,14 +635,18 @@ impl Scene {
             });
         }
 
-        // The highway is paid for where it reaches land.
-        for (name, road, along) in [
-            ("Gerbang Tol Benoa", "Jalan Tol Bali Mandara", 52.0),
-            ("Gerbang Tol Nusa Dua", "Jalan Tol Bali Mandara", 1400.0),
-            ("Gerbang Tol Ngurah Rai", "Jalan Tol Ngurah Rai", 62.0),
+        // The highway is paid for where it reaches land, near one of its ends,
+        // half way between two of its lamps.
+        for (name, road, end, metres) in [
+            ("Gerbang Tol Benoa", "Jalan Tol Bali Mandara", 0.0, 44.0),
+            ("Gerbang Tol Nusa Dua", "Jalan Tol Bali Mandara", 1.0, -72.0),
+            ("Gerbang Tol Ngurah Rai", "Jalan Tol Ngurah Rai", 0.0, 44.0),
         ] {
             let road = self.roads.iter().find(|it| it.name == road);
-            let at = road.expect("the draft has it").course().at(along);
+            let course = road.expect("the draft has it").course();
+            let (first, apart) = (LAMPS.start + 0.5 * LAMPS.end, LAMPS.end);
+            let wanted = course.length * end + metres;
+            let at = course.at(first + apart * ((wanted - first) / apart).round());
             let back = (-at.ahead.x).atan2(at.ahead.y).to_degrees();
             let gate = Building::new(BuildingKind::TollGate, at.place, back.rem_euclid(360.0), 1);
             self.put(name, gate);

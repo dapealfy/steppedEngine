@@ -86,9 +86,6 @@ fn ripples(p: vec2f, metres: f32) -> vec2f {
 
 @fragment
 fn shade_water(in: Varyings) -> @location(0) vec4f {
-    // Red light is gone after a few metres of water, blue light much later. In
-    // lakes the plants take most of the blue.
-    let absorbed = mix(vec3f(0.30, 0.055, 0.032), vec3f(0.42, 0.16, 0.22), in.fresh);
     // Sand under the sea, and mud under lakes.
     let bottom = mix(vec3f(0.42, 0.37, 0.27), vec3f(0.17, 0.15, 0.10), in.fresh);
     let deep = mix(vec3f(0.005, 0.034, 0.058), vec3f(0.006, 0.026, 0.030), in.fresh);
@@ -105,6 +102,13 @@ fn shade_water(in: Varyings) -> @location(0) vec4f {
     if !inside {
         depth = max(depth, 6.0);
     }
+
+    // Red light is gone after a few metres of water, blue light much later. In
+    // lakes and shallow bays the plants take some of the blue.
+    let bay = vec3f(0.32, 0.062, 0.085);
+    let open_sea = vec3f(0.30, 0.055, 0.032);
+    let salty = mix(bay, open_sea, smoothstep(5.0, 22.0, depth));
+    let absorbed = mix(salty, vec3f(0.42, 0.16, 0.22), in.fresh);
 
     let lean = ripples(world.xz, metres);
     let normal = normalize(vec3f(-lean.x, 1.0, -lean.y));

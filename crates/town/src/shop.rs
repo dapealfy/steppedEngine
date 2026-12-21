@@ -259,21 +259,10 @@ pub fn shophouses(kit: &mut Kit<'_>, lot: &Lot) {
         }
     }
     if !lot.inner {
-        // Customers park on the pavement, wherever there is a gap.
-        let mut parked = dice.fork(31);
-        let mut x = -half + parked.range(0.3, 2.0);
-        while x < half - 1.6 {
-            let count = 1 + parked.below(4);
-            let wide = 0.72 * count as f32;
-            if x + wide < half - 0.3 && parked.chance(0.35 + 0.35 * lot.manner.urban) {
-                let turn = parked.sign() * parked.range(0.0, 0.5);
-                kit.scooters(vec3(x, drop, -0.98), vec3(x + wide, drop, -0.98), count, turn, &mut parked);
-            }
-            x += wide + parked.range(1.2, 4.0);
-        }
-        if parked.chance(0.22) {
-            let sign = parked.pick(&[16, 34, 17, 33]);
-            kit.food_cart(vec3(parked.range(-half + 1.2, half - 1.2), drop, -0.75), 0.0, sign, &mut parked);
+        let mut cart = dice.fork(31);
+        if cart.chance(0.22) {
+            let sign = cart.pick(&[16, 34, 17, 33]);
+            kit.food_cart(vec3(cart.range(-half + 1.2, half - 1.2), drop, -0.75), 0.0, sign, &mut cart);
         }
     }
     if depth - z0 - deep > 1.6 {
@@ -634,12 +623,6 @@ pub fn warung(kit: &mut Kit<'_>, lot: &Lot) {
         }
     }
     kit.hook(vec3(x0 + 0.2, top + 0.1, z0 - 0.4));
-    if !lot.inner {
-        let mut parked = dice.fork(31);
-        let count = parked.below(4);
-        let drop = lot.street - lot.level;
-        kit.scooters(vec3(x0 + 0.5, drop, -0.95), vec3(x0 + 0.5 + 0.75 * count as f32, drop, -0.95), count, 0.2, &mut parked);
-    }
     let mut green = dice.fork(6);
     garden(kit, &mut green, [-half + 0.8, z1 + 0.8, half - 0.8, depth - 0.8], 4);
 }
@@ -709,10 +692,6 @@ pub fn mini_mart(kit: &mut Kit<'_>, lot: &Lot) {
     for one in 0..3 {
         kit.at(vec3(x1, 0.4 + 0.9 * one as f32, z0 + 2.0), -std::f32::consts::FRAC_PI_2).cooler(Vec3::ZERO);
     }
-    let mut parked = dice.fork(31);
-    let count = 3 + parked.below(6);
-    let from = x0 + 1.4;
-    kit.scooters(vec3(from, 0.0, z0 - 2.6), vec3((from + 0.75 * count as f32).min(x1 - 2.0), 0.0, z0 - 2.6), count, 0.0, &mut parked);
     kit.hook(vec3(x1, top - 0.2, z0));
     let mut green = dice.fork(6);
     garden(kit, &mut green, [half - 0.7, 1.0, half - 0.5, z0 - 1.0], 2);
@@ -819,9 +798,6 @@ pub fn guesthouse(kit: &mut Kit<'_>, lot: &Lot) {
     });
     kit.hook(vec3(x1 - 0.2, top - 0.4, z0 - 0.05));
     let mut extras = dice.fork(8);
-    let count = 2 + extras.below(4);
-    let along = vec3(-half + 0.9, 0.0, z0 - 1.4);
-    kit.scooters(along, along + vec3(0.8 * count as f32, 0.0, 0.0), count, 0.1, &mut extras);
     kit.at(vec3(half - 1.4, 0.0, 1.9), 0.0).shrine(&mut dice.fork(9), masonry, 0.95, true);
     let z = z0 + deep;
     if depth - z > 4.5 {
@@ -926,9 +902,6 @@ pub fn office(kit: &mut Kit<'_>, lot: &Lot) {
     let sign = plan.pick(&[21, 25, 20, 2, 29, 24, 21]);
     kit.sign(vec3(0.0, floor + first + 0.55, z0 - 0.42), 4.6, sign, false);
     let mut extras = dice.fork(8);
-    let count = 4 + extras.below(6);
-    let along = vec3(-half + 0.8, 0.0, z0 - 2.0);
-    kit.scooters(along, along + vec3((0.75 * count as f32).min(half - 2.0), 0.0, 0.0), count, 0.0, &mut extras);
     if kit.sees(0.5) {
         // A flag in front.
         let steel = Paint::new(look::PAINT, [196, 198, 200]).with([120, 0, 0]);

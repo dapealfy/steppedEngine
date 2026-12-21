@@ -584,14 +584,19 @@ impl Draft {
     }
 }
 
-/// The names of everything that belongs to the highway.
-const HIGHWAY: [&str; 6] = [
+/// The names of everything that belongs to the highway, also of what an older
+/// draft of it had.
+const HIGHWAY: [&str; 10] = [
     "Jalan Pelabuhan Benoa",
     "Jalan Tol Bali Mandara",
     "Jalan Tol Nusa Dua",
     "Jalan Bandara Ngurah Rai",
     "Jalan Tol Ngurah Rai",
     "Simpang Tol Nusa Dua",
+    "Ramp Denpasar - Bandara",
+    "Ramp Bandara - Nusa Dua",
+    "Ramp Nusa Dua - Bandara",
+    "Ramp Bandara - Denpasar",
 ];
 
 /// A line that goes straight on and round bends, with a place every few metres.
@@ -719,10 +724,43 @@ impl Draft {
         self.renew();
     }
 
+    /// Builds a road on pillars exactly along a line, as high as `height` says so
+    /// many metres from its beginning.
+    fn raise(&mut self, name: &str, width: f32, line: &Line, height: &dyn Fn(f32) -> f32) {
+        const APART: f32 = 12.0;
+        let level: Vec<(Vec2, f32)> = line.places.iter().map(|&place| (place, 0.0)).collect();
+        let course = Course::through(&level);
+        let count = (course.length / APART).round().max(2.0) as usize;
+        let points: Vec<RoadPoint> = (0..=count)
+            .map(|index| course.length * index as f32 / count as f32)
+            .map(|along| RoadPoint {
+                place: course.at(along).place,
+                height: height(along),
+                bridge: true,
+            })
+            .collect();
+        let places: Vec<(Vec2, f32)> = points.iter().map(|it| (it.place, it.height)).collect();
+        let made = Course::through(&places);
+        println!(
+            "{name}: {:.0} m, rising {:.1} m on 100 m, bends of {:.0} m",
+            made.length,
+            made.steepest() * 100.0,
+            made.tightest()
+        );
+        let mut road = Road::new(RoadKind::Highway, points);
+        road.name = name.into();
+        road.width = width;
+        road.wear = 0.15;
+        self.roads.push(road);
+        self.renew();
+    }
+
     /// The highway across the bay, on its own pillars, with three ends: at the
     /// avenue that leads into Denpasar, at the gate of Nusa Dua, and on the
-    /// narrow neck, where an airport will be. In the middle of the bay the
-    /// three legs meet in a triangle of ramps.
+    /// narrow neck, where an airport will be. It is laid out like the toll road
+    /// of the real Bali. The main road runs straight over the bay. The leg from
+    /// the airport passes over it and splits into a loop and an outer ramp
+    /// around it, and two more ramps join both roads directly.
     fn highway(&mut self) {
         use RoadKind::{Highway, Street};
         const AVENUE: f32 = 14.0;
@@ -753,12 +791,12 @@ impl Draft {
         );
         let (_, _, landing) = self.end_of("Jalan Tol Nusa Dua");
 
-        // Round a wide bend to the south, across the bay, and round another one
-        // to the shore. The two straight parts are as long as it takes.
-        const WIDE: f32 = 290.0;
-        let south = Vec2::from_angle(88_f32.to_radians());
+        // Round a bend to the south, straight across the bay, and round another
+        // bend to the shore. The two straight parts are as long as it takes.
+        const WIDE: f32 = 160.0;
+        let south = Vec2::Y;
         let west = (gate.place - shore).normalize();
-        let first = Line::from(approach.at, approach.ahead).straight(36.0);
+        let first = Line::from(approach.at, approach.ahead).straight(70.0);
         let first = first.clone().bend(WIDE, first.ahead.angle_to(south));
         let second = Line::from(Vec2::ZERO, south).bend(WIDE, south.angle_to(west));
         let rest = shore - first.at - second.at;
@@ -767,6 +805,7 @@ impl Draft {
         println!(
             "the highway runs {long:.0} m straight over the bay, and {last:.0} m to the shore"
         );
+        let across = first.at;
         let main = first
             .straight(long)
             .bend(WIDE, south.angle_to(west))
@@ -779,19 +818,14 @@ impl Draft {
             [Some(height), Some(landing)],
         );
 
-        // The third leg begins at a right angle to the road on the neck.
+        // The third leg runs straight east from the road on the neck, over the
+        // main road, and ends just behind it.
         let bypass = self.way("Jalan Bypass Ngurah Rai").course.clone();
         let (from, _) = bypass
             .nearest(vec2(-340.0, 1850.0))
             .expect("it has a length");
         let neck = bypass.at(from);
-        let main = self.way("Jalan Tol Bali Mandara").course.clone();
-        let middle = main
-            .nearest(vec2(1070.0, 1810.0))
-            .expect("it has a length")
-            .0;
-        let ahead = (main.at(middle).place - neck.place).normalize();
-        let avenue = Line::from(neck.place, ahead).straight(118.0);
+        let avenue = Line::from(neck.place, Vec2::X).straight(118.0);
         self.lay(
             "Jalan Bandara Ngurah Rai",
             Street,
@@ -801,49 +835,103 @@ impl Draft {
         );
         let (_, _, height) = self.end_of("Jalan Bandara Ngurah Rai");
 
-        // Each ramp is a single bend from the leg into the highway. The further
-        // away it joins, the wider it is.
-        const RAMP: f32 = 188.0;
-        let ramp = |sign: f32| {
-            let mut metres = 0.0;
-            loop {
-                metres += 1.0;
-                let at = main.at(middle + sign * metres);
-                let into = at.ahead * sign;
-                // Where the leg would meet the tangent of the highway.
-                let reach = (at.place - neck.place).perp_dot(into) / ahead.perp_dot(into);
-                let corner = neck.place + ahead * reach;
-                let turn = ahead.angle_to(into);
-                let arm = corner.distance(at.place);
-                let radius = arm / (0.5 * turn.abs()).tan();
-                if radius >= RAMP {
-                    return (reach - arm, radius, turn, at.height);
-                }
-            }
+        // From here on places count from where the two roads cross: metres to
+        // the east and to the south.
+        let crossing = vec2(across.x, neck.place.y);
+        let main = self.way("Jalan Tol Bali Mandara").course.clone();
+        let low = main.at(main.nearest(crossing).expect("it has a length").0).height;
+        // How high the leg passes over the main road, and where it climbs to that.
+        const OVER: f32 = 7.9;
+        const CLIMB: [f32; 2] = [-262.0, -22.0];
+        const BEYOND: f32 = 30.0;
+        let smooth = |from: f32, to: f32, at: f32| {
+            let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
         };
-        let (split, radius, turn, joined) = ramp(-1.0);
-        let leg = Line::from(avenue.at, ahead)
-            .straight(split - 118.0)
-            .bend(radius, turn);
+        let leg = Line::from(avenue.at, Vec2::X).straight(crossing.x + BEYOND - avenue.at.x);
         self.lay(
             "Jalan Tol Ngurah Rai",
             Highway,
             width,
             &leg,
-            [Some(height), Some(joined)],
+            [Some(height), Some(low)],
         );
-        let (split, radius, turn, joined) = ramp(1.0);
-        let on = neck.place + ahead * split;
-        let leg = &self.way("Jalan Tol Ngurah Rai").course;
-        let height = leg.at(leg.nearest(on).expect("it has a length").0).height;
-        let other = Line::from(on, ahead).bend(radius, turn);
-        self.lay(
-            "Simpang Tol Nusa Dua",
-            Highway,
-            width,
-            &other,
-            [Some(height), Some(joined)],
-        );
+        let road = self.roads.last_mut().expect("it was just built");
+        for point in &mut road.points {
+            point.height += OVER * smooth(CLIMB[0], CLIMB[1], point.place.x - crossing.x);
+        }
+        self.renew();
+
+        // Ramps are two lanes wide. They leave and join a carriageway in the
+        // middle of its lanes, where the road is a little lower than in its own
+        // middle, and run beside it with a gap between their parapets.
+        const RAMP: f32 = 8.6;
+        const LANES: f32 = 5.1;
+        const BESIDE: f32 = 15.1;
+        const LOOP: f32 = 55.0;
+        const GENTLE: f32 = 250.0;
+        const TIGHT: f32 = 80.0;
+        let low = low - 0.1;
+        let high = low + OVER;
+        let place = |x: f32, z: f32| crossing + vec2(x, z);
+        // Two bends that lead a road aside by so many metres, to the right where
+        // that is positive, and in its old direction again.
+        let aside = |line: Line, metres: f32| {
+            let turn = (1.0 - 0.5 * metres.abs() / GENTLE).acos() * metres.signum();
+            line.bend(GENTLE, turn).bend(GENTLE, -turn)
+        };
+
+        // From Denpasar to the airport: out to the left, and then to the right
+        // around the loop onto the bridge. The bend to the right is a circle
+        // around the middle of the loop, and the gentle one before touches it.
+        let middle = vec2(BESIDE + LOOP, -LANES - LOOP);
+        let outer = LOOP + 2.0 * LANES;
+        let gap = LANES + GENTLE - middle.x;
+        let up = ((outer + GENTLE).powi(2) - gap * gap).sqrt();
+        let lean = (gap / (outer + GENTLE)).acos();
+        let line = Line::from(place(LANES, middle.y - up), Vec2::Y)
+            .bend(GENTLE, -lean)
+            .bend(outer, lean + std::f32::consts::FRAC_PI_2)
+            .straight(middle.x - BEYOND + 6.0);
+        let long = GENTLE * lean + outer * (lean + std::f32::consts::FRAC_PI_2) + middle.x - BEYOND + 6.0;
+        self.raise("Ramp Denpasar - Bandara", RAMP, &line, &|along| {
+            low + (high - low) * smooth(60.0, long - 60.0, along)
+        });
+
+        // From the airport to Nusa Dua: round the loop, under the bridge and
+        // into the main road from its left.
+        let line = Line::from(place(BEYOND - 6.0, -LANES), Vec2::X)
+            .straight(middle.x - BEYOND + 6.0)
+            .bend(LOOP, -1.5 * std::f32::consts::PI)
+            .straight(70.0);
+        let line = aside(line, BESIDE - LANES).straight(24.0);
+        let round = 1.5 * std::f32::consts::PI * LOOP + middle.x - BEYOND;
+        self.raise("Ramp Bandara - Nusa Dua", RAMP, &line, &|along| {
+            high + (low - high) * smooth(50.0, round, along)
+        });
+
+        // From Nusa Dua to the airport, and from there to Denpasar: the same
+        // way on both sides of the bridge, once there and once back.
+        let away = (1.0 - (BESIDE - LANES) / GENTLE).acos();
+        let bend = |line: Line| {
+            line.bend(GENTLE, -away)
+                .bend(TIGHT, away - std::f32::consts::FRAC_PI_2)
+        };
+        let end = bend(Line::from(Vec2::ZERO, -Vec2::Y)).at;
+        let from = BESIDE - end.y;
+        let line = bend(Line::from(place(-LANES, from), -Vec2::Y)).straight(150.0);
+        let line = aside(line, BESIDE - LANES).straight(24.0);
+        let mirrored = Line {
+            places: line
+                .places
+                .iter()
+                .rev()
+                .map(|it| vec2(it.x, 2.0 * crossing.y - it.y))
+                .collect(),
+            ..line.clone()
+        };
+        self.raise("Ramp Nusa Dua - Bandara", RAMP, &line, &|_| low);
+        self.raise("Ramp Bandara - Denpasar", RAMP, &mirrored, &|_| low);
     }
 }
 

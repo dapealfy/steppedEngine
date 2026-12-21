@@ -6,9 +6,10 @@ use std::thread::JoinHandle;
 
 use glam::Vec3;
 use studio_core::structures::{Corner, Flow, Part, Sheet, Structures};
-use studio_core::{Gpu, HeightField, Network};
+use studio_core::{Gpu, Network};
 use wgpu::util::DeviceExt;
 
+use crate::World;
 use crate::frame::Volume;
 
 /// Drops of mist for each waterfall. Matches falls.wgsl.
@@ -16,6 +17,23 @@ const MIST: u32 = 160;
 
 fn indices_len(bytes: &[u8]) -> u32 {
     (bytes.len() / 4) as u32
+}
+
+/// What structures are made from.
+#[derive(Clone)]
+struct Cause {
+    network: Arc<Network>,
+    /// Of the ground.
+    revision: u64,
+    sea: Option<f32>,
+}
+
+impl Cause {
+    fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.network, &other.network)
+            && self.revision == other.revision
+            && self.sea == other.sea
+    }
 }
 
 pub struct Built {
@@ -31,10 +49,9 @@ pub struct Built {
     /// How many waterfalls there are.
     falls: u32,
     parts: Vec<Part>,
-    /// What they were made from: the roads and the heights of the ground.
-    made_from: Option<(Arc<Network>, u64)>,
+    made_from: Option<Cause>,
     /// Making them takes a while, so it happens beside the drawing.
-    making: Option<(Arc<Network>, u64, JoinHandle<Structures>)>,
+    making: Option<(Cause, JoinHandle<Structures>)>,
 }
 
 impl Built {
@@ -201,53 +218,31 @@ impl Built {
         }
     }
 
-    /// Makes them anew if the roads or the ground have changed. Until they are
-    /// ready, the old ones are drawn, unless `wait` asks for the new ones now.
-    pub fn follow(
-        &mut self,
-        gpu: &Gpu,
-        network: &Arc<Network>,
-        ground: &HeightField,
-        revision: u64,
-        wait: bool,
-    ) {
-        let same =
-            |(made, seen): (&Arc<Network>, u64)| Arc::ptr_eq(made, network) && seen == revision;
-        if self
-            .making
-            .as_ref()
-            .is_some_and(|(_, _, job)| wait || job.is_finished())
-        {
-            let (made, seen, job) = self.making.take().expect("it is there");
-            let structures = job.join().expect("structures are made");
-            self.upload(gpu, structures);
-            self.made_from = Some((made, seen));
-        }
-        let current = self
-            .made_from
-            .as_ref()
-            .is_some_and(|(made, seen)| same((made, *seen)));
-        let coming = self
-            .making
-            .as_ref()
-            .is_some_and(|(made, seen, _)| same((made, *seen)));
-        if current || coming || self.making.is_some() {
-            return;
-        }
-        let (network, heights) = (network.clone(), ground.clone());
-        let job = {
-            let network = network.clone();
-            std::thread::spawn(move || Structures::new(&network, &heights))
+    /// Makes them anew if the roads, the ground or the sea have changed. Until they
+    /// are ready, the old ones are drawn, unless `wait` asks for the new ones now.
+    pub fn follow(&mut self, gpu: &Gpu, world: &World<'_>, wait: bool) {
+        let cause = Cause {
+            network: world.roads.clone(),
+            revision: world.revision,
+            sea: world.scene.sea,
         };
-        self.making = Some((network, revision, job));
-        if wait {
-            self.follow(
-                gpu,
-                &self.making.as_ref().expect("it was started").0.clone(),
-                ground,
-                revision,
-                true,
-            );
+        loop {
+            let ready = self.making.as_ref().is_some_and(|(_, job)| wait || job.is_finished());
+            if ready && let Some((cause, job)) = self.making.take() {
+                let structures = job.join().expect("structures are made");
+                self.upload(gpu, structures);
+                self.made_from = Some(cause);
+            }
+            let current = self.made_from.as_ref().is_some_and(|made| made.is(&cause));
+            if current || self.making.is_some() {
+                return;
+            }
+            let (network, heights, sea) = (cause.network.clone(), world.heights.clone(), cause.sea);
+            let job = std::thread::spawn(move || Structures::new(&network, &heights, sea));
+            self.making = Some((cause.clone(), job));
+            if !wait {
+                return;
+            }
         }
     }
 

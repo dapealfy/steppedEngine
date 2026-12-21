@@ -55,10 +55,13 @@ fn markings(road: RoadPlace, pixel: vec2f) -> f32 {
     let mark = road_marks[road.marks + u32(max(road.along, 0.0))];
     let t = road.across;
     var white = 0.0;
-    if kind == HIGHWAY {
+    if kind == HIGHWAY && road.half < TWO_WAY {
+        white = stripe(road.edge + road.verge, 0.075, pixel.y)
+            + stripe(t, 0.06, pixel.y) * stripes(road.along, 5.0, 13.0, pixel.x);
+    } else if kind == HIGHWAY {
         let outer = road.half - 1.7;
         let inner = 0.95;
-        white = stripe(road.edge + 1.7, 0.075, pixel.y) + stripe(abs(t) - inner, 0.075, pixel.y)
+        white = stripe(road.edge + road.verge, 0.075, pixel.y) + stripe(abs(t) - inner, 0.075, pixel.y)
             + stripe(abs(t) - 0.5 * (inner + outer), 0.06, pixel.y)
                 * stripes(road.along, 5.0, 13.0, pixel.x);
     } else {
@@ -180,13 +183,19 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
         it = blended(it, lay(CRACKED, at), old);
     }
     it.colour *= 0.80 + 0.40 * broad;
+    if kind == HIGHWAY {
+        // It is newer than the other roads.
+        it.colour *= vec3f(0.62, 0.59, 0.57);
+    }
 
     // Wheels make it dark and smooth, and oil drips between them.
     var lane = abs(abs(road.across) - 0.5 * road.half);
     if kind == HIGHWAY || road.half > 5.0 {
-        let inner = select(0.0, 0.95, kind == HIGHWAY);
-        let outer = road.half - select(0.2, 1.7, kind == HIGHWAY);
-        let wide = 0.5 * (outer - inner);
+        let ramp = kind == HIGHWAY && road.half < TWO_WAY;
+        let inner = select(0.0, 0.95, kind == HIGHWAY && !ramp);
+        let outer = road.half - select(select(0.2, 1.7, kind == HIGHWAY), 0.75, ramp);
+        // Of one lane.
+        let wide = select(0.5 * (outer - inner), outer, ramp);
         lane = abs(fract((abs(road.across) - inner) / wide) - 0.5) * wide;
     } else if kind == LANE {
         lane = abs(road.across);

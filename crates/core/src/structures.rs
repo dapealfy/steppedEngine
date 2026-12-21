@@ -7,7 +7,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
 
-use crate::{CORNER, HeightField, Network, PackedFall, RoadKind, Way, right_of};
+use crate::{CORNER, HeightField, Network, PackedFall, Road, RoadKind, STOREY, Way, right_of};
 
 /// A corner of a triangle. Matches structures.wgsl.
 #[repr(C)]
@@ -29,6 +29,11 @@ pub mod material {
     /// Painted black and white by turns.
     pub const KERB: u32 = 2;
     pub const PAVING: u32 = 3;
+    /// Pale concrete, as that of the parapets of a highway.
+    pub const PALE: u32 = 4;
+    pub const STEEL: u32 = 5;
+    /// The glass of a street lamp.
+    pub const LAMP: u32 = 6;
 }
 
 /// A part of the world, and what lies in it.
@@ -95,14 +100,16 @@ pub const PAVEMENT: f32 = 1.75;
 const GRID: f32 = 1.0;
 
 impl Structures {
-    /// `ground` is the terrain that the roads have shaped.
-    pub fn new(network: &Network, ground: &HeightField) -> Self {
+    /// `ground` is the terrain that the roads have shaped, and `sea` the height
+    /// of the water around it.
+    pub fn new(network: &Network, ground: &HeightField, sea: Option<f32>) -> Self {
         let mut made = Self::default();
         for index in 0..network.ways.len() {
             for bridge in &network.ways[index].bridges {
-                made.bridge(network, index, bridge.clone(), ground);
+                made.bridge(network, index, bridge.clone(), ground, sea);
             }
             made.median(network, index);
+            made.lamps(network, index);
         }
         made.kerbs(network, ground);
         for way in network.ways.iter().filter(|way| way.river) {
@@ -353,10 +360,8 @@ impl Structures {
         let way = &network.ways[index];
         let blocked = |frame: &Frame| {
             let place = frame.place + frame.right * aside;
-            let other = network.at_without(vec2(place.x, place.z), index);
-            other.is_some_and(|near| {
-                near.edge < 0.3 && (near.station.height - frame.place.y).abs() < 3.0
-            })
+            let other = network.at_level(vec2(place.x, place.z), frame.place.y, index);
+            other.is_some_and(|near| near.edge < 0.3)
         };
         let coarse = frames(way, range.clone());
         // Far from other roads there is no need to look closely.
@@ -369,12 +374,30 @@ impl Structures {
             vec![coarse]
         } else {
             let mut runs: Vec<Vec<Frame>> = vec![Vec::new()];
+            let mut before: Option<(f32, bool)> = None;
             for frame in frames_every(way, range, 1.5) {
-                if blocked(&frame) {
-                    runs.push(Vec::new());
-                } else {
+                let (along, shut) = (frame.along, blocked(&frame));
+                // Exactly where the other road begins or ends.
+                if let Some((last, was)) = before.filter(|it| it.1 != shut) {
+                    let (mut open, mut closed) = if was { (along, last) } else { (last, along) };
+                    for _ in 0..6 {
+                        let middle = 0.5 * (open + closed);
+                        if blocked(&frame_at(way, middle)) {
+                            closed = middle;
+                        } else {
+                            open = middle;
+                        }
+                    }
+                    if was {
+                        runs.push(vec![frame_at(way, open)]);
+                    } else {
+                        runs.last_mut().expect("there is one").push(frame_at(way, open));
+                    }
+                }
+                if !shut {
                     runs.last_mut().expect("there is one").push(frame);
                 }
+                before = Some((along, shut));
             }
             runs
         };
@@ -412,7 +435,7 @@ impl Structures {
         /// Metres that stay open where the highway begins and ends.
         const OPEN: f32 = 8.0;
         let way = &network.ways[index];
-        if way.kind != RoadKind::Highway || way.river {
+        if way.kind != RoadKind::Highway || way.river || way.half < Road::TWO_WAY {
             return;
         }
         let mut from = OPEN;
@@ -431,7 +454,14 @@ impl Structures {
 
     /// A bridge: its deck with parapets, a girder below it, and the pillars it
     /// stands on.
-    fn bridge(&mut self, network: &Network, index: usize, range: Range<f32>, ground: &HeightField) {
+    fn bridge(
+        &mut self,
+        network: &Network,
+        index: usize,
+        range: Range<f32>,
+        ground: &HeightField,
+        sea: Option<f32>,
+    ) {
         const LONGEST: f32 = 120.0;
         let way = &network.ways[index];
         let half = way.half;
@@ -446,7 +476,7 @@ impl Structures {
         }
         let edge = -camber(half);
         let rim = half + 0.55;
-        let thick = if highway { 1.1 } else { 0.8 };
+        let thick = if highway { 0.45 } else { 0.8 };
         let mut slab = vec![
             (vec2(-rim, edge - thick), material::CONCRETE),
             (vec2(rim, edge - thick), material::CONCRETE),
@@ -457,12 +487,13 @@ impl Structures {
         slab.push((vec2(-rim, edge), material::CONCRETE));
         // A parapet on the right, as wide at its foot as the rim of the deck.
         let parapet = |sign: f32| {
+            // The side that is missing is its bottom.
             let mut points = vec![
-                vec2(half + 0.02, edge),
                 vec2(rim, edge),
                 vec2(rim, edge + 1.0),
                 vec2(half + 0.33, edge + 1.0),
                 vec2(half + 0.2, edge + 0.32),
+                vec2(half + 0.02, edge),
             ];
             if sign < 0.0 {
                 points.reverse();
@@ -470,25 +501,28 @@ impl Structures {
                     point.x = -point.x;
                 }
             }
-            points
-                .into_iter()
-                .map(|it| (it, material::CONCRETE))
-                .collect::<Vec<_>>()
+            let stuff = if highway { material::PALE } else { material::CONCRETE };
+            points.into_iter().map(|it| (it, stuff)).collect::<Vec<_>>()
         };
-        let girder = 0.62 * half;
+        // Beams side by side under a highway, and a box under other roads.
+        let girder = if highway { half - 0.9 } else { 0.62 * half };
+        let narrow = if highway { 1.0 } else { 0.8 };
         let below = edge - thick;
-        let depth = if highway { 1.9 } else { 1.2 };
+        let depth = if highway { 1.55 } else { 1.2 };
         let beam = [
             (vec2(-girder, below), material::CONCRETE),
-            (vec2(-girder * 0.8, below - depth), material::CONCRETE),
-            (vec2(girder * 0.8, below - depth), material::CONCRETE),
+            (vec2(-girder * narrow, below - depth), material::CONCRETE),
+            (vec2(girder * narrow, below - depth), material::CONCRETE),
             (vec2(girder, below), material::CONCRETE),
         ];
         // An end may lie on another bridge, as that of a ramp does.
         let joins = |along: f32| {
             let at = way.course.at(along);
-            let other = network.at_without(at.place, index);
-            other.is_some_and(|near| near.bridge && near.edge < -1.0)
+            [0.0, 0.5, -0.5].iter().any(|share| {
+                let place = at.place + at.right() * share * half;
+                let other = network.at_level(place, at.height, index);
+                other.is_some_and(|near| near.bridge && near.edge < -1.0)
+            })
         };
 
         let mut from = range.start;
@@ -502,7 +536,7 @@ impl Structures {
                 self.wall(network, index, from..to, aside, &parapet(side));
             }
             self.sweep(&stations, &beam, false);
-            if highway {
+            if highway && half >= Road::TWO_WAY {
                 self.wall(network, index, from..to, 0.0, &BARRIER);
             }
             self.part(first, 6000.0);
@@ -512,18 +546,27 @@ impl Structures {
         // Pillars as far apart as a span of the bridge, and a wall at each end.
         let first = self.indices.len();
         let long = range.end - range.start;
-        let spans = (long / if highway { 36.0 } else { 26.0 }).round().max(1.0);
+        // The ramps of a highway stand on many slender ones.
+        let usual = match highway {
+            true if half < Road::TWO_WAY => 11.0,
+            true => 20.0,
+            false => 26.0,
+        };
+        let spans = (long / usual).round().max(1.0);
         let span = long / spans;
-        for index in 0..=spans as usize {
-            let along = range.start + index as f32 * span;
-            let at = way.course.at(along);
-            let ahead = vec3(at.ahead.x, 0.0, at.ahead.y);
-            let right = vec3(-ahead.z, 0.0, ahead.x);
-            let deck = at.height + below - depth;
-            let end = index == 0 || index == spans as usize;
+        for number in 0..=spans as usize {
+            let along = range.start + number as f32 * span;
+            let end = number == 0 || number == spans as usize;
             if end && joins(along) {
                 continue;
             }
+            if highway && !end {
+                self.pier(network, index, (along, span), below - depth, girder, ground, sea);
+                continue;
+            }
+            let at = way.course.at(along);
+            let ahead = vec3(at.ahead.x, 0.0, at.ahead.y);
+            let deck = at.height + below - depth;
             let place = vec3(at.place.x, 0.0, at.place.y);
             if end {
                 let low = ground.height(at.place.x, at.place.y) - 3.0;
@@ -536,23 +579,202 @@ impl Structures {
             // The cap that carries the girder.
             let cap = vec3(1.8 * girder, 1.3, 1.8);
             self.block(place + Vec3::Y * (deck - 0.65), ahead, cap, along);
-            let columns: &[f32] = if highway { &[-0.6, 0.6] } else { &[0.0] };
-            for &share in columns {
-                let foot = place + right * share * girder;
-                let low = ground.height(foot.x, foot.z) - 1.5;
-                if deck - 1.3 - low < 0.5 {
-                    continue;
-                }
-                let tall = deck - 1.3 - low;
-                let size = if highway {
-                    vec3(1.6, tall, 1.6)
-                } else {
-                    vec3(1.1 * girder, tall, 0.9)
-                };
-                self.block(foot + Vec3::Y * (low + 0.5 * tall), ahead, size, along);
+            let low = ground.height(place.x, place.z) - 1.5;
+            let tall = deck - 1.3 - low;
+            if tall > 0.5 {
+                let size = vec3(1.1 * girder, tall, 0.9);
+                self.block(place + Vec3::Y * (low + 0.5 * tall), ahead, size, along);
             }
         }
         self.part(first, 6000.0);
+    }
+
+    /// A pier of a highway: a round column under each carriageway, with a head
+    /// that spreads out below the beams. It moves aside where another road
+    /// passes below. `drop` is how far the beams reach below the road.
+    #[allow(clippy::too_many_arguments)]
+    fn pier(
+        &mut self,
+        network: &Network,
+        index: usize,
+        (wanted, span): (f32, f32),
+        drop: f32,
+        girder: f32,
+        ground: &HeightField,
+        sea: Option<f32>,
+    ) {
+        const HEAD: f32 = 1.45;
+        const RADIUS: f32 = 0.85;
+        let way = &network.ways[index];
+        // Each carriageway has a column of its own.
+        let (columns, wide): (&[f32], f32) = if way.half < Road::TWO_WAY {
+            (&[0.0], girder + 0.25)
+        } else {
+            (&[-1.0, 1.0], 0.5 * girder)
+        };
+        let middle = 0.5 * girder + 0.1;
+        let free = |along: f32| {
+            let at = way.course.at(along);
+            columns.iter().all(|side| {
+                let foot = at.place + at.right() * side * middle;
+                let below = f32::MIN..at.height - STOREY;
+                network.room(foot, below) > RADIUS + 1.1
+            })
+        };
+        let steps = (0..=(0.8 * span) as usize * 2).map(|step| step as f32 * 0.5);
+        let shifts = steps.flat_map(|step| [step, -step]);
+        let mut places = shifts.map(|shift| (wanted + shift).clamp(0.0, way.course.length));
+        let Some(along) = places.find(|&along| free(along)) else {
+            return;
+        };
+        let at = way.course.at(along);
+        let ahead = vec3(at.ahead.x, 0.0, at.ahead.y);
+        let right = vec3(-ahead.z, 0.0, ahead.x);
+        let top = at.height + drop;
+        for side in columns {
+            let foot = vec3(at.place.x, 0.0, at.place.y) + right * side * middle;
+            let outline = [
+                vec2(-wide, 0.0),
+                vec2(-wide, -0.6),
+                vec2(-1.05, -HEAD),
+                vec2(1.05, -HEAD),
+                vec2(wide, -0.6),
+                vec2(wide, 0.0),
+            ];
+            self.slab(foot + Vec3::Y * top, right, &outline, 1.7, along);
+            let low = ground.height(foot.x, foot.z) - 1.5;
+            let tall = top - HEAD - low;
+            if tall < 0.3 {
+                continue;
+            }
+            self.column(foot + Vec3::Y * low, tall, [RADIUS; 2], material::PALE, along);
+            // In the water it stands on a block that shows above the waves.
+            if let Some(sea) = sea.filter(|sea| low < sea - 2.0) {
+                let size = vec3(3.6, 1.5, 3.6);
+                self.block(foot + Vec3::Y * (sea + 0.15), ahead, size, along);
+            }
+        }
+    }
+
+    /// A plate that stands across a road, `thick` metres along it. `outline` goes
+    /// round it anticlockwise, seen in the direction of the road, as metres to
+    /// the right and up, and has to be convex.
+    fn slab(&mut self, at: Vec3, right: Vec3, outline: &[Vec2], thick: f32, along: f32) {
+        let ahead = vec3(right.z, 0.0, -right.x);
+        let place = |it: Vec2, side: f32| at + right * it.x + Vec3::Y * it.y + ahead * side * 0.5 * thick;
+        for side in [-1.0, 1.0] {
+            let corners: Vec<Corner> = outline
+                .iter()
+                .map(|&it| Corner {
+                    position: place(it, side).to_array(),
+                    material: material::PALE,
+                    normal: (ahead * side).to_array(),
+                    along,
+                })
+                .collect();
+            let count = corners.len() as u32;
+            let fan: Vec<[u32; 3]> = (1..count - 1).map(|it| [0, it, it + 1]).collect();
+            self.add(&corners, &fan);
+        }
+        for (index, &a) in outline.iter().enumerate() {
+            let b = outline[(index + 1) % outline.len()];
+            let out = vec2(b.y - a.y, a.x - b.x).normalize_or_zero();
+            let normal = right * out.x + Vec3::Y * out.y;
+            let corners = [(a, -1.0), (b, -1.0), (a, 1.0), (b, 1.0)].map(|(it, side)| Corner {
+                position: place(it, side).to_array(),
+                material: material::PALE,
+                normal: normal.to_array(),
+                along,
+            });
+            self.add(&corners, &[[0, 1, 2], [1, 3, 2]]);
+        }
+    }
+
+    /// A round column without its ends, that may get thinner towards its top.
+    fn column(&mut self, foot: Vec3, tall: f32, radii: [f32; 2], stuff: u32, along: f32) {
+        const SIDES: u32 = 12;
+        let corners: Vec<Corner> = (0..=SIDES)
+            .flat_map(|side| {
+                let way = Vec2::from_angle(side as f32 / SIDES as f32 * std::f32::consts::TAU);
+                let out = vec3(way.x, 0.0, way.y);
+                [0, 1].map(|end| Corner {
+                    position: (foot + out * radii[end] + Vec3::Y * tall * end as f32).to_array(),
+                    material: stuff,
+                    normal: out.to_array(),
+                    along,
+                })
+            })
+            .collect();
+        let triangles: Vec<[u32; 3]> = (0..SIDES)
+            .flat_map(|side| {
+                let (a, b, c, d) = (2 * side, 2 * side + 1, 2 * side + 2, 2 * side + 3);
+                [[a, b, c], [b, d, c]]
+            })
+            .collect();
+        self.add(&corners, &triangles);
+    }
+
+    /// Street lamps along a highway: with two arms on the barrier between its
+    /// carriageways, or with one beside a ramp.
+    fn lamps(&mut self, network: &Network, index: usize) {
+        const TALL: f32 = 8.6;
+        let way = &network.ways[index];
+        if way.kind != RoadKind::Highway || way.river {
+            return;
+        }
+        let ramp = way.half < Road::TWO_WAY;
+        let first = self.indices.len();
+        let mut along = LAMPS.start;
+        while along < way.course.length - 10.0 {
+            let at = way.course.at(along);
+            let right = vec3(at.right().x, 0.0, at.right().y);
+            // Beside a ramp it stands where no other road is in the way.
+            let sides: &[f32] = if ramp { &[1.0, -1.0] } else { &[0.0] };
+            let side = sides.iter().copied().find(|side| {
+                let foot = at.place + at.right() * side * (way.half + 0.42);
+                let other = network.at_level(foot, at.height, index);
+                let beside = !ramp || other.is_none_or(|near| near.edge > 0.7);
+                let above = at.height + STOREY..f32::MAX;
+                beside && network.room(foot, above) > 3.0
+            });
+            if let Some(side) = side {
+                let rise = if ramp { 0.9 } else { 0.8 };
+                let middle = vec3(at.place.x, at.height + rise, at.place.y);
+                let foot = middle + right * side * (way.half + 0.42);
+                self.column(foot, TALL, [0.11, 0.06], material::STEEL, along);
+                let arms: &[f32] = if ramp { &[-side][..] } else { &[-1.0, 1.0] };
+                for &arm in arms {
+                    self.arm(foot + Vec3::Y * TALL, right * arm, along);
+                }
+            }
+            along += LAMPS.end;
+        }
+        self.part(first, 1100.0);
+    }
+
+    /// The arm of a street lamp with its light, reaching out from the top of the pole.
+    fn arm(&mut self, top: Vec3, out: Vec3, along: f32) {
+        let side = vec3(-out.z, 0.0, out.x);
+        let tip = top + out * 1.9 + Vec3::Y * 0.28;
+        let mut bar = |from: Vec3, to: Vec3, wide: f32, tall: f32, stuff: u32, under: u32| {
+            let corner = |end: Vec3, x: f32, y: f32| end + side * x * wide + Vec3::Y * y * tall;
+            let ring = [(-0.5, 0.5), (0.5, 0.5), (0.5, -0.5), (-0.5, -0.5)];
+            for face in 0..4 {
+                let ((ax, ay), (bx, by)) = (ring[face], ring[(face + 1) % 4]);
+                let normal = side * (ax + bx) * 0.7 + Vec3::Y * (ay + by) * 0.7;
+                let corners = [(from, ax, ay), (from, bx, by), (to, ax, ay), (to, bx, by)].map(
+                    |(end, x, y)| Corner {
+                        position: corner(end, x, y).to_array(),
+                        material: if face == 2 { under } else { stuff },
+                        normal: normal.normalize_or(Vec3::Y).to_array(),
+                        along,
+                    },
+                );
+                self.add(&corners, &[[0, 1, 2], [1, 3, 2]]);
+            }
+        };
+        bar(top - Vec3::Y * 0.05, tip, 0.07, 0.07, material::STEEL, material::STEEL);
+        bar(tip - out * 0.15, tip + out * 0.55, 0.24, 0.10, material::STEEL, material::LAMP);
     }
 
     /// Kerbs and pavements along the outline of all streets, where it lies on
@@ -703,15 +925,20 @@ pub fn pool_level(fall: &PackedFall) -> f32 {
     fall.top - fall.height + 0.6
 }
 
-/// The cross-section of the barrier between the carriageways of a highway.
+/// The cross-section of the barrier between the carriageways of a highway. The
+/// side that is missing is its bottom.
 const BARRIER: [(Vec2, u32); 6] = [
-    (vec2(-0.34, 0.0), material::CONCRETE),
-    (vec2(0.34, 0.0), material::CONCRETE),
-    (vec2(0.13, 0.30), material::CONCRETE),
-    (vec2(0.09, 0.86), material::CONCRETE),
-    (vec2(-0.09, 0.86), material::CONCRETE),
-    (vec2(-0.13, 0.30), material::CONCRETE),
+    (vec2(0.34, 0.0), material::PALE),
+    (vec2(0.13, 0.30), material::PALE),
+    (vec2(0.09, 0.86), material::PALE),
+    (vec2(-0.09, 0.86), material::PALE),
+    (vec2(-0.13, 0.30), material::PALE),
+    (vec2(-0.34, 0.0), material::PALE),
 ];
+
+/// How far from its beginning a highway has its first street lamp, and how far
+/// apart they stand, in metres.
+pub const LAMPS: Range<f32> = 26.0..36.0;
 
 /// A place along a road with the way to its right.
 struct Frame {
@@ -720,21 +947,22 @@ struct Frame {
     along: f32,
 }
 
+fn frame_at(way: &Way, along: f32) -> Frame {
+    let at = way.course.at(along);
+    let right = right_of(at.ahead);
+    Frame {
+        place: vec3(at.place.x, at.height, at.place.y),
+        right: vec3(right.x, 0.0, right.y),
+        along,
+    }
+}
+
 /// Places along a road, evenly spaced and at most `step` apart.
 fn frames_every(way: &Way, range: Range<f32>, step: f32) -> Vec<Frame> {
     let long = range.end - range.start;
     let count = (long / step).ceil().max(1.0) as usize;
     (0..=count)
-        .map(|index| {
-            let along = range.start + long * index as f32 / count as f32;
-            let at = way.course.at(along);
-            let right = right_of(at.ahead);
-            Frame {
-                place: vec3(at.place.x, at.height, at.place.y),
-                right: vec3(right.x, 0.0, right.y),
-                along,
-            }
-        })
+        .map(|index| frame_at(way, range.start + long * index as f32 / count as f32))
         .collect()
 }
 
@@ -743,17 +971,11 @@ fn frames(way: &Way, range: Range<f32>) -> Vec<Frame> {
     let mut stations = Vec::new();
     let mut along = range.start;
     loop {
-        let at = way.course.at(along);
-        let right = right_of(at.ahead);
-        stations.push(Frame {
-            place: vec3(at.place.x, at.height, at.place.y),
-            right: vec3(right.x, 0.0, right.y),
-            along,
-        });
+        stations.push(frame_at(way, along));
         if along >= range.end {
             return stations;
         }
-        let ahead = way.course.at(along + 1.0);
+        let (at, ahead) = (way.course.at(along), way.course.at(along + 1.0));
         let turn = at.ahead.angle_to(ahead.ahead).abs();
         let step = (0.05 / turn.max(1e-4)).clamp(1.0, 12.0);
         along = (along + step).min(range.end);
@@ -816,7 +1038,7 @@ mod tests {
         ];
         let network = Network::new(&roads, 1024.0);
         let level = HeightField::level(1024.0, 1025);
-        let made = Structures::new(&network, &level);
+        let made = Structures::new(&network, &level, None);
         assert!(!made.parts.is_empty() && made.indices.len().is_multiple_of(3));
         let tops: Vec<Vec2> = made
             .corners
@@ -865,7 +1087,7 @@ mod tests {
         )];
         let network = Network::new(&roads, 1024.0);
         let valley = HeightField::new(1024.0, 1025, (0..1025 * 1025).map(|_| -20.0).collect());
-        let made = Structures::new(&network, &valley);
+        let made = Structures::new(&network, &valley, None);
         let lowest = made
             .corners
             .iter()

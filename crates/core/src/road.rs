@@ -10,7 +10,8 @@ use crate::{Course, Id, Lines, Setting, Unit};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoadKind {
-    /// Two lanes each way, with a barrier between them.
+    /// Two lanes each way, with a barrier between them. A narrow one is a ramp
+    /// instead: two lanes that lead from its first point to its last.
     Highway,
     /// One lane each way, between towns.
     Main,
@@ -102,6 +103,9 @@ pub struct RoadPoint {
 
 impl Road {
     pub const MAX_POINTS: usize = 2000;
+    /// A highway with less than this on either side of its middle is a ramp that
+    /// leads one way, in metres. Matches roads.wgsl.
+    pub const TWO_WAY: f32 = 6.0;
     /// How far it may lie above or below zero, in metres.
     pub const HEIGHTS: std::ops::RangeInclusive<f32> = -1000.0..=4000.0;
 
