@@ -1,0 +1,116 @@
+//! Draws buildings on level ground, to look at them one by one:
+//! `cargo run --release -p studio-render --example buildings -- sheet.png`
+//! shows one of each kind. A kind behind that, such as `compound`, shows several
+//! of it, `--seed 5` begins with another number, `--street` stands closer, at the
+//! height of someone walking by, and `--above` looks down on them.
+
+use std::fs::File;
+use std::io::BufWriter;
+use std::sync::Arc;
+
+use glam::{uvec2, vec2, vec3};
+use studio_core::{Building, BuildingKind, Gpu, Id, Network, Scene, Sun, Terrain};
+use studio_render::{Camera, Renderer, View, World};
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+fn main() {
+    let mut arguments = std::env::args().skip(1);
+    let file = arguments.next().unwrap_or_else(|| "buildings.png".into());
+    let (mut kind, mut seed, mut street, mut above, mut count) = (None, 1, false, false, 6);
+    while let Some(word) = arguments.next() {
+        match word.as_str() {
+            "--seed" => seed = arguments.next().and_then(|it| it.parse().ok()).expect("a number"),
+            "--count" => count = arguments.next().and_then(|it| it.parse().ok()).expect("a number"),
+            "--street" => street = true,
+            "--above" => above = true,
+            name => {
+                let found = serde_name(name);
+                kind = Some(found.unwrap_or_else(|| panic!("there is no kind {name}")));
+            }
+        }
+    }
+    let kinds: Vec<BuildingKind> = match kind {
+        Some(kind) => vec![kind; count],
+        None => BuildingKind::ALL.to_vec(),
+    };
+
+    let gpu = Gpu::open().expect("a GPU");
+    let mut scene = Scene::new(1024.0);
+    scene.clouds = 0.1;
+    scene.sun = Sun { azimuth: 145.0, elevation: 42.0 };
+    let mut shots = Vec::new();
+    for (index, kind) in kinds.into_iter().enumerate() {
+        let place = vec2(-380.0 + 190.0 * (index % 5) as f32, -300.0 + 190.0 * (index / 5) as f32);
+        let mut building = Building::new(kind, place, 180.0, seed + index as u32 * 7919);
+        building.id = Id(1000 + index as u32);
+        shots.push((place, building.width, building.depth));
+        scene.buildings.push(building);
+    }
+    let mut terrain = Terrain::new(&gpu, scene.size, scene.resolution());
+    terrain.build(&gpu, &scene.layers);
+    terrain.heights_now(&gpu);
+    let roads = Arc::new(Network::of(&scene));
+    let world = World {
+        scene: &scene,
+        terrain: &terrain,
+        heights: terrain.heights(),
+        pools: &[],
+        roads: &roads,
+        revision: 0,
+    };
+    let mut renderer = Renderer::new(&gpu, FORMAT);
+    if let Err(problem) = renderer.load(&gpu, &studio_assets::library_folder(), &[]) {
+        println!("without textures: {problem}");
+    }
+    let size = uvec2(960, 640);
+    let across = if shots.len() > 4 { 3 } else { 2 };
+    let rows = shots.len().div_ceil(across);
+    let (width, height) = (size.x as usize * across, size.y as usize * rows);
+    let mut sheet = vec![0_u8; width * height * 3];
+    for (index, (place, wide, deep)) in shots.into_iter().enumerate() {
+        // Their fronts face south.
+        let front = place.y + 0.5 * deep;
+        let (eye, target) = if street {
+            (vec3(place.x - 0.32 * wide, 1.75, front + 0.42 * wide + 3.0), vec3(place.x + 0.1 * wide, 2.4, front - 2.0))
+        } else if above {
+            (vec3(place.x + 0.3 * wide, 1.1 * deep, front + 0.75 * deep), vec3(place.x, 1.0, place.y))
+        } else {
+            (vec3(place.x - 0.85 * wide, 0.42 * deep + 2.0, front + 0.75 * wide + 4.0), vec3(place.x, 2.2, place.y + 0.18 * deep))
+        };
+        let view = View { camera: Camera::looking_at(eye, target), ..Default::default() };
+        let pixels = renderer.photo(&gpu, world, &view, size, 6);
+        let (column, row) = (index % across, index / across);
+        for y in 0..size.y as usize {
+            for x in 0..size.x as usize {
+                let from = (y * size.x as usize + x) * 4;
+                let to = ((row * size.y as usize + y) * width + column * size.x as usize + x) * 3;
+                sheet[to..to + 3].copy_from_slice(&pixels[from..from + 3]);
+            }
+        }
+    }
+    let settled = renderer.settled();
+    println!("{} buildings on {}x{} pixels", settled.lots.len(), width, height);
+    for detail in studio_render::Detail::ALL {
+        let mut triangles: Vec<usize> = settled
+            .squares(detail)
+            .keys()
+            .map(|&square| settled.mesh(detail, square).triangles())
+            .collect();
+        triangles.sort_unstable();
+        println!("{detail:?}: {} triangles in all, {:?} at most", triangles.iter().sum::<usize>(), triangles.last());
+    }
+    let file = File::create(file).expect("the file can be made");
+    let mut encoder = png::Encoder::new(BufWriter::new(file), width as u32, height as u32);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().expect("the file can be written");
+    writer.write_image_data(&sheet).expect("the file can be written");
+}
+
+/// The kind whose label is close to this name.
+fn serde_name(name: &str) -> Option<BuildingKind> {
+    let plain = |text: &str| -> String { text.chars().filter(|it| it.is_alphanumeric()).collect::<String>().to_lowercase() };
+    BuildingKind::ALL
+        .into_iter()
+        .find(|kind| plain(&format!("{kind:?}")) == plain(name))
+}

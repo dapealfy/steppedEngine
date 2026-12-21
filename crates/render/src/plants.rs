@@ -2,6 +2,7 @@
 //! looks, and decides itself what to draw: see grow.wgsl, arrange.wgsl and
 //! plants.wgsl. The processor only says which squares of ground to go through.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bytemuck::{Pod, Zeroable};
@@ -18,6 +19,7 @@ use wgpu::util::DeviceExt;
 use crate::World;
 use crate::frame::{Cascade, SHADOW_SIZE, Volume};
 use crate::roads::Lists;
+use crate::town::Towns;
 
 /// The camera and the nearest three shadow maps. These numbers match growth.wgsl.
 pub const VIEWS: usize = 4;
@@ -124,7 +126,8 @@ struct Instance {
     model: u32,
     tone: f32,
     phase: f32,
-    _pad: f32,
+    /// How far away it ends, as a share of the usual distance, or 0 for never.
+    limit: f32,
 }
 
 #[repr(C)]
@@ -176,6 +179,8 @@ struct Known {
     pools: Option<Vec<Pool>>,
     heights: Option<wgpu::Texture>,
     roads: Option<wgpu::Buffer>,
+    /// Where lots are, and so also which gardens there are.
+    lots: Option<wgpu::Texture>,
 }
 
 pub struct Plants {
@@ -347,6 +352,7 @@ impl Plants {
         let source = concat!(
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
+            include_str!("shaders/clouds.wgsl"),
             include_str!("shaders/light.wgsl"),
             include_str!("shaders/plants.wgsl"),
         );
@@ -455,12 +461,12 @@ impl Plants {
         &mut self,
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
-        (world, roads): (&World<'_>, &Lists),
+        (world, roads, towns): (&World<'_>, &Lists, &Towns),
         eye: Vec3,
         (camera, cascades): (&Volume, &[Cascade]),
         pixels: f32,
     ) {
-        self.follow(gpu, world);
+        self.follow(gpu, world, towns);
         let mut sides = [[Vec4::W; 6]; VIEWS];
         sides[0][..5].copy_from_slice(&camera.sides());
         for (sides, cascade) in sides[1..].iter_mut().zip(cascades) {
@@ -474,7 +480,7 @@ impl Plants {
         queue.write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
         queue.write_buffer(&self.buffers.tiles, 0, bytemuck::cast_slice(&tiles));
 
-        self.prepare_groups(gpu, world.terrain, roads);
+        self.prepare_groups(gpu, world.terrain, roads, towns);
         encoder.clear_buffer(&self.buffers.counters, 0, None);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("grow plants"),
@@ -519,9 +525,15 @@ impl Plants {
     /// About how many of each planting there are in the whole world, at
     /// several hundred thousand places looked up. Expects the frame to know
     /// the world.
-    pub fn census(&mut self, gpu: &Gpu, world: &World<'_>, roads: &Lists) -> Vec<(Id, u64)> {
-        self.follow(gpu, world);
-        self.prepare_groups(gpu, world.terrain, roads);
+    pub fn census(
+        &mut self,
+        gpu: &Gpu,
+        world: &World<'_>,
+        roads: &Lists,
+        towns: &Towns,
+    ) -> Vec<(Id, u64)> {
+        self.follow(gpu, world, towns);
+        self.prepare_groups(gpu, world.terrain, roads, towns);
         let growth = self.growth(world, [[Vec4::W; 6]; VIEWS], 1.0);
         gpu.queue
             .write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
@@ -638,7 +650,7 @@ impl Plants {
     }
 
     /// Brings the buffers up to date with the scene.
-    fn follow(&mut self, gpu: &Gpu, world: &World<'_>) {
+    fn follow(&mut self, gpu: &Gpu, world: &World<'_>, towns: &Towns) {
         let scene = world.scene;
         let spacing = world.terrain.spacing();
         let current = (&self.known.plantings, self.known.sea, self.known.spacing);
@@ -647,14 +659,20 @@ impl Plants {
             (self.known.sea, self.known.spacing) = (scene.sea, spacing);
             self.follow_plantings(gpu, scene);
         }
+        let other_lots = self.known.lots.as_ref() != Some(&towns.map);
+        if other_lots {
+            self.known.lots = Some(towns.map.clone());
+            self.maps = None;
+            self.covered = false;
+        }
         let current = (&self.known.objects, self.known.ground);
-        if current != (&scene.objects, world.revision) {
+        if other_lots || current != (&scene.objects, world.revision) {
             self.known.objects.clone_from(&scene.objects);
             if self.known.ground != world.revision {
                 self.known.ground = world.revision;
                 self.covered = false;
             }
-            self.follow_objects(gpu, scene, world.heights);
+            self.follow_objects(gpu, scene, world.heights, towns);
         }
         if self.known.pools.as_deref() != Some(world.pools) {
             self.known.pools = Some(world.pools.to_vec());
@@ -787,7 +805,7 @@ impl Plants {
         }
     }
 
-    fn follow_objects(&mut self, gpu: &Gpu, scene: &Scene, heights: &HeightField) {
+    fn follow_objects(&mut self, gpu: &Gpu, scene: &Scene, heights: &HeightField, towns: &Towns) {
         let mut instances = Vec::with_capacity(scene.objects.len());
         for object in &scene.objects {
             let forms = self.models.forms.iter().enumerate();
@@ -808,7 +826,26 @@ impl Plants {
                 model: chosen as u32,
                 tone: 0.5,
                 phase: (place.x * 0.13 + place.y * 0.29).rem_euclid(1.0),
-                _pad: 0.0,
+                limit: 0.0,
+            });
+        }
+        // What people have planted in their gardens.
+        let mut known: HashMap<&str, Vec<u32>> = HashMap::new();
+        for (form, index) in self.models.forms.iter().zip(0..) {
+            known.entry(form.asset.as_str()).or_default().push(index);
+        }
+        for plant in towns.gardens() {
+            let Some(forms) = known.get(plant.asset) else {
+                continue;
+            };
+            instances.push(Instance {
+                position: plant.place,
+                scale: plant.scale,
+                turn: Quat::from_rotation_y(plant.turn).to_array(),
+                model: forms[plant.form as usize % forms.len()],
+                tone: (plant.form as f32 * 0.618).fract(),
+                phase: (plant.place.x * 0.13 + plant.place.z * 0.29).rem_euclid(1.0),
+                limit: 0.8,
             });
         }
         self.objects = instances.len() as u32;
@@ -877,7 +914,7 @@ impl Plants {
         tiles
     }
 
-    fn prepare_groups(&mut self, gpu: &Gpu, terrain: &Terrain, roads: &Lists) {
+    fn prepare_groups(&mut self, gpu: &Gpu, terrain: &Terrain, roads: &Lists, towns: &Towns) {
         let device = &gpu.device;
         let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
         if self.known.heights.as_ref() != Some(terrain.height_map()) {
@@ -906,6 +943,7 @@ impl Plants {
                     roads.tiles.as_entire_binding(),
                     roads.falls.as_entire_binding(),
                     TextureView(&erosion),
+                    TextureView(&view(&towns.map)),
                 ],
             ));
         }
@@ -972,7 +1010,7 @@ fn reach(form: &Form) -> f32 {
 
 /// The side of a shadow map's view that faces the sun. What stands further
 /// that way throws its shadow somewhere else, unless it is a mountain.
-fn sunward(cascade: &Cascade) -> Vec4 {
+pub fn sunward(cascade: &Cascade) -> Vec4 {
     /// How long the shadows of plants get, in metres.
     const LONGEST: f32 = 180.0;
     let radius = 0.5 * cascade.texel * SHADOW_SIZE as f32;
@@ -1359,6 +1397,7 @@ impl Passes {
                 buffer(6, read),
                 buffer(7, read),
                 texture(8, true, D2),
+                texture(9, true, D2),
             ],
         );
         let rules_layout = layout(

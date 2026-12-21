@@ -2,7 +2,9 @@
 //! to hold it up. Good for comparing changes:
 //! `cargo run --release -p studio-render --example frame_timing`
 //! Behind `--`, `island` measures the large world, and parts of names after that
-//! leave only those plantings: `island Grass`, or `island -` for none.
+//! leave only those plantings: `island Grass`, or `island -` for none. `city`
+//! goes through the streets of the island's city instead, and `city empty` does
+//! the same without its houses.
 
 use std::sync::Arc;
 
@@ -15,13 +17,18 @@ const FRAMES: usize = 240;
 fn main() {
     let gpu = Gpu::open().expect("a GPU");
     // "island" as an argument measures the large world.
-    let mut scene = match std::env::args().nth(1).as_deref() {
-        Some("island") => Scene::island(),
+    let which = std::env::args().nth(1).unwrap_or_default();
+    let city = which == "city";
+    let mut scene = match which.as_str() {
+        "island" | "city" => Scene::island(),
         _ => Scene::valley(),
     };
     // Further arguments leave only the plantings whose names contain one of them.
     let only: Vec<String> = std::env::args().skip(2).collect();
-    if !only.is_empty() {
+    if city && !only.is_empty() {
+        scene.towns.clear();
+        scene.roads.iter_mut().for_each(|road| road.lines = studio_core::Lines::None);
+    } else if !only.is_empty() {
         let named = |name: &str| only.iter().any(|part| name.contains(part.as_str()));
         scene.plantings.retain(|planting| named(&planting.name));
     }
@@ -45,6 +52,48 @@ fn main() {
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
     if let Err(problem) = renderer.load(&gpu, &studio_assets::library_folder(), &[]) {
         println!("without textures: {problem}");
+    }
+
+    if city {
+        // Along the main street at the height of a driver, and above the roofs.
+        let street = scene.roads.iter().find(|road| road.name == "Jalan Sudirman");
+        let course = street.expect("the city has a main street").course();
+        for (name, height, look) in [("driving", 1.6, 0.0), ("roofs", 35.0, -0.25), ("high", 220.0, -0.6)] {
+            let mut slowest = (0.0_f32, 0.0);
+            const STOPS: usize = 80;
+            let mut times: Vec<f32> = (0..STOPS)
+                .filter_map(|frame| {
+                    let along = course.length * (0.04 + 0.9 * frame as f32 / STOPS as f32);
+                    let at = course.at(along);
+                    let eye = vec3(at.place.x, at.height + height, at.place.y);
+                    let ahead = vec3(at.ahead.x, look, at.ahead.y);
+                    let view = View {
+                        camera: Camera::looking_at(eye, eye + ahead * 100.0),
+                        settled: true,
+                        ..Default::default()
+                    };
+                    let taken = time(&gpu, &mut renderer, world, &view, uvec2(1120, 818))?;
+                    if taken > slowest.0 {
+                        slowest = (taken, along);
+                    }
+                    Some(taken)
+                })
+                .collect();
+            times.sort_by(f32::total_cmp);
+            let at = |share: f32| times[((times.len() - 1) as f32 * share) as usize];
+            println!(
+                "{name:<8} {:>5.2} ms in the middle, {:>5.2} ms for the slowest tenth, {:>5.2} at worst, {:.0} m along",
+                at(0.5), at(0.9), slowest.0, slowest.1
+            );
+        }
+        let settled = renderer.settled();
+        println!("{} lots, {} poles, {} cables", settled.lots.len(), settled.poles.len(), settled.cables.len());
+        let mut plants = std::collections::BTreeMap::new();
+        for plant in settled.facts.iter().flat_map(|it| &it.plants) {
+            *plants.entry(plant.asset).or_insert(0) += 1;
+        }
+        println!("in gardens: {plants:?}");
+        return;
     }
 
     // Once around the world: close to the ground, and from high above it.

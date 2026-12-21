@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/assets", "crates/render", "crates/mcp", "crates/app"]
+members = ["crates/core", "crates/assets", "crates/town", "crates/render", "crates/mcp", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 studio-core = { path = "crates/core" }
 studio-assets = { path = "crates/assets" }
+studio-town = { path = "crates/town" }
 studio-render = { path = "crates/render" }
 studio-mcp = { path = "crates/mcp" }
 

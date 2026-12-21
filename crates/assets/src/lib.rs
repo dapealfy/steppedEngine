@@ -14,6 +14,7 @@ mod paint;
 pub mod plants;
 pub mod sheet;
 pub mod simplify;
+pub mod town;
 
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,11 @@ pub fn library_folder() -> PathBuf {
 /// Where downloads lie, before they are prepared.
 pub fn downloads() -> PathBuf {
     repository().join("downloads")
+}
+
+/// Where the pictures of signs lie, which are part of the repository.
+pub fn drawings() -> PathBuf {
+    repository().join("town")
 }
 
 fn repository() -> PathBuf {

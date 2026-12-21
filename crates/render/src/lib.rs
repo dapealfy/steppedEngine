@@ -12,6 +12,7 @@ mod sky;
 mod structures;
 mod surfaces;
 mod timer;
+mod town;
 mod water;
 
 use std::path::{Path, PathBuf};
@@ -26,12 +27,14 @@ use plants::{Plants, Targets};
 use roads::Roads;
 use sky::Sky;
 use structures::Built;
+use town::Towns;
 use water::Water;
 
 pub use camera::Camera;
 pub use plants::{Portrait, turn};
 pub use studio_assets::library::Form;
 pub use timer::GpuTimer;
+pub use studio_town::{Detail, Lot, Manner, Settled};
 
 /// Light is added up in linear HDR and turned into display colours at the very end.
 const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -39,6 +42,8 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Samples per pixel along edges. Apple's GPUs resolve these on the chip,
 /// without keeping them in memory.
 const SAMPLES: u32 = 4;
+/// The tangent of half the angle of a normal lens.
+const NORMAL_LENS: f32 = 0.414;
 
 /// How to look at a scene.
 #[derive(Clone, Copy, Debug, Default)]
@@ -97,6 +102,7 @@ pub struct Renderer {
     plants: Plants,
     roads: Roads,
     built: Built,
+    towns: Towns,
     water: Water,
     /// Stands where the light does not belong, in shadow passes.
     nothing: wgpu::BindGroup,
@@ -234,6 +240,7 @@ impl Renderer {
             concat!(
                 include_str!("shaders/frame.wgsl"),
                 include_str!("shaders/atmosphere.wgsl"),
+                include_str!("shaders/clouds.wgsl"),
                 include_str!("shaders/light.wgsl"),
                 include_str!("shaders/sky.wgsl"),
             ),
@@ -264,18 +271,15 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let plants = Plants::new(
-            gpu,
-            &frame,
-            plants_layout,
-            &Targets {
-                scene: &scene_layout,
-                shadow: &shadow_layout,
-                light: LIGHT_FORMAT,
-                depth: DEPTH_FORMAT,
-                samples: SAMPLES,
-            },
-        );
+        let targets = Targets {
+            scene: &scene_layout,
+            shadow: &shadow_layout,
+            light: LIGHT_FORMAT,
+            depth: DEPTH_FORMAT,
+            samples: SAMPLES,
+        };
+        let plants = Plants::new(gpu, &frame, plants_layout, &targets);
+        let towns = Towns::new(gpu, &targets);
         Self {
             output_format,
             nothing: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -284,6 +288,7 @@ impl Renderer {
                 entries: &[],
             }),
             plants,
+            towns,
             roads: Roads::new(gpu),
             built: Built::new(
                 gpu,
@@ -327,6 +332,7 @@ impl Renderer {
         library: &Path,
         project: &[(String, PathBuf)],
     ) -> Result<(), String> {
+        self.towns.load(gpu, library)?;
         self.ground.load(gpu, library)?;
         self.plants.load(gpu, library, project)
     }
@@ -352,7 +358,19 @@ impl Renderer {
         gpu.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
         self.roads.follow(gpu, world.roads);
-        self.plants.census(gpu, &world, &self.roads.lists)
+        self.plants
+            .census(gpu, &world, &self.roads.lists, &self.towns)
+    }
+
+    /// The buildings, poles and cables of the scene drawn last, as far as they
+    /// are known.
+    pub fn settled(&self) -> &Arc<Settled> {
+        self.towns.settled()
+    }
+
+    /// Whether parts of a town are still being built.
+    pub fn is_building(&self) -> bool {
+        self.towns.is_busy()
     }
 
     /// The forms of every plant, rock and model that was loaded.
@@ -406,6 +424,10 @@ impl Renderer {
         self.built
             .follow(gpu, world.roads, heights, world.revision, view.settled);
         self.water.upload(gpu, world.pools);
+        // Through a long lens everything is closer.
+        let zoom = (NORMAL_LENS / half_height).max(1.0);
+        self.towns
+            .follow(gpu, &world, camera.eye, zoom, view.settled);
 
         let uniforms = FrameUniforms {
             view_projection,
@@ -448,7 +470,7 @@ impl Renderer {
         self.plants.grow(
             gpu,
             encoder,
-            (&world, &self.roads.lists),
+            (&world, &self.roads.lists, &self.towns),
             camera.eye,
             volumes,
             pixels,
@@ -457,7 +479,7 @@ impl Renderer {
         self.splat
             .follow(gpu, encoder, &world, self.plants.cover());
         self.ground
-            .show(gpu, world.terrain, &self.roads.lists, &self.splat);
+            .show(gpu, world.terrain, &self.roads.lists, &self.splat, &self.towns);
         for (index, (map, batch)) in self.shadow_maps.iter().zip(&batches[1..]).enumerate() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadows"),
@@ -478,6 +500,8 @@ impl Renderer {
             let seen = Volume::new(cascades[index].matrix);
             self.built
                 .draw_shadow(&mut pass, camera.eye, &seen, index as u32);
+            self.towns
+                .draw_shadow(&mut pass, &cascades[index], index as u32);
             self.plants.draw_shadow(&mut pass, index);
         }
 
@@ -508,11 +532,14 @@ impl Renderer {
         pass.set_bind_group(3, self.plants.group(), &[]);
         self.ground.draw(&mut pass, &batches[0]);
         self.built.draw(&mut pass, camera.eye, &visible);
+        self.towns.draw(&mut pass, &visible);
         self.plants.draw(&mut pass);
         self.water.draw(&mut pass, world.scene.sea.is_some());
         self.built.draw_water(&mut pass);
         pass.set_pipeline(&self.sky_pipeline);
         pass.draw(0..3, 0..1);
+        self.towns
+            .draw_cables(&mut pass, camera.eye, zoom, &visible);
         drop(pass);
         let shown = if view.shown == UVec2::ZERO {
             size
@@ -685,9 +712,11 @@ impl Renderer {
         size: UVec2,
         frames: u32,
     ) -> Vec<u8> {
+        // A picture shows everything as it is, in every frame that goes into it.
         let view = View {
             shown: size,
             blended: frames > 1,
+            settled: true,
             ..*view
         };
         // The history begins anew with these frames.
@@ -710,12 +739,7 @@ impl Renderer {
         );
         let target = texture.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        // A picture shows everything as it is.
-        let view = View {
-            settled: true,
-            ..*view
-        };
-        self.draw(gpu, &mut encoder, world, &view, size, None);
+        self.draw(gpu, &mut encoder, world, view, size, None);
         self.show(&mut encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("picture"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -813,6 +837,7 @@ fn light_group(
                 6,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
             ),
+            texture_entry(7, stage, true),
         ],
     });
     let shadow_view = shadows.create_view(&wgpu::TextureViewDescriptor {
@@ -835,6 +860,7 @@ fn light_group(
         sky.light.as_entire_binding(),
         TextureView(&shadow_view),
         Sampler(&shadow_sampler),
+        TextureView(&sky.clouds),
     ];
     let entries: Vec<_> = resources
         .into_iter()

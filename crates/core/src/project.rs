@@ -12,13 +12,13 @@ use std::{error, fmt};
 use serde_json::{Value, json};
 
 use crate::command::check_scene;
-use crate::{LayerKind, MaskBy, Picture, Raster, Scene, Tile};
+use crate::{LayerKind, Lines, MaskBy, Picture, Raster, Scene, Tile};
 
 const SCENE: &str = "scene.json";
 const MAPS: &str = "maps";
 const MODELS: &str = "models";
 /// Goes up when older versions of the app can't read what this one writes.
-const FORMAT: u64 = 5;
+const FORMAT: u64 = 6;
 /// As many samples a side as the largest world has.
 const MAX_SIDE: usize = 4097;
 /// How a file with a painted map begins.
@@ -154,7 +154,7 @@ pub fn load(folder: &Path) -> Result<Scene, ProjectError> {
     let whole: Value = serde_json::from_str(&text).map_err(|error| broken(error.to_string()))?;
     let format = match whole["format"].as_u64() {
         // The first format had no plants, the second no roads, the third no
-        // rivers, the fourth no materials.
+        // rivers, the fourth no materials, the fifth no towns.
         Some(format @ 1..=FORMAT) => format,
         Some(later) if later > FORMAT => return Err(ProjectError::TooNew),
         _ => return Err(broken("it does not say which format it has".into())),
@@ -215,6 +215,11 @@ pub fn load(folder: &Path) -> Result<Scene, ProjectError> {
         // Its ground was made of the materials that its climate brought.
         scene.last_id = scene.last_id.max(scene.highest_id());
         scene.cover(scene.sea.is_some());
+    }
+    if format < 6 {
+        for road in &mut scene.roads {
+            road.lines = Lines::usual(road.kind);
+        }
     }
     let models = folder.join(MODELS);
     for import in &mut scene.imports {

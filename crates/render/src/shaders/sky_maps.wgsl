@@ -39,6 +39,15 @@ fn fill_transmittance(@builtin(global_invocation_id) id: vec3u) {
     textureStore(flat_map, id.xy, vec4f(exp(-depth), 1.0));
 }
 
+// How thick the clouds are between the sun and every place at sea level.
+@compute @workgroup_size(8, 8)
+fn fill_clouds(@builtin(global_invocation_id) id: vec3u) {
+    let uv = (vec2f(id.xy) + 0.5) / vec2f(textureDimensions(flat_map));
+    let below = (uv - 0.5) * cloud_map_side();
+    let up = CLOUD_BASE / max(frame.sun.y, 0.02);
+    textureStore(flat_map, id.xy, vec4f(cloud_cover(below + frame.sun.xz * up)));
+}
+
 const BOUNCED_SIZE = 32.0;
 
 // Light that has scattered more than once, the same from every side.

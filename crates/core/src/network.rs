@@ -8,7 +8,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, vec2};
 
-use crate::{Course, Id, Piece, River, Road, RoadKind, Scene, Station, Waterfall};
+use crate::{Course, Id, Lines, Piece, River, Road, RoadKind, Scene, Station, Waterfall};
 
 /// One piece of a road for the GPU. Matches `Piece` in pieces.wgsl.
 #[repr(C)]
@@ -131,6 +131,8 @@ pub struct Way {
     pub bridges: Vec<Range<f32>>,
     /// Water, not a road.
     pub river: bool,
+    /// Poles and cables beside it.
+    pub lines: Lines,
 }
 
 impl Way {
@@ -260,6 +262,7 @@ impl Network {
             course,
             bridges,
             river: false,
+            lines: road.lines,
         };
         for (index, piece) in way.course.pieces.iter().enumerate() {
             let course = &way.course;
@@ -340,6 +343,7 @@ impl Network {
             marks: self.marks.len() - 1..self.marks.len(),
             bridges: Vec::new(),
             river: true,
+            lines: Lines::None,
         });
     }
 
@@ -362,6 +366,20 @@ impl Network {
             }
         }
         best
+    }
+
+    /// Whether a river flows within so many metres of a place, up to
+    /// [`Self::NEAR_REACH`].
+    pub fn river_within(&self, place: Vec2, metres: f32) -> bool {
+        self.around(place).iter().any(|&index| {
+            let packed = &self.pieces[index as usize];
+            if packed.flags & PackedPiece::RIVER == 0 {
+                return false;
+            }
+            let way = &self.ways[packed.way as usize];
+            let piece = &way.course.pieces[index as usize - way.pieces.start];
+            reach(piece, packed, place).is_some_and(|it| it.0 < metres)
+        })
     }
 
     /// Sorts the pieces into squares, by how far around themselves they matter.

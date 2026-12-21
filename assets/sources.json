@@ -33,5 +33,19 @@
   {"id": "asphalt_pit_lane", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
   {"id": "road_damaged", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
   {"id": "concrete_pavers", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
-  {"id": "dirty_concrete", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]}
+  {"id": "dirty_concrete", "kind": "texture", "resolution": "2k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "roof_09", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "roof_tiles", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "thatch_roof_angled", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "red_brick", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "worn_mossy_plasterwall", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "painted_plaster_wall", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "volcanic_rock_tiles", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "stone_tile_wall", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "worn_corrugated_iron", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "painted_metal_shutter", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "wood_planks", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "terracotta_floor_tiles", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "bamboo_wall_02", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]},
+  {"id": "concrete_pavement", "kind": "texture", "resolution": "1k", "maps": ["Diffuse", "nor_gl", "arm", "Displacement"]}
 ]

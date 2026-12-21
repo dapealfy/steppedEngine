@@ -35,6 +35,7 @@ impl Water {
         let source = concat!(
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
+            include_str!("shaders/clouds.wgsl"),
             include_str!("shaders/light.wgsl"),
             include_str!("shaders/noise.wgsl"),
             include_str!("shaders/water.wgsl"),

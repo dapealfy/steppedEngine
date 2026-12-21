@@ -15,6 +15,8 @@ struct Light {
 @group(2) @binding(4) var<uniform> light: Light;
 @group(2) @binding(5) var shadow_maps: texture_depth_2d_array;
 @group(2) @binding(6) var shadow_sampler: sampler_comparison;
+// How thick the clouds are in front of the sun, seen from sea level.
+@group(2) @binding(7) var cloud_map: texture_2d<f32>;
 
 // What the sky sheds on a matt surface that faces `n`.
 fn skylight(n: vec3f) -> vec3f {
@@ -135,58 +137,16 @@ fn through_air(colour: vec3f, screen: vec2f, metres: f32) -> vec3f {
     return colour * mix(1.0, air.a, near) + air.rgb * near;
 }
 
-// Clouds: one layer high above the ground, which drifts with the wind. They
-// are drawn in the sky, and their shadows fall on everything.
-
-const CLOUD_BASE = 1500.0;
-
-fn cloud_hash(cell: vec2i) -> f32 {
-    var v = bitcast<vec2u>(cell) * 1664525u + 1013904223u;
-    v.x += v.y * 1664525u;
-    v.y += v.x * 1664525u;
-    v ^= v >> vec2u(16u);
-    v.x += v.y * 1664525u;
-    return f32(v.x ^ (v.x >> 16u)) / 4294967296.0;
-}
-
-fn cloud_noise(p: vec2f) -> f32 {
-    let cell = vec2i(floor(p));
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = cloud_hash(cell);
-    let b = cloud_hash(cell + vec2i(1, 0));
-    let c = cloud_hash(cell + vec2i(0, 1));
-    let d = cloud_hash(cell + vec2i(1, 1));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-// How thick the clouds are above a place, from 0 to 1.
-fn cloud_cover(p: vec2f) -> f32 {
-    let coverage = frame.clouds.x;
-    if coverage <= 0.0 {
-        return 0.0;
-    }
-    let drift = p + vec2f(frame.time * 6.0, frame.time * 2.0);
-    let warp = vec2f(cloud_noise(drift / 4200.0), cloud_noise(drift / 4200.0 + 31.7)) * 1400.0;
-    let q = drift + warp;
-    var sum = 0.0;
-    var amplitude = 0.5;
-    var size = 2600.0;
-    for (var i = 0; i < 5; i++) {
-        sum += amplitude * cloud_noise(q / size + f32(i) * 17.3);
-        amplitude *= 0.5;
-        size *= 0.47;
-    }
-    // More of the sky covered means thinner gaps.
-    let threshold = mix(0.72, 0.36, coverage);
-    return smoothstep(threshold, threshold + 0.16, sum);
-}
-
-// How much of the sun the clouds let through at a place.
+// How much of the sun the clouds let through at a place. It comes from a map of
+// the ground below them, and only far outside the world is it worked out anew.
 fn cloud_shadow(world: vec3f) -> f32 {
     if frame.clouds.x <= 0.0 || frame.sun.y <= 0.02 {
         return 1.0;
     }
-    let up = max(CLOUD_BASE - world.y, 0.0) / frame.sun.y;
-    return 1.0 - 0.72 * cloud_cover(world.xz + frame.sun.xz * up);
+    let below = world.xz - frame.sun.xz * (world.y / frame.sun.y);
+    let at = below / cloud_map_side() + 0.5;
+    if all(abs(at - 0.5) < vec2f(0.498)) {
+        return 1.0 - 0.72 * textureSampleLevel(cloud_map, smooth_sampler, at, 0.0).r;
+    }
+    return 1.0 - 0.72 * cloud_cover(below + frame.sun.xz * (CLOUD_BASE / frame.sun.y));
 }

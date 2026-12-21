@@ -22,6 +22,7 @@ mod scene;
 pub mod sites;
 pub mod structures;
 mod terrain;
+mod town;
 mod water;
 
 pub use brush::{Stamp, Stroke, Touch};
@@ -42,4 +43,5 @@ pub use readback::{half_to_float, read_layer, read_texture};
 pub use road::{Road, RoadKind, RoadPoint};
 pub use scene::{Scene, Sun};
 pub use terrain::{Atlas, EROSION_FACTOR, EROSION_FORMAT, HeightField, PIECES, Terrain};
+pub use town::{Building, BuildingKind, Lines, Town};
 pub use water::{River, RiverPoint, Waterfall};

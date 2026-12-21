@@ -50,6 +50,7 @@ impl Built {
         let source = concat!(
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
+            include_str!("shaders/clouds.wgsl"),
             include_str!("shaders/light.wgsl"),
             include_str!("shaders/noise.wgsl"),
             include_str!("../../core/src/terrain/pieces.wgsl"),
@@ -117,6 +118,7 @@ impl Built {
         let water = concat!(
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
+            include_str!("shaders/clouds.wgsl"),
             include_str!("shaders/light.wgsl"),
             include_str!("shaders/noise.wgsl"),
             include_str!("../../core/src/terrain/pieces.wgsl"),

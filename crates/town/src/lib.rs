@@ -1,0 +1,265 @@
+//! Towns: where houses, shops and temples stand along the streets of a scene,
+//! what each of them looks like, and the poles and cables between them. All of
+//! it follows from the scene, so none of it is stored.
+
+mod carving;
+mod dice;
+mod home;
+mod layout;
+mod lines;
+pub mod mesh;
+mod parts;
+mod roof;
+mod shop;
+mod style;
+mod temple;
+
+use std::collections::HashMap;
+
+use glam::{Vec2, Vec3, vec2, vec3};
+use studio_core::{BuildingKind, HeightField, Network, Pool, Scene};
+
+pub use layout::{Lot, Manner, setback, town_at};
+pub use lines::{Cable, CableKind, Pole, PoleKind};
+pub use mesh::{Corner, Detail, Facts, Mesh, Plant};
+
+use layout::Land;
+use mesh::Kit;
+
+/// Something that belongs into the mesh of a square.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Thing {
+    Lot(u32),
+    Pole(u32),
+}
+
+/// A square of the world, and what stands in it.
+#[derive(Clone, Debug, Default)]
+pub struct Square {
+    things: Vec<Thing>,
+    /// A box around all of it.
+    pub low: Vec3,
+    pub high: Vec3,
+}
+
+/// Everything that was built in a scene.
+#[derive(Clone, Debug, Default)]
+pub struct Settled {
+    pub lots: Vec<Lot>,
+    /// What is known about the building on each lot.
+    pub facts: Vec<Facts>,
+    pub poles: Vec<Pole>,
+    pub cables: Vec<Cable>,
+    /// For each level of detail, the squares that hold something.
+    squares: [HashMap<(i32, i32), Square>; 4],
+}
+
+impl Settled {
+    /// Side of the squares that are built in one piece, in metres: small ones for
+    /// what is close, large ones for what is far away.
+    pub fn side(detail: Detail) -> f32 {
+        match detail {
+            Detail::Near => 32.0,
+            Detail::Middle => 64.0,
+            Detail::Far => 128.0,
+            Detail::Distant => 256.0,
+        }
+    }
+
+    /// Settles the towns of a scene on its finished ground.
+    pub fn new(scene: &Scene, network: &Network, heights: &HeightField, pools: &[Pool]) -> Self {
+        let wanted = scene.towns.iter().any(|it| it.visible) || !scene.buildings.is_empty();
+        let lined = network.ways.iter().any(|it| it.lines != studio_core::Lines::None);
+        if !wanted && !lined {
+            return Self::default();
+        }
+        let land = Land {
+            network,
+            heights,
+            sea: scene.sea,
+            pools,
+            summit: Land::summit_of(heights),
+        };
+        let taken = layout::lots(scene, &land);
+        let facts = facts(&taken.lots);
+        let made = lines::lines(scene, &land, &taken, &facts);
+        let mut settled = Self {
+            lots: taken.lots,
+            facts,
+            poles: made.poles,
+            cables: made.cables,
+            squares: Default::default(),
+        };
+        settled.sort();
+        settled
+    }
+
+    /// Single buildings on level ground, to look at them.
+    pub fn of_lots(lots: Vec<Lot>) -> Self {
+        let mut settled = Self {
+            facts: facts(&lots),
+            lots,
+            ..Self::default()
+        };
+        settled.sort();
+        settled
+    }
+
+    fn sort(&mut self) {
+        let mut all: Vec<(Vec2, Thing, Vec3, Vec3)> = Vec::new();
+        for (index, lot) in self.lots.iter().enumerate() {
+            let reach = vec2(lot.width, lot.depth).length() * 0.5 + 1.5;
+            let middle = lot.middle();
+            let tall = match lot.kind {
+                BuildingKind::Temple => 24.0,
+                BuildingKind::Office | BuildingKind::Hall => 24.0,
+                _ => 19.0,
+            };
+            all.push((
+                middle,
+                Thing::Lot(index as u32),
+                vec3(middle.x - reach, lot.low - 1.0, middle.y - reach),
+                vec3(middle.x + reach, lot.level + tall, middle.y + reach),
+            ));
+        }
+        for (index, pole) in self.poles.iter().enumerate() {
+            let place = vec2(pole.foot.x, pole.foot.z);
+            all.push((
+                place,
+                Thing::Pole(index as u32),
+                pole.foot - vec3(3.0, 0.5, 3.0),
+                pole.foot + vec3(3.0, pole.tall + 1.0, 3.0),
+            ));
+        }
+        for (squares, detail) in self.squares.iter_mut().zip(Detail::ALL) {
+            squares.clear();
+            for (place, thing, low, high) in &all {
+                let cell = (*place / Self::side(detail)).floor().as_ivec2();
+                let square = squares.entry((cell.x, cell.y)).or_insert_with(|| Square {
+                    things: Vec::new(),
+                    low: Vec3::MAX,
+                    high: Vec3::MIN,
+                });
+                square.things.push(*thing);
+                square.low = square.low.min(*low);
+                square.high = square.high.max(*high);
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lots.is_empty() && self.poles.is_empty()
+    }
+
+    pub fn squares(&self, detail: Detail) -> &HashMap<(i32, i32), Square> {
+        &self.squares[detail as usize]
+    }
+
+    /// Builds everything in a square, as finely as asked.
+    pub fn mesh(&self, detail: Detail, square: (i32, i32)) -> Mesh {
+        let mut mesh = Mesh::default();
+        if let Some(square) = self.squares(detail).get(&square) {
+            for thing in &square.things {
+                match *thing {
+                    Thing::Lot(index) => build(&mut mesh, detail, &self.lots[index as usize]),
+                    Thing::Pole(index) => raise(&mut mesh, detail, &self.poles[index as usize]),
+                }
+            }
+        }
+        mesh.facts = Facts::default();
+        mesh
+    }
+
+    /// How far every place is from the nearest lot, and how much of a city it is
+    /// there, for plants and for the ground. Two bytes for each of `side` by
+    /// `side` places in a world `size` metres wide.
+    pub fn map(&self, size: f32, side: usize) -> Vec<[u8; 2]> {
+        let mut map = vec![[u8::MAX, 0]; side * side];
+        let spacing = size / side as f32;
+        let corner = -0.5 * size;
+        for lot in &self.lots {
+            let corners = lot.corners();
+            let low = corners.into_iter().fold(Vec2::MAX, Vec2::min) - Self::FURTHEST;
+            let high = corners.into_iter().fold(Vec2::MIN, Vec2::max) + Self::FURTHEST;
+            let cell = |metres: f32| ((metres - corner) / spacing).floor().clamp(0.0, side as f32 - 1.0) as usize;
+            for z in cell(low.y)..=cell(high.y) {
+                for x in cell(low.x)..=cell(high.x) {
+                    let place = (vec2(x as f32, z as f32) + 0.5) * spacing + corner;
+                    let distance = lot.distance(place);
+                    let share = (distance - Self::NEAREST) / (Self::FURTHEST - Self::NEAREST);
+                    let byte = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let here = &mut map[z * side + x];
+                    if byte < here[0] {
+                        *here = [byte, (lot.manner.urban * 255.0) as u8];
+                    }
+                }
+            }
+        }
+        map
+    }
+
+    /// The distances that the first and the last value of the map stand for.
+    pub const NEAREST: f32 = -4.0;
+    pub const FURTHEST: f32 = 8.0;
+}
+
+/// Builds every building once, as coarsely as possible, for what others need to
+/// know about it.
+fn facts(lots: &[Lot]) -> Vec<Facts> {
+    let workers = std::thread::available_parallelism().map_or(4, |it| it.get()).min(6);
+    let share = lots.len().div_ceil(workers).max(1);
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = lots
+            .chunks(share)
+            .map(|lots| {
+                scope.spawn(move || {
+                    let mut mesh = Mesh::default();
+                    let each = lots.iter().map(|lot| {
+                        mesh.corners.clear();
+                        mesh.indices.clear();
+                        mesh.small.clear();
+                        build(&mut mesh, Detail::Distant, lot);
+                        std::mem::take(&mut mesh.facts)
+                    });
+                    each.collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .flat_map(|job| job.join().expect("buildings can be built"))
+            .collect()
+    })
+}
+
+/// Builds what stands on a lot.
+pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
+    let origin = vec3(lot.front.x, lot.level, lot.front.y);
+    let mut kit = Kit::new(mesh, detail, origin, lot.into);
+    match lot.kind {
+        BuildingKind::Compound => home::compound(&mut kit, lot),
+        BuildingKind::House => home::house(&mut kit, lot),
+        BuildingKind::Villa => home::villa(&mut kit, lot),
+        BuildingKind::Cottage => home::cottage(&mut kit, lot),
+        BuildingKind::Shophouses => shop::shophouses(&mut kit, lot),
+        BuildingKind::Warung => shop::warung(&mut kit, lot),
+        BuildingKind::MiniMart => shop::mini_mart(&mut kit, lot),
+        BuildingKind::Guesthouse => shop::guesthouse(&mut kit, lot),
+        BuildingKind::Office => shop::office(&mut kit, lot),
+        BuildingKind::Cafe => shop::cafe(&mut kit, lot),
+        BuildingKind::Temple => temple::temple(&mut kit, lot),
+        BuildingKind::Hall => temple::hall(&mut kit, lot),
+        BuildingKind::TollGate => temple::toll_gate(&mut kit, lot),
+    }
+}
+
+fn raise(mesh: &mut Mesh, detail: Detail, pole: &Pole) {
+    // Poles are thin, and still they are what one sees above the roofs.
+    let detail = match detail {
+        Detail::Distant => return,
+        Detail::Far => Detail::Far,
+        other => other,
+    };
+    // A kit whose axes are those of the world.
+    let mut kit = Kit::new(mesh, detail, pole.foot, vec2(0.0, 1.0));
+    kit.facing(-1.0).pole(pole);
+}

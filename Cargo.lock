@@ -2734,7 +2734,17 @@ dependencies = [
  "png",
  "studio-assets",
  "studio-core",
+ "studio-town",
  "wgpu",
+]
+
+[[package]]
+name = "studio-town"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "studio-core",
 ]
 
 [[package]]

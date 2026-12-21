@@ -4,7 +4,7 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-use crate::{Course, Id, Setting, Unit};
+use crate::{Course, Id, Lines, Setting, Unit};
 
 /// What a road is for. Its markings and its edges follow from that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -84,6 +84,9 @@ pub struct Road {
     pub width: f32,
     /// From 0 for fresh asphalt to 1 for a road that is falling apart.
     pub wear: f32,
+    /// Poles and cables beside it.
+    #[serde(default)]
+    pub lines: Lines,
     pub points: Vec<RoadPoint>,
 }
 
@@ -116,6 +119,7 @@ impl Road {
                 RoadKind::Street => 0.4,
                 RoadKind::Lane => 0.75,
             },
+            lines: Lines::usual(kind),
             points,
         }
     }

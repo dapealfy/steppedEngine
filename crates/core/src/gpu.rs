@@ -22,10 +22,14 @@ impl Gpu {
             | wgpu::Features::TEXTURE_COMPRESSION_BC
             | wgpu::Features::INDIRECT_FIRST_INSTANCE;
         let required_features = adapter.features() & wanted;
-        // Growing plants around roads takes more lists than the usual eight.
-        let most = adapter.limits().max_storage_buffers_per_shader_stage;
+        // Growing plants around roads takes more lists than the usual eight, and
+        // ground, buildings, light and plants together more than sixteen textures.
+        let most = adapter.limits();
         let required_limits = wgpu::Limits {
-            max_storage_buffers_per_shader_stage: most.min(12),
+            max_storage_buffers_per_shader_stage: most.max_storage_buffers_per_shader_stage.min(12),
+            max_sampled_textures_per_shader_stage: most
+                .max_sampled_textures_per_shader_stage
+                .min(24),
             ..Default::default()
         };
         let (device, queue) =

@@ -12,6 +12,7 @@ use crate::frame::Volume;
 use crate::materials::Splat;
 use crate::roads::Lists;
 use crate::surfaces::Surfaces;
+use crate::town::Towns;
 
 /// Quads a side of a patch. Matches ground.wgsl. The nearest are half a metre
 /// wide, four to each height sample of a large world. Finer ones show nothing
@@ -165,12 +166,20 @@ pub struct Batch {
     walls: Range<u32>,
 }
 
+/// The height map, the roads, the splat maps and the lots that a group was made for.
+struct Maps {
+    heights: wgpu::Texture,
+    roads: wgpu::Buffer,
+    splat: wgpu::Texture,
+    lots: wgpu::Texture,
+    group: wgpu::BindGroup,
+}
+
 pub struct Ground {
     /// Layout of the terrain maps, bind group 1.
     pub layout: wgpu::BindGroupLayout,
-    /// The maps of the terrain drawn last, and the height map, the roads and
-    /// the splat maps they belong to.
-    maps: Option<(wgpu::Texture, wgpu::Buffer, wgpu::Texture, wgpu::BindGroup)>,
+    /// The maps of the terrain drawn last.
+    maps: Option<Maps>,
     surface_sampler: wgpu::Sampler,
     surfaces: Surfaces,
     ground: wgpu::RenderPipeline,
@@ -238,11 +247,24 @@ impl Ground {
                         min_binding_size: None,
                     },
                 ),
+                // Buildings: their pictures, where their lots are, and their looks.
+                scans(13),
+                scans(14),
+                texture_entry(15, wgpu::ShaderStages::FRAGMENT, true),
+                for_shading(
+                    16,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let source = concat!(
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
+            include_str!("shaders/clouds.wgsl"),
             include_str!("shaders/light.wgsl"),
             include_str!("shaders/noise.wgsl"),
             include_str!("../../core/src/terrain/pieces.wgsl"),
@@ -351,12 +373,22 @@ impl Ground {
         Ok(())
     }
 
-    /// Chooses the terrain that the next draws show, with its roads and what
-    /// its ground is made of.
-    pub fn show(&mut self, gpu: &Gpu, terrain: &Terrain, roads: &Lists, splat: &Splat) {
+    /// Chooses the terrain that the next draws show, with its roads, what its
+    /// ground is made of, and its towns.
+    pub fn show(
+        &mut self,
+        gpu: &Gpu,
+        terrain: &Terrain,
+        roads: &Lists,
+        splat: &Splat,
+        towns: &Towns,
+    ) {
         let heights = terrain.height_map();
-        if self.maps.as_ref().is_some_and(|(shown, laid, baked, _)| {
-            shown == heights && *laid == roads.pieces && baked == splat.maps()
+        if self.maps.as_ref().is_some_and(|it| {
+            it.heights == *heights
+                && it.roads == roads.pieces
+                && it.splat == *splat.maps()
+                && it.lots == towns.map
         }) {
             return;
         }
@@ -422,14 +454,31 @@ impl Ground {
                     binding: 12,
                     resource: splat.looks().as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&towns.skins.colours),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&towns.skins.normals),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: wgpu::BindingResource::TextureView(&view(&towns.map)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: towns.skins.table.as_entire_binding(),
+                },
             ],
         });
-        self.maps = Some((
-            heights.clone(),
-            roads.pieces.clone(),
-            splat.maps().clone(),
+        self.maps = Some(Maps {
+            heights: heights.clone(),
+            roads: roads.pieces.clone(),
+            splat: splat.maps().clone(),
+            lots: towns.map.clone(),
             group,
-        ));
+        });
     }
 
     /// Uploads the patches of several views. Each view but the first is drawn
@@ -480,7 +529,7 @@ impl Ground {
     }
 
     fn draw_patches(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
-        let maps = self.maps.as_ref().map(|(.., group)| group);
+        let maps = self.maps.as_ref().map(|it| &it.group);
         pass.set_bind_group(1, maps, &[]);
         pass.set_vertex_buffer(0, self.patches.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);

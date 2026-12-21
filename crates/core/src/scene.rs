@@ -4,9 +4,10 @@ use glam::{Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Blend, Canvas, Canyon, Crater, Erosion, Id, Import, Material, Island, Lake, Layer, LayerKind, MaskBy, MaskRule,
-    Mountain, Noise, NoiseStyle, Object, Planting, Plateau, Ridge, River, RiverPoint, Road,
-    RoadKind, RoadPoint, Share, Tile, Waterfall,
+    Blend, Building, Canvas, Canyon, Crater, Erosion, Id, Import, Island, Lake,
+    Layer, LayerKind, Lines, MaskBy, MaskRule, Material, Mountain, Noise, NoiseStyle, Object,
+    Planting, Plateau, Ridge, River, RiverPoint, Road, RoadKind, RoadPoint, Share, Tile, Town,
+    Waterfall,
 };
 
 /// Everything a project contains, as plain data.
@@ -32,6 +33,12 @@ pub struct Scene {
     pub rivers: Vec<River>,
     #[serde(default)]
     pub waterfalls: Vec<Waterfall>,
+    /// Land that is built on by rules.
+    #[serde(default)]
+    pub towns: Vec<Town>,
+    /// Buildings that were placed by hand.
+    #[serde(default)]
+    pub buildings: Vec<Building>,
     /// What covers the ground, from the bottom up.
     #[serde(default)]
     pub materials: Vec<Material>,
@@ -64,6 +71,8 @@ impl Scene {
     pub const MAX_WATERFALLS: usize = 32;
     /// All roads together, in metres.
     pub const MAX_ROAD_LENGTH: f32 = 400_000.0;
+    pub const MAX_TOWNS: usize = 64;
+    pub const MAX_BUILDINGS: usize = 2000;
     pub const MAX_PLANTINGS: usize = 24;
     /// As many as Unity's terrain draws in two passes.
     pub const MAX_MATERIALS: usize = 8;
@@ -90,6 +99,8 @@ impl Scene {
             roads: Vec::new(),
             rivers: Vec::new(),
             waterfalls: Vec::new(),
+            towns: Vec::new(),
+            buildings: Vec::new(),
             materials: Vec::new(),
             plantings: Vec::new(),
             objects: Vec::new(),
@@ -147,6 +158,14 @@ impl Scene {
         self.waterfalls.iter().find(|fall| fall.id == id)
     }
 
+    pub fn town(&self, id: Id) -> Option<&Town> {
+        self.towns.iter().find(|town| town.id == id)
+    }
+
+    pub fn building(&self, id: Id) -> Option<&Building> {
+        self.buildings.iter().find(|building| building.id == id)
+    }
+
     pub fn planting(&self, id: Id) -> Option<&Planting> {
         self.plantings.iter().find(|planting| planting.id == id)
     }
@@ -183,6 +202,8 @@ impl Scene {
             .chain(self.roads.iter().map(|it| it.id))
             .chain(self.rivers.iter().map(|it| it.id))
             .chain(self.waterfalls.iter().map(|it| it.id))
+            .chain(self.towns.iter().map(|it| it.id))
+            .chain(self.buildings.iter().map(|it| it.id))
             .chain(self.materials.iter().map(|it| it.id))
             .chain(self.plantings.iter().map(|it| it.id))
             .chain(self.objects.iter().map(|it| it.id))
@@ -529,8 +550,43 @@ impl Scene {
             level: 231.0,
         });
         scene.build_roads();
+        scene.settle();
         scene.plant_jungle();
         scene
+    }
+
+    /// The towns of the island, and the temples and toll gates outside them.
+    /// The narrow neck stays free, because an airport will be there.
+    fn settle(&mut self) {
+        // Where each is, how far it reaches, how dense it is, how much of it
+        // shops, traditional homes, floors, and how messy its cables are.
+        for (name, seed, x, z, radius, [density, shops, tradition, floors, mess]) in [
+            ("Denpasar", 1, 80.0, 1050.0, 960.0, [0.96, 0.62, 0.42, 4.0, 0.75]),
+            ("Kuta", 2, -880.0, 1425.0, 330.0, [0.97, 0.72, 0.30, 3.0, 1.0]),
+            ("Canggu", 3, -1640.0, 690.0, 340.0, [0.86, 0.5, 0.25, 2.0, 0.85]),
+            ("Bedugul", 4, -2010.0, 0.0, 320.0, [0.78, 0.35, 0.7, 2.0, 0.3]),
+            ("Ubud", 5, -640.0, 470.0, 340.0, [0.88, 0.55, 0.92, 2.0, 0.6]),
+            ("Singaraja", 6, 1150.0, -2250.0, 420.0, [0.88, 0.5, 0.5, 3.0, 0.55]),
+            ("Nusa Dua", 7, 330.0, 2610.0, 330.0, [0.82, 0.35, 0.4, 3.0, 0.15]),
+            ("Uluwatu", 8, -800.0, 2570.0, 300.0, [0.74, 0.35, 0.55, 2.0, 0.4]),
+            ("Desa Pemuteran", 9, -1980.0, -1980.0, 330.0, [0.62, 0.15, 0.9, 1.0, 0.25]),
+            ("Desa Pekutatan", 10, -2690.0, -460.0, 230.0, [0.62, 0.15, 0.85, 1.0, 0.25]),
+            ("Desa Sidemen", 11, 2010.0, 520.0, 330.0, [0.62, 0.12, 0.95, 1.0, 0.25]),
+            // Nothing is built here until the airport comes.
+            ("Ground for the airport", 12, -330.0, 1870.0, 340.0, [0.0, 0.0, 0.0, 1.0, 0.0]),
+        ] {
+            let id = self.next_id();
+            self.towns.push(Town {
+                id,
+                seed,
+                density,
+                shops,
+                tradition,
+                floors,
+                mess,
+                ..Town::new(name, vec2(x, z), radius)
+            });
+        }
     }
 
     /// Levels the ground below the towns of the island, but leaves its beaches.
@@ -640,6 +696,12 @@ impl Scene {
             let id = self.next_id();
             self.roads.push(Road {
                 id,
+                // Only wires for the lamps climb to the crater lake.
+                lines: if it.name == "Jalan Danau Batur" {
+                    Lines::Power
+                } else {
+                    Lines::usual(it.kind)
+                },
                 name: it.name,
                 width: it.width,
                 wear: it.wear,

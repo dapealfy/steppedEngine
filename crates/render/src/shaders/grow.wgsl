@@ -17,6 +17,8 @@
 @group(1) @binding(7) var<storage, read> falls: array<Fall>;
 // Flow, wear and sediment that erosion left behind, with mip levels.
 @group(1) @binding(8) var erosion: texture_2d<f32>;
+// How far every place is from the nearest lot of a town.
+@group(1) @binding(9) var town_map: texture_2d<f32>;
 
 @group(2) @binding(0) var<uniform> growth: Growth;
 @group(2) @binding(1) var<storage, read> plantings: array<Planting>;
@@ -75,6 +77,13 @@ fn painted(first: u32, p: vec2f) -> f32 {
     }
     let corner = vec2u(place % ACROSS, place / ACROSS % ACROSS) * TILE;
     return clamp(textureLoad(pages, corner + at % TILE, place / (ACROSS * ACROSS), 0).r, 0.0, 1.0);
+}
+
+// Metres to the nearest lot, negative on it. Further away than 8 m it stays the
+// same. Matches `Settled::map` in studio-town.
+fn room_beside_lots(p: vec2f) -> f32 {
+    let on_map = p / (2.0 * frame.half_size) + 0.5;
+    return textureSampleLevel(town_map, surface_sampler, on_map, 0.0).r * 12.0 - 4.0;
 }
 
 // How far the rules of a planting accept a place.
@@ -233,6 +242,11 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     if room.x < beside * (0.6 + 0.8 * odds.x) || (tall > 1.5 && room.y < beside + 1.0) {
         return;
     }
+    // Nor does anything wild grow on somebody's land, or right in front of a door.
+    let lots = room_beside_lots(p);
+    if lots < 0.25 || (tall > 1.5 && lots < 1.2 + 0.45 * min(model.radius * size, 6.0)) || (tall > 0.25 && lots < 1.0) {
+        return;
+    }
     // Nothing grows in the pool below a waterfall, nor where its water falls.
     for (var i = 0u; i < arrayLength(&falls); i++) {
         let fall = falls[i];
@@ -273,9 +287,20 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
 // Adds what was placed by hand.
 @compute @workgroup_size(64)
 fn place(@builtin(global_invocation_id) id: vec3u) {
-    if id.x < growth.objects {
-        show(objects[id.x], (1u << VIEWS) - 1u);
+    if id.x >= growth.objects {
+        return;
     }
+    var it = objects[id.x];
+    if it.pad > 0.0 {
+        // What grows in gardens ends as far away as what grows wild.
+        let reach = models[it.model].reach * it.scale * it.pad;
+        let left = 1.0 - smoothstep(0.75 * reach, reach, distance(it.position, frame.eye));
+        if left <= 0.0 {
+            return;
+        }
+        it.scale *= left;
+    }
+    show(it, (1u << VIEWS) - 1u);
 }
 
 // Finds out how much of the world suits each planting, in thousandths of the
@@ -316,5 +341,6 @@ fn cover(@builtin(global_invocation_id) id: vec3u) {
             crowns += plantings[i].crowns * accepted(i, p, height, uv);
         }
     }
+    crowns *= smoothstep(1.5, 5.0, room_beside_lots(p));
     textureStore(cover_map, id.xy, vec4f(1.0 - exp(-crowns), 0.0, 0.0, 1.0));
 }

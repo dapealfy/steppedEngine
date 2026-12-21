@@ -1,13 +1,13 @@
 //! Prepares what scripts/fetch-assets.py has downloaded, so that the app can
-//! load it fast: `cargo run --release --bin prepare-assets`. With `ground` or
-//! `plants` behind `--` it does only that part. A folder behind that gets
-//! copies of the plants' pictures to look at.
+//! load it fast: `cargo run --release --bin prepare-assets`. With `ground`,
+//! `plants` or `town` behind `--` it does only that part. A folder behind that
+//! gets copies of the pictures of plants and buildings to look at.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use studio_assets::{downloads, ground, library, library_folder};
+use studio_assets::{downloads, drawings, ground, library, library_folder, town};
 
 fn main() -> ExitCode {
     let start = Instant::now();
@@ -17,12 +17,15 @@ fn main() -> ExitCode {
     let folder = library_folder();
     let cache = folder.join("cache");
     type Part<'a> = (&'a str, &'a str, &'a dyn Fn(&Path) -> Result<(), String>);
-    let parts: [Part<'_>; 2] = [
+    let parts: [Part<'_>; 3] = [
         ("ground", ground::FILE, &|to| {
             ground::prepare(&downloads(), to, tell)
         }),
         ("plants", library::FILE, &|to| {
             library::prepare(&downloads(), to, &cache, pictures.as_deref(), tell)
+        }),
+        ("town", town::FILE, &|to| {
+            town::prepare(&downloads(), &drawings(), to, pictures.as_deref(), tell)
         }),
     ];
     for (name, file, prepare) in parts {

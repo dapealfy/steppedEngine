@@ -4,8 +4,8 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use crate::{
-    Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Object, Planting,
-    Raster, River, Road, Scene, Setting, Sun, Tile, Waterfall,
+    Building, Canvas, Id, Import, Lake, Layer, LayerKind, MaskBy, MaskRule, Material, Object,
+    Planting, Raster, River, Road, Scene, Setting, Sun, Tile, Town, Waterfall,
 };
 
 /// One change to a scene. Buttons, brush strokes and AI requests all become commands.
@@ -54,6 +54,16 @@ pub enum Command {
     AddWaterfall(Waterfall),
     SetWaterfall(Waterfall),
     RemoveWaterfall(Id),
+    /// Builds houses along the streets around a place. The scene chooses the ID.
+    AddTown(Town),
+    /// Replaces the town that has the same ID.
+    SetTown(Town),
+    RemoveTown(Id),
+    /// Places a single building. The scene chooses the ID.
+    AddBuilding(Building),
+    /// Replaces the building that has the same ID.
+    SetBuilding(Building),
+    RemoveBuilding(Id),
     /// Lets something grow by rules. The scene chooses the ID.
     AddPlanting(Planting),
     /// Replaces the planting that has the same ID.
@@ -115,6 +125,12 @@ impl Command {
             Self::AddWaterfall(_) => "Add a waterfall",
             Self::SetWaterfall(_) => "Change a waterfall",
             Self::RemoveWaterfall(_) => "Delete a waterfall",
+            Self::AddTown(_) => "Build a town",
+            Self::SetTown(_) => "Change a town",
+            Self::RemoveTown(_) => "Delete a town",
+            Self::AddBuilding(_) => "Place a building",
+            Self::SetBuilding(_) => "Change a building",
+            Self::RemoveBuilding(_) => "Delete a building",
             Self::AddPlanting(_) => "Add plants or rocks",
             Self::SetPlanting(_) => "Change plants or rocks",
             Self::RemovePlanting(_) => "Delete plants or rocks",
@@ -138,6 +154,8 @@ impl Command {
             (Self::SetRoad(a), Self::SetRoad(b)) => a.id == b.id,
             (Self::SetRiver(a), Self::SetRiver(b)) => a.id == b.id,
             (Self::SetWaterfall(a), Self::SetWaterfall(b)) => a.id == b.id,
+            (Self::SetTown(a), Self::SetTown(b)) => a.id == b.id,
+            (Self::SetBuilding(a), Self::SetBuilding(b)) => a.id == b.id,
             (Self::SetPlanting(a), Self::SetPlanting(b)) => a.id == b.id,
             (Self::SetObject(a), Self::SetObject(b)) => a.id == b.id,
             _ => false,
@@ -334,6 +352,48 @@ impl Command {
             }
             Self::RemoveWaterfall(id) => {
                 scene.waterfalls.remove(find_waterfall(scene, id)?);
+                None
+            }
+            Self::AddTown(mut town) => {
+                check_town(&mut town)?;
+                if scene.towns.len() >= Scene::MAX_TOWNS {
+                    return Err(CommandError::TooMany("towns", Scene::MAX_TOWNS));
+                }
+                town.id = scene.next_id();
+                let id = town.id;
+                scene.towns.push(town);
+                Some(id)
+            }
+            Self::SetTown(mut town) => {
+                check_town(&mut town)?;
+                let index = find_town(scene, town.id)?;
+                let id = town.id;
+                scene.towns[index] = town;
+                Some(id)
+            }
+            Self::RemoveTown(id) => {
+                scene.towns.remove(find_town(scene, id)?);
+                None
+            }
+            Self::AddBuilding(mut building) => {
+                check_building(&mut building)?;
+                if scene.buildings.len() >= Scene::MAX_BUILDINGS {
+                    return Err(CommandError::TooMany("buildings", Scene::MAX_BUILDINGS));
+                }
+                building.id = scene.next_id();
+                let id = building.id;
+                scene.buildings.push(building);
+                Some(id)
+            }
+            Self::SetBuilding(mut building) => {
+                check_building(&mut building)?;
+                let index = find_building(scene, building.id)?;
+                let id = building.id;
+                scene.buildings[index] = building;
+                Some(id)
+            }
+            Self::RemoveBuilding(id) => {
+                scene.buildings.remove(find_building(scene, id)?);
                 None
             }
             Self::AddPlanting(mut planting) => {
@@ -570,6 +630,8 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
         ("roads", scene.roads.len(), Scene::MAX_ROADS),
         ("rivers", scene.rivers.len(), Scene::MAX_RIVERS),
         ("waterfalls", scene.waterfalls.len(), Scene::MAX_WATERFALLS),
+        ("towns", scene.towns.len(), Scene::MAX_TOWNS),
+        ("buildings", scene.buildings.len(), Scene::MAX_BUILDINGS),
         ("plantings", scene.plantings.len(), Scene::MAX_PLANTINGS),
         ("objects", scene.objects.len(), Scene::MAX_OBJECTS),
         ("imported models", scene.imports.len(), Scene::MAX_IMPORTS),
@@ -581,6 +643,8 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
     scene.roads.iter_mut().try_for_each(check_road)?;
     scene.rivers.iter_mut().try_for_each(check_river)?;
     scene.waterfalls.iter_mut().try_for_each(check_waterfall)?;
+    scene.towns.iter_mut().try_for_each(check_town)?;
+    scene.buildings.iter_mut().try_for_each(check_building)?;
     check_lengths(scene)?;
     let mut keys = HashSet::new();
     for key in scene.imports.iter().map(|import| &import.key) {
@@ -608,6 +672,8 @@ pub(crate) fn check_scene(scene: &mut Scene) -> Result<(), CommandError> {
         .chain(scene.roads.iter().map(|it| it.id))
         .chain(scene.rivers.iter().map(|it| it.id))
         .chain(scene.waterfalls.iter().map(|it| it.id))
+        .chain(scene.towns.iter().map(|it| it.id))
+        .chain(scene.buildings.iter().map(|it| it.id))
         .chain(scene.plantings.iter().map(|it| it.id))
         .chain(scene.materials.iter().map(|it| it.id))
         .chain(scene.objects.iter().map(|it| it.id))
@@ -687,6 +753,40 @@ fn check_waterfall(fall: &mut Waterfall) -> Result<(), CommandError> {
     }
     check(format!("{name}: top"), fall.top, Road::HEIGHTS)?;
     for setting in fall.settings() {
+        check_setting(&name, setting)?;
+    }
+    Ok(())
+}
+
+fn find_town(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut towns = scene.towns.iter();
+    let found = towns.position(|town| town.id == id);
+    found.ok_or(CommandError::NoSuch("town", id))
+}
+
+fn find_building(scene: &Scene, id: Id) -> Result<usize, CommandError> {
+    let mut buildings = scene.buildings.iter();
+    let found = buildings.position(|building| building.id == id);
+    found.ok_or(CommandError::NoSuch("building", id))
+}
+
+fn check_town(town: &mut Town) -> Result<(), CommandError> {
+    let name = town.name.clone();
+    for at in town.centre.to_array() {
+        check(format!("{name}: place"), at, -Scene::REACH..=Scene::REACH)?;
+    }
+    for setting in town.settings() {
+        check_setting(&name, setting)?;
+    }
+    Ok(())
+}
+
+fn check_building(building: &mut Building) -> Result<(), CommandError> {
+    let name = building.name.clone();
+    for at in building.place.to_array() {
+        check(format!("{name}: place"), at, -Scene::REACH..=Scene::REACH)?;
+    }
+    for setting in building.settings() {
         check_setting(&name, setting)?;
     }
     Ok(())

@@ -227,6 +227,49 @@ fn covering(at: Place) -> Covering {
     );
 }
 
+// Between houses
+
+// How far every place is from the nearest lot of a town, and how much of a city
+// it is there. Matches `Settled::map` in studio-town.
+@group(1) @binding(15) var town_map: texture_2d<f32>;
+
+// Where people walk every day, nothing grows: packed earth in villages, and
+// concrete in cities.
+fn trodden(at: Place, natural: Covering) -> Covering {
+    let on_map = at.world.xz / (2.0 * frame.half_size) + 0.5;
+    let near = textureSampleLevel(town_map, surface_sampler, on_map, 0.0).rg;
+    let metres = near.r * 12.0 - 4.0;
+    if metres > 3.4 {
+        return natural;
+    }
+    let broad = patches(at.world.xz / 2.7 + 11.0);
+    let fine = patches(at.world.xz / 0.5 + 3.0);
+    let ragged = 0.9 * (broad - 0.5) + 0.5 * (fine - 0.5);
+    let share = 1.0 - smoothstep(0.7, 2.4, metres + ragged);
+    if share <= 0.0 {
+        return natural;
+    }
+    var ground = lay(SOIL, at);
+    ground.colour *= 1.25;
+    let poured = smoothstep(0.42, 0.52, near.g + 0.28 * (broad - 0.5));
+    if poured > 0.0 {
+        var slab = lay(CONCRETE, at);
+        slab.colour *= 0.62 + 0.35 * broad;
+        ground = Covering(
+            mix(ground.colour, slab.colour, poured),
+            mix(ground.height, slab.height, poured),
+            mix(ground.bump, slab.bump, poured),
+            mix(ground.roughness, slab.roughness, poured),
+        );
+    }
+    return Covering(
+        mix(natural.colour, ground.colour, share),
+        mix(natural.height, ground.height, share),
+        mix(natural.bump, ground.bump, share),
+        mix(natural.roughness, ground.roughness, share),
+    );
+}
+
 // The measuring grid
 
 // How much of the pixel is covered by lines `width` wide, every `spacing` metres.
@@ -297,7 +340,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         }
         var it = Covering(vec3f(0.0), 0.0, vec3f(0.0), 0.95);
         if paved < 0.999 {
-            it = covering(here);
+            it = trodden(here, covering(here));
             if road.edge < 3.5 {
                 let beside = roadside(here, road);
                 let t = beside.share * smoothstep(3.0, 1.0, pixel);

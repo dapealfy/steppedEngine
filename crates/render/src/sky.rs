@@ -5,13 +5,18 @@ use studio_core::Gpu;
 /// Matches `Light` in light.wgsl: the sun with the exposure, the ground, and
 /// nine colours for the sky.
 const LIGHT_BYTES: u64 = 11 * 16;
+/// Texels along each side of the map with the shadows of clouds. The smallest
+/// wisps are some 120 m wide.
+const CLOUD_MAP: u32 = 640;
 
 pub struct Sky {
     pub transmittance: wgpu::TextureView,
     pub sky: wgpu::TextureView,
     pub air: wgpu::TextureView,
+    /// How thick the clouds are in front of the sun.
+    pub clouds: wgpu::TextureView,
     pub light: wgpu::Buffer,
-    every_frame: [Filling; 3],
+    every_frame: [Filling; 4],
 }
 
 /// A compute pass that fills one map.
@@ -49,6 +54,7 @@ impl Sky {
         let bounced = map("bounced light", 32, 32, 1);
         let sky = map("sky", 192, 108, 1);
         let air = map("air", 32, 32, 32);
+        let clouds = map("shadows of clouds", CLOUD_MAP, CLOUD_MAP, 1);
         let light = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("light"),
             size: LIGHT_BYTES,
@@ -61,6 +67,7 @@ impl Sky {
         let source = concat!(
             include_str!("shaders/frame.wgsl"),
             include_str!("shaders/atmosphere.wgsl"),
+            include_str!("shaders/clouds.wgsl"),
             include_str!("shaders/sky_maps.wgsl"),
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -100,6 +107,11 @@ impl Sky {
         ];
         let with = |binding| [&lit_air[..], &[binding]].concat();
         let every_frame = [
+            filling(
+                "fill_clouds",
+                &[from_frame.clone(), (5, TextureView(&clouds))],
+                [CLOUD_MAP / 8, CLOUD_MAP / 8, 1],
+            ),
             filling("fill_sky", &with((5, TextureView(&sky))), [24, 14, 1]),
             filling("fill_air", &with((6, TextureView(&air))), [4, 4, 1]),
             filling(
@@ -127,6 +139,7 @@ impl Sky {
             transmittance,
             sky,
             air,
+            clouds,
             light,
         }
     }
