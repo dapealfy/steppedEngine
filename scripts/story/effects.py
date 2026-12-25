@@ -713,8 +713,105 @@ def cassette(_):
     return edges(as_loud(warm(out.in_room(room(0.3, 93, 2400), 0.05).sound, 90, 10_000, 1), -25, 0.7), 0.002, 0.3)
 
 
+# The old cinema.
+
+# Flaps in dry leaves, and how a pigeon's wings follow each other: quick at first, then even.
+WINGS = [0.0, 0.075, 0.150, 0.228, 0.308, 0.392, 0.480, 0.572, 0.668, 0.768, 0.872]
+
+
+def cinema(dry, seconds, wet):
+    """Something heard in the empty hall of the old cinema: it answers for four seconds, more softly
+    the higher the pitch, and the walls at its sides throw a clap back twice before that."""
+    out = Track(seconds)
+    out.put(dry, 0.0)
+    for late, much, side in ((0.046, 0.30, -0.7), (0.071, 0.24, 0.7), (0.128, 0.13, 0.0)):
+        out.put(warm(dry, 200, 4200, 1), late, much, side)
+    return out.in_room(room(4.0, 101, 2600, 0.03), wet)
+
+
+def clap(_):
+    """One clap of two hands in the middle of the empty hall, and the four seconds that Lex loves. The
+    hands are a latch and a knock out of the garage: skin on skin is short, and deepest where the
+    air between the palms is pressed out."""
+    dice = np.random.default_rng(100)
+    hands = Track(0.12)
+    skin = snap(0.045, 900, 9000, 0.03, 1.15)
+    hands.put(skin + 0.5 * rings(skin, [(1150, 0.012, 0.10), (1750, 0.010, 0.12), (2700, 0.008, 0.08)]), 0.004, 0.9)
+    # The fingers come down a moment after the palms.
+    hands.put(snap(0.03, 1500, 9500, 0.015, 1.25), 0.009, 0.35 * dice.uniform(0.9, 1.1), 0.1)
+    hands.put(turned(piece(*BOOM, 0.12, 160, 1100, 0.0006, 0.05), 2.8), 0.004, 0.45)
+    out = cinema(hands.sound, 5.4, 0.42)
+    return edges(as_loud(warm(out.sound, 110, 11_000, 1), -20, 0.9), 0.0005, 0.6)
+
+
+def wings(_):
+    """Three pigeons are startled by it and fly from one beam to another, right under the roof."""
+    dice, out = np.random.default_rng(102), Track(2.6)
+    for bird, (since, side, goes, loud) in enumerate(((0.05, -0.5, 0.5, 1.0), (0.22, 0.1, 0.8, 0.7), (0.61, 0.6, -0.6, 0.5))):
+        quick = dice.uniform(0.92, 1.10)
+        for number, at in enumerate(WINGS):
+            flap = piece("dorset_steps", LEAVES[(number + 2 * bird) % len(LEAVES)], 0.10, 350, 5200, 0.012, 0.06)
+            # Air under a wing, and now and then two of them clap against each other above its back.
+            along = number / len(WINGS)
+            fades = np.interp(along, [0, 0.15, 0.7, 1], [0.7, 1, 0.6, 0.15])
+            out.put(turned(flap, dice.uniform(1.1, 1.3)), since + at * quick, 0.55 * loud * fades, side + goes * along)
+            if number < 5:
+                out.put(snap(0.02, 700, 3800, 0.012, dice.uniform(0.8, 0.95)), since + at * quick, 0.16 * loud * fades, side + goes * along)
+    whole = cinema(out.sound, 5.0, 0.55)
+    return edges(as_loud(warm(whole.sound, 180, 8000, 1), -27, 0.7), 0.01, 0.8)
+
+
+def hall(_):
+    """The empty cinema by day, going round: wind over the hole in its roof, birds that are outside and
+    heard through it, now and then a pigeon that shifts on a beam, and dust that trickles down."""
+    seconds, over, dice = 30, 3.0, np.random.default_rng(104)
+    level = lambda sound: sound / np.sqrt((sound**2).mean())
+    wind = level(warm(passage("sasino_trees", 24, seconds + over), 70, 700, 1))
+    birds = level(warm(passage("flores_forest", 16, seconds + over), 1000, 4200, 2))
+    count, mix = seconds * RATE, int(over * RATE)
+    fade = np.sin(np.linspace(0, np.pi / 2, mix))
+
+    def round_(sound):
+        loop = sound[:, :count].copy()
+        loop[:, :mix] = loop[:, :mix] * fade + sound[:, count : count + mix] * fade[::-1]
+        return loop
+
+    outside, out = Track(seconds, ring=True), Track(seconds, ring=True)
+    outside.add(round_(birds) * 0.034)
+    # They come in through one hole high up, so that most of them is the hall itself.
+    out.add(outside.in_room(room(4.0, 101, 2600, 0.03), 0.8, 0.35).sound)
+    # A gust makes the hall hum a little: its longest way is some thirty metres.
+    gusts = 1 + 0.45 * slowly(seconds, 4.0, dice, ring=True)
+    out.add(round_(wind) * 0.036 * gusts)
+    inside = Track(seconds, ring=True)
+    for at, side in ((6.3, -0.4), (17.8, 0.5), (18.1, 0.5)):
+        for late in (0.0, 0.08, 0.17):
+            flap = piece("dorset_steps", LEAVES[int(at + 10 * late) % len(LEAVES)], 0.10, 400, 4200, 0.012, 0.06)
+            inside.put(turned(flap, dice.uniform(1.1, 1.3)), at + late, 0.05, side)
+    for at in (11.6, 24.9):
+        for late in np.cumsum(dice.exponential(0.07, 9)):
+            grain = snap(0.012, 1800, 9000, 0.008, dice.uniform(1.4, 1.9))
+            inside.put(grain, at + late, dice.uniform(0.006, 0.02), -0.2)
+    out.add(inside.in_room(room(4.0, 101, 2600, 0.03), 0.5).sound)
+    return as_loud(out.sound, -33, 0.5)
+
+
+def cups(_):
+    """Two plastic cups of iced coffee are put down on a board in their carrier: ice knocks against
+    ice and against thin walls, and settles."""
+    dice, out = np.random.default_rng(106), Track(1.1)
+    wall = [(1350, 0.035, 0.16), (2150, 0.028, 0.12), (3300, 0.02, 0.08)]
+    out.put(turned(piece(*BOOM, 0.14, 110, 900, 0.001, 0.08), 2.2), 0.03, 0.35)
+    for at, strong in ((0.032, 1.0), (0.052, 0.8), (0.098, 0.6), (0.17, 0.42), (0.29, 0.28), (0.47, 0.16), (0.70, 0.08)):
+        for cup, side in ((0, -0.15), (1, 0.15)):
+            cube = snap(0.02, 1500, 11_000, 0.012, dice.uniform(1.5, 2.0))
+            out.put(cube + rings(cube, wall), at + 0.013 * cup + dice.uniform(0, 0.012), 0.32 * strong, side)
+    return edges(as_loud(warm(out.in_room(room(0.6, 107, 2600), 0.07).sound, 130, 12_000, 1), -25, 0.7), 0.002, 0.25)
+
+
 SOUNDS = {"dial": dial, "ringtone": ringtone, "buzz": buzz, "ping": ping, "click": click, "pick": pick, "hang": hang, "plane": plane, "touch": touch, "lamps": lamps,
           "blow_1": blow(0), "blow_2": blow(1), "blow_3": blow(2), "blow_4": blow(3), "rustle": rustle, "lighter": lighter, "boot": boot,
           "shutter": shutter, "dawn": dawn, "dig": dig, "hoe": hoe, "horn": horn, "zipper": zipper, "key": key,
           "bill_1": bill(0), "bill_2": bill(2), "bill_3": bill(4), "slide": slide, "tear": tear, "cloth": cloth, "rummage": rummage, "spoon": spoon, "pen": pen,
-          "splash": splash, "gurgle": gurgle, "frogs": frogs, "rolls": rolls, "brake": brake, "crate_1": crate(0), "crate_2": crate(1), "cassette": cassette}  # fmt: skip
+          "splash": splash, "gurgle": gurgle, "frogs": frogs, "rolls": rolls, "brake": brake, "crate_1": crate(0), "crate_2": crate(1), "cassette": cassette,
+          "clap": clap, "wings": wings, "hall": hall, "cups": cups}  # fmt: skip

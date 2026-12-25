@@ -679,11 +679,11 @@ def bigroom_tape(bamboo):
 
 
 MUSIC = {"gold": gold, "waiting": waiting, "wall": wall, "today": today, "road": road, "tomorrow": tomorrow, "gong": gong, "nobody": nobody, "rice": rice, "under": under, "bigroom_tape": bigroom_tape}
-LOOPS = {"waiting", "wall", "road", "rice", "bigroom_tape", "dial", "ringtone", "dawn", "dig", "frogs"}
+LOOPS = {"waiting", "wall", "road", "rice", "bigroom_tape", "dial", "ringtone", "dawn", "dig", "frogs", "hall"}
 # What a film has to know: at which second something happens.
 MOMENTS = {"gold": {"opens": 12.0, "tune with everybody": 44.0}, "tomorrow": {"gong": 48.0}, "nobody": {"home": 46.9}, "plane": {"overhead": 6.0},
            "bigroom_tape": {"opens": round(OPENS * 4 * BEAT, 2)},
-           "rolls": {"in the water": effects.ROLLS}, "splash": {"hits": 0.04}}
+           "rolls": {"in the water": effects.ROLLS}, "splash": {"hits": 0.04}, "clap": {"claps": 0.03}}
 
 
 def index():
