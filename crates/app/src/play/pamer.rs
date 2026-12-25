@@ -325,7 +325,7 @@ impl Pamer {
     }
 
     /// The next post of the archive, or once all of them have been there, an old promotion again.
-    fn from_archive(&mut self) -> Option<Post> {
+    fn an_older_one(&mut self) -> Option<Post> {
         let is = |index: usize| move |it: &Post| it.photo == Photo::Archive(index);
         if let Some(index) = (0..STORIES.len()).find(|&it| !self.posts().iter().any(is(it))) {
             return Some(Post::anew(index));
@@ -474,7 +474,7 @@ impl Pamer {
         if let Some(shot) = shot {
             let moves = matches!(shot.subject, Subject::Selfie(Outing::Party(_))) && turn.is_multiple_of(4);
             self.film(shot, moves, world.scene, turn);
-        } else if turn % 2 == 1 && let Some(post) = self.from_archive() {
+        } else if turn % 2 == 1 && let Some(post) = self.an_older_one() {
             self.publish(&mut play.pocket, post);
         }
     }

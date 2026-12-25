@@ -1,6 +1,6 @@
 # Handover: chapter 1
 
-For a new conversation with Claude. Written on 2026-12-24, brought up to date on the morning of 2026-12-25.
+For a new conversation with Claude. Written on 2026-12-24, brought up to date on the morning of 2026-12-25 and, by a session in the cloud, later that day.
 
 **To start, the user only has to say:** "Read HANDOVER.md and go on with chapter 1."
 
@@ -133,13 +133,26 @@ Meshy is there as a plugin (the skill `meshy-3d-generation`) and, since 25 Decem
 - People move like real people: no crouching, no fidgeting, no weightless walking.
 - Answer the user in short, simple English.
 
+## Made in the cloud on 25 December
+
+A session without the Mac did this. It had no `npcs.pack`, no club, no voices and no graphics card, so **what is marked with a star still has to be looked at or heard on the Mac.**
+
+| What | State |
+| --- | --- |
+| Pamer | **in the game**, with a Home and a Feed tab, photos and short clips, and comments that the player only reads. People around him upload selfies, sights and crashes with pictures taken in the running game \*; an archive and the promotions of the island's businesses lie in `assets/pamer`, all made from pictures of the game. See the entry in [PROGRESS.md](PROGRESS.md) and [pamer.rs](crates/app/src/play/pamer.rs) |
+| Underpass at the airport | The physics cut the ground elsewhere than the picture did: a ledge across the lanes stopped cars, and behind it one fell through. Both follow the same rule now, and a test moves boxes as large as a car and a truck along every lane (`land/tunnel_tests.rs`) |
+| Flicker and wrong shadows on the prologue's car | Two causes found and repaired, see "Shadows on a car" in [PROGRESS.md](PROGRESS.md). \* Tests prove that the shadow maps keep still; nobody has seen the ride. In films all four maps are drawn in every frame now, so measure one with `STORY_PACE` |
+| Movements of mission 6 | Nine acts: Lex `claps`, `airs`, `presents`, `heart`, `deals`, `pockets`, Rafael `seats`, `deals`, `gives`. Where the two stand is in `scripts/character/acts/deal.py`; [docs/filming.md](docs/filming.md) lists them. \* Only seen on simple figures. After fetching these files run `prepare-assets acts` |
+| Sounds of mission 6 | `clap`, `wings`, `hall`, `cups` in `scripts/story/effects.py`. \* Checked by their numbers only. Make them with `scripts/story/score.py clap wings hall cups`, then `prepare-assets story` |
+| Kadek's armpits, Udin's collar and cuffs, Ibu Komang's clothes, Rusli's stubble | **not begun**: their models are only on the Mac |
+
 ## Open after the morning of 25 December
 
 - **Nobody has listened** to the English voices of Rafael, Rusli and Lex, to the ten new sounds of missions 4 and 5 (frogs, hand brake, rolling, splash, gurgle, crates, cassette player and others) or to the music `under`. Only the user can judge them.
 - **Lamp shadows** were only looked at in still pictures; edges may shimmer when head lamps move. They cost 2.5 to 4 ms a frame at night (measured: lane 24.7 to 27.9 ms, harbour gate 26.4 to 29.0 ms, night drive on Jalan Raya Kemenangan 30.3 to 34.3 ms). Cheaper: `SHADES = 2` in [lamps.rs](crates/render/src/lamps.rs), a shorter `TURNS`, and the two array sizes in `light.wgsl`.
 - **People:** Rusli and Lex are made from people of the streets, no model was bought. `npcs.pack` grew from 250 to 341 MB. Kadek has ragged holes at the back of his armpits when he reaches for the handlebar; Udin's collar and cuffs have holes (a mended jacket lies in `assets/downloads/handover/udin-jacket`, not in the pack); Ibu Komang has no kebaya and no apron; Rusli's stubble looks like white dashes closer than a metre.
 - **Small flaws seen in the films:** in `window` the third note shows its front in his hand and its back on the counter (a patch that nobody has seen in the game lies in `assets/downloads/handover/bill-by-itself.patch`). In `sink` a few fingertips are inside the parcel for a moment. In `lex` his hands hide much of the cassette player from the front. Dark rocks awash in the sea north of the pier look like stepped blocks through a long lens; they are rocks, not a fault of the water.
-- **Mission 6 (`utara`)** has its lines recorded and is not filmed. Part C is not begun.
+- **Mission 6 (`utara`)** has its lines recorded, its movements and its sounds, and is not filmed. Part C is not begun.
 - **The big test run** of the libraries `core`, `town` and `play`, which the user stopped on 24 December, has still not been run whole. Run on 25 December: the app's tests, `render`, `assets`, `sound`, `mcp`, the story, phone, RydeGo, pocket, body, camera and ride tests of `play`, the harbour tests of `town`, and clippy.
 - **Meshy** is connected and unused.
 - **Disk:** old copies of an earlier conversation lie in `/private/tmp/claude-501/s/331023426196/scratchpad` (about 127 GB). Ask the user before deleting them.
