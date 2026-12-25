@@ -110,6 +110,10 @@ pub struct Turns {
     /// What each map shows, and the sun of that.
     kept: [Option<(Cascade, Vec3)>; CASCADES],
     count: usize,
+    steps: Option<Steps>,
+    /// Where the camera and what it may go along with were a frame ago, and whether it did.
+    company: Option<(Vec3, Vec3)>,
+    goes_along: bool,
 }
 
 impl Turns {
@@ -122,9 +126,13 @@ impl Turns {
         range: (f32, f32),
         focus: Option<f32>,
         patient: bool,
+        company: Option<Vec3>,
     ) -> ([Cascade; CASCADES], [bool; CASCADES]) {
         let room = if patient { ROOM } else { 1.0 };
-        let mut all = cascades(camera, aspect, sun, range, focus, room);
+        let steps = Steps::of(range, focus, self.steps);
+        self.steps = Some(steps);
+        let anchors = [self.anchor(camera.eye, company), still(camera.eye)];
+        let mut all = laid(camera, aspect, sun, steps, anchors, room);
         let mut drawn = [true; CASCADES];
         self.count += 1;
         for index in PATIENT..CASCADES {
@@ -148,6 +156,67 @@ impl Turns {
         }
         (all, drawn)
     }
+
+    /// The same after somebody else has drawn into the maps.
+    pub fn anew(self) -> Self {
+        Self { kept: Default::default(), ..self }
+    }
+
+    /// What the texels of the shadow maps keep still on: the car that the camera goes along with, or
+    /// else the ground. A car would otherwise run through them, and the edges of all the shadows on it
+    /// would flicker.
+    fn anchor(&mut self, eye: Vec3, company: Option<Vec3>) -> Vec3 {
+        if let Some((before, now)) = self.company.zip(company) {
+            let (own, its) = (eye - before.0, now - before.1);
+            if its.length() > 0.01 {
+                self.goes_along = own.distance(its) < 0.5 * its.length();
+            }
+        }
+        self.company = company.map(|it| (eye, it));
+        company.filter(|_| self.goes_along).unwrap_or_else(|| still(eye))
+    }
+}
+
+/// How wide a map has to be at least around a place: half of it, in metres. The GPU knows places two
+/// kilometres from the middle of the island to a quarter of a millimetre. Through a long lens, or
+/// for a face up close, a texel would be hardly wider: then everything jumps from one to the next,
+/// and shade trembles. It only changes in steps, as everything does that moves the texels.
+fn least(place: Vec3) -> f32 {
+    let furthest = place.abs().max_element().max(1.0);
+    ((furthest.log2() * 2.0).ceil() * 0.5).exp2() / 700.0
+}
+
+/// Somewhere close to the camera that stays there while it moves. As the sun goes on, everything
+/// turns around this place, and what is far from it slides over the texels.
+fn still(eye: Vec3) -> Vec3 {
+    (eye / 64.0).round() * 64.0
+}
+
+/// The distances that shadow maps are fitted to. They only change in coarse steps, and not back at
+/// once, because each change moves the edges of all shadows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Steps {
+    near: f32,
+    far: f32,
+    /// How far the map reaches that what a lens is focused on has for itself.
+    close: Option<f32>,
+}
+
+impl Steps {
+    fn of((nearest, furthest): (f32, f32), focus: Option<f32>, before: Option<Self>) -> Self {
+        // Half a doubling, and so much more before one of them is taken back.
+        const ONE: f32 = std::f32::consts::SQRT_2;
+        const MORE: f32 = 1.1;
+        let below = |metres: f32, kept: Option<f32>| {
+            kept.filter(|it| (*it..*it * ONE * MORE).contains(&metres)).unwrap_or_else(|| ((metres.log2() * 2.0).floor() * 0.5).exp2())
+        };
+        let above = |metres: f32, kept: Option<f32>| {
+            kept.filter(|it| (*it / ONE / MORE..=*it).contains(&metres)).unwrap_or_else(|| ((metres.log2() * 2.0).ceil() * 0.5).exp2())
+        };
+        let close = focus.map(|it| above(1.5 * it.max(NEAR), before.and_then(|it| it.close))).filter(|it| *it < CLOSE);
+        let near = close.unwrap_or_else(|| below(nearest.max(1.0), before.filter(|it| it.close.is_none()).map(|it| it.near)));
+        Self { near, far: above(furthest.max(near * 1.1), before.map(|it| it.far)), close }
+    }
 }
 
 pub fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
@@ -160,20 +229,20 @@ pub fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
 /// shadow map around each part. Parts near the camera get finer shadows, and what a lens
 /// is focused on from close by, such as a face, gets a map for itself. The patient
 /// maps are `room` times wider than they have to be.
+#[cfg(test)]
 pub fn cascades(
     camera: &Camera,
     aspect: f32,
     sun: Vec3,
-    (nearest, furthest): (f32, f32),
+    range: (f32, f32),
     focus: Option<f32>,
     room: f32,
 ) -> [Cascade; CASCADES] {
-    // Moving the camera changes the range all the time. Coarse steps keep the
-    // shadow maps from changing with it, which would make shadows flicker.
-    let step = |metres: f32, round: fn(f32) -> f32| (round(metres.log2() * 2.0) * 0.5).exp2();
-    let close = focus.map(|it| step(1.5 * it.max(NEAR), f32::ceil)).filter(|it| *it < CLOSE);
-    let near = close.unwrap_or_else(|| step(nearest.max(1.0), f32::floor));
-    let far = step(furthest.max(near * 1.1), f32::ceil);
+    laid(camera, aspect, sun, Steps::of(range, focus, None), [still(camera.eye); 2], room)
+}
+
+/// `anchors` is what the texels of the finest maps keep still on, and those of the patient ones.
+fn laid(camera: &Camera, aspect: f32, sun: Vec3, Steps { near, far, close }: Steps, anchors: [Vec3; 2], room: f32) -> [Cascade; CASCADES] {
     // The rest of the maps share what is behind that.
     let first = usize::from(close.is_some());
 
@@ -193,26 +262,34 @@ pub fn cascades(
         let ahead = (0.5 * (start + end) * (1.0 + spread)).min(end);
         let radius = ((end - ahead).powi(2) + end * end * spread).sqrt();
         let radius = if index < PATIENT { radius } else { radius * room };
+        let radius = radius.max(least(camera.eye));
         start = end;
 
-        // Moving in whole texels keeps the edges of shadows still.
-        let texel = 2.0 * radius / SHADOW_SIZE as f32;
-        let centre = turn.transform_point3(camera.eye + camera.forward() * ahead);
-        let (x, y) = (
-            (centre.x / texel).round() * texel,
-            (centre.y / texel).round() * texel,
-        );
+        // Moving in whole texels keeps the edges of shadows still. It takes more digits than the
+        // GPU has: kilometres from the middle of the island they are a part of a millimetre apart.
+        let texel = 2.0 * f64::from(radius) / f64::from(SHADOW_SIZE);
+        let centre = camera.eye + camera.forward() * ahead;
+        let whole = |axis: usize| {
+            let along = turn.row(axis).truncate().as_dvec3();
+            let fixed = along.dot(anchors[usize::from(index >= PATIENT)].as_dvec3());
+            fixed + ((along.dot(centre.as_dvec3()) - fixed) / texel).round() * texel
+        };
+        let (x, y) = (whole(0), whole(1));
+        let deep = turn.transform_point3(centre).z;
         let projection = rh::proj::directx::orthographic(
-            x - radius,
-            x + radius,
-            y - radius,
-            y + radius,
-            -centre.z - radius - Cascade::BEHIND,
-            -centre.z + radius,
+            -radius,
+            radius,
+            -radius,
+            radius,
+            -deep - radius - Cascade::BEHIND,
+            -deep + radius,
         );
+        let mut matrix = projection * turn;
+        matrix.w_axis.x = (-x / f64::from(radius)) as f32;
+        matrix.w_axis.y = (-y / f64::from(radius)) as f32;
         Cascade {
-            matrix: projection * turn,
-            texel,
+            matrix,
+            texel: texel as f32,
             end,
             _pad: [0.0; 2],
         }
@@ -325,7 +402,7 @@ mod tests {
         let mut camera = camera();
         let mut before = [true; CASCADES];
         for frame in 0..60 {
-            let (all, drawn) = turns.next((&camera, ASPECT), sun, (3.0, 2000.0), None, true);
+            let (all, drawn) = turns.next((&camera, ASPECT), sun, (3.0, 2000.0), None, true, None);
             assert!(drawn[..PATIENT].iter().all(|&it| it), "what is near is always drawn");
             for index in PATIENT..CASCADES {
                 assert!(all[index].holds(&camera, ASPECT, (all[index - 1].end, all[index].end)), "{frame}: {index}");
@@ -345,7 +422,7 @@ mod tests {
         let all = [true; CASCADES];
         let mut turns = Turns::default();
         let mut camera = camera();
-        let mut next = |camera: &Camera, sun, patient| turns.next((camera, ASPECT), sun, (3.0, 2000.0), None, patient).1;
+        let mut next = |camera: &Camera, sun, patient| turns.next((camera, ASPECT), sun, (3.0, 2000.0), None, patient, None).1;
         assert_eq!(next(&camera, sun, true), all);
         assert_ne!(next(&camera, sun, true), all);
         for _ in 0..4 {
@@ -382,5 +459,59 @@ mod tests {
         let texels = shift * (SHADOW_SIZE as f32 / 2.0);
         assert!((texels.x - texels.x.round()).abs() < 0.02, "{texels}");
         assert!((texels.y - texels.y.round()).abs() < 0.02, "{texels}");
+    }
+
+    /// Where a place is within its texel, in the first shadow map.
+    fn within(map: &Cascade, place: Vec3) -> glam::Vec2 {
+        let at = map.matrix.project_point3(place).truncate() * (SHADOW_SIZE as f32 / 2.0);
+        at - at.round()
+    }
+
+    /// Between two places within a texel, the short way round.
+    fn slides(from: glam::Vec2, to: glam::Vec2) -> f32 {
+        let by = to - from;
+        (by - by.round()).abs().max_element()
+    }
+
+    #[test]
+    fn shadows_keep_still_on_the_car_that_the_camera_goes_along_with() {
+        // The sun sinks during the ride, as it does in the prologue.
+        let sun = |frame: usize| studio_core::Sun { azimuth: 286.0 - 0.001 * frame as f32, elevation: 4.8 - 0.0008 * frame as f32 }.direction();
+        let begin = vec3(-900.0, 6.0, 1700.0);
+        let car = |frame: usize| begin + vec3(-0.21, 0.004, -0.46) * frame as f32;
+        let most = |company: bool, moves: bool| {
+            let (mut turns, mut before, mut most) = (Turns::default(), None, 0.0_f32);
+            for frame in 0..240 {
+                let place = car(frame);
+                let mut camera = Camera { eye: if moves { place } else { begin } + vec3(0.4, 1.3, 2.1), ..camera() };
+                camera.fov = 0.32;
+                // The ground is not quite level.
+                let nearest = 2.0 + 0.05 * (0.3 * frame as f32).sin();
+                let maps = turns.next((&camera, 2.39), sun(frame), (nearest, 2000.0), Some(0.9), true, company.then_some(place)).0;
+                let now = within(&maps[0], if moves { place } else { begin } + vec3(0.3, 1.0, 0.2));
+                if let Some(before) = before.replace(now).filter(|_| frame > 2) {
+                    most = most.max(slides(before, now));
+                }
+            }
+            most
+        };
+        // As the GPU computes it. Less than a quarter of a texel is lost in the soft edges.
+        assert!(most(true, true) < 0.25, "{} of a texel from frame to frame", most(true, true));
+        assert!(most(false, true) > 0.3, "without that it flickers");
+        // Beside the road it is the ground that does not move.
+        assert!(most(true, false) < 0.25, "{} of a texel beside the road", most(true, false));
+    }
+
+    #[test]
+    fn shadow_maps_do_not_change_back_and_forth() {
+        let mut steps = None;
+        let mut changes = 0;
+        for frame in 0..200 {
+            let wave = 1.0 + 0.04 * (0.7 * frame as f32).sin();
+            let next = Steps::of((2.0 * wave, 2048.0 * wave), Some(0.9428 * wave), steps);
+            changes += usize::from(steps.is_some_and(|it| it != next));
+            steps = Some(next);
+        }
+        assert!(changes <= 2, "{changes} changes");
     }
 }

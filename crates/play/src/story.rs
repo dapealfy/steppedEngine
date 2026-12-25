@@ -146,6 +146,8 @@ pub struct Screen {
     /// The hour, if it has a clock.
     pub hour: Option<f32>,
     pub sharp: Option<Sharp>,
+    /// Where the car is that the camera goes along with, if it is one of the story's own.
+    pub company: Option<Vec3>,
     /// By how many stops the picture is brighter than usual, and how much of what glass
     /// mirrors is taken away.
     pub stops: f32,
@@ -767,6 +769,8 @@ impl Story {
         if let Some(it) = filming.operator.film(shot, share, shape, &self.world(play), seconds) {
             play.watched = Some(it.view);
             self.screen.sharp = (it.blur > 0.0).then_some(Sharp { metres: it.focus, blur: it.blur });
+            let car = shot.along && shot.eye.names().any(|it| it.starts_with("car."));
+            self.screen.company = car.then(|| self.world(play).find("car")).flatten().map(|it| it.place);
         }
         self.now = Now::Shows(filming);
         if over || skips {

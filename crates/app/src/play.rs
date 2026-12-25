@@ -314,6 +314,8 @@ impl Playing {
     /// that a cut can keep the picture before it.
     fn show_story(&mut self, gpu: &Gpu, renderer: &mut Renderer) {
         renderer.set_lamps(&self.play.lamps());
+        let company = self.play.company();
+        renderer.set_company(company, false);
         if std::mem::take(&mut self.play.cuts) {
             // Through the camera of his phone, or no longer.
             renderer.cut(gpu, false);
@@ -327,6 +329,7 @@ impl Playing {
         renderer.set_merak(story.share("tail"));
         renderer.set_merak_kitchen(story.share("kitchen").unwrap_or(0.0));
         let screen = &mut story.screen;
+        renderer.set_company(screen.company.or(company), screen.bars > 0.0);
         renderer.set_sun(screen.sun);
         renderer.set_lens(lens(portrait.or(screen.sharp.map(|it| (it.metres, it.blur)))));
         renderer.set_exposure(screen.stops);
