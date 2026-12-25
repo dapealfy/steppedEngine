@@ -117,6 +117,9 @@ impl View<'_> {
             Page::Wallpapers => self.wallpapers(),
             Page::Pamer | Page::Feed | Page::Post(_) => self.pamer(page),
             Page::Clubs => self.clubs(),
+            Page::Bengkel => self.bengkel(),
+            Page::Vehicle(which) => self.vehicle(which),
+            Page::Offer(which) => self.offer(which),
             Page::Album => self.album(),
             Page::Photo(which) => self.photo(which),
             Page::Camera => {}

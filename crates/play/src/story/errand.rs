@@ -503,6 +503,11 @@ impl Story {
         past.flat_map(of).collect()
     }
 
+    /// Whether that is the scooter that Ibu Komang has given him, and he has its key.
+    pub fn owns(&self, key: u32) -> bool {
+        self.part >= Part::Earn && self.garage.scooter() == Some(key)
+    }
+
     /// What he pays in the scene of this part, in rusos, or of any other.
     pub fn owes(&self) -> i64 {
         self.costs(self.part)

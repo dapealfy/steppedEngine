@@ -93,7 +93,7 @@ impl Savings {
     /// pay what he `owes`.
     pub fn open(pocket: &mut Pocket, part: Option<Part>, reached: Option<Part>, owes: i64) -> Self {
         let kept = file().and_then(|it| serde_json::from_str::<Kept>(&std::fs::read_to_string(it).ok()?).ok());
-        let mut own = kept.unwrap_or(pocket.kept());
+        let mut own = kept.clone().unwrap_or(pocket.kept());
         if let Some(rusos) = part.and_then(|it| spent(it, own.rusos, owes)) {
             own.rusos = rusos;
         }
@@ -115,10 +115,10 @@ impl Savings {
     pub fn go_on(&mut self, pocket: &Pocket, seconds: f32) {
         self.waits -= seconds;
         let now = pocket.kept();
-        if self.kept == Some(now) || self.waits > 0.0 {
+        if self.kept.as_ref() == Some(&now) || self.waits > 0.0 {
             return;
         }
-        (self.kept, self.waits) = (Some(now), 2.0);
+        (self.kept, self.waits) = (Some(now.clone()), 2.0);
         if let (Some(file), Ok(words)) = (file(), serde_json::to_string(&now)) {
             // If that fails, he only has what he had before the next time.
             let _ = std::fs::write(file, words);

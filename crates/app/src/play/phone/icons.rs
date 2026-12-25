@@ -83,6 +83,16 @@ pub fn draw(pen: &Pen, app: App, rect: Rect) {
             pen.smooth(rect, round, [6, 6], |x, y| mixed(PAMER[0], PAMER[1], 0.26 * x + 0.74 * y));
             pamer(pen, rect.min, size);
         }
+        App::Bengkel => {
+            pen.gradient(rect, round, [rgb(250, 150, 40), rgb(214, 92, 12)]);
+            // A spanner across it.
+            let (from, to) = (p(0.27, 0.73), p(0.70, 0.30));
+            pen.painter.line_segment([from, to], Stroke::new(0.13 * size, WHITE));
+            pen.painter.circle_filled(to, 0.15 * size, WHITE);
+            pen.painter.circle_filled(to + vec2(0.07, -0.07) * size, 0.085 * size, rgb(232, 120, 24));
+            pen.painter.circle_filled(from, 0.085 * size, WHITE);
+            pen.painter.circle_filled(from, 0.035 * size, rgb(224, 104, 16));
+        }
         App::Clubs => {
             pen.gradient(rect, round, [rgb(46, 30, 74), rgb(10, 8, 18)]);
             // Loud and quiet, as if music were on.

@@ -23,6 +23,7 @@ mod land;
 mod loose;
 mod math;
 mod moving;
+pub mod owned;
 mod parked;
 mod person;
 pub mod notice;
@@ -246,6 +247,8 @@ pub struct Play {
     pub(crate) carrying: bool,
     /// What goes on at the pump of a gas station.
     service: service::Service,
+    /// Seconds until somebody looks again where his own cars are.
+    fleet_rest: f32,
     /// The car that he drives waits where it is until there is a road below it.
     hangs: bool,
     wheel: story::AtWheel,
@@ -359,6 +362,7 @@ impl Play {
             asks: false,
             carrying: false,
             service: service::Service::default(),
+            fleet_rest: 0.0,
             hangs: false,
             wheel: story::AtWheel::default(),
             thrown: crowd::Thrown::default(),
@@ -677,6 +681,7 @@ impl Play {
             self.cars[index].swim(&mut self.around, pedals, &mut self.splasher, clock);
         }
         self.tend_tank(controls.space);
+        self.tend_fleet();
         self.thinks_better(controls.go);
         if up && self.driving.is_none() && !self.is_aboard() && !self.boarding.as_ref().is_some_and(|it| it.active()) {
             // Whoever comes along faster than the ground is made waits for it, and doesn't fall.

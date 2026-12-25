@@ -3,6 +3,7 @@
 //! window.
 
 pub mod held;
+mod bengkel;
 mod icons;
 pub mod pages;
 mod pen;
@@ -403,6 +404,7 @@ fn app_of(page: Page) -> App {
         it if it.is_pamer() => App::Pamer,
         Page::Settings | Page::Wallpapers => App::Settings,
         Page::Clubs => App::Clubs,
+        Page::Bengkel | Page::Vehicle(_) | Page::Offer(_) => App::Bengkel,
         Page::Driver => App::Driver,
         _ => App::RydeGo,
     }

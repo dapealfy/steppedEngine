@@ -30,6 +30,8 @@ pub enum App {
     Camera,
     Pamer,
     Settings,
+    /// A workshop that sells used cars and looks after his own.
+    Bengkel,
     Clubs,
 }
 
@@ -37,7 +39,7 @@ impl App {
     /// All that are on the home screen, row after row. Clubs only come with the first one that he
     /// owns.
     pub fn all(facts: &Facts) -> Vec<Self> {
-        let always = [Self::Contacts, Self::Messages, Self::RydeGo, Self::Driver, Self::Camera, Self::Pamer, Self::Settings];
+        let always = [Self::Contacts, Self::Messages, Self::RydeGo, Self::Driver, Self::Camera, Self::Pamer, Self::Bengkel, Self::Settings];
         always.into_iter().chain(facts.clubs.then_some(Self::Clubs)).collect()
     }
 
@@ -50,6 +52,7 @@ impl App {
             Self::Camera => "Camera",
             Self::Pamer => "Pamer",
             Self::Settings => "Settings",
+            Self::Bengkel => "Bengkel",
             Self::Clubs => "Club Manager",
         }
     }
@@ -64,6 +67,7 @@ impl App {
             Self::RydeGo => Page::RydeGo,
             Self::Driver => Page::Driver,
             Self::Settings => Page::Settings,
+            Self::Bengkel => Page::Bengkel,
         }
     }
 }
@@ -115,6 +119,12 @@ pub enum Page {
     Settings,
     Wallpapers,
     Clubs,
+    /// His own cars and his bike, and below them what is for sale.
+    Bengkel,
+    /// One of his own, and what the workshop can do with it.
+    Vehicle(usize),
+    /// One that is for sale.
+    Offer(usize),
 }
 
 impl Page {
@@ -130,6 +140,45 @@ pub struct Contact {
     pub about: String,
     pub letters: Vec<String>,
 }
+
+/// One of his own cars, or his bike, as the workshop sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Owned {
+    pub name: String,
+    pub bike: bool,
+    pub paint: [u8; 3],
+    /// How full its tank is, from 0 to 1, and how far away it stands, in metres.
+    pub fuel: f32,
+    pub metres: f32,
+    /// What it costs to have it brought to him, mended where it stands, and filled up, if there
+    /// is something to mend or to fill, and what he gets for it.
+    pub tow: i64,
+    pub mends: Option<i64>,
+    pub fills: Option<i64>,
+    pub sells: i64,
+}
+
+/// A used one that is for sale.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub name: String,
+    pub bike: bool,
+    pub rusos: i64,
+    pub paint: [u8; 3],
+}
+
+/// What he wants from the workshop, with one of his own or with one that is for sale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deal {
+    Tow(usize),
+    Mend(usize),
+    Fill(usize),
+    Sell(usize),
+    Buy(usize),
+}
+
+/// What he can do with one of his own, in the order of the buttons.
+pub const DEALS: usize = 4;
 
 /// Somewhere that RydeGo can take him, and how many metres that is by road.
 #[derive(Clone, Debug, PartialEq)]
@@ -233,6 +282,12 @@ pub struct Facts {
     pub earned: (i64, usize),
     /// Where RydeGo would let him get off if he put his mark there, if that is anywhere.
     pub mark: Option<Spot>,
+    /// His own cars and his bike, what is for sale, and how many cars and bikes he has.
+    pub vehicles: Vec<Owned>,
+    pub offers: Vec<Offer>,
+    pub garage: [usize; 2],
+    /// What the workshop said last.
+    pub answer: String,
 }
 
 impl Facts {
@@ -263,6 +318,7 @@ pub enum Wish {
     /// He takes what is offered, or leaves it.
     Take(bool),
     Wallpaper(usize),
+    Deal(Deal),
 }
 
 /// A way by road, as people say it.
@@ -456,6 +512,9 @@ impl Phone {
             Page::With(_) | Page::Contact(_) => 2,
             Page::Driver => if matches!(facts.work, Work::Offered | Work::Busy) { 2 } else { 1 },
             Page::Settings => 2,
+            Page::Bengkel => facts.vehicles.len() + facts.offers.len(),
+            Page::Vehicle(_) => DEALS,
+            Page::Offer(_) => 1,
             Page::Camera | Page::Photo(_) | Page::Clubs | Page::Mark | Page::Letters(_) | Page::Chat(_) => 0,
         }
     }
@@ -520,7 +579,7 @@ impl Phone {
     /// What is chosen only opens the next page, and nobody is called or paid for that.
     fn leads_on(&self, facts: &Facts) -> bool {
         match self.page {
-            Page::Contacts | Page::Messages => true,
+            Page::Contacts | Page::Messages | Page::Bengkel => true,
             Page::Settings => self.cursor == 0,
             Page::RydeGo => facts.driver.is_none(),
             _ => false,
@@ -616,6 +675,26 @@ impl Phone {
                     self.go_to(Page::Contact(at), 0);
                 }
                 None
+            }
+            Page::Bengkel => {
+                match at.checked_sub(facts.vehicles.len()) {
+                    None => self.go_to(Page::Vehicle(at), 0),
+                    Some(offer) if offer < facts.offers.len() => self.go_to(Page::Offer(offer), 0),
+                    _ => {}
+                }
+                None
+            }
+            Page::Vehicle(which) => {
+                let deal = [Deal::Tow(which), Deal::Mend(which), Deal::Fill(which), Deal::Sell(which)][at.min(DEALS - 1)];
+                if at == DEALS - 1 {
+                    // It is gone then.
+                    self.go_back();
+                }
+                Some(Wish::Deal(deal))
+            }
+            Page::Offer(which) => {
+                self.go_back();
+                Some(Wish::Deal(Deal::Buy(which)))
             }
             Page::Contact(who) if at == 0 => Some(Wish::Call(who)),
             Page::Contact(who) => {
