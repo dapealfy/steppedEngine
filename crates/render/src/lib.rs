@@ -87,6 +87,8 @@ pub use town::SKINS;
 pub use studio_town::{Detail, Lot, Manner, Service, Settled};
 
 /// Light is added up in linear HDR and turned into display colours at the very end.
+/// How wide and high the pictures of [`Renderer::photograph`] are: a whole number of aligned rows.
+pub const PHOTOGRAPH: u32 = 384;
 const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Samples per pixel along edges. Apple's GPUs resolve these on the chip,
@@ -1497,7 +1499,7 @@ impl Renderer {
     /// One small secondary camera, after submitting the main view. Keep the player's
     /// render targets and temporal history intact. The pixels arrive on a later frame.
     pub fn photograph(&mut self, gpu: &Gpu, world: World<'_>, camera: Camera, time: f32) -> std::sync::mpsc::Receiver<Vec<u8>> {
-        let size = UVec2::splat(384); // a whole number of aligned rows
+        let size = UVec2::splat(PHOTOGRAPH);
         let view = View { camera, sky_engine: true, time, shown: size, ..View::default() };
         let main = (self.image.take(), self.history.take(), self.lens.take());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());

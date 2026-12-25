@@ -13,9 +13,6 @@ const PULLS: f32 = 0.45;
 pub const COLUMNS: usize = 3;
 pub const PHOTOS: usize = 3;
 pub const WALLS: usize = 3;
-/// Comments, like, Explore and a new post. Up and down keep the same action.
-pub const ACTIONS: usize = 4;
-pub const CAPTIONS: [&str; 3] = ["Wish you were here.", "One for the album.", "Out in Nirwana. Who's around?"];
 /// How many wallpapers there are.
 pub const WALLPAPERS: usize = 9;
 /// How far one can zoom.
@@ -101,15 +98,12 @@ pub enum Page {
     Messages,
     /// What one of them has written: their place in the mail.
     Chat(usize),
+    /// The first tab of Pamer: what others have posted, one below the other, the newest first.
     Pamer,
-    Explore,
+    /// Its second tab: the same as small pictures, whatever people talk about most first.
+    Feed,
+    /// One of them with all that others have written below it.
     Post(usize),
-    Comments(usize),
-    Reply(usize),
-    Share,
-    Publish(usize),
-    /// A custom comment or caption, in place of a quick answer.
-    Write(Draft),
     /// Where RydeGo can take him, or who comes for him.
     RydeGo,
     /// A map that he moves below a mark, to go anywhere.
@@ -123,15 +117,9 @@ pub enum Page {
     Clubs,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Draft {
-    Comment(usize),
-    Caption(usize),
-}
-
 impl Page {
     pub fn is_pamer(self) -> bool {
-        matches!(self, Self::Pamer | Self::Explore | Self::Post(_) | Self::Comments(_) | Self::Reply(_) | Self::Share | Self::Publish(_) | Self::Write(_))
+        matches!(self, Self::Pamer | Self::Feed | Self::Post(_))
     }
 }
 
@@ -231,9 +219,10 @@ pub struct Facts {
     pub mail: Vec<Mail>,
     pub goals: Vec<Goal>,
     pub photos: usize,
-    /// Feed positions in Explore order and comment counts in feed order.
-    pub explore: Vec<usize>,
+    /// How many have written something below each post of Pamer, the newest post first, and in which
+    /// order its second tab shows them.
     pub comments: Vec<usize>,
+    pub feed: Vec<usize>,
     pub rusos: i64,
     /// He owns a club.
     pub clubs: bool,
@@ -274,8 +263,6 @@ pub enum Wish {
     /// He takes what is offered, or leaves it.
     Take(bool),
     Wallpaper(usize),
-    Like(usize),
-    Send(Draft, Option<usize>),
 }
 
 /// A way by road, as people say it.
@@ -317,7 +304,8 @@ pub struct Phone {
     /// Which of the zooms the camera has, and whether it looks at him.
     pub zoom: usize,
     pub selfie: bool,
-    pub draft: String,
+    /// What was chosen on the other tab of Pamer.
+    beside: usize,
     /// How his work stood a moment ago.
     work: Work,
     /// Seconds that the down arrow has been held by now.
@@ -340,7 +328,7 @@ impl Default for Phone {
             silent: false,
             zoom: 1,
             selfie: false,
-            draft: String::new(),
+            beside: 0,
             work: Work::Off,
             pulled: 0.0,
         }
@@ -436,6 +424,14 @@ impl Phone {
         (self.since, self.deeper) = (0.0, true);
     }
 
+    /// To a tab beside this one. Whoever goes back from there leaves the app, as from this one.
+    fn turn_to(&mut self, page: Page) {
+        // Both of them know where he was.
+        let cursor = std::mem::replace(&mut self.beside, self.cursor);
+        (self.before, self.left, self.page, self.cursor) = (self.page, self.cursor, page, cursor);
+        (self.since, self.deeper) = (0.0, page == Page::Feed);
+    }
+
     fn go_back(&mut self) {
         let Some((page, cursor)) = self.trail.pop() else { return self.put_away() };
         (self.before, self.left, self.page, self.cursor) = (self.page, self.cursor, page, cursor);
@@ -449,13 +445,10 @@ impl Phone {
             Page::Contacts => facts.contacts.len(),
             Page::Messages => facts.mail.len(),
             Page::Album => facts.photos,
-            Page::Pamer => ACTIONS * facts.explore.len(),
-            Page::Post(_) => 2,
-            Page::Explore => facts.explore.len(),
-            Page::Comments(post) => 1 + facts.comments.get(post).copied().unwrap_or(0).saturating_sub(4),
-            Page::Reply(_) | Page::Publish(_) => 4,
-            Page::Write(_) => 1,
-            Page::Share => facts.photos.max(1),
+            Page::Pamer => facts.comments.len(),
+            Page::Feed => facts.feed.len(),
+            // The picture, and whatever has been written below it.
+            Page::Post(post) => 1 + facts.comments.get(post).copied().unwrap_or(0),
             Page::Wallpapers => WALLPAPERS,
             // While somebody comes one can put it away or call them off. The first of the others is
             // his own mark.
@@ -489,6 +482,14 @@ impl Phone {
             Press::Choose => self.choose(facts),
             _ if self.page == Page::Camera => self.turn_camera(press, facts),
             // Where nothing lies beside it, these two lead from page to page.
+            Press::Left if self.page == Page::Feed && self.cursor.is_multiple_of(PHOTOS) => {
+                self.turn_to(Page::Pamer);
+                None
+            }
+            Press::Right if self.page == Page::Pamer => {
+                self.turn_to(Page::Feed);
+                None
+            }
             Press::Left if self.is_leftmost(facts) => {
                 self.go_back();
                 None
@@ -505,8 +506,9 @@ impl Phone {
     fn is_leftmost(&self, facts: &Facts) -> bool {
         match self.page {
             Page::Home => false,
-            Page::Album | Page::Share | Page::Explore | Page::Post(_) | Page::Wallpapers | Page::Contact(_) => self.cursor == 0,
-            Page::Pamer => self.cursor.is_multiple_of(ACTIONS),
+            Page::Album | Page::Wallpapers | Page::Contact(_) => self.cursor == 0,
+            // There it leads to the first tab.
+            Page::Feed => false,
             Page::RydeGo => facts.driver.is_none() || self.cursor == 0,
             Page::Driver => !matches!(facts.work, Work::Offered | Work::Busy) || self.cursor == 0 && facts.work == Work::Busy,
             // That moves the map.
@@ -518,7 +520,7 @@ impl Phone {
     /// What is chosen only opens the next page, and nobody is called or paid for that.
     fn leads_on(&self, facts: &Facts) -> bool {
         match self.page {
-            Page::Contacts | Page::Messages | Page::Comments(_) => true,
+            Page::Contacts | Page::Messages => true,
             Page::Settings => self.cursor == 0,
             Page::RydeGo => facts.driver.is_none(),
             _ => false,
@@ -554,20 +556,10 @@ impl Phone {
             _ => false,
         };
         self.cursor = match self.page {
-            Page::Pamer | Page::Post(_) => {
-                let columns = if self.page == Page::Pamer { ACTIONS } else { 2 };
-                match press {
-                    Press::Left => at.saturating_sub(1),
-                    Press::Right if at % columns + 1 < columns => at + 1,
-                    Press::Up => at.checked_sub(columns).unwrap_or(at),
-                    Press::Down if at + columns < all => at + columns,
-                    _ => at,
-                }
-            }
-            Page::Home | Page::Album | Page::Share | Page::Explore | Page::Wallpapers => {
+            Page::Home | Page::Album | Page::Feed | Page::Wallpapers => {
                 let columns = match self.page {
                     Page::Home => COLUMNS,
-                    Page::Album | Page::Share | Page::Explore => PHOTOS,
+                    Page::Album | Page::Feed => PHOTOS,
                     _ => WALLS,
                 };
                 match press {
@@ -592,61 +584,26 @@ impl Phone {
         };
     }
 
-    fn send(&mut self, draft: Draft, quick: Option<usize>) -> Option<Wish> {
-        if quick == Some(3) {
-            self.draft.clear();
-            self.go_to(Page::Write(draft), 0);
-            return None;
-        }
-        if quick.is_none() && self.draft.trim().is_empty() {
-            return None;
-        }
-        let destination = match draft {
-            Draft::Comment(post) => Page::Comments(post),
-            Draft::Caption(_) => Page::Pamer,
-        };
-        while !self.trail.is_empty() && self.page != destination {
-            self.go_back();
-        }
-        self.cursor = 0;
-        Some(Wish::Send(draft, quick))
-    }
-
     fn choose(&mut self, facts: &Facts) -> Option<Wish> {
         let at = self.cursor;
         match self.page {
             Page::Home => {
                 let app = Self::app(facts, at)?;
-                self.selfie = false;
+                (self.selfie, self.beside) = (false, 0);
                 // Whoever has been offered something wants to take it.
                 self.go_to(app.page(), usize::from(app == App::Driver && facts.work == Work::Offered));
                 None
             }
-            Page::Pamer | Page::Post(_) => {
-                let post = if let Page::Post(post) = self.page { post } else { at / ACTIONS };
-                match at % ACTIONS {
-                    0 => self.go_to(Page::Comments(post), 0),
-                    1 => return Some(Wish::Like(post)),
-                    2 => self.go_to(Page::Explore, 0),
-                    _ => self.go_to(Page::Share, 0),
+            Page::Pamer => {
+                if at < facts.comments.len() {
+                    self.go_to(Page::Post(at), 0);
                 }
                 None
             }
-            Page::Explore => {
-                self.go_to(Page::Post(*facts.explore.get(at)?), 0);
+            Page::Feed => {
+                self.go_to(Page::Post(*facts.feed.get(at)?), 0);
                 None
             }
-            Page::Comments(post) => {
-                self.go_to(Page::Reply(post), 0);
-                None
-            }
-            Page::Share => {
-                self.go_to(if facts.photos == 0 { Page::Camera } else { Page::Publish(at) }, 0);
-                None
-            }
-            Page::Reply(post) => self.send(Draft::Comment(post), Some(at)),
-            Page::Publish(photo) => self.send(Draft::Caption(photo), Some(at)),
-            Page::Write(draft) => self.send(draft, None),
             Page::Camera => Some(Wish::Photo),
             Page::Album => {
                 if facts.photos > 0 {
@@ -720,7 +677,7 @@ impl Phone {
                 }
                 None
             }
-            Page::Photo(_) | Page::Clubs | Page::Letters(_) | Page::Chat(_) => None,
+            Page::Photo(_) | Page::Clubs | Page::Letters(_) | Page::Chat(_) | Page::Post(_) => None,
         }
     }
 }
@@ -736,6 +693,8 @@ mod tests {
             contacts: vec![contact("Mama"), contact("Pak Gede")],
             goals: vec![goal("Macanraja harbour", 900.0), goal("Merak", 5_400.0)],
             photos: 5,
+            comments: vec![2, 0, 3, 1, 4],
+            feed: vec![4, 2, 0, 3, 1],
             rusos: 60_000,
             ..Facts::default()
         }
@@ -852,6 +811,41 @@ mod tests {
         assert_eq!((phone.page(), phone.cursor), (Page::Album, 0));
         phone.press(Press::Left, &facts);
         assert_eq!(phone.page(), Page::RydeGo);
+    }
+
+    #[test]
+    fn pamer_has_two_tabs_and_whatever_is_below_a_picture() {
+        let (mut phone, facts) = (at_home(), facts());
+        open(&mut phone, App::Pamer, &facts);
+        (0..9).for_each(|_| assert_eq!(phone.press(Press::Down, &facts), None));
+        assert_eq!((phone.page(), phone.cursor), (Page::Pamer, 4), "the last one is where it ends");
+        phone.press(Press::Up, &facts);
+        phone.press(Press::Choose, &facts);
+        assert_eq!((phone.page(), phone.things(&facts)), (Page::Post(3), 2));
+        assert_eq!(phone.press(Press::Choose, &facts), None, "he only reads what others write");
+        phone.press(Press::Left, &facts);
+        assert_eq!((phone.page(), phone.cursor), (Page::Pamer, 3));
+        // The second tab lies to the right of the first one, and has three pictures in a row.
+        phone.press(Press::Right, &facts);
+        assert_eq!((phone.page(), phone.cursor), (Page::Feed, 0));
+        phone.press(Press::Right, &facts);
+        phone.press(Press::Down, &facts);
+        assert_eq!(phone.cursor, 4);
+        phone.press(Press::Choose, &facts);
+        assert_eq!(phone.page(), Page::Post(1), "that is what the feed has there");
+        phone.press(Press::Back, &facts);
+        phone.press(Press::Left, &facts);
+        assert_eq!((phone.page(), phone.cursor), (Page::Feed, 3));
+        phone.press(Press::Left, &facts);
+        assert_eq!((phone.page(), phone.cursor), (Page::Pamer, 3), "each of them knows where he was");
+        phone.press(Press::Right, &facts);
+        assert_eq!((phone.page(), phone.cursor), (Page::Feed, 3));
+        // From both of them one key leads out of the app.
+        phone.press(Press::Back, &facts);
+        assert_eq!(phone.page(), Page::Home);
+        phone.press(Press::Choose, &facts);
+        phone.press(Press::Left, &facts);
+        assert_eq!(phone.page(), Page::Home);
     }
 
     #[test]

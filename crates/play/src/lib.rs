@@ -250,6 +250,8 @@ pub struct Play {
     thrown: crowd::Thrown,
     /// How many cars there have been so far.
     keys: u32,
+    /// The last crash that people take pictures of.
+    wreck: Option<crowd::Wreck>,
     /// Only away while it moves on.
     story: Option<story::Story>,
     /// How far the shutter of the ticket window in the harbour of Macanraja is open, from 0 to
@@ -357,6 +359,7 @@ impl Play {
             wheel: story::AtWheel::default(),
             thrown: crowd::Thrown::default(),
             keys: 0,
+            wreck: None,
             story: None,
             ticket_window: 1.0,
             yard: yard::Yard::default(),
@@ -753,6 +756,9 @@ impl Play {
             }
             if let Some(hearing) = &mut self.hearing {
                 hearing.crash(car, &news);
+            }
+            if let Some(wreck) = crowd::Wreck::of(car, &news, self.time) && !self.wreck.is_some_and(|it| wreck.is_less_than(&it)) {
+                self.wreck = Some(wreck);
             }
             crash::smoke(&mut self.splasher, car, moves, STEP);
         }

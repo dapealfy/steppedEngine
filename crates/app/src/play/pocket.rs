@@ -141,8 +141,6 @@ fn spent(part: Part, now: i64, owes: i64) -> Option<i64> {
 
 /// The pictures that he has taken.
 pub struct Album {
-    /// The same small pictures as on the handset, for sharing with Pamer.
-    pub images: Vec<ColorImage>,
     /// Where they are, unless nobody wants to keep them.
     folder: Option<PathBuf>,
 }
@@ -155,9 +153,8 @@ impl Album {
         files.retain(|it| it.extension().is_some_and(|it| it == "png"));
         files.sort();
         let newest = files.iter().rev().take(MOST).filter_map(|it| read(it));
-        let images: Vec<_> = newest.collect();
-        handset.photos = images.iter().cloned().map(|it| texture(ctx, it)).collect();
-        Self { folder, images }
+        handset.photos = newest.map(|it| texture(ctx, it)).collect();
+        Self { folder }
     }
 
     /// Takes the picture that is on the screen, and the middle of it as the phone has it.
@@ -169,9 +166,7 @@ impl Album {
         let whole = middle(&pixels, size, own);
         let less = uvec2(own.x * SMALL / HIGH, SMALL);
         let small = smaller(&whole, own, less);
-        self.images.insert(0, picture(&small, less));
-        self.images.truncate(MOST);
-        handset.clicks(texture(ctx, self.images[0].clone()));
+        handset.clicks(texture(ctx, picture(&small, less)));
         handset.photos.truncate(MOST);
         let Some(folder) = self.folder.clone() else { return };
         // The file takes longer than a frame.

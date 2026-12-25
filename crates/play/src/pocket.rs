@@ -238,9 +238,11 @@ impl Pocket {
         &self.facts
     }
 
-    pub fn set_pamer(&mut self, explore: Vec<usize>, comments: Vec<usize>) {
-        self.facts.explore = explore;
+    /// How many have written something below each post of Pamer, and in which order its second tab
+    /// shows them. Without an order that stays as it is.
+    pub fn set_pamer(&mut self, comments: Vec<usize>, feed: Option<Vec<usize>>) {
         self.facts.comments = comments;
+        self.facts.feed = feed.unwrap_or_else(|| std::mem::take(&mut self.facts.feed));
     }
 
     pub fn set_photos(&mut self, photos: usize) {
@@ -799,7 +801,7 @@ impl Play {
                 self.pocket.sound("click", -8.0);
                 return Some(Wish::Photo);
             }
-            it @ (Wish::Wallpaper(_) | Wish::Like(_) | Wish::Send(..)) => return Some(it),
+            it @ Wish::Wallpaper(_) => return Some(it),
         }
         None
     }
