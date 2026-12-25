@@ -89,10 +89,10 @@ pub struct BuildingPose {
     /// Compass bearing that its front faces, in degrees. Towards the closest road if left out.
     #[schemars(range(min = 0, max = 360))]
     pub facing: Option<f32>,
-    /// Of its land along the front, in metres. At most 80, but 200 for a monument and 400 for a park or a field. An office that is wider than 32 becomes one of the government.
+    /// Of its land along the front, in metres. At most 80, but 200 for a monument, 260 for a statue or a quarry, and 400 for a park or a field. An office that is wider than 32 becomes one of the government.
     #[schemars(range(min = 6, max = 400))]
     pub width: Option<f32>,
-    /// Of its land from the front to the back, in metres. At most 100, but 200 for a monument and 400 for a park or a field.
+    /// Of its land from the front to the back, in metres. At most 100, but 200 for a monument, 260 for a statue or a quarry, and 400 for a park or a field.
     #[schemars(range(min = 8, max = 400))]
     pub depth: Option<f32>,
     /// Another number gives it another look.
@@ -134,6 +134,35 @@ pub enum BuildingKindName {
     Field,
     /// Paved, with a mosaic, and with two stone giants if it is 18 m or more on both sides.
     Square,
+    /// An airport with a runway, taxiway, apron and terminal.
+    Airport,
+    Parking,
+    /// Vishnu riding Garuda, 121 m tall with its tower and hall, after Garuda Wisnu Kencana. Level its ground first.
+    Statue,
+    /// A lawn between towering pillars of limestone, with the head of Garuda at its far end, after the Lotus Pond of Garuda Wisnu Kencana.
+    Quarry,
+    /// A gate, a quay, a ticket hall and a pier 85 m into the sea. Its front lies 9.55 m above the sea, and the ground has to
+    /// be dug for it. Always 78 m wide and 210 m deep.
+    Harbour,
+    GasStation,
+    /// Bars, a dance floor and a roof terrace behind a garden, all of which one can walk through. It is always 28 m wide and 44 m deep.
+    NightClub,
+    /// The club Merak, with a yard behind it that is open to the fields. Always 43 m wide and 54 m deep.
+    Merak,
+    /// A bank with a path into the rice. Always 2 m wide. Level the field first.
+    FieldBank,
+    /// A stand that lends scooters. Always 13 m wide and 8 m deep.
+    Rental,
+    /// A shelter where drivers fetch people. Always 7.4 m wide and 2.4 m deep.
+    PickUp,
+    /// An eating house that is open to its lane, with a yard and rooms behind it. Always 10 m wide and 24 m deep.
+    Komang,
+    /// An old cinema with a foyer and a hall, shut for years. Always 22 m wide and 42 m deep.
+    Cinema,
+    /// A pawnshop with a counter behind bars. Always 7 m wide and 11 m deep.
+    Pawnshop,
+    /// An old boat ramp into the sea. Always 14 m wide and 46 m deep. Only fits the place that was heaped up for it.
+    Slipway,
 }
 
 impl From<BuildingKindName> for BuildingKind {

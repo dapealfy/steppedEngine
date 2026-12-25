@@ -1,0 +1,8 @@
+{
+ "about": "A fan that hangs from a ceiling. The top of its rod is 0.42 m above its foot.",
+ "from": "ceiling_fan",
+ "wide": 1.2,
+ "triangles": 2500,
+ "side": 512,
+ "boxes": 0
+}

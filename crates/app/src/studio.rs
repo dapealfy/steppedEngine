@@ -21,6 +21,7 @@ use crate::ground::Ground;
 use crate::models::Importing;
 use crate::navigate::{self, ViewState};
 use crate::perf::{Frame, Meter};
+use crate::play::phone::held::Shot;
 use crate::ui::{self, Action, Workbench};
 
 /// Typing the same value again within this many seconds continues the last change.
@@ -49,15 +50,29 @@ pub struct Studio {
     meter: Meter,
     /// Seconds that the wind has blown. It stands still while nothing is drawn, or
     /// plants would jump whenever an idle window is drawn anew.
-    wind: f32,
+    pub wind: f32,
     pub renderer: Renderer,
     /// What the GPU last said about the ground's materials and erosion, and
     /// for which bake and which heights.
     shares: Option<(u64, Arc<Shares>)>,
     traces: Option<(u64, Arc<Traces>)>,
-    timer: Option<GpuTimer>,
+    pub timer: Option<GpuTimer>,
+    /// How large Play is drawn, so that it runs evenly.
+    pub pace: crate::play::pace::Pace,
     ctx: egui::Context,
     painter: egui_wgpu::Renderer,
+    /// The picture behind the cards of glass in Play: which of the renderer's it is, and its name
+    /// in the interface.
+    glass: Option<(u32, egui::TextureId)>,
+    /// The same for the picture of the hand that holds his phone.
+    grasp: Option<(u32, egui::TextureId)>,
+    /// ▶ Play: the island as a game, and whether the pointer is caught for it.
+    pub playing: Option<crate::play::Playing>,
+    /// The cars in Play, in the order in which the renderer has them.
+    makes: Vec<studio_play::Make>,
+    /// Whether Play may be heard: only in a window.
+    pub loud: bool,
+    caught: bool,
 }
 
 /// What lies at every texel of the ground, as the GPU baked it.
@@ -146,6 +161,8 @@ pub struct FrameOutput {
     pub cost: Frame,
     /// What the user wants done with files.
     pub files: Vec<FileAction>,
+    /// Whether the window should now catch the pointer, for Play, or let it go.
+    pub catch: Option<bool>,
 }
 
 impl Studio {
@@ -176,8 +193,104 @@ impl Studio {
             ground,
             document: Document::new(scene),
             timer: GpuTimer::new(gpu),
+            pace: Default::default(),
             ctx,
             painter: egui_wgpu::Renderer::new(&gpu.device, output_format, Default::default()),
+            glass: None,
+            grasp: None,
+            playing: None,
+            makes: Vec::new(),
+            loud: false,
+            caught: false,
+        }
+    }
+
+    /// ▶ Play: on foot where the camera looks, in a car below it, or on a test
+    /// drive along the roads of these names.
+    pub fn start_play(&mut self, gpu: &Gpu, drive: &[String], ride: bool) -> Result<(), String> {
+        let settled = self.settled(gpu);
+        let land = crate::play::land(self.document.scene(), &self.ground, settled);
+        let camera = self.view.camera;
+        let start = if ride {
+            studio_play::Start::Riding { eye: camera.eye, forward: camera.forward() }
+        } else if drive.is_empty() {
+            studio_play::Start::Looking { eye: camera.eye, forward: camera.forward() }
+        } else {
+            let route = crate::play::route(self.document.scene(), &land.roads, drive)?;
+            studio_play::Start::Drive { route, name: drive.join(", ") }
+        };
+        let mut playing = crate::play::Playing::new(land, camera, start);
+        playing.play.bring(self.makes(gpu));
+        playing.pack(&self.ctx, self.document.scene(), None, self.loud);
+        if self.loud
+            && let Err(problem) = playing.open_sound()
+        {
+            eprintln!("Play is silent: {problem}");
+            self.tell(format!("Play is silent: {problem}"));
+        }
+        self.playing = Some(playing);
+        self.ctx.request_repaint();
+        Ok(())
+    }
+
+    /// Plays the story from one of its parts on.
+    pub fn start_story(&mut self, gpu: &Gpu, part: studio_play::story::Part) -> Result<(), String> {
+        crate::play::story::takes_place_in(self.document.scene())?;
+        let story = crate::play::story::open(part)?;
+        let (feet, facing) = story.begins_at().ok_or("nobody knows where this part of the story begins")?;
+        let settled = self.settled(gpu);
+        let land = crate::play::land(self.document.scene(), &self.ground, settled);
+        let start = studio_play::Start::Standing { feet, facing };
+        let mut playing = crate::play::Playing::new(land, self.view.camera, start);
+        playing.play.bring(self.makes(gpu));
+        playing.pack(&self.ctx, self.document.scene(), Some(part), self.loud);
+        playing.play.tell(story);
+        if self.loud
+            && let Err(problem) = playing.open_sound()
+        {
+            eprintln!("Play is silent: {problem}");
+            self.tell(format!("Play is silent: {problem}"));
+        }
+        self.playing = Some(playing);
+        self.ctx.request_repaint();
+        Ok(())
+    }
+
+    /// The cars that there are in Play. The renderer takes in their models the first
+    /// time that somebody plays.
+    fn makes(&mut self, gpu: &Gpu) -> Vec<studio_play::Make> {
+        if self.makes.is_empty() {
+            let path = studio_assets::library_folder().join(studio_assets::garage::FILE);
+            self.makes = match self.renderer.load_cars(gpu, &path) {
+                Ok(cars) if !cars.is_empty() => studio_play::Make::all(&cars),
+                found => {
+                    let problem = found.err().unwrap_or("there are none".into());
+                    eprintln!("Play has to do without its cars: {problem}");
+                    self.renderer.add_car(gpu, &studio_play::STAND_IN);
+                    vec![studio_play::Make::stand_in()]
+                }
+            };
+        }
+        self.makes.clone()
+    }
+
+    /// Back to editing, with the camera where it was.
+    pub fn stop_play(&mut self) {
+        if let Some(playing) = self.playing.take() {
+            self.view.camera = playing.camera;
+        }
+        self.renderer.clear_movers();
+        self.ctx.request_repaint();
+    }
+
+    pub fn wants_pointer_lock(&self) -> bool {
+        self.playing.as_ref().is_some_and(|playing| !playing.map_expanded())
+    }
+
+    /// The mouse moved while the pointer is caught, in its own units.
+    pub fn mouse_moved(&mut self, delta: glam::Vec2) {
+        if let Some(playing) = &mut self.playing {
+            playing.mouse_moved(delta);
         }
     }
 
@@ -861,7 +974,7 @@ impl Studio {
         }
         let triangles: usize = tiles.iter().map(|it| it.triangles[0]).sum();
         let note = format!(
-            "{} buildings and {} poles in {} files, {:.1} million triangles, with three levels of detail each, LOD0 to LOD2. places.json says where each file belongs. Y is up, Z is south.",
+            "{} buildings and {} poles in {} files, {:.1} million triangles, with four levels of detail each, LOD0 to LOD3. places.json says where each file belongs. Y is up, Z is south.",
             settled.lots.len(),
             settled.poles.len(),
             tiles.len(),
@@ -916,6 +1029,12 @@ impl Studio {
         traces
     }
 
+    /// Refresh just the ground on an unchanged world, without rewriting its models.
+    pub fn export_unity_ground(&mut self, gpu: &Gpu, folder: &Path) -> Result<(), String> {
+        self.settled(gpu);
+        crate::unity::write_surface(folder, gpu, &self.renderer, self.ground.heights())
+    }
+
     /// Writes the folder for a Unity project into `assets`, with the camera as
     /// it is now for a picture to compare.
     pub fn export_unity(
@@ -933,7 +1052,10 @@ impl Studio {
         };
         let scene = self.document.scene();
         let view = (camera.eye, target, camera.fov.to_degrees());
-        let mut written = crate::unity::write(assets, scene, self.ground.heights(), &splat, &settled, view)?;
+        let baked = self.renderer.bake_plants(gpu, scene, self.ground.heights())?;
+        let mut written = crate::unity::write(assets, scene, self.ground.heights(), &splat, &settled, view, baked)?;
+
+        crate::unity::write_surface(&assets.join(crate::unity::FOLDER), gpu, &self.renderer, self.ground.heights())?;
 
         // A picture from straight above, north at the top, for the game's mini-map.
         let half = 0.5 * scene.size;
@@ -983,10 +1105,46 @@ impl Studio {
         };
         let view = View {
             camera: self.view.camera,
-            grid: self.view.grid,
+            grid: self.view.grid && self.playing.is_none(),
+            sky_engine: self.playing.is_some(),
+            time: self.wind,
             ..Default::default()
         };
         self.renderer.photo(gpu, world, &view, size, frames)
+    }
+
+    /// Draws his hand with the phone, which the interface lays over the world, and before that the
+    /// page that its glass shows.
+    fn draw_hand(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, shot: &Shot, page: Vec<egui::epaint::ClippedShape>, scale: f32) {
+        let Some(paper) = self.renderer.page(gpu, shot.page) else { return };
+        let shapes = self.ctx.tessellate(page, scale);
+        let screen = ScreenDescriptor { size_in_pixels: shot.page.into(), pixels_per_point: scale };
+        let mut own = gpu.device.create_command_encoder(&Default::default());
+        self.painter.update_buffers(&gpu.device, &gpu.queue, &mut own, &shapes, &screen);
+        {
+            let mut pass = own
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("page of a phone"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &paper,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            self.painter.render(&mut pass, &shapes, &screen);
+        }
+        // Before the interface of the window takes the same buffers.
+        gpu.queue.submit([own.finish()]);
+        self.renderer.hold(gpu, encoder, &shot.grip, shot.size);
+        if let Some((made, picture)) = self.renderer.hand(gpu)
+            && let Some((before, texture)) = self.grasp.as_mut().filter(|it| it.0 != made)
+        {
+            self.painter.update_egui_texture_from_wgpu_texture(&gpu.device, &picture, wgpu::FilterMode::Linear, *texture);
+            *before = made;
+        }
     }
 
     /// Runs the interface, applies what it asks for and draws everything onto
@@ -1010,7 +1168,26 @@ impl Studio {
         let mut viewport = egui::Rect::NOTHING;
         let mut clicked = None;
         self.finish_imports(gpu);
+        let mut leave = false;
+        if let Some(playing) = &mut self.playing {
+            if self.grasp.is_none()
+                && let Some((made, picture)) = self.renderer.hand(gpu)
+            {
+                let texture = self.painter.register_native_texture(&gpu.device, &picture, wgpu::FilterMode::Linear);
+                self.grasp = Some((made, texture));
+            }
+            playing.display.handset.hand = self.grasp.map(|it| it.1);
+        }
         let mut output = self.ctx.run_ui(input, |ui| {
+            if let Some(playing) = &mut self.playing {
+                // Advance once, even if egui asks for another layout pass.
+                if ui.ctx().current_pass_index() == 0 {
+                    let seconds = interval.unwrap_or(1.0 / 60.0).min(0.1);
+                    leave = playing.update(ui.ctx(), seconds, self.wind, self.renderer.sun(self.document.scene()));
+                }
+                viewport = crate::play::overlay(ui, playing, self.document.scene());
+                return;
+            }
             let mut bench = Workbench {
                 document: &self.document,
                 scene: self.document.scene(),
@@ -1044,8 +1221,33 @@ impl Studio {
                 Action::Redo => self.step(false),
                 Action::File(action) => files.push(action),
                 Action::FollowGround(id) => self.follow_ground(gpu, id),
+                Action::Story(part) => {
+                    if let Err(problem) = self.start_story(gpu, part) {
+                        self.tell(problem);
+                    }
+                }
+                Action::Play => {
+                    if let Err(problem) = self.start_play(gpu, &[], false) {
+                        self.tell(problem);
+                    }
+                }
             }
         }
+        if let Some(playing) = &mut self.playing {
+            playing.follow_plants(gpu, &self.renderer, self.document.scene());
+            self.view.camera = playing.camera();
+            playing.show(gpu, &mut self.renderer, interval.unwrap_or(1.0 / 60.0).min(0.1));
+            // Playing moves on all the time.
+            self.ctx.request_repaint();
+            if leave {
+                self.stop_play();
+            }
+        }
+        let lock = self.wants_pointer_lock();
+        let catch = (lock != self.caught).then(|| {
+            self.caught = lock;
+            self.caught
+        });
         self.sculpt(gpu, pointer);
         if let Some(ray) = clicked {
             self.pick(ray);
@@ -1063,22 +1265,34 @@ impl Studio {
         };
         let (from, to) = (corner(viewport.min), corner(viewport.max));
         let shown = to.saturating_sub(from).max(UVec2::ONE);
-        let drawn = (shown.as_vec2() * self.view.resolution).round().as_uvec2();
+        /// A film can be drawn so small along each side when a scene of it costs too much, and the
+        /// game only so small: there one looks at what is far away.
+        const FILM: f32 = 0.45;
+        const GAME: f32 = 0.72;
+        /// So many pixels a film has in a cinema. Its frames are blended into no more of them.
+        const CINEMA: f32 = 2048.0 * 858.0;
+        let screen = self.playing.as_ref().and_then(|it| it.play.story()).map(|it| &it.screen);
+        let (film, framed) = screen.map_or((false, false), |it| (it.bars > 0.5, it.framed));
+        let fine = if framed { (CINEMA / shown.element_product() as f32).sqrt().min(1.0) } else { 1.0 };
+        let pace = self.playing.is_some().then(|| self.pace.next(gpu_ms, if film { FILM } else { GAME }));
+        let share = self.view.resolution * pace.unwrap_or(1.0);
+        let drawn = (shown.as_vec2() * share).round().as_uvec2();
         self.view.drawn = drawn.max(UVec2::ONE);
         self.view.shown = shown;
 
         let mut encoder = device.create_command_encoder(&Default::default());
         let view = View {
             camera: self.view.camera,
-            grid: self.view.grid,
-            brush: brush::ring(&self.brush, pointer),
+            grid: self.view.grid && self.playing.is_none(),
+            sky_engine: self.playing.is_some(),
+            brush: if self.playing.is_none() { brush::ring(&self.brush, pointer) } else { None },
             clear_air: false,
             time: self.wind,
             // The window keeps moving while kerbs and bridges are made anew.
             settled: false,
-            // Frames are blended at the size of the viewport, however small
+            // Frames are blended at about the size of the viewport, however small
             // they are drawn.
-            shown,
+            shown: (shown.as_vec2() * fine).round().as_uvec2(),
             blended: true,
         };
         let world = World {
@@ -1098,6 +1312,31 @@ impl Studio {
             self.timer.as_ref(),
         );
 
+        // Made with the first frame of Play, when nobody minds that it takes a moment.
+        if let Some(playing) = self.playing.as_mut().filter(|it| self.glass.is_none() || it.display.has_glass()) {
+            let (made, picture) = self.renderer.frost(gpu, &mut encoder, shown);
+            let texture = match self.glass {
+                Some((it, texture)) if it == made => texture,
+                Some((_, texture)) => {
+                    self.painter.update_egui_texture_from_wgpu_texture(device, picture, wgpu::FilterMode::Linear, texture);
+                    texture
+                }
+                None => self.painter.register_native_texture(device, picture, wgpu::FilterMode::Linear),
+            };
+            self.glass = Some((made, texture));
+            playing.display.blurred = Some(crate::play::banner::Blurred { texture, rect: viewport });
+        }
+
+        for (id, changes) in &output.textures_delta.set {
+            for change in changes {
+                self.painter.update_texture(device, &gpu.queue, *id, change);
+            }
+        }
+        let page = crate::play::phone::held::page(&mut output.shapes);
+        if let Some(shot) = self.playing.as_mut().and_then(|it| it.display.handset.shot.take()) {
+            self.draw_hand(gpu, &mut encoder, &shot, page, scale);
+        }
+
         if self.renderer.is_building() {
             // What is built in the background appears in one of the next frames.
             self.ctx.request_repaint_after(Duration::from_millis(16));
@@ -1108,11 +1347,6 @@ impl Studio {
             size_in_pixels: size.into(),
             pixels_per_point: scale,
         };
-        for (id, changes) in &output.textures_delta.set {
-            for change in changes {
-                self.painter.update_texture(device, &gpu.queue, *id, change);
-            }
-        }
         self.painter
             .update_buffers(device, &gpu.queue, &mut encoder, &shapes, &screen);
         {
@@ -1138,6 +1372,18 @@ impl Studio {
             timer.finish(&mut encoder);
         }
         gpu.queue.submit([encoder.finish()]);
+        if let Some(playing) = &mut self.playing {
+            playing.shoot(&self.ctx, gpu, &self.renderer, shown);
+            let world = World {
+                scene: self.document.scene(),
+                terrain: self.ground.shown(),
+                heights: self.ground.heights(),
+                pools: self.ground.pools(),
+                roads: self.ground.network(),
+                revision: self.ground.revision(),
+            };
+            playing.display.handset.pamer.after_frame(&self.ctx, gpu, &mut self.renderer, world, &mut playing.play);
+        }
         for id in &output.textures_delta.free {
             self.painter.free_texture(id);
         }
@@ -1158,6 +1404,7 @@ impl Studio {
                 .map_or(Duration::MAX, |viewport| viewport.repaint_delay),
             cost,
             files,
+            catch,
         }
     }
 }
@@ -1289,6 +1536,28 @@ mod tests {
         fn sun(&self) -> Sun {
             self.studio.document.scene().sun
         }
+    }
+
+    #[test]
+    fn play_map_toggles_and_returns_to_the_editor() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let camera = rig.studio.view.camera;
+        rig.studio.start_play(&rig.gpu, &[], false).unwrap();
+        rig.frame(vec![]);
+        assert!(rig.studio.caught);
+        rig.press(Key::M, Modifiers::NONE);
+        assert!(!rig.studio.caught);
+        assert!(rig.studio.playing.as_ref().unwrap().map_expanded());
+        let heading = rig.studio.view.camera.heading;
+        rig.studio.mouse_moved(vec2(150.0, 100.0));
+        rig.frame(vec![Event::PointerMoved(pos2(480.0, 320.0)), Event::Zoom(1.5)]);
+        assert_eq!(rig.studio.view.camera.heading, heading);
+        rig.press(Key::M, Modifiers::NONE);
+        assert!(rig.studio.caught);
+        assert!(!rig.studio.playing.as_ref().unwrap().map_expanded());
+        rig.press(Key::Escape, Modifiers::NONE);
+        assert!(rig.studio.playing.is_none());
+        assert_eq!(rig.studio.view.camera, camera);
     }
 
     /// The handle of the sun's first slider, with nothing selected.
@@ -1429,6 +1698,59 @@ mod tests {
             eprintln!("skipped, because there are no prepared assets");
         }
         ready
+    }
+
+    #[test]
+    fn unity_surface_preserves_rice_banks_and_matches_at_tile_edges() {
+        let mut scene = Scene::new(1024.0);
+        scene.plantings.push(studio_core::Planting::new("rice", "Paddies"));
+        let mut rig = Rig::new(scene);
+        if !with_library(&mut rig) {
+            return;
+        }
+        rig.studio.settled(&rig.gpu);
+        let bake = |x| rig.studio.renderer.bake_ground(&rig.gpu, vec2(x, -512.0), 512.0, 512);
+        let (colour, west) = bake(-512.0);
+        let (_, east) = bake(0.0);
+        assert_eq!(colour.len(), 2048 * 2048 * 4);
+        assert!(colour.chunks_exact(4).any(|rgb| rgb[1] > rgb[0]));
+        assert_eq!(west.len(), 513 * 513 * 4);
+        assert!(west.chunks_exact(4).any(|sample| f32::from_le_bytes(sample.try_into().unwrap()) > 0.03));
+        let rows = |bytes: Vec<u8>, column: usize| {
+            bytes.chunks_exact(513 * 4).map(|row| {
+                let sample = &row[column * 4..column * 4 + 4];
+                (f32::from_le_bytes(sample.try_into().unwrap()) * 1000.0).round() as i16
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(west, 512), rows(east, 0));
+    }
+
+    #[test]
+    fn unity_bakes_visible_plantings_across_the_whole_world() {
+        let mut scene = Scene::new(1024.0);
+        let mut palms = studio_core::Planting::new("coconut_palm", "Palms");
+        palms.density = 4.0;
+        let mut hidden = studio_core::Planting::new("banana", "Hidden");
+        hidden.visible = false;
+        scene.plantings = vec![palms, hidden];
+        let mut rig = Rig::new(scene);
+        if !with_library(&mut rig) {
+            return;
+        }
+        let studio = &mut rig.studio;
+        studio.settled(&rig.gpu);
+        let baked = studio.renderer.bake_plants(&rig.gpu, studio.scene(), studio.heights()).unwrap();
+        assert!(baked.thinned.is_empty());
+        assert!((350..480).contains(&baked.instances.len()), "{}", baked.instances.len());
+        let mut corners = [false; 4];
+        for plant in baked.instances {
+            assert_eq!(studio.renderer.forms()[plant.model as usize].asset, "coconut_palm");
+            let p = plant.position;
+            if p.x.abs() > 300.0 && p.z.abs() > 300.0 {
+                corners[(p.x > 0.0) as usize + 2 * (p.z > 0.0) as usize] = true;
+            }
+        }
+        assert_eq!(corners, [true; 4]);
     }
 
     #[test]

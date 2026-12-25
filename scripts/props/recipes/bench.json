@@ -1,0 +1,24 @@
+{
+ "about": "A wooden waiting bench with a back, 1.9 m long, worn by the weather. The seat is 0.45 m high.",
+ "turn": -90,
+ "wide": 1.9,
+ "stretch": [
+  [
+   "z",
+   0.17,
+   0.28,
+   0.058
+  ]
+ ],
+ "triangles": 10000,
+ "side": 2048,
+ "boxes": 2,
+ "tripo": {
+  "task": "01a2a4df-0bbc-7f04-9487-5415785c589e",
+  "model": "01a2a4e0-5da1-7021-8c70-b5724b47b17d",
+  "version": "v3.5-20261108",
+  "prompt": "One very long, low and plain wooden waiting bench with a backrest, as it stands under the roof of a small old ferry landing. It is 200 cm long, the flat seat is only 45 cm above the floor and 45 cm deep, the back ends 80 cm above the floor. Made by a carpenter from straight sawn timber: four thin straight seat boards side by side, two thin straight horizontal back boards, square wooden posts as legs with a low rail between them, no armrests. Thin old white and pale green paint that is mostly worn away on the seat, where grey brown bare wood with straight grain shows, dirty scuffs, small chips, rusty screw heads. Photograph of a real object, realistic proportions, straight edges, crisp fine details.",
+  "negative": "cartoon, stylized, fantasy, hand painted, chunky, thick planks, crooked, warped, swirls, short bench, chair, armrest, cushion, text, letters, numbers, logo, people, ground, floor, pedestal, toy, low poly, blurry",
+  "try": 2
+ }
+}

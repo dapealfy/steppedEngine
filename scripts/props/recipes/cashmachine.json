@@ -1,0 +1,14 @@
+{
+ "about": "A cash machine for a shop.",
+ "turn": -90,
+ "high": 1.75,
+ "triangles": 8000,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4da-3d9e-719b-8344-8c39358db21f",
+  "model": "01a2a4dc-716f-7203-b559-f18ccc7bdca5",
+  "version": "v3.1-20260211",
+  "prompt": "One realistic free-standing bank cash machine for a shop, 0.75 metres wide, 0.8 metres deep and 1.9 metres high. Light grey metal housing with a dark blue front frame and a rounded lit hood of dark blue plastic over the top. A dark glossy screen with buttons at both sides, a stainless steel keypad under a small cover, a card slot with a green light, a wide slot for banknotes, a slot for receipts, a small mirror, a locked safe door below. Straight clean edges, light wear. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted"
+ }
+}

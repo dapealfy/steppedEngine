@@ -1,0 +1,15 @@
+{
+ "about": "The counter of a shop with its cash register and what lies in front of it, from the side of the customers.",
+ "turn": 0,
+ "wide": 2.4,
+ "triangles": 16000,
+ "side": 2048,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4cf-491a-72f0-839f-4073c3f442ec",
+  "model": "01a2a4d1-d044-74d3-8fe2-b6812d37128c",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic convenience store checkout counter seen from the customer's side, 2.4 metres long, 0.7 metres deep, the counter top 1 metre above the floor, a straight rectangular block. White laminate front with a light oak wood band and a dark kick plate, a clean white counter top. On the counter top from left to right: a small heated glass display case with golden fried chicken pieces inside, a black cash register with a flat touch screen that faces away from the customer and a small customer display, a card payment terminal, a handheld barcode scanner on a stand, a small wire rack full of colourful candy bars and chewing gum packs, and a clear jar of lollipops. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, back shelf, blurry, melted, distorted, curved counter"
+ }
+}

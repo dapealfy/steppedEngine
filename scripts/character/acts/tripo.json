@@ -1,0 +1,75 @@
+{
+  "about": "The clips that some of the acts begin with. Tripo Studio made them from these words in the account of the user on 2026-12-24, each in one go, with so many seconds for each sentence. The files belong into assets/downloads/acts as NAME/clip.glb; make.py does the rest.",
+  "fight": {
+    "used": "the run and the leap in charge",
+    "task": "01a2a4c2-ac51-7817-bd32-edcf1ed1fd4a",
+    "motion": "01a2a4c2-d59d-79a3-8e47-4ab27ab58b1b",
+    "from": [
+      [4, "A man stands still with his arms down and his fists clenched, then he suddenly charges forward with a few heavy running steps and throws his whole body at someone in front of him, tackling them and falling forward to the ground with them."],
+      [8, "The man kneels on the ground over someone who lies below him and punches down with his right fist again and again, hard and heavy, holding them down with his left hand."],
+      [8, "The man stops hitting, sits back on his heels while kneeling, his hands on his thighs, exhausted and breathing hard, his head hanging."],
+      [6, "Still kneeling, the man slowly raises both hands in front of him and stares down at his open palms in shock."],
+      [6, "The man gets up from his knees slowly and unsteadily, one foot at a time, and stands swaying, breathing heavily, looking down."]
+    ]
+  },
+  "rafael-stands": {
+    "used": "talk, plead, take, and the hands in sell and call",
+    "task": "01a2a4c9-ec47-7ef3-b475-7b635eb996fb",
+    "motion": "01a2a4ca-17b1-769f-b86b-4f6e4d46ec99",
+    "from": [
+      [10, "A man stands and talks calmly to the person in front of him, making small explaining gestures with his hands."],
+      [10, "The man pleads desperately with the person in front of him, leaning forward, both hands open with the palms up."],
+      [6, "The man bends down and picks up a small object from the ground with his right hand, then stands up and looks at it."],
+      [8, "The man looks for someone in a crowd, turning his head left and right, and rises onto his toes to see farther."],
+      [8, "The man stands reading a phone in his right hand, then puts the phone into his right trouser pocket."]
+    ]
+  },
+  "bobby-stands": {
+    "used": "welcome and sneer",
+    "task": "01a2a4ca-2f58-717f-a594-3c843d4ecc00",
+    "motion": "01a2a4ca-752e-735d-9fe6-abb6c234aeb4",
+    "from": [
+      [5, "A man opens both arms wide to welcome a friend, then lowers his arms."],
+      [10, "The man talks like a salesman, persuading the person in front of him with lively gestures of both hands."],
+      [8, "The man stands with his hands in his trouser pockets and his chin up, looking down on the person in front of him with contempt."],
+      [6, "The man reaches out with his right hand and pats the cheek of the person in front of him twice, then turns away."],
+      [8, "The man lights a cigarette with a lighter in his cupped hands in front of his mouth, then lowers his hands and blows out smoke."]
+    ]
+  },
+  "bench": {
+    "used": "sit_down, stand_up and rise",
+    "task": "01a2a4ca-e12e-7b65-b395-8b1dcf16a74f",
+    "motion": "01a2a4cb-152b-7515-8ce5-a86dabaa9a9a",
+    "from": [
+      [5, "A man walks up to a bench, turns around and sits down on it heavily."],
+      [8, "The man sits on the bench, leaning forward with his elbows on his knees, tired, looking around."],
+      [5, "The man swings his legs up onto the bench and lies down on his back."],
+      [5, "The man lies on his back and sleeps."],
+      [7, "The man wakes up, sits up, puts his feet on the ground and stands up from the bench."]
+    ]
+  },
+  "crowd": {
+    "used": "shutter",
+    "task": "01a2a4cc-1494-7f2f-b0ed-2f33a3f63e6b",
+    "motion": "01a2a4cc-3c11-7608-bda5-f573a86ef61b",
+    "from": [
+      [4, "A man hands a small object to the person in front of him with his right hand, then lowers his arm."],
+      [5, "The man points back over his shoulder with his thumb, explaining the way around the building behind him."],
+      [6, "The man bends down, grips a heavy roller shutter at knee height with both hands and pushes it up over his head."],
+      [6, "The man hugs the person in front of him with both arms, pats their back, then lets go."],
+      [5, "The man is tackled hard from behind, stumbles forward and falls flat on his face, and stays lying face down."]
+    ]
+  },
+  "kneel": {
+    "used": "spent and the way up in hands",
+    "task": "01a2a4cc-ef50-71da-a8f0-9f04caf22322",
+    "motion": "01a2a4cd-4854-79a4-ac0c-2cf5decd9a91",
+    "from": [
+      [8, "A man kneels on the ground and punches the ground in front of him with his right fist again and again, swinging his arm up high and hitting down hard."],
+      [7, "The man kneels, sits back on his heels with his hands on his thighs, exhausted, breathing heavily."],
+      [5, "The kneeling man lifts both hands in front of him and looks at his palms."],
+      [6, "The man slowly gets up from his knees, unsteady, and stands swaying with his arms hanging."],
+      [10, "The man kneels down, leans forward over the edge of a pier and washes his hands in the water below him, rubbing them together."]
+    ]
+  }
+}

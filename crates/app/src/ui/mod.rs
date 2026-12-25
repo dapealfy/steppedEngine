@@ -22,6 +22,7 @@ use egui::{
 };
 use glam::Vec3;
 use studio_core::{Command, Document, HeightField, Id, Layer, LayerKind, Pool, Scene};
+use studio_play::story::{CHAPTERS, Part};
 use studio_render::Camera;
 
 use crate::brush::{Brush, Pointer};
@@ -48,19 +49,44 @@ const LABEL_WIDTH: f32 = 70.0;
 /// One that doesn't would push its panel wider for good.
 const NUMBER_PADDING: f32 = 4.0;
 
-pub fn set_style(ctx: &Context) {
+/// What everything is written with: TeX Gyre Heros, a free Helvetica, which is what Neue Haas
+/// Grotesk has been called since 1960. Titles have a face of their own. crates/app/fonts has
+/// their licences.
+const PLAIN: &[u8] = include_bytes!("../../fonts/texgyreheros-regular.otf");
+const BOLD: (&str, &[u8]) = ("bold", include_bytes!("../../fonts/texgyreheros-bold.otf"));
+const POSTER: (&str, &[u8]) = ("poster", include_bytes!("../../fonts/Anton-Regular.ttf"));
+/// The sign for money on Nirwana, which no font has: scripts/fonts/ruso.py makes it.
+const SIGN: (&str, &[u8]) = ("sign", include_bytes!("../../fonts/ruso-regular.ttf"));
+const BOLD_SIGN: (&str, &[u8]) = ("bold sign", include_bytes!("../../fonts/ruso-bold.ttf"));
+
+/// For whatever has to stand out of a text, and for titles.
+pub fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(BOLD.0.into()))
+}
+
+pub fn poster(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(POSTER.0.into()))
+}
+
+fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    // Use the Mac's own typeface where there is one; egui's stay as the fallback.
-    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/SFNS.ttf") {
-        let font = Arc::new(FontData::from_owned(bytes));
-        fonts.font_data.insert("system".into(), font);
-        fonts
-            .families
-            .entry(FontFamily::Proportional)
-            .or_default()
-            .insert(0, "system".into());
+    // egui's own stay behind them, for signs that they don't have.
+    let others = fonts.families[&FontFamily::Proportional].clone();
+    for ((name, file), sign, family) in [
+        (("plain", PLAIN), SIGN, FontFamily::Proportional),
+        (BOLD, BOLD_SIGN, FontFamily::Name(BOLD.0.into())),
+        (POSTER, BOLD_SIGN, FontFamily::Name(POSTER.0.into())),
+    ] {
+        for (name, file) in [(name, file), sign] {
+            fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(file)));
+        }
+        fonts.families.insert(family, [name, sign.0].map(String::from).into_iter().chain(others.clone()).collect());
     }
-    ctx.set_fonts(fonts);
+    fonts
+}
+
+pub fn set_style(ctx: &Context) {
+    ctx.set_fonts(fonts());
 
     ctx.set_theme(Theme::Dark);
     ctx.style_mut_of(Theme::Dark, |style| {
@@ -152,6 +178,10 @@ pub enum Action {
     File(FileAction),
     /// Gives a road new heights that suit the ground.
     FollowGround(Id),
+    /// ▶ Play: walk and drive on the island where the camera looks.
+    Play,
+    /// The story, from this part on.
+    Story(Part),
 }
 
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -337,7 +367,46 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
         ui.toggle_value(&mut view.grid, "Grid").on_hover_text(
             "Lines every 10 m, stronger every 100 m. Red runs east, blue runs south.",
         );
+        divider(ui);
+        if ui
+            .button("▶ Play")
+            .on_hover_text(format!("Walk and drive where the camera looks. Esc comes back.\n\n{KEYS}\nT: a car or a boat   B: other weather   − +: volume   N: mute"))
+            .clicked()
+        {
+            actions.push(Action::Play);
+        }
+        story_menu(ui, actions);
     });
+}
+
+/// Nothing on the screen tells these while somebody plays.
+const KEYS: &str = "W A S D: walk or drive   Shift: run   Space: jump, or the handbrake\n\
+    F: get in or on, get out, rent, sleep in a bed\n\
+    ↑: phone, arrows and Enter in it, hold ↓ to put it away   ↓: money   M: map";
+
+/// Where to begin with the story: where one left it, at the beginning, or at any part.
+fn story_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
+    let menu = ui.menu_button("Story", |ui| {
+        let mut choose = |ui: &mut Ui, label: &str, part: Part| {
+            if ui.button(label).clicked() {
+                actions.push(Action::Story(part));
+                ui.close();
+            }
+        };
+        if let Some(part) = crate::play::story::reached().filter(|it| *it != Part::Gold) {
+            choose(ui, &format!("Continue: {}", part.title()), part);
+        }
+        choose(ui, "From the beginning", Part::Gold);
+        ui.separator();
+        for (chapter, name) in CHAPTERS.into_iter().enumerate() {
+            ui.menu_button(name, |ui| {
+                for part in Part::all().filter(|it| it.chapter() == chapter) {
+                    choose(ui, part.title(), part);
+                }
+            });
+        }
+    });
+    menu.response.on_hover_text(format!("Rafael's story. Esc comes back.\n\n{KEYS}"));
 }
 
 fn file_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -361,7 +430,7 @@ fn file_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.menu_button("New", |ui| {
         let new = |scene| FileAction::New(Box::new(scene));
         for (label, scene) in [
-            ("Island like Bali, 8 km", Scene::island as fn() -> Scene),
+            ("Nirwana Island, 8 km", Scene::island as fn() -> Scene),
             ("Tropical coast, 4 km", Scene::coast),
             ("Alpine valley, 2 km", Scene::valley),
         ] {
@@ -420,11 +489,11 @@ fn properties(ui: &mut Ui, scene: &Scene, view: &mut ViewState, commands: &mut V
     let raised = slider(
         ui,
         "Height",
-        Slider::new(&mut sun.elevation, 0.0..=90.0)
+        Slider::new(&mut sun.elevation, -90.0..=90.0)
             .fixed_decimals(0)
             .suffix("°"),
     )
-    .on_hover_text("Angle above the horizon");
+    .on_hover_text("Angle above the horizon. Below 0° it is dusk, and then night");
     if turned.changed() || raised.changed() {
         commands.push(Command::SetSun(sun));
     }
@@ -727,6 +796,8 @@ mod tests {
         actions: Vec<Action>,
         /// What is on screen: its role, its label and where it is, from top to bottom.
         widgets: Vec<(Role, String, Rect)>,
+        /// What can only be read, and where that is.
+        texts: Vec<(String, Rect)>,
     }
 
     impl Rig {
@@ -751,6 +822,7 @@ mod tests {
                 commands: Vec::new(),
                 actions: Vec::new(),
                 widgets: Vec::new(),
+                texts: Vec::new(),
             };
             // Panels only know their final size after they have been laid out once.
             rig.frame(vec![]);
@@ -790,20 +862,26 @@ mod tests {
             });
             output.textures_delta.clear();
             let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+            let place = |node: &egui::accesskit::Node| {
+                let b = node.bounds()?;
+                Some(Rect::from_min_max(
+                    pos2(b.x0 as f32, b.y0 as f32),
+                    pos2(b.x1 as f32, b.y1 as f32),
+                ))
+            };
             self.widgets = nodes
                 .iter()
                 .filter_map(|(_, node)| {
-                    let b = node.bounds()?;
-                    let rect = Rect::from_min_max(
-                        pos2(b.x0 as f32, b.y0 as f32),
-                        pos2(b.x1 as f32, b.y1 as f32),
-                    );
                     Some((
                         node.role(),
                         node.label().unwrap_or_default().to_owned(),
-                        rect,
+                        place(node)?,
                     ))
                 })
+                .collect();
+            self.texts = nodes
+                .iter()
+                .filter_map(|(_, node)| Some((node.value()?.to_owned(), place(node)?)))
                 .collect();
             self.widgets
                 .sort_by(|(.., a), (.., b)| a.top().total_cmp(&b.top()));
@@ -865,6 +943,25 @@ mod tests {
         LEVEL
             .raycast(camera.eye, camera.forward(), Camera::MAX_DISTANCE)
             .unwrap()
+    }
+
+    #[test]
+    fn the_keys_are_told_where_one_begins_to_play() {
+        let mut rig = Rig::new();
+        let rest = |rig: &mut Rig, label: &str| {
+            let there = rig.find(label);
+            rig.frame(vec![Event::PointerMoved(there)]);
+            (0..90).for_each(|_| rig.frame(vec![]));
+            rig.texts.iter().find(|(text, _)| text.contains(KEYS)).map(|(_, rect)| *rect)
+        };
+        for label in ["▶ Play", "Story"] {
+            let told = rest(&mut rig, label).unwrap_or_else(|| panic!("{label} tells no keys"));
+            assert!(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0)).contains_rect(told), "{label}: {told}");
+        }
+        // They do not cover what one can choose.
+        rig.click("Story");
+        rig.frame(vec![]);
+        assert!(rest(&mut rig, "From the beginning").is_none());
     }
 
     #[test]

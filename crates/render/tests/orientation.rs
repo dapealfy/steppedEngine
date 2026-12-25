@@ -1,15 +1,32 @@
 //! Looks at real pixels to prove that the picture is the right way round.
 //! A mirrored world would go unnoticed until the Unity export, where it costs most.
 
+use std::sync::Arc;
+
 use glam::{UVec2, Vec2, Vec3, uvec2, vec2, vec3};
-use studio_core::{Gpu, Layer, LayerKind, Mountain, Scene, Sun, Terrain};
+use studio_core::{
+    Gpu, Layer, LayerKind, Mountain, Network, Road, RoadKind, RoadPoint, Scene, Sun, Terrain,
+};
 use studio_render::{Camera, Renderer, View, World};
 
 const SIZE: UVec2 = uvec2(200, 200);
 
 fn picture(scene: &Scene, camera: Camera) -> Vec<[u8; 4]> {
+    with_renderer(scene, |gpu, renderer, world| {
+        let view = View {
+            camera,
+            grid: true,
+            ..Default::default()
+        };
+        bytemuck::cast_slice(&renderer.picture(gpu, world, &view, SIZE)).to_vec()
+    })
+}
+
+fn with_renderer<T>(scene: &Scene, draw: impl FnOnce(&Gpu, &mut Renderer, World<'_>) -> T) -> T {
     let gpu = Gpu::open().expect("these tests need a GPU");
     let mut terrain = Terrain::new(&gpu, scene.size, 1025);
+    let roads = Arc::new(Network::new(&scene.roads, scene.size));
+    terrain.lay(&roads);
     terrain.flood(scene.sea);
     terrain.build(&gpu, &scene.layers);
     terrain.heights_now(&gpu);
@@ -19,16 +36,81 @@ fn picture(scene: &Scene, camera: Camera) -> Vec<[u8; 4]> {
         terrain: &terrain,
         heights: terrain.heights(),
         pools: &[],
-        roads: &Default::default(),
+        roads: &roads,
         revision: 0,
     };
-    let view = View {
-        camera,
-        grid: true,
-        ..Default::default()
+    draw(&gpu, &mut renderer, world)
+}
+
+#[test]
+fn play_changes_daylight_and_leaves_the_editor_sky_intact() {
+    let mut island = scene(180.0, 42.0);
+    island.clouds = 0.55;
+    with_renderer(&island, |gpu, renderer, world| {
+        let mut view = View {
+            camera: Camera::looking_at(Vec3::Y * 20.0, vec3(-500.0, 200.0, 0.0)),
+            ..Default::default()
+        };
+        // Exercise the half-resolution pass with both dimensions odd.
+        let size = uvec2(201, 151);
+        let before = renderer.picture(gpu, world, &view, size);
+        view.sky_engine = true;
+        let play = renderer.picture(gpu, world, &view, size);
+        view.sky_engine = false;
+        let after = renderer.picture(gpu, world, &view, size);
+        let changed = before
+            .iter()
+            .zip(&play)
+            .filter(|(a, b)| a.abs_diff(**b) > 3)
+            .count();
+        assert!(
+            changed > before.len() / 10,
+            "only {changed} channels changed in Play"
+        );
+        assert!(before.iter().zip(after).all(|(a, b)| a.abs_diff(b) <= 1));
+    });
+}
+
+#[test]
+fn play_keeps_the_road_markings_distinct_in_direct_sun() {
+    let mut street = scene(120.0, 55.0);
+    let end = |z| RoadPoint {
+        place: vec2(0.0, z),
+        height: 0.0,
+        bridge: false,
+        tunnel: false,
     };
-    let pixels = renderer.picture(&gpu, world, &view, SIZE);
-    bytemuck::cast_slice(&pixels).to_vec()
+    street
+        .roads
+        .push(Road::new(RoadKind::Main, vec![end(-80.0), end(80.0)]));
+    with_renderer(&street, |gpu, renderer, world| {
+        let view = View {
+            camera: Camera::looking_at(Vec3::Y * 10.0, Vec3::ZERO),
+            sky_engine: true,
+            ..Default::default()
+        };
+        // Average along the street to allow for chips and repairs. The main
+        // road is 7 m wide with its white edge lines 28 cm from the verge.
+        let photo = renderer.photo(gpu, world, &view, SIZE, 4);
+        let pixels: &[[u8; 4]] = bytemuck::cast_slice(&photo);
+        let half_width = 10.0 * (view.camera.fov * 0.5).tan();
+        let brightness = |x: f32| {
+            let col = ((x / half_width + 1.0) * 0.5 * SIZE.x as f32) as usize;
+            pixels
+                .chunks_exact(SIZE.x as usize)
+                .map(|row| row[col][1] as f32)
+                .sum::<f32>()
+                / SIZE.y as f32
+        };
+        for side in [-1.0, 1.0] {
+            let paint = brightness(side * 3.22);
+            let asphalt = brightness(side * 2.0);
+            assert!(
+                asphalt > 25.0 && paint > asphalt + 20.0,
+                "paint {paint}, asphalt {asphalt}"
+            );
+        }
+    });
 }
 
 fn scene(azimuth: f32, elevation: f32) -> Scene {

@@ -1,0 +1,42 @@
+{
+ "name": "tini",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Masuk, Nak, masuk. Duduk di depan saja, biar enak ngobrolnya. Sudah makan belum? Di belakang ada pisang, ambil saja, jangan malu.",
+   "say": "Masuk, Nak, masuk. Duduk di depan saja, biar enak ngobrolnya. Sudah makan belum? Di belakang ada pisang, ambil saja, jangan malu.",
+   "how": "A motherly woman in her late fifties, low, round, warm alto voice, relaxed, talks close to you, smiling and kind",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 387520266,
+   "seeds": [4179064358, 2383431344, 387520266, 1612588956],
+   "played": 1.0,
+   "hertz": 209,
+   "tempo": 6.1,
+   "seconds": 9.1,
+   "sha256": "650c8efcbe2a892fd900a01e667dff6bbb2ebd8a2e0f91ccf5e85ff526938c90"
+  },
+  {
+   "mood": "calm",
+   "file": "calm.wav",
+   "language": "en",
+   "text": "Sit in front, Nak, it is nicer to talk. Did you eat already? There are bananas in the back. Take one, don't be shy. You are too thin.",
+   "say": "Sit in front, Nak, it is nicer to tok. Did you eat already? Der are bananas in de back. Take one, don be shy. You are too tin.",
+   "how": "speaking English with an Indonesian accent, warm, motherly, unhurried",
+   "of": "calm_id",
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 891082875,
+   "seeds": [1165372660, 846273634, 2876788184, 3699342670, 1109125357, 891082875],
+   "played": 1.0,
+   "hertz": 192,
+   "tempo": 4.7,
+   "seconds": 9.6,
+   "sha256": "169767f1af47923d3c2fbaccf82939093ad271006c3ce59641e3fe52dbcb6067"
+  }
+ ]
+}

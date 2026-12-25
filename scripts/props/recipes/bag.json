@@ -1,0 +1,29 @@
+{
+ "about": "A worn black travel bag.",
+ "turn": -90,
+ "wide": 0.62,
+ "triangles": 9000,
+ "side": 1024,
+ "boxes": 0,
+ "cut": [
+  [
+   [
+    -1,
+    -1,
+    -1
+   ],
+   [
+    1,
+    -0.1,
+    0.12
+   ]
+  ]
+ ],
+ "tripo": {
+  "task": "01a2a4c3-c9fa-72c7-80f3-53a1bf50d442",
+  "model": "01a2a4c5-920b-7b33-b98a-5f53b85e7af8",
+  "version": "v3.5-20261108",
+  "prompt": "One single old travel bag, a worn black canvas duffel bag, 60 cm long, 30 cm wide and 30 cm high, lying on its flat bottom, packed three quarters full so that it sags softly in the middle. Round ends with sewn seams, a long closed metal zipper along the top, two short carrying handles of webbing that meet over the middle, held together by a small leather wrap, a long shoulder strap clipped to metal rings at both ends and lying loosely over the side, a flat zipped pocket on the front. The black cloth is faded to dark grey at the edges, dusty, with frayed stitching, creases and a few stains. Realistic, used for years, photorealistic cloth, plain without any print.",
+  "negative": "text, letters, logo, label, brand, people, hands, ground, floor, pedestal, wheels, shiny leather, cartoon, low poly, blurry"
+ }
+}

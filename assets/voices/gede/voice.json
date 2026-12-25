@@ -1,0 +1,24 @@
+{
+ "name": "gede",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Kapal yang pagi sudah penuh, yang siang masih ada. Ombaknya tenang hari ini. Duduk dulu saja, jangan buru-buru. Laut nggak ke mana-mana.",
+   "say": "Kapal yang pagi sudah penuh, yang siang masih ada. Ombaknya tenang hari ini. Duduk dulu saja, jangan buru-buru. Laut nggak ke mana-mana.",
+   "how": "An Indonesian man in his early sixties, calm, warm, weathered voice of a smoker, slow, kind, with dry humour",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 1882196473,
+   "seeds": [1882196473, 121059695, 2542281982, 3767473256, 2139829079, 143393729],
+   "played": 1.0,
+   "hertz": 109,
+   "tempo": 6.8,
+   "seconds": 8.0,
+   "sha256": "729c72a71b730724352899c8babc669d71a718c0f6498ab283fa538fc585a826"
+  }
+ ]
+}

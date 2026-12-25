@@ -1,0 +1,52 @@
+{
+ "about": "An old cash register whose drawer stands open.",
+ "from": "CashRegister_01",
+ "wide": 0.5,
+ "triangles": 3500,
+ "side": 1024,
+ "boxes": 1,
+ "without": [
+  "CashRegister_01_glass"
+ ],
+ "wipe": [
+  [
+   "CashRegister_01_diff",
+   [
+    778,
+    437,
+    807,
+    532
+   ],
+   [
+    812,
+    437
+   ]
+  ],
+  [
+   "CashRegister_01_diff",
+   [
+    173,
+    488,
+    299,
+    548
+   ],
+   [
+    30,
+    640
+   ]
+  ],
+  [
+   "CashRegister_01_diff",
+   [
+    192,
+    338,
+    234,
+    380
+   ],
+   [
+    165,
+    285
+   ]
+  ]
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "about": "A cheap school rucksack, half full, that lies on its back with its front up and its top towards +z. Its cloth is light grey, for the game to dye; what keeps its colour is darker than 45.",
+ "made": "by hand",
+ "stays": true,
+ "beside": 0.003,
+ "triangles": 12000,
+ "side": 1024,
+ "boxes": 0
+}

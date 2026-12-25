@@ -1,0 +1,24 @@
+{
+ "name": "kadek",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Santai saja, Bang, macetnya juga nggak ke mana-mana. Saya sudah tiga tahun narik di sini. Yang penting ngopi dulu, baru kerja.",
+   "say": "Santai saja, Bang, macetnya juga nggak ke mana-mana. Saya sudah tiga tahun narik di sini. Yang penting ngopi dulu, baru kerja.",
+   "how": "A lazy, cheerful Indonesian man in his twenties, relaxed, drawling voice, chewing gum, smiling",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 24682887,
+   "seeds": [4017537195, 2557603901, 24682887, 1988071697, 3894084786, 2669425700],
+   "played": 1.12,
+   "hertz": 114,
+   "tempo": 7.2,
+   "seconds": 6.9,
+   "sha256": "27fd21919cffb6451f1a7615f3fe7226ae11c28296dd0e7d0b98831826038b07"
+  }
+ ]
+}

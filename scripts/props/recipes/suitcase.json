@@ -1,0 +1,11 @@
+{
+ "about": "An old suitcase that stands on its long side.",
+ "from": "vintage_suitcase",
+ "high": 0.46,
+ "triangles": 2500,
+ "side": 512,
+ "boxes": 1,
+ "without": [
+  "vintage_suitcase_02"
+ ]
+}

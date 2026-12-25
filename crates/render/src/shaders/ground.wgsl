@@ -9,6 +9,11 @@
 
 const QUADS = 32u;
 
+// What there may be on the patches of a pipeline. Without roads or fields it is
+// much faster, even where the others have none. See kinds.rs.
+override ROADS = true;
+override FIELDS = true;
+
 struct Patch {
     // World position of the north-west corner.
     @location(0) origin: vec2f,
@@ -36,6 +41,16 @@ fn spline(t: f32) -> vec4f {
     );
 }
 
+// The curve stays between the four samples around it, so that it does not ring
+// beside a step, as at the mouth of a tunnel. Matches `HeightField::height`.
+fn between_samples(curve: f32, cell: vec2i) -> f32 {
+    let a = height_sample(cell);
+    let b = height_sample(cell + vec2i(1, 0));
+    let c = height_sample(cell + vec2i(0, 1));
+    let d = height_sample(cell + vec2i(1, 1));
+    return clamp(curve, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));
+}
+
 fn height_at(p: vec2f, quad: f32) -> f32 {
     let at = (p + frame.half_size) / frame.spacing;
     let cell = vec2i(floor(at));
@@ -54,7 +69,7 @@ fn height_at(p: vec2f, quad: f32) -> f32 {
             );
             total += down[y] * dot(across, row);
         }
-        return total;
+        return between_samples(total, cell);
     }
     let north = mix(height_sample(cell), height_sample(cell + vec2i(1, 0)), f.x);
     let south = mix(height_sample(cell + vec2i(0, 1)), height_sample(cell + vec2i(1, 1)), f.x);
@@ -347,6 +362,16 @@ fn paddy(at: Place, plot: Plot) -> Paddy {
     let gust = patches((p + frame.time * vec2f(2.3, 1.1)) / 13.0);
     var green = rice_colour(ripe) * (0.80 + 0.40 * broad) * (0.88 + 0.24 * plot.tone);
     green *= 0.92 + 0.16 * gust * grown;
+    if sky_engine() {
+        // Low sun lights the tops of the rows, leaving their roots dark.
+        let row_light = (line - half_row) * (1.0 - blur);
+        let wind = (gust - 0.5) * grown;
+        green *= 1.0 + 0.53 * row_light + 0.32 * wind;
+        green *= mix(vec3f(0.88, 1.0, 0.82), vec3f(1.12, 1.0, 0.86), smoothstep(0.35, 0.92, ripe));
+        it.colour *= 1.0 - planted * 0.32 * line;
+        let tilt = right_of(plot.rows) * (0.16 * wind + 0.20 * row_light) * grown;
+        it.bump += vec3f(tilt.x, 0.0, tilt.y);
+    }
     let covered = planted * line * mix(1.0, 0.55 * grown, drawn);
     it.colour = mix(it.colour, green * mix(1.0, 0.45, drawn), covered);
     it.roughness = mix(it.roughness, 0.9, covered);
@@ -415,15 +440,152 @@ fn measuring_grid(colour: vec3f, p: vec2f, footprint: vec2f) -> vec3f {
     return mix(marked, vec3f(0.04, 0.16, 0.90), axis(p.x, p.y, footprint.x));
 }
 
+// A fixed footprint and viewing distance keep adjacent Unity tiles continuous.
+// The camera pass and the bake share every material, road and field decision.
+@vertex
+fn tile_vertex(@builtin(vertex_index) index: u32, tile: Patch) -> Varyings {
+    let uv = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+    let p = tile.origin + uv * tile.quad;
+    return Varyings(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0),
+                    vec3f(p.x, 0.0, p.y), 0u);
+}
+
+@fragment
+fn tile_height(in: Varyings) -> @location(0) f32 {
+    let p = in.world.xz;
+    let natural = height_at(p, frame.spacing);
+    return terraced(p, natural, frame.spacing, false).y - natural;
+}
+
+@fragment
+fn tile_colour(in: Varyings) -> @location(0) vec4f {
+    var land = in;
+    land.world.y = height_at(in.world.xz, frame.spacing);
+    return ground_surface(land, dpdx(land.world), dpdy(land.world), true);
+}
+
+// For what water mirrors: the colour of the land from above, and how high it
+// reaches with its trees and houses.
+@fragment
+fn land_above(in: Varyings) -> @location(0) vec4f {
+    var land = in;
+    land.world.y = height_at(in.world.xz, frame.spacing);
+    var colour = ground_surface(land, dpdx(land.world), dpdy(land.world), true).rgb;
+    let cover = textureSampleLevel(cover_map, plant_sampler, in.world.xz / (2.0 * frame.half_size) + 0.5, 0.0).r;
+    let slow = patches(in.world.xz / 61.0) * 0.5 + patches(in.world.xz / 17.0) * 0.5;
+    // Half of a crown is in its own shade.
+    // From the side, trees hide the ground between them.
+    let hidden = 1.0 - pow(1.0 - cover, 3.0);
+    colour = mix(colour, mix(vec3f(0.015, 0.028, 0.007), vec3f(0.031, 0.050, 0.012), slow), hidden);
+    let lots = lots_at(in.world.xz);
+    let built = (1.0 - smoothstep(-2.0, 0.5, lots.room)) * (1.0 - lots.lawn);
+    colour = mix(colour, vec3f(0.24, 0.13, 0.085), 0.6 * built);
+    let top = max(10.0 * hidden, built * (4.5 + 7.0 * lots.urban));
+    return vec4f(colour, land.world.y + top);
+}
+
 @fragment
 fn shade(in: Varyings) -> @location(0) vec4f {
-    let uv = (in.world.xz + frame.half_size + 0.5 * frame.spacing)
-        / (2.0 * frame.half_size + frame.spacing);
-    let measured = textureSample(surface, surface_sampler, uv);
-    let footprint = fwidth(in.world.xz);
-    let dx = dpdx(in.world);
-    let dy = dpdy(in.world);
+    return ground_surface(in, dpdx(in.world), dpdy(in.world), false);
+}
+
+// How steep it is in both directions, and from their alpha how much of the sky it sees.
+fn measured_at(p: vec2f, dx: vec3f, dy: vec3f) -> vec4f {
+    let wide = 2.0 * frame.half_size + frame.spacing;
+    let uv = (p + frame.half_size + 0.5 * frame.spacing) / wide;
+    return textureSampleGrad(surface, surface_sampler, uv, dx.xz / wide, dy.xz / wide);
+}
+
+// The floor of the sea and of deep lakes: the average colour of what lies there.
+fn deep_ground(in: Varyings, dx: vec3f, dy: vec3f) -> vec4f {
+    let p = in.world.xz;
+    let measured = measured_at(p, dx, dy);
+    let normal = normalize(vec3f(-measured.x, 1.0, -measured.y));
     let away = length(in.world - frame.eye);
+    let all = shares(Place(in.world, dx, dy, normal, away, 0.0));
+    var colour = vec3f(0.0);
+    for (var i = 0u; i < NATURAL; i++) {
+        colour += all[i] * materials[i].colour;
+    }
+    let slow = patches(p / 210.0 + 5.1) * 0.6 + patches(p / 61.0) * 0.4;
+    // As ground_surface has it for what the sea keeps wet, and for its grain.
+    colour *= (0.82 + 0.36 * slow) * (0.80 + 0.40 * patches(p / 1.3)) * 0.55;
+    // Lakes stand higher than the sea, but here all water is a few metres deep.
+    let lit = sun_under_water(in.world, max(frame.sea - in.world.y, 4.0), in.position.xy)
+        * max(dot(normal, frame.sun), 0.0);
+    let seen = colour / PI * (light.sun * lit + surroundings(normal, measured.w * 0.85));
+    let clip = frame.view_projection * vec4f(in.world, 1.0);
+    let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+    return vec4f(with_brush(through_air(seen, screen, away) * light.exposure, p, abs(dx.xz) + abs(dy.xz)), 1.0);
+}
+
+// Standing water collects in shallow depressions at the foot of the road
+// crown. Sample in road coordinates so the pools follow bends and stay put
+// as the waterline recedes. Bridges and tunnels are excluded by roads_at.
+fn gutter_pool(road: RoadPlace, at: Place, pixel: f32) -> f32 {
+    let kind = road.flags & 3u;
+    let inside = -road.edge;
+    let grade = abs(road.grade);
+    if inside < 0.0 || inside > 1.25 || grade >= 0.035 || at.away > 95.0
+        || kind == LANE || (road.flags & BLOCKS) != 0u {
+        return 0.0;
+    }
+    let mark = road_marks[road.marks + u32(max(road.along, 0.0))];
+    if (mark & (JUNCTION | ZEBRA | STOP | STOP_BACK)) != 0u {
+        return 0.0;
+    }
+    // Wider carriageways shed more water towards their kerbs. Unkerbed
+    // shoulders drain into the soil and steep sections drain downhill.
+    let large = max(f32(kind == MAIN || kind == HIGHWAY), smoothstep(3.8, 6.5, road.half));
+    let drains = 0.24 * smoothstep(0.006, 0.035, grade)
+        + 0.13 * f32(pavement_of(road.flags) == UNPAVED);
+    let side = f32(road.way) * 2.0 + step(0.0, road.across);
+    let hollow = patches(vec2f(road.along / 4.6, side) + vec2f(9.3, 31.0));
+    let depth = hollow + 0.13 * road.wear + 0.18 * large - drains
+        - mix(1.03, 0.85, frame.weather.z);
+    if depth < -0.12 {
+        return 0.0;
+    }
+    let p = vec2f(road.along, inside);
+    let rim = 0.18 * (patches(p / vec2f(0.94, 0.38) + side) - 0.5)
+        + 0.07 * (patches(at.world.xz * 6.2) - 0.5);
+    let bank = (inside - 0.19) / mix(0.48, 0.86, large);
+    let level = depth + rim - 0.52 * bank * bank;
+    let blur = 0.012 + min(pixel * 0.45, 0.09);
+    return smoothstep(-blur, blur, level) * smoothstep(0.0, 0.065, inside)
+        * smoothstep(0.12, 0.58, frame.weather.z) * (1.0 - smoothstep(55.0, 95.0, at.away));
+}
+
+// A drop sends a short pair of rings across the otherwise level surface.
+fn rain_rings(p: vec2f) -> vec3f {
+    let grid = p * 2.2;
+    let seed = dice(vec2i(floor(grid)), 901u);
+    let age = fract(frame.time * (1.4 + seed.z) + seed.w);
+    let offset = fract(grid) - (0.34 + 0.32 * seed.xy);
+    let r = length(offset);
+    let wave = r - 0.32 * age;
+    let slope = sin(92.0 * wave) * exp(-480.0 * wave * wave) * (1.0 - age);
+    let tilt = offset / max(r, 0.002) * slope * 0.062;
+    return vec3f(tilt.x, 0.0, tilt.y);
+}
+
+// The same near the mouths of tunnels, where the ground has holes. Only patches
+// there are drawn so, because a shader that may discard keeps the GPU from
+// hiding what lies behind the ground before shading it.
+@fragment
+fn shade_holed(in: Varyings) -> @location(0) vec4f {
+    let colour = ground_surface(in, dpdx(in.world), dpdy(in.world), false);
+    if in_tunnel(in.world) {
+        discard;
+    }
+    return colour;
+}
+
+// `dx` and `dy` lead from this pixel to the ones beside it.
+fn ground_surface(in: Varyings, dx: vec3f, dy: vec3f, bake: bool) -> vec4f {
+    let measured = measured_at(in.world.xz, dx, dy);
+    let footprint = abs(dx.xz) + abs(dy.xz);
+    let away = select(length(in.world - frame.eye), 110.0, bake);
     let view = (frame.eye - in.world) / away;
 
     var normal = normalize(vec3f(-measured.x, 1.0, -measured.y));
@@ -432,6 +594,8 @@ fn shade(in: Varyings) -> @location(0) vec4f {
     var roughness = 0.95;
     var bump = vec3f(0.0);
     var shade_of_trees = 0.0;
+    var pool = 0.0;
+    var sheen = 1.0;
     var water = 0.0;
     if in.wall == 1u {
         normal = normalize(cross(dy, dx));
@@ -441,13 +605,24 @@ fn shade(in: Varyings) -> @location(0) vec4f {
     } else {
         let on_map = in.world.xz / (2.0 * frame.half_size) + 0.5;
         let cover = textureSampleLevel(cover_map, plant_sampler, on_map, 0.0).r;
+        // Where a river or a road is cut into the ground, it does not lean the way the
+        // map of its slopes says.
+        if !bake && away < 160.0 {
+            var cut = normalize(cross(dy, dx));
+            cut *= sign(cut.y + 1e-6);
+            let differs = smoothstep(0.92, 0.80, dot(normal, cut)) * smoothstep(160.0, 110.0, away);
+            normal = normalize(mix(normal, cut, differs));
+        }
         let here = Place(in.world, dx, dy, normal, away, cover);
-        let road = roads_at(in.world.xz, BRIDGE | RIVER);
+        var road = RoadPlace(1e3, 1e3, 0.0, 0.0, 0.0, vec2f(1.0, 0.0), 0.0, 0.0, 0u, NO_WAY, 0u, 0.0, 0.0);
+        if ROADS {
+            road = roads_at(in.world.xz, BRIDGE | RIVER | TUNNEL);
+        }
         // Seen from afar a road is narrower than a pixel, and only covers a part of it.
         let right = right_of(road.ahead);
         let pixel = abs(dot(dx.xz, right)) + abs(dot(dy.xz, right));
         var paved = 0.0;
-        if road.edge < 3.5 {
+        if ROADS && road.edge < 3.5 {
             let worn = mix(0.25, 1.1, road.wear) * f32(pavement_of(road.flags) == UNPAVED);
             let ragged = (patches(in.world.xz / 1.1 + 4.0) - 0.5) * 0.34
                 + (patches(in.world.xz / 0.27) - 0.5) * 0.17;
@@ -458,11 +633,11 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         if paved < 0.999 {
             var plot: Plot;
             var field = false;
-            if textureDimensions(field_map).x > 1u && field_shares(in.world.xz).g > 0.05 {
+            if FIELDS && textureDimensions(field_map).x > 1u && field_shares(in.world.xz).g > 0.05 {
                 plot = field_at(in.world.xz);
                 field = farmed(plot);
             }
-            if field {
+            if FIELDS && field {
                 // The bank of a terrace can be steep, and shows what lies on slopes.
                 var face = normalize(cross(dy, dx));
                 face *= sign(face.y + 1e-6);
@@ -473,24 +648,41 @@ fn shade(in: Varyings) -> @location(0) vec4f {
             } else {
                 it = trodden(here, covering(here));
             }
-            if road.edge < 3.5 {
+            if ROADS && road.edge < 3.5 {
                 let beside = roadside(here, road);
                 let t = beside.share * smoothstep(3.0, 1.0, pixel);
                 it = blended(it, beside.it, smoothstep(0.0, 1.0, t + 0.5 * t * (1.0 - t) * (beside.it.height - it.height)));
             }
         }
-        if paved > 0.001 && (road.flags & PATH) != 0u {
+        if ROADS && paved > 0.001 && (road.flags & PATH) != 0u {
             // It lies on the ground as it is.
             it = blended(it, path_surface(here, road), paved);
             water *= 1.0 - paved;
-        } else if paved > 0.001 {
+        } else if ROADS && paved > 0.001 {
             it = blended(it, road_surface(here, road), paved);
+            if sky_engine() {
+                sheen = 1.0 - 0.78 * paved * smoothstep(0.22, 0.68, it.roughness);
+            }
             water *= 1.0 - paved;
             // The road is flatter than the samples of the ground around it.
             let side = sign(road.across) * 0.02 * min(abs(road.across) * 2.0, 1.0);
             let rise = road.ahead * road.grade - right * side;
             let level = normalize(vec3f(-rise.x, 1.0, -rise.y));
             normal = normalize(mix(normal, level, paved * smoothstep(0.0, -0.6, road.edge)));
+            if frame.weather.z > 0.12 && !bake {
+                pool = paved * gutter_pool(road, here, pixel);
+                if pool > 0.0 {
+                    normal = normalize(mix(normal, vec3f(0.0, 1.0, 0.0), pool));
+                    it.colour *= 1.0 - 0.53 * pool;
+                    it.roughness = mix(it.roughness, 0.065, pool);
+                    it.bump *= 1.0 - pool;
+                    if frame.weather.y > 0.0 && away < 20.0 {
+                        it.bump += rain_rings(in.world.xz) * pool * frame.weather.y
+                            * (1.0 - smoothstep(7.0, 20.0, away));
+                    }
+                    sheen = mix(sheen, 1.0, pool);
+                }
+            }
         }
         // Near a waterfall the rock is wet and dark, with moss on it.
         let spray = spray_at(in.world);
@@ -498,7 +690,7 @@ fn shade(in: Varyings) -> @location(0) vec4f {
             let moss = materials[MOSSY].colour * (0.6 + 0.8 * patches(in.world.xz / 1.7));
             it.colour = mix(it.colour, moss, 0.35 * spray * smoothstep(0.3, 0.7, normal.y + 0.3));
             it.colour *= 1.0 - 0.5 * spray;
-            it.roughness = mix(it.roughness, 0.3, spray);
+            it.roughness = mix(it.roughness, 0.58, spray);
         }
         let slow = patches(in.world.xz / 210.0 + 5.1) * 0.6 + patches(in.world.xz / 61.0) * 0.4;
         colour = it.colour * mix(0.82 + 0.36 * slow, 1.0, 0.7 * paved);
@@ -509,6 +701,8 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         let wet = 1.0 - smoothstep(0.15, 0.9, in.world.y - frame.sea + 0.4 * it.height);
         colour *= 1.0 - 0.45 * wet;
         roughness = mix(it.roughness, 0.4, wet);
+        // Below the water it has no gloss: that lies on the surface.
+        sheen *= 1.0 - smoothstep(0.0, 0.3, frame.sea - in.world.y);
         shade_of_trees = cover;
         // Where trees are too small to be drawn, the ground takes on their looks.
         let forest = cover * smoothstep(0.55 * TREES_END, 0.95 * TREES_END, away) * (1.0 - paved);
@@ -525,6 +719,10 @@ fn shade(in: Varyings) -> @location(0) vec4f {
             shade_of_trees = cover - forest;
         }
     }
+    if bake {
+        // Keep a little sky colour in the flooded plots. Unity supplies lighting.
+        return vec4f(mix(colour, vec3f(0.13, 0.18, 0.20), 0.42 * water), 1.0);
+    }
     if frame.grid > 0.0 {
         colour = measuring_grid(colour, in.world.xz, footprint);
     }
@@ -536,13 +734,18 @@ fn shade(in: Varyings) -> @location(0) vec4f {
 
     var lit = 0.0;
     if dot(detailed, frame.sun) > 0.0 {
-        lit = sun_reaches(in.world, normal);
+        let under = frame.sea - in.world.y;
+        if under > 0.3 {
+            lit = sun_under_water(in.world, under, in.position.xy);
+        } else {
+            lit = sun_reaches(in.world, normal);
+        }
         // Shadow maps hold trees only up to some distance.
         lit *= 1.0 - 0.8 * shade_of_trees * smoothstep(600.0, 950.0, away);
     }
     open *= 1.0 - 0.5 * shade_of_trees;
-    var seen = reflected(colour, roughness, detailed, view, open, lit, 1.0);
-    if water > 0.0 {
+    var seen = reflected(in.world, colour, roughness, detailed, view, open, lit, sheen);
+    if FIELDS && water > 0.0 {
         // The sky, and the sun in ripples that the wind makes.
         let ripple = (vec2f(
             patches(in.world.xz * 1.7 + frame.time * 0.31),
@@ -551,16 +754,17 @@ fn shade(in: Varyings) -> @location(0) vec4f {
         let surface = normalize(vec3f(ripple.x, 1.0, ripple.y));
         var back = reflect(-view, surface);
         back.y = max(back.y, 0.02);
-        let sky = sky_light(sky_map, smooth_sampler, normalize(back));
+        let sky = reflected_sky(normalize(back), in.world);
         // Mud makes it a dull mirror. Around the sun it would blind otherwise.
         let mirrored = 0.03 + 0.62 * pow(1.0 - max(dot(surface, view), 0.0), 4.0);
         let usual = skylight(vec3f(0.0, 1.0, 0.0)) * 0.9;
-        let seen_sky = min(sky, usual);
+        let seen_sky = min(sky, usual * select(1.0, 1.7, sky_engine()));
         let glint = min(pow(max(dot(normalize(back), frame.sun), 0.0), 700.0) * 16.0, 16.0) * lit;
         seen = mix(seen, seen * 0.8 * (1.0 - mirrored) + seen_sky * mirrored + light.sun * glint * 0.02, water);
     }
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
     let finished = through_air(seen, screen, away) * light.exposure;
-    return vec4f(with_brush(finished, in.world.xz), 1.0);
+    let shine = max(max(water, pool) * 0.66, wet_reflection(roughness, normal, view));
+    return vec4f(with_brush(finished, in.world.xz, footprint), 1.0 + select(0.0, shine, sky_engine()));
 }

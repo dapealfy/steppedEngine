@@ -1,0 +1,24 @@
+{
+ "name": "guard",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Hei, jangan parkir di situ! Bos mau lewat sebentar lagi. Pindahkan motornya ke belakang, cepat. Siapa yang jaga pintu?",
+   "say": "Hei, jangan parkir di situ! Bos mau lewat sebentar lagi. Pindahkan motornya ke belakang, cepat. Siapa yang jaga pintu?",
+   "how": "An Indonesian man in his thirties, rough, hoarse, strong voice, impatient",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 614948231,
+   "seeds": [600480158, 1422764296, 3452238002, 3133392932, 614948231, 1403022609],
+   "played": 1.0,
+   "hertz": 147,
+   "tempo": 6.8,
+   "seconds": 7.7,
+   "sha256": "783447fad94439d4e72ca5bb80df7f6bbfa4ae16267a89b85bec17760fd8a899"
+  }
+ ]
+}

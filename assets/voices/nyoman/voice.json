@@ -1,0 +1,42 @@
+{
+ "name": "nyoman",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Dulu jalan ini cuma jalan sapi. Sekarang motor semua. Saya duduk saja di sini, lihat orang lewat. Lumayan, gratis.",
+   "say": "Dulu jalan ini cuma jalan sapi. Sekarang motor semua. Saya duduk saja di sini, lihat orang lewat. Lumayan, gratis.",
+   "how": "An old Indonesian man, seventy years old, thin, dry, creaky and cracked voice, slow, friendly, with dry humour",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 1751196968,
+   "seeds": [526783934, 1751196968, 4050154642, 2255438852],
+   "played": 1.0,
+   "hertz": 147,
+   "tempo": 6.6,
+   "seconds": 8.0,
+   "sha256": "1d6a3d1acbb6922dba8a780bb421d69501d624af98c5f90fc67168367fc18326"
+  },
+  {
+   "mood": "calm",
+   "file": "calm.wav",
+   "language": "en",
+   "text": "Forty years I sit at this road. First came the cows, then the tourists. The cows were better drivers. Sit down, my friend. No hurry.",
+   "say": "Forty years I sit at dis road. First came de cows, den de tourists. De cows were better drivers. Sit down, my fren. No hurry.",
+   "how": "speaking English with an Indonesian accent, an old man, dry humour, friendly, slow",
+   "of": "calm_id",
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 3544052224,
+   "seeds": [1026790188, 1244963770, 3544052224, 2755314326],
+   "played": 1.0,
+   "hertz": 150,
+   "tempo": 4.6,
+   "seconds": 8.3,
+   "sha256": "aaeb0e27d47344ce489643255750821ceb1152dfa43312d61c81cef02ce40306"
+  }
+ ]
+}

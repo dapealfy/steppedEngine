@@ -1,0 +1,36 @@
+{
+ "about": "A laptop from the nineties, open.",
+ "from": "classic_laptop",
+ "wide": 0.32,
+ "triangles": 3000,
+ "side": 512,
+ "boxes": 0,
+ "wipe": [
+  [
+   "classic_laptop_diff",
+   [
+    455,
+    485,
+    508,
+    514
+   ],
+   [
+    455,
+    517
+   ]
+  ],
+  [
+   "classic_laptop_diff",
+   [
+    567,
+    768,
+    600,
+    829
+   ],
+   [
+    525,
+    768
+   ]
+  ]
+ ]
+}

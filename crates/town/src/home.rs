@@ -2,6 +2,7 @@
 //! cottages. Each fills its lot from the street to the back.
 
 use glam::{Vec2, Vec3, vec2, vec3};
+use studio_core::{BuildingKind, Lamp};
 
 use crate::carving::{GateRoof, Masonry};
 use crate::dice::Dice;
@@ -25,7 +26,9 @@ impl Kit<'_> {
         let below = lot.low - lot.level - 0.7;
         let side = Paint::new(look::ROCK, [104, 100, 94]).aged(0.6);
         if self.sees(1.0) {
-            let around = [vec2(-half, 0.0), vec2(half, 0.0), vec2(half, lot.depth), vec2(-half, lot.depth)];
+            // A little inside: some houses stand right at the edge of their land.
+            let (half, back) = (half - 0.01, lot.depth - 0.01);
+            let around = [vec2(-half, 0.01), vec2(half, 0.01), vec2(half, back), vec2(-half, back)];
             for corner in 0..4 {
                 self.upright(around[corner], around[(corner + 1) % 4], below, 0.0, [0.7, 0.9], side);
             }
@@ -36,6 +39,7 @@ impl Kit<'_> {
     /// A ramp from the street up to the yard, or down to it.
     pub fn ramp(&mut self, lot: &Lot, from: f32, to: f32) {
         self.way_in(from, to);
+        self.gate_light(lot, from, to);
         if !self.sees(0.4) {
             return;
         }
@@ -46,6 +50,18 @@ impl Kit<'_> {
         for (x, way) in [(from, Vec3::NEG_X), (to, Vec3::X)] {
             let places = [vec3(x, drop, -0.55), vec3(x, 0.012, 0.25), vec3(x, drop - 0.3, 0.25), vec3(x, drop - 0.3, -0.55)];
             self.face(places, way, 0.7, paint);
+        }
+    }
+
+    /// A bulb beside the way in, which many homes leave on at night.
+    fn gate_light(&mut self, lot: &Lot, from: f32, to: f32) {
+        let mut dice = Dice::new(lot.seed ^ 0x1a77).fork((8.0 * from) as i32 as u32);
+        let home = matches!(lot.kind, BuildingKind::Compound | BuildingKind::House | BuildingKind::Villa | BuildingKind::Cottage);
+        if home && dice.chance(0.6) {
+            let x = if dice.chance(0.5) { from - 0.2 } else { to + 0.2 };
+            let colour = if dice.chance(0.7) { Lamp::WARM } else { Lamp::WHITE };
+            let lamp = Lamp::new(vec3(x, 2.25, 0.05), colour * dice.range(2.0, 3.4), 7.5);
+            self.glows(Lamp { starts: dice.range(0.0, 1.0), ends: dice.range(0.2, 1.8), haze: 0.4, ..lamp });
         }
     }
 
@@ -473,7 +489,7 @@ impl Kit<'_> {
 
     /// The roof that suits the style: hipped, with ornaments. `walls` is how far
     /// the ceiling reaches in.
-    fn balinese_roof(&mut self, half: Vec2, walls: Vec2, eaves: f32, dice: &mut Dice, style: &Style) -> f32 {
+    pub(crate) fn balinese_roof(&mut self, half: Vec2, walls: Vec2, eaves: f32, dice: &mut Dice, style: &Style) -> f32 {
         let steep = if style.roof.look == look::THATCH { dice.range(0.85, 1.05) } else { dice.range(0.62, 0.85) };
         let thatched = style.roof.look == look::THATCH;
         let thick = if thatched { 0.24 } else { 0.06 };
@@ -970,6 +986,7 @@ pub fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
         fence_and_gates(kit, lot, &dice, &style, false);
     } else {
         kit.way_in(-1.5, 1.5);
+        kit.gate_light(lot, -1.5, 1.5);
         kit.fence_in(lot, 1.3, &style.masonry);
     }
     kit.block(vec3(x0 - 0.05, -0.5, z0), vec3(x1 + 0.05, floor, z1), style.masonry.foot);

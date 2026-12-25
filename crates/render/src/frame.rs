@@ -11,7 +11,13 @@ pub const CASCADES: usize = 4;
 /// Texels a side of each cascade's shadow map.
 pub const SHADOW_SIZE: u32 = 2048;
 /// Nothing nearer than this is drawn, in metres.
-const NEAR: f32 = 0.1;
+pub const NEAR: f32 = 0.1;
+/// The first shadow map that need not be drawn in every frame of Play.
+const PATIENT: usize = 2;
+/// Those are so much wider than the view, and serve while it stays within them.
+const ROOM: f32 = 1.05;
+/// The first shadow map covers only what a lens is focused on if that is closer than this.
+const CLOSE: f32 = 6.0;
 
 /// Matches `Frame` in frame.wgsl, where a `vec3f` starts on a multiple of 16 bytes.
 #[repr(C)]
@@ -26,6 +32,7 @@ pub struct FrameUniforms {
     pub floor: f32,
     pub forward: Vec3,
     pub grid: f32,
+    /// Points at what throws the shadows: the sun, or at night the moon.
     pub sun: Vec3,
     pub reach: f32,
     pub sea: f32,
@@ -36,8 +43,32 @@ pub struct FrameUniforms {
     /// Where a brush points: its place, its radius, and where it begins to fade.
     pub brush: Vec4,
     pub cascades: [Cascade; CASCADES],
-    /// How much of the sky clouds cover, from 0 to 1. The others are unused.
+    /// Cloud cover, skyEngine enabled, near plane in metres, number of the frame.
     pub clouds: Vec4,
+    pub weather: Vec4,
+    /// For each of the two pictures of all clouds: the place from which they look like
+    /// that now, and how much of it is shown. See dome.rs.
+    pub domes: [Vec4; 2],
+    /// 1 for a picture that stands on its own, how wide it is for its height, 1 inside of
+    /// the night club, and how much the lamps around outshine the stars, from 0 to 1.
+    pub lens: Vec4,
+    /// See heavens.rs: where the sun is and how far night has fallen, where the moon is and
+    /// how much of its light there is, and what lamps do.
+    pub day: Vec4,
+    pub moon: Vec4,
+    pub lamps: Vec4,
+    /// The bank between rice fields that one can walk on: where it begins and where it ends,
+    /// or nothing but zeros.
+    pub bank: Vec4,
+    /// The tail above the doors of Merak: the middle of it, and how much of it is lit.
+    pub tail: Vec4,
+    /// The hinge of the kitchen door behind Merak: where it is on the plan, and the sine and
+    /// the cosine of how far the door has turned.
+    pub hinge: Vec4,
+    /// By how many stops a film makes the picture brighter than usual, how much of what the
+    /// glass of cars mirrors its filter takes away, and how many times brighter those stops
+    /// make it.
+    pub film: Vec4,
 }
 
 /// One shadow map and the stretch of the view it covers.
@@ -53,6 +84,70 @@ pub struct Cascade {
 impl Cascade {
     /// Whatever stands this far towards the sun still throws its shadow, in metres.
     pub const BEHIND: f32 = 4000.0;
+
+    /// The view of a lamp, whose map is drawn as those of the sun are. Its texels are so wide
+    /// where most of what it shines on stands.
+    pub fn of_lamp(matrix: Mat4, texel: f32) -> Self {
+        Self { matrix, texel, end: 0.0, _pad: [0.0; 2] }
+    }
+
+    /// Whether all of a view between two distances is inside, with a little to spare for
+    /// soft edges.
+    fn holds(&self, camera: &Camera, aspect: f32, (start, end): (f32, f32)) -> bool {
+        let inside = |ahead: f32, corner: (f32, f32)| {
+            let at = self.matrix.project_point3(camera.eye + camera.ray(corner.into(), aspect) * ahead);
+            at.x.abs().max(at.y.abs()) < 0.995 && (0.0..1.0).contains(&at.z)
+        };
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
+        corners.into_iter().all(|corner| inside(start, corner) && inside(end, corner))
+    }
+}
+
+/// Shadows far away hardly change from one frame to the next, so in Play the maps that
+/// hold them take turns to be drawn.
+#[derive(Default)]
+pub struct Turns {
+    /// What each map shows, and the sun of that.
+    kept: [Option<(Cascade, Vec3)>; CASCADES],
+    count: usize,
+}
+
+impl Turns {
+    /// The shadow maps for a frame, and which of them it has to draw. The others stay as
+    /// they are.
+    pub fn next(
+        &mut self,
+        (camera, aspect): (&Camera, f32),
+        sun: Vec3,
+        range: (f32, f32),
+        focus: Option<f32>,
+        patient: bool,
+    ) -> ([Cascade; CASCADES], [bool; CASCADES]) {
+        let room = if patient { ROOM } else { 1.0 };
+        let mut all = cascades(camera, aspect, sun, range, focus, room);
+        let mut drawn = [true; CASCADES];
+        self.count += 1;
+        for index in PATIENT..CASCADES {
+            let fresh = all[index];
+            let waits = |(kept, its_sun): &(Cascade, Vec3)| {
+                patient
+                    && (self.count + index) % 2 == 1
+                    // It may creep on by a part of a degree, but not jump.
+                    && its_sun.distance_squared(sun) < 3e-5
+                    && kept.end == fresh.end
+                    // The view gets a little wider with speed, so this is never quite the same.
+                    && (kept.texel / fresh.texel - 1.0).abs() < 0.04
+                    && kept.holds(camera, aspect, (all[index - 1].end, fresh.end))
+            };
+            if let Some((kept, _)) = self.kept[index].filter(waits) {
+                all[index] = kept;
+                drawn[index] = false;
+            } else {
+                self.kept[index] = Some((fresh, sun));
+            }
+        }
+        (all, drawn)
+    }
 }
 
 pub fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
@@ -62,26 +157,32 @@ pub fn view_projection(camera: &Camera, aspect: f32) -> Mat4 {
 }
 
 /// Splits the view between two distances ahead of the camera, and fits a
-/// shadow map around each part. Parts near the camera get finer shadows.
+/// shadow map around each part. Parts near the camera get finer shadows, and what a lens
+/// is focused on from close by, such as a face, gets a map for itself. The patient
+/// maps are `room` times wider than they have to be.
 pub fn cascades(
     camera: &Camera,
     aspect: f32,
     sun: Vec3,
-    nearest: f32,
-    furthest: f32,
+    (nearest, furthest): (f32, f32),
+    focus: Option<f32>,
+    room: f32,
 ) -> [Cascade; CASCADES] {
     // Moving the camera changes the range all the time. Coarse steps keep the
     // shadow maps from changing with it, which would make shadows flicker.
     let step = |metres: f32, round: fn(f32) -> f32| (round(metres.log2() * 2.0) * 0.5).exp2();
-    let near = step(nearest.max(1.0), f32::floor);
+    let close = focus.map(|it| step(1.5 * it.max(NEAR), f32::ceil)).filter(|it| *it < CLOSE);
+    let near = close.unwrap_or_else(|| step(nearest.max(1.0), f32::floor));
     let far = step(furthest.max(near * 1.1), f32::ceil);
+    // The rest of the maps share what is behind that.
+    let first = usize::from(close.is_some());
 
     let spread = (camera.fov * 0.5).tan().powi(2) * (1.0 + aspect * aspect);
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let turn = rh::view::look_to_mat4(Vec3::ZERO, -sun, up);
-    let mut start = near;
+    let mut start = if close.is_some() { NEAR } else { near };
     std::array::from_fn(|index| {
-        let share = (index + 1) as f32 / CASCADES as f32;
+        let share = (index + 1 - first) as f32 / (CASCADES - first) as f32;
         let even = near + (far - near) * share;
         let by_ratio = near * (far / near).powf(share);
         // Mostly by ratio, so that even the shadows of leaves are sharp up close.
@@ -91,6 +192,7 @@ pub fn cascades(
         // size when the camera turns.
         let ahead = (0.5 * (start + end) * (1.0 + spread)).min(end);
         let radius = ((end - ahead).powi(2) + end * end * spread).sqrt();
+        let radius = if index < PATIENT { radius } else { radius * room };
         start = end;
 
         // Moving in whole texels keeps the edges of shadows still.
@@ -193,7 +295,7 @@ mod tests {
     fn cascades_cover_the_view_without_gaps() {
         let camera = camera();
         let sun = vec3(0.6, 0.5, 0.3).normalize();
-        let cascades = cascades(&camera, ASPECT, sun, 3.0, 2000.0);
+        let cascades = cascades(&camera, ASPECT, sun, (3.0, 2000.0), None, 1.0);
         let mut start = 3.0;
         for (index, cascade) in cascades.iter().enumerate() {
             assert!(cascade.end > start);
@@ -215,10 +317,62 @@ mod tests {
         assert!(cascades[0].texel < 0.1, "near shadows are sharp");
     }
 
+    /// Drives through a bend faster and faster, and looks at every frame.
+    #[test]
+    fn far_shadow_maps_take_turns_and_still_cover_the_view() {
+        let sun = vec3(0.6, 0.5, 0.3).normalize();
+        let mut turns = Turns::default();
+        let mut camera = camera();
+        let mut before = [true; CASCADES];
+        for frame in 0..60 {
+            let (all, drawn) = turns.next((&camera, ASPECT), sun, (3.0, 2000.0), None, true);
+            assert!(drawn[..PATIENT].iter().all(|&it| it), "what is near is always drawn");
+            for index in PATIENT..CASCADES {
+                assert!(all[index].holds(&camera, ASPECT, (all[index - 1].end, all[index].end)), "{frame}: {index}");
+                assert!(drawn[index] || before[index], "none waits twice in a row");
+            }
+            assert!(frame < 1 || drawn.iter().filter(|&&it| !it).count() == 1, "{frame}: one of them waits");
+            before = drawn;
+            camera.eye += camera.forward() * 0.8;
+            camera.turn(glam::vec2(0.02, 0.002));
+            camera.fov += 0.001;
+        }
+    }
+
+    #[test]
+    fn all_shadow_maps_are_drawn_when_the_view_or_the_sun_jumps() {
+        let sun = vec3(0.6, 0.5, 0.3).normalize();
+        let all = [true; CASCADES];
+        let mut turns = Turns::default();
+        let mut camera = camera();
+        let mut next = |camera: &Camera, sun, patient| turns.next((camera, ASPECT), sun, (3.0, 2000.0), None, patient).1;
+        assert_eq!(next(&camera, sun, true), all);
+        assert_ne!(next(&camera, sun, true), all);
+        for _ in 0..4 {
+            camera.turn(glam::vec2(0.5, 0.0));
+            assert_eq!(next(&camera, sun, true), all);
+        }
+        assert_ne!(next(&camera, sun, true), all);
+        assert_eq!(next(&camera, vec3(0.5, 0.6, 0.3).normalize(), true), all);
+        assert_eq!(next(&camera, sun, false), all, "the editor draws them all");
+    }
+
+    #[test]
+    fn a_face_in_focus_gets_a_shadow_map_for_itself() {
+        let sun = vec3(0.6, 0.5, 0.3).normalize();
+        let camera = Camera { fov: 0.4, ..camera() };
+        let maps = cascades(&camera, ASPECT, sun, (3.0, 2000.0), Some(0.9), 1.0);
+        assert!(maps[0].texel < 0.002, "{} m", maps[0].texel);
+        assert!(maps[0].holds(&camera, ASPECT, (0.6, 1.2)), "all of the head is on it");
+        assert!(maps.is_sorted_by(|a, b| a.end < b.end) && maps[3].end >= 2000.0, "the others cover the rest");
+        let [far, none] = [Some(30.0), None].map(|it| cascades(&camera, ASPECT, sun, (3.0, 2000.0), it, 1.0));
+        assert_eq!(far.map(|it| it.end), none.map(|it| it.end), "from far away nothing changes");
+    }
+
     #[test]
     fn shadow_maps_move_in_whole_texels() {
         let sun = vec3(0.6, 0.5, 0.3).normalize();
-        let at = |camera: &Camera| cascades(camera, ASPECT, sun, 3.0, 2000.0)[0];
+        let at = |camera: &Camera| cascades(camera, ASPECT, sun, (3.0, 2000.0), None, 1.0)[0];
         let mut moved = camera();
         let before = at(&moved);
         moved.eye += vec3(0.37, 0.0, -0.21);

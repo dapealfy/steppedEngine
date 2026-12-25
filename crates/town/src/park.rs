@@ -4,7 +4,7 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{Vec2, Vec3, vec2, vec3};
-use studio_core::{BuildingKind, HeightField, Network, RoadKind, Trees, right_of};
+use studio_core::{BuildingKind, HeightField, Lamp, Network, RoadKind, Trees, right_of};
 
 use crate::carving::Masonry;
 use crate::dice::Dice;
@@ -676,6 +676,8 @@ impl Kit<'_> {
                 }
             }
             PieceKind::Lamp => {
+                let bulbs = Lamp::new(Vec3::Y * 3.55, vec3(1.0, 0.72, 0.42) * 5.0, 11.0);
+                self.glows(Lamp { starts: (piece.seed % 97) as f32 / 97.0, ..bulbs });
                 if !self.sees(1.3) {
                     return;
                 }

@@ -1,0 +1,35 @@
+{
+ "about": "A passenger jet with its wheels down, 38 m long.",
+ "turn": -90,
+ "long": 38,
+ "triangles": 30000,
+ "side": 2048,
+ "boxes": 0,
+ "stretch": [
+  [
+   "x",
+   9.4,
+   13.3,
+   2.4
+  ],
+  [
+   "x",
+   -13.3,
+   -9.4,
+   2.4
+  ],
+  [
+   "z",
+   8.6,
+   15.8,
+   -2.3
+  ]
+ ],
+ "tripo": {
+  "task": "01a2a4c6-8188-7059-9e25-6b16c7d6d018",
+  "model": "01a2a4c7-bb41-7a3e-b51e-33dfe149d772",
+  "version": "v3.5-20261108",
+  "prompt": "One single modern twin-engine narrow-body passenger jet airliner, 38 metres long with a wingspan of 35 metres, complete, in landing configuration: landing gear down with a two-wheel nose gear and two main gears with two wheels each, open gear doors, landing flaps extended behind the wings, slats out. Swept low wings with upturned winglets, one large turbofan engine on a pylon under each wing with visible fan blades, a tall swept tail fin and two horizontal stabilisers. Plain glossy white fuselage with a long row of small dark cabin windows, outlined doors and a clean six-pane cockpit windscreen. The whole tail fin and the rear end of the fuselage are deep red, the engine cowlings are red too, the wings are light grey with panel lines, the belly is light grey with a little dirt. Exact slender proportions of a real airliner, symmetrical, realistic, photorealistic, crisp details.",
+  "negative": "text, letters, numbers, logo, emblem, flag, people, ground, runway, stand, pedestal, toy, cartoon, chubby, low poly, blurry, propeller, four engines, military"
+ }
+}

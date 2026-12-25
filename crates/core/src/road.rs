@@ -193,10 +193,14 @@ pub struct Road {
     /// streets with ornaments have trees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trees: Option<Trees>,
+    /// All of its lanes lead from its first point to its last, as round a
+    /// roundabout or on a slip road.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_way: bool,
     pub points: Vec<RoadPoint>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoadPoint {
     pub place: Vec2,
     /// Of the road itself, in metres above zero. The ground comes to meet it.
@@ -204,6 +208,17 @@ pub struct RoadPoint {
     /// From here to the next point the road stands on pillars.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bridge: bool,
+    /// From here to the next point the road runs through a tunnel. The ground
+    /// above it stays as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tunnel: bool,
+}
+
+impl RoadPoint {
+    /// A point on the ground.
+    pub fn new(place: Vec2, height: f32) -> Self {
+        Self { place, height, ..Self::default() }
+    }
 }
 
 impl Road {
@@ -235,6 +250,7 @@ impl Road {
             surface: Surface::Asphalt,
             median: 0.0,
             trees: None,
+            one_way: false,
             points,
         }
     }
@@ -309,6 +325,7 @@ mod tests {
             place: vec2(x, 0.0),
             height: 4.0,
             bridge,
+            tunnel: false,
         };
         let road = Road::new(RoadKind::Main, vec![point(0.0, false), point(50.0, true)]);
         let text = serde_json::to_string(&road).unwrap();

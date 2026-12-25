@@ -12,6 +12,7 @@ mod map;
 mod models;
 mod navigate;
 mod perf;
+mod play;
 mod studio;
 mod tools;
 mod ui;
@@ -35,7 +36,7 @@ fn main() -> ExitCode {
             print!("{}", cli::HELP);
             Ok(())
         }
-        Request::Window { project, bench } => window::run(project, bench),
+        Request::Window { project, bench, play, story } => window::run(project, bench, play, story),
         Request::Screenshot(shot) => headless::screenshot(&shot),
     };
     match result {

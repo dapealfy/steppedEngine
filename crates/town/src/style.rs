@@ -41,8 +41,8 @@ const WALLS: [([u8; 3], f32); 12] = [
     ([206, 170, 110], 0.6),
     ([166, 190, 176], 0.5),
 ];
-const BRICKS: [[u8; 3]; 5] = [[164, 98, 76], [172, 106, 80], [152, 86, 68], [158, 102, 84], [142, 84, 70]];
-const PARAS: [[u8; 3]; 4] = [[146, 142, 132], [128, 126, 118], [160, 154, 140], [138, 134, 122]];
+pub(crate) const BRICKS: [[u8; 3]; 5] = [[164, 98, 76], [172, 106, 80], [152, 86, 68], [158, 102, 84], [142, 84, 70]];
+pub(crate) const PARAS: [[u8; 3]; 4] = [[146, 142, 132], [128, 126, 118], [160, 154, 140], [138, 134, 122]];
 const TILES: [([u8; 3], f32); 9] = [
     ([160, 98, 72], 3.0),
     ([146, 88, 68], 2.8),
@@ -60,6 +60,14 @@ const DOORS: [[u8; 3]; 6] = [[128, 40, 32], [98, 60, 38], [140, 92, 52], [70, 46
 
 impl Style {
     pub fn new(dice: &Dice, manner: &Manner, traditional: bool) -> Self {
+        Self::choose(dice,manner,traditional,true)
+    }
+
+    pub fn tiled(dice: &Dice, manner: &Manner) -> Self {
+        Self::choose(dice,manner,true,false)
+    }
+
+    fn choose(dice:&Dice,manner:&Manner,traditional:bool,allow_thatch:bool)->Self {
         let mut wear = dice.fork(1);
         let age = (wear.range(0.1, 0.75) + 0.2 * (1.0 - manner.urban)).min(0.95);
         let mut some = dice.fork(2);
@@ -78,7 +86,7 @@ impl Style {
             (paras.shaded(0.8), 3.0),
         ]);
         let mut roofs = dice.fork(3);
-        let thatched = roofs.chance(if traditional { 0.22 } else { 0.02 });
+        let thatched = allow_thatch && roofs.chance(if traditional { 0.22 } else { 0.02 });
         let fine = roofs.chance(0.3);
         let tiles = Paint::new(
             if fine { look::FINE_TILES } else { look::TILES },

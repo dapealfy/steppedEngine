@@ -27,7 +27,7 @@ def burger():
     ad.text(50, 12, "BURGER BAGONG", "lucky", WHITE, wide=62, deep=(0.5, 0.9, (120, 10, 8)))
     ad.stack(50, 22, [("DOUBLE", "lucky", (255, 222, 40)), ("SMASH!", "lucky", WHITE)], 88, 2.5, edge=(120, 8, 6), thick=1.3, deep=(1.0, 2.2, (120, 8, 6)))
     ad.product("burger", 50, 112, wide=86, shadow=(0, 5, 4, 0.45))
-    ad.price(80, 76, 16.5, "55K", "ONLY!", "Rp", fill=(255, 226, 20), ink=(170, 12, 10), font="lucky", turn=10, edge=WHITE)
+    ad.price(80, 76, 16.5, "55K", "ONLY!", fill=(255, 226, 20), ink=(170, 12, 10), font="lucky", turn=10, edge=WHITE)
     ad.box(0, 156, 100, 183, (28, 14, 12))
     ad.text(50, 163.5, "BUY 1, GET 1 FREE", "anton", (255, 214, 30), wide=84)
     ad.text(50, 176, "EVERY TUESDAY ALL DAY", "heavy", WHITE, wide=68)
@@ -262,7 +262,7 @@ def spa():
     ad.text(50, 52, "Breathe", "vibes", (74, 66, 50), wide=66)
     ad.text(58, 71, "out.", "vibes", (74, 66, 50), wide=30)
     ad.product("spa", 50, 118, wide=104, shadow=(0, 3, 4, 0.2))
-    ad.text(50, 156, "90 MINUTES BALINESE MASSAGE", "medium", (74, 66, 50), wide=68, space=0.2)
+    ad.text(50, 156, "90 MINUTES ISLAND MASSAGE", "medium", (74, 66, 50), wide=68, space=0.2)
     ad.text(50, 169, "250K", "didone", (164, 104, 54), high=15)
     ad.text(50, 180, "flower bath, ginger tea and silence included", "italic", (120, 108, 84), wide=70)
     ad.text(50, 192, "09.00 - 22.00   WALK IN OR WHATSAPP", "medium", (74, 66, 50), wide=62)
@@ -383,7 +383,7 @@ def fullmoon():
     ad.text(50, 142, "SAT 18 JAN", "anton", WHITE, wide=60)
     ad.text(50, 156, "KOMODO CLUB  -  3 floors  -  1 moon", "heavy", (255, 190, 240), wide=78)
     ad.pill(50, 170, "FREE BEFORE 10 PM", "heavy", (255, 40, 170), WHITE, 6, 5)
-    ad.text(50, 184, "DJ GECKO / SAWAH SOUNDSYSTEM / LADY LOVINA", "heavy", (190, 220, 255), wide=84)
+    ad.text(50, 184, "DJ GECKO / SAWAH SOUNDSYSTEM / LADY LUNA", "heavy", (190, 220, 255), wide=84)
     ad.text(50, 194, "please howl responsibly", "medium", (160, 140, 200), wide=42)
     return ad
 
@@ -789,7 +789,7 @@ def bakery():
     ad.product("croissants", 50, 124, wide=96, shadow=(0, 4, 4, 0.3))
     ad.text(50, 163, "Croissants at 7.", "italic", (56, 30, 16), wide=52)
     ad.text(50, 174, "Gone by 10.", "italic", (190, 84, 30), wide=40)
-    ad.text(50, 190, "18K   FRENCH BUTTER, BALINESE GRANDMA", "heavy", (120, 58, 24), wide=80)
+    ad.text(50, 190, "18K   FRENCH BUTTER, ISLAND GRANDMA", "heavy", (120, 58, 24), wide=80)
     return ad
 
 
@@ -891,7 +891,7 @@ def cooking():
     for index in range(26):
         ad.ball(index * 4, 92, 2.6, (196, 60, 34))
     ad.text(50, 13, "DAPUR NENEK", "slab", (255, 214, 120), wide=62)
-    ad.stack(50, 24, [("COOK LIKE", "slab", WHITE), ("A BALINESE", "slab", WHITE), ("GRANDMA", "slab", (255, 214, 120))], 80, 3)
+    ad.stack(50, 24, [("COOK LIKE", "slab", WHITE), ("AN ISLAND", "slab", WHITE), ("GRANDMA", "slab", (255, 214, 120))], 80, 3)
     ad.photo("paddy", 12, 100, 88, 150, frame=(WHITE, 2.4, 9), turn=-3, bright=1.05, colour=1.15)
     ad.text(50, 150.5, "our garden. your lunch.", "hand", (60, 34, 24), wide=52, turn=-3)
     ad.product("nasi_campur", 74, 118, wide=54, shadow=(1, 3, 3, 0.45))

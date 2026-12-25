@@ -1,0 +1,29 @@
+{
+ "about": "A shelf with bags of crisps and biscuits, one side of a row. Its back is cut off.",
+ "turn": -90,
+ "high": 1.6,
+ "cut": [
+  [
+   [
+    -2,
+    0.17,
+    -1
+   ],
+   [
+    2,
+    2,
+    3
+   ]
+  ]
+ ],
+ "triangles": 12000,
+ "side": 2048,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4c7-0832-7347-9c61-05eab8d7d670",
+  "model": "01a2a4c9-3d45-7644-b296-a303066b9e9d",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic supermarket gondola shelf unit seen from the front, 1.2 metres wide, 1.5 metres tall, 0.45 metres deep, a straight rectangular rack of white painted steel with a closed back panel and a low kick plate. Five level shelves with slim price rails along their front edges, completely filled with snacks in straight neat rows: big puffy foil bags of potato chips in red, yellow, green, blue and orange on the upper shelves, cookie boxes, wafer packs and chocolate bars in the middle, round biscuit tins and cracker boxes at the bottom. Every package is a separate crisp three-dimensional object in a bright colour with a simple picture of the snack on it. No text, no letters, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted, empty shelves, curved shelves"
+ }
+}

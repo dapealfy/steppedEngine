@@ -1,8 +1,9 @@
 //! Buildings, poles and cables for other programs: a glTF file for every square
-//! of the world that has some, with three levels of detail, and the pictures
+//! of the world that has some, with four levels of detail, and the pictures
 //! that all of them share. Unity's importer turns the levels into an LOD group.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f32::consts::TAU;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
@@ -10,6 +11,7 @@ use std::sync::Mutex;
 use glam::{Vec3, vec2, vec3};
 use serde_json::{Value, json};
 use studio_assets::town::Pictures;
+use studio_assets::ground::{self, MATERIALS};
 use studio_assets::{Image, linear, srgb};
 use studio_render::Settled;
 use studio_town::mesh::{Corner, joinery, look};
@@ -17,8 +19,7 @@ use studio_town::{Cable, Detail};
 
 /// Side of a square, in metres. Whole squares of every level fit into it.
 const SIDE: f32 = 256.0;
-/// Fine enough for a street, for its other end, and for the other end of town.
-const LEVELS: [Detail; 3] = [Detail::Middle, Detail::Far, Detail::Distant];
+const LEVELS: [Detail; 4] = Detail::ALL;
 /// Pictures of walls and roofs are grey on average, and a colour multiplies them.
 /// They are this much brighter in the files, where no colour can be above one.
 const LIFT: f32 = 1.7;
@@ -53,6 +54,7 @@ impl Stuff {
         let [look, first, _, last] = corner.look;
         let kind = match look {
             look::SIGN | look::CLOTH => first,
+            look::CONCRETE if matches!(first, 1 | 2) => 1,
             look::JOINERY => last,
             _ => 0,
         };
@@ -64,9 +66,10 @@ impl Stuff {
             "plaster", "old plaster", "brick", "carved bands", "carved panel", "roof tiles", "fine roof tiles",
             "thatch", "wood", "paint", "corrugated iron", "shutter", "rubble", "stone", "floor tiles", "bamboo",
             "pavers", "window", "sign", "shelves", "cloth", "pool", "lawn", "earth", "concrete", "lamp", "leaf",
-            "inside",
+            "inside", "copper", "traffic light", "neon", "glazed tiles",
         ];
         match (self.look, self.kind) {
+            (look::CONCRETE, 1) => "asphalt".into(),
             (look::SIGN, page) => format!("signs {}", page + 1),
             (look::JOINERY, joinery::PANELLED) => "door".into(),
             (look::JOINERY, joinery::LOUVRES) => "louvres".into(),
@@ -87,9 +90,22 @@ impl Stuff {
         (layer >= 0.0).then_some((layer as usize, metres))
     }
 
+    // The town shader borrows these four scans from surfaces.wgsl.
+    fn ground(self) -> Option<usize> {
+        match self.look {
+            look::LAWN => Some(1),
+            look::EARTH => Some(3),
+            look::CONCRETE if self.kind == 1 => Some(9),
+            look::CONCRETE => Some(14),
+            _ => None,
+        }
+    }
+
     /// Whether it has a picture at all.
     fn pictured(self) -> bool {
-        self.scan().is_some() || matches!(self.look, look::SIGN | look::JOINERY) || (self.look == look::CLOTH && self.kind > 0)
+        self.scan().is_some()
+            || matches!(self.look, look::SIGN | look::JOINERY | look::COPPER)
+            || (self.look == look::CLOTH && self.kind > 0)
     }
 
     fn roughness(self) -> f32 {
@@ -132,6 +148,12 @@ impl Stuff {
                 grey([0.60, 0.20, 0.02][(odd(x) + odd(y)) as usize])
             }),
             (look::CLOTH, 2) => draw(&|x, _| grey(if x < 0.5 { 1.0 } else { 0.45 })),
+            // One plate of a statue: a patina in patches, and a seam around it.
+            (look::COPPER, _) => draw(&|x, y| {
+                let wave = |a: f32, b: f32| (a * TAU).sin() * (b * TAU).cos();
+                let patina = 0.86 + 0.07 * wave(x, y + 0.3) + 0.05 * wave(2.0 * x + 0.4, 3.0 * y);
+                grey(if rim(x, y) < 0.012 { 0.45 } else { patina })
+            }),
             _ => return None,
         })
     }
@@ -139,14 +161,19 @@ impl Stuff {
     /// Where a corner lies in the picture of a file.
     fn place(self, corner: &Corner) -> [f32; 2] {
         let [x, y] = corner.uv;
+        if let Some(index) = self.ground() {
+            let metres = MATERIALS[index].near.metres;
+            return [x / metres, y / metres];
+        }
         match self.look {
             look::JOINERY => {
-                let pane = [1, 2].map(|it| (f32::from(corner.look[it]) * 0.02).max(0.05));
+                let pane = joinery::pane([corner.look[1], corner.look[2], corner.look[3]]);
                 [x / pane[0], y / pane[1]]
             }
             // Eight squares of the chequered one, and two stripes.
             look::CLOTH if self.kind == 1 => [x / 0.6, y / 0.6],
             look::CLOTH => [x / 0.5, y / 0.5],
+            look::COPPER => [x / 2.4, y / 1.6],
             _ => match self.scan() {
                 Some((_, metres)) => [x / metres, y / metres],
                 None => [x, y],
@@ -184,9 +211,15 @@ struct Patch {
 }
 
 impl Patch {
-    fn add(&mut self, corner: &Corner, stuff: Stuff, origin: Vec3) -> u32 {
+    fn add(&mut self, corner: &Corner, stuff: Stuff, origin: Vec3, ground: bool) -> u32 {
         // Whoever has a picture gets back what that is brighter than it should be.
-        let share = if stuff.scan().is_some() { 2.0 / LIFT } else { 1.0 };
+        let share = if stuff.scan().is_some() {
+            2.0 / LIFT
+        } else if ground && stuff.ground().is_some() {
+            LIFT
+        } else {
+            1.0
+        };
         let [r, g, b, _] = corner.tint;
         let colour = [r, g, b].map(|it| ((linear(it) * share).min(1.0) * 255.0).round() as u8);
         let [x, y, z, _] = corner.normal;
@@ -226,7 +259,7 @@ impl Patch {
 }
 
 /// Everything in a square, by its material.
-fn patches(settled: &Settled, detail: Detail, square: (i32, i32), origin: Vec3) -> BTreeMap<Stuff, Patch> {
+fn patches(settled: &Settled, detail: Detail, square: (i32, i32), origin: Vec3, ground: bool) -> BTreeMap<Stuff, Patch> {
     let mut all: BTreeMap<Stuff, Patch> = BTreeMap::new();
     let count = (SIDE / Settled::side(detail)) as i32;
     for z in 0..count {
@@ -236,7 +269,7 @@ fn patches(settled: &Settled, detail: Detail, square: (i32, i32), origin: Vec3) 
             let known: Vec<(Stuff, u32)> = (mesh.corners.iter())
                 .map(|corner| {
                     let stuff = Stuff::of(corner);
-                    (stuff, all.entry(stuff).or_default().add(corner, stuff, origin))
+                    (stuff, all.entry(stuff).or_default().add(corner, stuff, origin, ground))
                 })
                 .collect();
             for triangle in mesh.indices.chunks_exact(3).chain(mesh.small.chunks_exact(3)) {
@@ -332,9 +365,10 @@ fn write_square(folder: &Path, settled: &Settled, square: (i32, i32), cables: &[
     let mut stuffs: Vec<Stuff> = Vec::new();
     let mut triangles = [0; LEVELS.len()];
     let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+    let ground = pictured && studio_assets::library_folder().join(ground::FILE).is_file();
     for (index, detail) in LEVELS.into_iter().enumerate() {
-        let mut all = patches(settled, detail, square, origin);
-        if index == 0 && !cables.is_empty() {
+        let mut all = patches(settled, detail, square, origin, ground);
+        if index <= 1 && !cables.is_empty() {
             let patch = all.entry(CABLE).or_default();
             cables.iter().for_each(|cable| patch.hang(cable, origin));
         }
@@ -391,7 +425,7 @@ fn write_square(folder: &Path, settled: &Settled, square: (i32, i32), cables: &[
     };
     let materials: Vec<Value> = (stuffs.iter())
         .map(|stuff| {
-            let own = (pictured && stuff.pictured()).then(|| picture(format!("{}.jpg", stuff.name())));
+            let own = (pictured && (stuff.pictured() || (ground && stuff.ground().is_some()))).then(|| picture(format!("{}.jpg", stuff.name())));
             let relief = stuff.scan().is_some_and(|(layer, _)| layer < studio_assets::town::RELIEFS);
             let normals = (pictured && relief).then(|| picture(format!("{} normals.png", stuff.name())));
             stuff.described(own, normals)
@@ -426,14 +460,33 @@ fn write_square(folder: &Path, settled: &Settled, square: (i32, i32), cables: &[
 /// The pictures of all materials that were used.
 fn write_pictures(folder: &Path, pack: &Path, used: &BTreeSet<Stuff>) -> Result<(), String> {
     let mut library = Pictures::open(pack)?;
-    for stuff in used.iter().filter(|it| it.pictured()) {
+    let path = studio_assets::library_folder().join(ground::FILE);
+    let mut ground = path.is_file().then(|| studio_assets::Pack::<ground::GroundIndex>::open(&path)).transpose()?;
+    for stuff in used {
         let name = stuff.name();
         let scan = stuff.scan().map(|it| it.0);
         let layer = if stuff.look == look::SIGN { Some(studio_assets::town::RELIEFS + stuff.kind as usize) } else { scan };
-        let mut image = match (stuff.drawn(), layer) {
-            (Some(drawn), _) => drawn,
-            (None, Some(layer)) => library.colours(layer)?,
-            (None, None) => continue,
+        let mut image = if let (Some(index), Some(pack)) = (stuff.ground(), &mut ground) {
+            // Normalize the scan so the mesh tint still sets the average colour.
+            let side = pack.about.side;
+            let material = &pack.about.materials[index];
+            let average = material.colour;
+            let block = 2 * material.near.0 as usize;
+            let data = pack.read(block)?;
+            let format = studio_assets::Format::Colour;
+            let mut image = studio_assets::decompress(&data[..format.size(side, side)], format, side, side);
+            for pixel in &mut image.pixels {
+                for (channel, mean) in pixel[..3].iter_mut().zip(average) {
+                    *channel = srgb((linear(*channel) / (mean.max(0.01) * LIFT)).min(1.0));
+                }
+            }
+            image
+        } else {
+            match (stuff.drawn(), layer) {
+                (Some(drawn), _) => drawn,
+                (None, Some(layer)) => library.colours(layer)?,
+                (None, None) => continue,
+            }
         };
         if scan.is_some_and(|it| it < studio_assets::town::RELIEFS) {
             for pixel in &mut image.pixels {
@@ -465,7 +518,7 @@ mod tests {
     #[test]
     fn a_town_can_be_read_back() {
         let mut scene = Scene::new(1024.0);
-        let points = [-90.0, 90.0].map(|x| RoadPoint { place: vec2(x, 20.0), height: 10.0, bridge: false });
+        let points = [-90.0, 90.0].map(|x| RoadPoint { place: vec2(x, 20.0), height: 10.0, bridge: false, tunnel: false });
         scene.roads = vec![Road { id: Id(901), ..Road::new(RoadKind::Street, points.to_vec()) }];
         scene.towns = vec![Town { id: Id(903), ..Town::new("Desa", Vec2::ZERO, 90.0) }];
         let ground = HeightField::new(1024.0, 1025, vec![10.0; 1025 * 1025]);
@@ -476,13 +529,13 @@ mod tests {
         // The origin of the world is a corner of four squares.
         assert_eq!(tiles.len(), 4);
         for tile in &tiles {
-            let [near, far, distant] = tile.triangles;
-            assert!(near > far && far > distant && distant > 0, "{:?}", tile.triangles);
+            let [near, middle, far, distant] = tile.triangles;
+            assert!(near > middle && middle > far && far > distant && distant > 0, "{:?}", tile.triangles);
             assert!(tile.low.y > 5.0 && tile.high.y < 60.0);
             let model: Value = serde_json::from_str(&fs::read_to_string(folder.join(&tile.file)).unwrap()).unwrap();
             let bytes = fs::read(folder.join(format!("{}.bin", tile.name))).unwrap();
             assert_eq!(model["buffers"][0]["byteLength"], bytes.len());
-            assert_eq!(model["nodes"].as_array().unwrap().len(), 3);
+            assert_eq!(model["nodes"].as_array().unwrap().len(), LEVELS.len());
             let views = model["bufferViews"].as_array().unwrap();
             let size = |it: &Value| it["byteLength"].as_u64().unwrap() as usize;
             assert_eq!(views.iter().map(size).sum::<usize>(), bytes.len());

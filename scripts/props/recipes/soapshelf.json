@@ -1,0 +1,15 @@
+{
+ "about": "A shelf with soap, shampoo and washing powder, one side of a row.",
+ "turn": -90,
+ "high": 1.6,
+ "triangles": 12000,
+ "side": 2048,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4dd-cdaf-700c-8c46-fa1c322d55f7",
+  "model": "01a2a4e0-1d02-7a10-aca1-fcac96458526",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic single-sided supermarket gondola shelf section, straight and rectangular, 1.5 metres wide, 0.4 metres deep and 1.6 metres high, white metal with five shelves and a flat back panel, fully stocked with household and bathroom products in neat rows: shampoo bottles in pink, purple and green, soap boxes, toothpaste cartons, detergent pouches in blue and white, dish soap bottles in yellow and green, cleaning spray bottles, tissue packs and on the lowest shelf big colourful packs of diapers and rolls of toilet paper. Every shelf is full from edge to edge, all products generic and colourful, small price tag strips along the shelf edges. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted, empty shelves"
+ }
+}

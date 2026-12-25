@@ -167,7 +167,7 @@ impl Command {
         let id = match self {
             Self::SetSun(sun) => {
                 check("sun azimuth", sun.azimuth, 0.0..=360.0)?;
-                check("sun elevation", sun.elevation, 0.0..=90.0)?;
+                check("sun elevation", sun.elevation, -90.0..=90.0)?;
                 scene.sun = sun;
                 None
             }
@@ -1209,6 +1209,7 @@ mod tests {
                 place: vec2(x, 0.0),
                 height,
                 bridge: false,
+                tunnel: false,
             };
             Road {
                 id: road_id,

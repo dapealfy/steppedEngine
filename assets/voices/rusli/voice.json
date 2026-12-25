@@ -1,0 +1,42 @@
+{
+ "name": "rusli",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Ayo, ayo, jangan berdiri saja. Kapalnya nggak nunggu! Yang itu taruh di kiri, yang besar di bawah. Hati-hati, itu mahal.",
+   "say": "Ayo, ayo, jangan berdiri saja. Kapalnya nggak nunggu! Yang itu taruh di kiri, yang besar di bawah. Hati-hati, itu mahal.",
+   "how": "A broad, heavy Indonesian foreman in his mid-forties, big, rough, hoarse chest voice, loud, jovial, good-humoured, grinning",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 1086830850,
+   "seeds": [2932463662, 3654215864, 1086830850, 935365012, 2846104631, 3735235745],
+   "played": 1.0,
+   "hertz": 194,
+   "tempo": 5.4,
+   "seconds": 7.2,
+   "sha256": "f89a449e6af0f9bce747812ed2b804338898f616cec818d7b86c67c61aa79f23"
+  },
+  {
+   "mood": "calm",
+   "file": "calm.wav",
+   "language": "en",
+   "text": "Come on, come on, don't just stand there. The boat is not waiting for you! That one goes on the left, the big one at the bottom. Careful, that is expensive.",
+   "say": "Come on, come on, don jus stand der. De boat is not waiting for you! Dat one goes on de left, de big one at de bottom. Careful, dat is expensive.",
+   "how": "speaking English with an Indonesian accent, a foreman, loud, rough, jovial, grinning",
+   "of": "calm_id",
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 900109037,
+   "seeds": [1117889147, 900109037, 2897199959, 3685282753, 1171023458, 852186868],
+   "played": 1.0,
+   "hertz": 221,
+   "tempo": 4.3,
+   "seconds": 8.8,
+   "sha256": "ac3ec3838a94332b61d59c5a0b524b25bc1f209f272fa4065f49d4037500f402"
+  }
+ ]
+}

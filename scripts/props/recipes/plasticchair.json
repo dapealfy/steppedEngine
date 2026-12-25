@@ -1,0 +1,15 @@
+{
+ "about": "A stackable garden chair of red plastic.",
+ "turn": -90,
+ "high": 0.86,
+ "triangles": 7000,
+ "side": 1024,
+ "boxes": 2,
+ "tripo": {
+  "task": "01a2a4cf-1e26-747d-9add-8030fe242ef7",
+  "model": "01a2a4d0-52bb-7403-8dd1-a76551025172",
+  "version": "v3.5-20261108",
+  "prompt": "One cheap stackable plastic garden chair, the monobloc kind found in front of every food stall in Southeast Asia, moulded from one piece: a curved back with vertical slats, two armrests, a slightly hollow seat with a small pattern of holes, four thin splayed legs with an L-shaped cross section. 80 cm high, 56 cm wide, 54 cm deep. Faded red plastic, matt from years in the sun, full of fine scratches, with dirt in the corners and worn pale edges. It stands upright. Realistic, photorealistic, crisp thin edges.",
+  "negative": "text, letters, logo, people, cushion, ground, floor, table, wood, metal, cartoon, low poly, blurry, thick, melted"
+ }
+}

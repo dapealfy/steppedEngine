@@ -312,6 +312,12 @@ impl Structures {
         crumbs: Option<&mut Vec<Crumbs>>,
     ) {
         let way = &network.ways[a.way];
+        // A kerb stands beside its road. Where the ground lies far off it, as
+        // above the mouth of a tunnel, there is none.
+        let off = |end: &End| (ground.height(end.place.x, end.place.y) - way.course.at(end.along).height).abs();
+        if off(&a) > 1.5 || off(&b) > 1.5 {
+            return;
+        }
         let damage = way.damage;
         let worn = ((damage * 255.0) as u32) << 8;
         let (stone, wide) = match way.pavement {
@@ -705,7 +711,7 @@ mod tests {
 
     /// The kerbs of one straight street that is so worn, as seen from close by.
     fn street(wear: f32) -> Structures {
-        let points = [-150.0, 150.0].map(|x| RoadPoint { place: vec2(x, 0.0), height: 0.0, bridge: false });
+        let points = [-150.0, 150.0].map(|x| RoadPoint { place: vec2(x, 0.0), height: 0.0, bridge: false, tunnel: false });
         let road = Road { id: Id(5), wear, ..Road::new(RoadKind::Street, points.to_vec()) };
         let network = Network::new(&[road], 1024.0);
         let ground = HeightField::level(1024.0, 1025);

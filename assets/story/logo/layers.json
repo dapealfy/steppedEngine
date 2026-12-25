@@ -1,0 +1,117 @@
+{
+  "size": [
+    2400,
+    1000
+  ],
+  "rectangles": "left, top, right, bottom",
+  "cut": [
+    400,
+    223,
+    2000,
+    746
+  ],
+  "plate": [
+    359.2,
+    183.2,
+    2040.8,
+    816.8
+  ],
+  "sticker": [
+    318.5,
+    142.4,
+    2081.5,
+    857.6
+  ],
+  "letters": [
+    {
+      "letter": "S",
+      "at": [
+        400.0,
+        223.9,
+        652.1,
+        745.5
+      ]
+    },
+    {
+      "letter": "T",
+      "at": [
+        667.4,
+        230.0,
+        889.0,
+        739.4
+      ]
+    },
+    {
+      "letter": "E",
+      "at": [
+        904.3,
+        230.0,
+        1091.8,
+        739.4
+      ]
+    },
+    {
+      "letter": "P",
+      "at": [
+        1107.0,
+        230.0,
+        1328.6,
+        739.4
+      ]
+    },
+    {
+      "letter": "P",
+      "at": [
+        1343.9,
+        230.0,
+        1565.5,
+        739.4
+      ]
+    },
+    {
+      "letter": "E",
+      "at": [
+        1580.8,
+        230.0,
+        1768.2,
+        739.4
+      ]
+    },
+    {
+      "letter": "D",
+      "at": [
+        1783.5,
+        230.0,
+        2000.0,
+        739.4
+      ]
+    }
+  ],
+  "sun": {
+    "at": [
+      1393.8,
+      633.5
+    ],
+    "radius": 33.6
+  },
+  "horizon": 669.1,
+  "tilt": -4.0,
+  "ink": [
+    23,
+    20,
+    27
+  ],
+  "from_below": [
+    "border",
+    "sky",
+    "clouds",
+    "figures",
+    "plate"
+  ],
+  "how": "Draw them on each other in this order; sky, clouds and figures only within `cut`, which the plate covers on all sides. Or mix(ink, picture, letters.a) for letters that appear one by one. figures and plate stay together.",
+  "drift": {
+    "sky": 0.0006,
+    "clouds": 0.004,
+    "how": "Parts of the width of the layers in a second, to the left or right."
+  }
+}

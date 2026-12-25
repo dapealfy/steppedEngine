@@ -23,6 +23,7 @@ namespace TerrainStudio
     public class Manifest
     {
         public int format;
+        public int plantCount;
         public float size;
         public bool hasSea;
         public float sea;
@@ -33,6 +34,7 @@ namespace TerrainStudio
         public int alphamapResolution;
         public Tile[] tiles;
         public Layer[] layers;
+        public Road[] roads;
         public float[] sunDirection;
         public float sunIntensity;
         public float[] sunColour;
@@ -71,6 +73,22 @@ namespace TerrainStudio
     {
         public string key;
         public string file;
+    }
+
+    [Serializable]
+    public class Road
+    {
+        public RoadPoint[] points;
+        public bool path;
+    }
+
+    [Serializable]
+    public class RoadPoint
+    {
+        public float[] left;
+        public float[] right;
+        public uint marks;
+        public float along;
     }
 
     [Serializable]
@@ -124,6 +142,15 @@ namespace TerrainStudio
     {
         void OnPreprocessTexture()
         {
+            if (assetPath.StartsWith(Importer.Folder + "/Surface/"))
+            {
+                var surface = (TextureImporter)assetImporter;
+                surface.wrapMode = TextureWrapMode.Clamp;
+                surface.anisoLevel = 16;
+                surface.maxTextureSize = 2048;
+                surface.textureCompression = TextureImporterCompression.CompressedHQ;
+                return;
+            }
             if (!assetPath.StartsWith(Importer.Folder + "/Layers/"))
                 return;
             var importer = (TextureImporter)assetImporter;
@@ -174,6 +201,7 @@ namespace TerrainStudio
                 Debug.Log("Terrain Studio: installing glTFast first. The scene follows by itself.");
                 return;
             }
+            HasSurface(manifest);
             var old = GameObject.Find(RootName);
             if (old != null)
                 UnityEngine.Object.DestroyImmediate(old);
@@ -184,10 +212,13 @@ namespace TerrainStudio
             var root = new GameObject(RootName);
             var layers = MakeLayers(manifest);
             MakeTerrains(manifest, layers, root.transform);
+            MakeRoads(manifest, root.transform);
+            MakeStructures(root.transform);
             LightAndAir(manifest, root.transform);
             if (manifest.hasSea)
                 MakeSea(manifest, root.transform);
             PlaceObjects(manifest, root.transform);
+            MakePlants(manifest, root.transform);
             AssetDatabase.SaveAssets();
             EditorSceneManager.MarkSceneDirty(root.scene);
             Debug.Log($"Terrain Studio: built {manifest.tiles.Length} tiles and {manifest.objects.Length} objects.");
@@ -255,35 +286,105 @@ namespace TerrainStudio
             return made;
         }
 
-        static void MakeTerrains(Manifest manifest, TerrainLayer[] layers, Transform root)
+        [Serializable]
+        class SurfaceInfo
+        {
+            public float size, lowest, highest;
+            public int samples, across;
+        }
+
+        static bool HasSurface(Manifest manifest)
+        {
+            var file = Folder + "/Surface/surface.json";
+            if (!File.Exists(file)) return false;
+            var info = JsonUtility.FromJson<SurfaceInfo>(File.ReadAllText(file));
+            if (info.samples != manifest.tileSamples || info.across * info.across != manifest.tiles.Length ||
+                info.size != manifest.size || Mathf.Abs(info.lowest - manifest.lowest) > .01f ||
+                Mathf.Abs(info.highest - manifest.highest) > .01f)
+                throw new InvalidDataException("Surface maps belong to another terrain. Re-export from the same world.");
+            foreach (var tile in manifest.tiles)
+            {
+                var path = $"{Folder}/Surface/{tile.x} {tile.z}";
+                if (!AssetDatabase.LoadAssetAtPath<Texture2D>(path + ".png") ||
+                    new FileInfo(path + ".bytes").Length != 2L * info.samples * info.samples)
+                    throw new InvalidDataException("Incomplete surface tile " + path);
+            }
+            return true;
+        }
+
+        // Rebuild terrain only. Keep the old height assets and the original scene intact.
+        [MenuItem("Terrain Studio/Refresh Ground")]
+        public static void RefreshGround()
+        {
+            var manifest = Load();
+            var root = GameObject.Find(RootName);
+            if (manifest == null || !root || !HasSurface(manifest))
+                throw new InvalidOperationException("Open a built Terrain Studio scene with exported Surface maps first.");
+            var original = root.transform.Find("Terrain");
+            if (!original || original.childCount != manifest.tiles.Length)
+                throw new InvalidOperationException("The open scene has a different terrain grid.");
+            var layers = new TerrainLayer[manifest.layers.Length];
+            for (int i = 0; i < layers.Length; i++)
+            {
+                layers[i] = AssetDatabase.LoadAssetAtPath<TerrainLayer>($"{Generated}/{i} {manifest.layers[i].name}.terrainlayer");
+                if (!layers[i]) throw new InvalidDataException("Missing terrain layer " + manifest.layers[i].name);
+            }
+            var folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(Folder, "Ground"));
+            if (string.IsNullOrEmpty(folder)) throw new IOException("Cannot create ground assets.");
+            MakeTerrains(manifest, layers, root.transform, folder);
+            UnityEngine.Object.DestroyImmediate(original.gameObject);
+            Terrain.SetConnectivityDirty();
+            AssetDatabase.SaveAssets();
+            EditorSceneManager.MarkSceneDirty(root.scene);
+        }
+
+        static void MakeTerrains(Manifest manifest, TerrainLayer[] layers, Transform root, string destination = Generated)
         {
             var parent = new GameObject("Terrain").transform;
             parent.SetParent(root, false);
             var samples = manifest.tileSamples;
             var cells = manifest.alphamapResolution;
             var count = layers.Length;
+            var baked = HasSurface(manifest);
+            var total = count + (baked ? 1 : 0);
             foreach (var tile in manifest.tiles)
             {
                 var data = new TerrainData { heightmapResolution = samples };
                 data.size = new Vector3(manifest.tileSize, manifest.highest - manifest.lowest, manifest.tileSize);
                 data.alphamapResolution = cells;
                 // Only a TerrainData that is an asset keeps the weights of its layers.
-                AssetDatabase.CreateAsset(data, $"{Generated}/Tile {tile.x} {tile.z}.asset");
+                AssetDatabase.CreateAsset(data, $"{destination}/Tile {tile.x} {tile.z}.asset");
                 // Sixteen bits for each height, rows from the south.
                 var raw = File.ReadAllBytes(Folder + "/" + tile.heights);
+                var path = $"{Folder}/Surface/{tile.x} {tile.z}";
+                var offsets = baked ? File.ReadAllBytes(path + ".bytes") : null;
                 var heights = new float[samples, samples];
                 for (var row = 0; row < samples; row++)
                     for (var column = 0; column < samples; column++)
                     {
                         var at = (row * samples + column) * 2;
-                        heights[row, column] = (raw[at] | raw[at + 1] << 8) / 65535f;
+                        float baseHeight = (raw[at] | raw[at + 1] << 8) / 65535f;
+                        float delta = baked ? BitConverter.ToInt16(offsets, at) * .001f : 0;
+                        heights[row, column] = Mathf.Clamp01(baseHeight + delta / data.size.y);
                     }
                 data.SetHeights(0, 0, heights);
 
                 // Eight shares for each cell, rows from the south.
-                data.terrainLayers = layers;
+                var tileLayers = new TerrainLayer[total];
+                Array.Copy(layers, tileLayers, count);
+                if (baked)
+                {
+                    var surface = new TerrainLayer {
+                        diffuseTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path + ".png"),
+                        tileSize = new Vector2(manifest.tileSize, manifest.tileSize),
+                        smoothness = .08f
+                    };
+                    AssetDatabase.CreateAsset(surface, $"{destination}/Surface {tile.x} {tile.z}.terrainlayer");
+                    tileLayers[count] = surface;
+                }
+                data.terrainLayers = tileLayers;
                 var shares = File.ReadAllBytes(Folder + "/" + tile.splat);
-                var maps = new float[cells, cells, count];
+                var maps = new float[cells, cells, total];
                 for (var row = 0; row < cells; row++)
                     for (var column = 0; column < cells; column++)
                     {
@@ -291,8 +392,11 @@ namespace TerrainStudio
                         var whole = 0f;
                         for (var layer = 0; layer < count; layer++)
                             whole += shares[at + layer];
+                        // Preserve close-up texture and normals from the original editable layers.
+                        float detail = baked ? .18f : 1f;
                         for (var layer = 0; layer < count; layer++)
-                            maps[row, column, layer] = whole > 0 ? shares[at + layer] / whole : (layer == 0 ? 1 : 0);
+                            maps[row, column, layer] = detail * (whole > 0 ? shares[at + layer] / whole : (layer == 0 ? 1 : 0));
+                        if (baked) maps[row, column, count] = 1f - detail;
                     }
                 data.SetAlphamaps(0, 0, maps);
                 EditorUtility.SetDirty(data);
@@ -304,13 +408,153 @@ namespace TerrainStudio
                 var terrain = made.GetComponent<Terrain>();
                 terrain.groupingID = 6077;
                 terrain.allowAutoConnect = true;
-                terrain.heightmapPixelError = 4;
-                terrain.basemapDistance = 600;
+                terrain.heightmapPixelError = 1;
+                terrain.drawInstanced = true;
+                terrain.basemapDistance = 1600;
+                data.baseMapResolution = cells;
                 var pipeline = GraphicsSettings.currentRenderPipeline;
                 if (pipeline != null && pipeline.defaultTerrainMaterial != null)
                     terrain.materialTemplate = pipeline.defaultTerrainMaterial;
             }
             Terrain.SetConnectivityDirty();
+        }
+
+        static void MakeRoads(Manifest manifest, Transform root)
+        {
+            if (manifest.roads == null || manifest.roads.Length == 0) return;
+            var parent = new GameObject("Roads").transform;
+            parent.SetParent(root, false);
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var material = new Material(shader) { name = "Road surface" };
+            material.SetFloat("_Smoothness", 0.08f);
+            material.color = new Color(.68f, .69f, .71f);
+            material.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(Folder + "/Layers/Road_colour.png"));
+            material.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>(Folder + "/Layers/Road_normal.jpg"));
+            material.EnableKeyword("_NORMALMAP");
+            AssetDatabase.CreateAsset(material, Generated + "/Road surface.mat");
+            var paint = new Material(shader) { name = "Road paint", color = new Color(.88f, .86f, .77f) };
+            paint.SetFloat("_Smoothness", 0.05f);
+            AssetDatabase.CreateAsset(paint, Generated + "/Road paint.mat");
+            for (var n = 0; n < manifest.roads.Length; n++)
+            {
+                var road = manifest.roads[n];
+                if (road.points == null || road.points.Length < 2) continue;
+                var vertices = new Vector3[road.points.Length * 2];
+                var triangles = new int[(road.points.Length - 1) * 6];
+                for (var i = 0; i < road.points.Length; i++)
+                {
+                    vertices[2 * i] = Vector(road.points[i].left);
+                    vertices[2 * i + 1] = Vector(road.points[i].right);
+                    if (i == road.points.Length - 1) continue;
+                    var v = 2 * i;
+                    var t = 6 * i;
+                    triangles[t] = v; triangles[t + 1] = v + 2; triangles[t + 2] = v + 1;
+                    triangles[t + 3] = v + 1; triangles[t + 4] = v + 2; triangles[t + 5] = v + 3;
+                }
+                var uv = Array.ConvertAll(vertices, v => new Vector2(v.x, v.z) / 2.2f);
+                var mesh = new Mesh { name = $"Road {n}", indexFormat = IndexFormat.UInt32, vertices = vertices, uv = uv, triangles = triangles };
+                mesh.RecalculateNormals();
+                mesh.RecalculateTangents();
+                mesh.RecalculateBounds();
+                AssetDatabase.CreateAsset(mesh, $"{Generated}/Road {n}.asset");
+                var made = new GameObject($"Road {n}");
+                made.transform.SetParent(parent, false);
+                // Keep the strip and its markings clear of Unity's coarser
+                // terrain triangles without lifting them above the kerb.
+                made.transform.localPosition = Vector3.up * .04f;
+                made.AddComponent<MeshFilter>().sharedMesh = mesh;
+                made.AddComponent<MeshRenderer>().sharedMaterial = material;
+                var paintVertices = new List<Vector3>();
+                var paintTriangles = new List<int>();
+                for (var i = 0; i < road.points.Length - 1; i++)
+                {
+                    var a = road.points[i];
+                    var b = road.points[i + 1];
+                    var l0 = Vector(a.left); var r0 = Vector(a.right);
+                    var l1 = Vector(b.left); var r1 = Vector(b.right);
+                    void Stripe(float from, float to)
+                    {
+                        var start = paintVertices.Count;
+                        var lift = Vector3.up * 0.025f;
+                        paintVertices.Add(Vector3.Lerp(l0, r0, from) + lift);
+                        paintVertices.Add(Vector3.Lerp(l0, r0, to) + lift);
+                        paintVertices.Add(Vector3.Lerp(l1, r1, from) + lift);
+                        paintVertices.Add(Vector3.Lerp(l1, r1, to) + lift);
+                        paintTriangles.AddRange(new[] { start, start + 2, start + 1, start + 1, start + 2, start + 3 });
+                    }
+                    var width = Vector3.Distance(l0, r0);
+                    var centreWidth = Mathf.Min(0.11f / Mathf.Max(width, .1f), .1f);
+                    if ((a.marks & 2) != 0 || ((a.marks & 1) != 0 && a.along % 8f < 3f))
+                        Stripe(.5f - centreWidth * .5f, .5f + centreWidth * .5f);
+                    if ((a.marks & 4) != 0 && width > 1f)
+                        for (var x = .5f; x < width - .5f; x += 1f)
+                            Stripe(x / width, Mathf.Min(x + .5f, width - .5f) / width);
+                    if ((a.marks & 8) != 0) Stripe(.05f, .48f);
+                    if ((a.marks & 16) != 0) Stripe(.52f, .95f);
+                }
+                if (paintTriangles.Count > 0)
+                {
+                    var markings = new Mesh { name = $"Road markings {n}", indexFormat = IndexFormat.UInt32 };
+                    markings.SetVertices(paintVertices);
+                    markings.SetTriangles(paintTriangles, 0);
+                    markings.RecalculateNormals(); markings.RecalculateBounds();
+                    AssetDatabase.CreateAsset(markings, $"{Generated}/Road markings {n}.asset");
+                    var lines = new GameObject("Markings");
+                    lines.transform.SetParent(made.transform, false);
+                    lines.AddComponent<MeshFilter>().sharedMesh = markings;
+                    lines.AddComponent<MeshRenderer>().sharedMaterial = paint;
+                }
+            }
+        }
+
+        static void MakeStructures(Transform root)
+        {
+            var path = Folder + "/structures.bytes";
+            if (!File.Exists(path)) return;
+            using (var reader = new BinaryReader(File.OpenRead(path)))
+            {
+                var count = reader.ReadInt32();
+                var indexCount = reader.ReadInt32();
+                if (count == 0 || indexCount == 0) return;
+                var vertices = new Vector3[count];
+                var kinds = new uint[count];
+                for (var i = 0; i < count; i++)
+                {
+                    vertices[i] = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                    kinds[i] = reader.ReadUInt32() & 255;
+                }
+                var groups = new List<int>[12];
+                for (var i = 0; i < groups.Length; i++) groups[i] = new List<int>();
+                for (var i = 0; i < indexCount; i += 3)
+                {
+                    var a = reader.ReadInt32(); var b = reader.ReadInt32(); var c = reader.ReadInt32();
+                    var group = groups[Math.Min((int)kinds[a], groups.Length - 1)];
+                    group.Add(a); group.Add(b); group.Add(c);
+                }
+                var colours = new[] {
+                    new Color(.28f,.28f,.27f), new Color(.46f,.45f,.42f), new Color(.36f,.36f,.34f),
+                    new Color(.48f,.46f,.42f), new Color(.65f,.64f,.60f), new Color(.36f,.37f,.38f),
+                    Color.white, new Color(.45f,.44f,.40f), new Color(.47f,.32f,.25f),
+                    new Color(.38f,.37f,.34f), new Color(.25f,.22f,.15f), new Color(.35f,.32f,.28f)
+                };
+                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                var materials = new Material[groups.Length];
+                var mesh = new Mesh { name = "Road structures", indexFormat = IndexFormat.UInt32, vertices = vertices, subMeshCount = groups.Length };
+                for (var i = 0; i < groups.Length; i++)
+                {
+                    mesh.SetTriangles(groups[i], i);
+                    materials[i] = new Material(shader) { name = $"Road structure {i}", color = colours[i] };
+                    materials[i].SetFloat("_Smoothness", 0.08f);
+                    AssetDatabase.CreateAsset(materials[i], $"{Generated}/Road structure {i}.mat");
+                }
+                mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                AssetDatabase.CreateAsset(mesh, Generated + "/Road structures.asset");
+                var made = new GameObject("Kerbs, pavements and bridges");
+                made.transform.SetParent(root, false);
+                made.AddComponent<MeshFilter>().sharedMesh = mesh;
+                made.AddComponent<MeshRenderer>().sharedMaterials = materials;
+            }
         }
 
         static void LightAndAir(Manifest manifest, Transform root)
@@ -324,6 +568,11 @@ namespace TerrainStudio
             light.shadows = LightShadows.Soft;
             sun.transform.rotation = Quaternion.LookRotation(-Vector(manifest.sunDirection));
             RenderSettings.sun = light;
+            // Preserve skylight on walls facing away from the sun.
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(.71f, .77f, .85f);
+            RenderSettings.ambientEquatorColor = new Color(.62f, .61f, .59f);
+            RenderSettings.ambientGroundColor = new Color(.40f, .37f, .32f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = new Color(manifest.fogColour[0], manifest.fogColour[1], manifest.fogColour[2]);
@@ -357,6 +606,89 @@ namespace TerrainStudio
             water.SetFloat("_Smoothness", 0.92f);
             AssetDatabase.CreateAsset(water, Generated + "/Sea.mat");
             sea.GetComponent<Renderer>().sharedMaterial = water;
+        }
+
+        static void MakePlants(Manifest manifest, Transform root)
+        {
+            if (manifest.plantCount == 0) return;
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(Folder + "/StudioPlants.shader");
+            var forms = new List<StudioPlants.Form>();
+            using var reader = new BinaryReader(File.OpenRead(Folder + "/PlantModels.bytes"));
+            while (reader.BaseStream.Position < reader.BaseStream.Length)
+            {
+                int count = reader.ReadInt32(), side = reader.ReadInt32(), layers = reader.ReadInt32();
+                var textures = new Texture2DArray(side, side, layers, TextureFormat.BC7, true, false);
+                for (int layer = 0; layer < layers; layer++)
+                {
+                    int slot = reader.ReadByte();
+                    var data = reader.ReadBytes(reader.ReadInt32());
+                    int offset = 0;
+                    for (int mip = 0; mip < textures.mipmapCount; mip++)
+                    {
+                        int blocks = Mathf.Max(1, (side >> mip) / 4);
+                        textures.SetPixelData(data, mip, slot, offset);
+                        offset += blocks * blocks * 16;
+                    }
+                    if (offset != data.Length) throw new InvalidDataException("Invalid plant texture");
+                }
+                textures.Apply(false, true);
+                AssetDatabase.CreateAsset(textures, $"{Generated}/Leaves {forms.Count}.asset");
+                var material = new Material(shader) { enableInstancing = true };
+                material.SetTexture("_Leaves", textures);
+                AssetDatabase.CreateAsset(material, $"{Generated}/Plants {forms.Count}.mat");
+                for (int f = 0; f < count; f++)
+                {
+                    var levels = new Mesh[reader.ReadInt32()];
+                    for (int l = 0; l < levels.Length; l++)
+                    {
+                        var mesh = PlantMesh(reader);
+                        AssetDatabase.CreateAsset(mesh, $"{Generated}/Plant {forms.Count} LOD{l}.asset");
+                        levels[l] = mesh;
+                    }
+                    forms.Add(new StudioPlants.Form { levels = levels, material = material });
+                }
+            }
+            var holder = new GameObject("Vegetation");
+            holder.transform.SetParent(root, false);
+            var plants = holder.AddComponent<StudioPlants>();
+            plants.forms = forms.ToArray();
+            plants.placements = AssetDatabase.LoadAssetAtPath<TextAsset>(Folder + "/Plants.bytes");
+            if (plants.Prepare() != manifest.plantCount)
+                throw new InvalidDataException("Plant count differs from manifest");
+            Debug.Log($"Terrain Studio: {manifest.plantCount} plants in {forms.Count} forms.");
+        }
+
+        // studio_assets::mesh::Packed, 32 bytes per vertex. Unlike glTFast,
+        // these meshes need only the south-to-north reflection.
+        static Mesh PlantMesh(BinaryReader reader)
+        {
+            int n = reader.ReadInt32(), solid = reader.ReadInt32(), cutout = reader.ReadInt32();
+            var points = new Vector3[n];
+            var normals = new Vector3[n];
+            var uv = new Vector4[n];
+            var colors = new Color32[n];
+            for (int i = 0; i < n; i++)
+            {
+                points[i] = new Vector3(reader.ReadSingle(), reader.ReadSingle(), -reader.ReadSingle());
+                normals[i] = new Vector3(reader.ReadSByte(), reader.ReadSByte(), -reader.ReadSByte()).normalized;
+                reader.ReadByte();
+                uv[i].x = Mathf.HalfToFloat(reader.ReadUInt16());
+                uv[i].y = Mathf.HalfToFloat(reader.ReadUInt16());
+                colors[i] = new Color32(reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte());
+                reader.ReadUInt32(); // wind
+                uv[i].z = reader.ReadUInt32() & 255;
+            }
+            var indices = new int[solid + cutout];
+            for (int i = 0; i < indices.Length; i++)
+            {
+                int index = reader.ReadInt32();
+                indices[indices.Length - 1 - i] = index;
+                if (i >= solid) uv[index].w = 0.5f;
+            }
+            var mesh = new Mesh { indexFormat = IndexFormat.UInt32, vertices = points, normals = normals, colors32 = colors };
+            mesh.SetUVs(0, uv);
+            mesh.triangles = indices;
+            return mesh;
         }
 
         static void PlaceObjects(Manifest manifest, Transform root)
@@ -408,7 +740,7 @@ namespace TerrainStudio
         static GameObject AddLevels(GameObject made)
         {
             // How much of the screen's height each covers before the next takes over.
-            var shares = new[] { 0.80f, 0.30f, 0.02f };
+            var shares = new[] { 0.88f, 0.45f, 0.16f, 0.01f };
             var levels = new List<LOD>();
             Transform second = null;
             for (var index = 0; index < shares.Length; index++)
@@ -497,7 +829,9 @@ namespace TerrainStudio
             camera.fieldOfView = manifest.fieldOfView;
             camera.nearClipPlane = 0.5f;
             camera.farClipPlane = manifest.size * 4;
-            camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
+            var rendering = camera.GetUniversalAdditionalCameraData();
+            rendering.renderPostProcessing = true;
+            rendering.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
             var target = new RenderTexture(width, height, 24);
             camera.targetTexture = target;
             // Right after building, Unity draws its first frame with the same

@@ -131,21 +131,24 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
     let entry = tiles[cell.y * across + cell.x];
     let first = entry & 0xffffffu;
     let count = entry >> 24u;
-    let shaped = waterfalls(p, natural);
+    let ceiling = waterfalls(p, 1e9);
+    let shaped = min(natural, ceiling);
     if count == 0u {
         textureStore(result, at, vec4f(shaped, 0.0, 0.0, 0.0));
         return;
     }
 
     // Which roads there are, and where each of them is closest. A bridge has no
-    // say in how high the ground is, but the road does just before it.
+    // say in how high the ground is, but the road does just before it. Nor has
+    // a tunnel, and the ground above it stays as it is: the road before its
+    // mouth ends there in a step, which the portal hides.
     const ENDS = vec2u(FIRST | AFTER_BRIDGE, LAST | BEFORE_BRIDGE);
     const MOST = 6u;
     var near = array<Nearest, MOST>();
     var known = 0u;
     for (var i = 0u; i < count; i++) {
         let piece = pieces[tiles[first + i]];
-        if (piece.flags & (BRIDGE | RIVER)) != 0u {
+        if (piece.flags & (BRIDGE | RIVER | TUNNEL)) != 0u {
             continue;
         }
         let here = reach_of(piece, p, ENDS);
@@ -203,6 +206,9 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
     var from_high = 0.0;
     for (var i = 0u; i < count; i++) {
         let piece = pieces[tiles[first + i]];
+        if (piece.flags & TUNNEL) != 0u {
+            continue;
+        }
         let bridge = (piece.flags & BRIDGE) != 0u;
         let here = reach_of(piece, p, select(ENDS, vec2u(FIRST, LAST), bridge));
         if here.w == 0.0 {
@@ -267,6 +273,11 @@ fn lay_roads(@builtin(global_invocation_id) id: vec3u) {
         let soft = 1.2 * min(from_low + 0.02, from_high + 0.02) / (2.0 + min(from_low, from_high));
         height = -smooth_min(-shaped, -low, soft);
         height = clamp(smooth_min(height, high, soft), low, high);
+    }
+    // Embankments of high roads above a gorge must not fill the plunge
+    // pool back in. Keep the carriageway and its level verge intact.
+    if ceiling < height {
+        height = mix(height, ceiling, smoothstep(0.0, 6.0, from_low));
     }
     textureStore(result, at, vec4f(height, 0.0, 0.0, 0.0));
 }

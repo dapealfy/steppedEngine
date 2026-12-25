@@ -1,0 +1,16 @@
+{
+ "about": "A heap of teal fishing nets with their floats.",
+ "turn": -90,
+ "wide": 2.0,
+ "triangles": 16000,
+ "side": 2048,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4e4-b848-7e4e-b75e-bb11043fa90e",
+  "model": "01a2a4e6-59fe-7e67-9606-07f3bae0e6f4",
+  "version": "v3.5-20261108",
+  "prompt": "One used fishing net thrown down on a quay, a single low and wide irregular heap, 200 cm long, 140 cm wide and only 55 cm high. The thin fine meshed nylon netting lies in many loose soft folds and drapes on top of each other, like a large crumpled cloth, matt faded green and grey turquoise. A long worn rope with small oval foam floats, yellowish white and dirty, runs in loops through the folds and hangs over the side. The edges spread out flat and uneven on the floor. Dry, dusty, salt stained, a few torn places. Photograph of a real object, realistic, natural random shape, crisp fine details.",
+  "negative": "balls, spheres, bags, sacks, bundles, plate, disc, round base, pyramid, cone, tower, cake, symmetric, shiny, wet, fish, people, text, letters, logo, ground, floor, pedestal, cartoon, stylized, low poly, blurry",
+  "try": 2
+ }
+}

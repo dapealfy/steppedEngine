@@ -3,44 +3,83 @@
 //! it follows from the scene, so none of it is stored.
 
 mod alleys;
+mod airport;
+mod belongings;
 mod bureau;
 mod carving;
+pub mod cinema;
+pub mod club;
 mod dice;
+mod dewata;
 mod green;
+mod handwriting;
+pub mod harbour;
 mod home;
+mod inside;
+pub mod komang;
 mod layout;
+mod lettering;
 mod lines;
+mod masks;
+pub mod merak;
 pub mod mesh;
 mod monument;
+mod notebook;
+mod papers;
 mod park;
 mod parts;
+pub mod pawnshop;
+mod props;
+mod quarry;
+mod rental;
 mod roof;
+mod road_signs;
 mod shop;
+mod signals;
 mod signs;
+mod slipway;
+mod statue;
+mod store;
 mod street;
 mod style;
 mod temple;
+mod underpass;
+mod watch;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3, vec2, vec3};
-use studio_core::{BuildingKind, HeightField, Id, Network, Pathway, Pool, Scene};
+use studio_core::{BuildingKind, HeightField, Id, Lamp, Network, Pathway, Pool, Scene};
 
 pub use layout::{Lot, Manner, setback, town_at};
 pub use lines::{Cable, CableKind, Pole, PoleKind, Service};
-pub use mesh::{Corner, Detail, Facts, Mesh, Plant};
+pub use mesh::{Corner, Detail, Facts, Firm, Mesh, Plant};
+pub use belongings::{certificate, name_tag};
+pub use notebook::{notebook, notebook_pen};
+pub use papers::{CARDS, bright_word, form, form_pen, name_card, pad, ticket};
 pub use park::{Piece, PieceKind};
+pub use props::{Placed, Prop, Shape};
+pub use signals::Post;
+pub use watch::watch;
+pub use road_signs::RoadSign;
 
 use layout::Land;
 use mesh::Kit;
 
 /// Something that belongs into the mesh of a square.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Thing {
     Lot(u32),
     Pole(u32),
+    /// A pole with traffic lights.
+    Post(u32),
+    RoadSign(u32),
     Piece(u32),
+    /// A piece of the underpass at Simpang Tugu Ngurah Rai.
+    Underpass(u32),
+    /// A piece of the harbour on a lot.
+    Harbour(u32, u32),
 }
 
 /// A square of the world, and what stands in it.
@@ -60,6 +99,9 @@ pub struct Settled {
     pub facts: Vec<Facts>,
     pub poles: Vec<Pole>,
     pub cables: Vec<Cable>,
+    /// The poles with traffic lights.
+    pub posts: Vec<Post>,
+    pub road_signs: Vec<RoadSign>,
     /// Benches, lamps and pavilions in parks.
     pub pieces: Vec<Piece>,
     /// What grows on boulevards, beside roads and in parks.
@@ -68,6 +110,9 @@ pub struct Settled {
     pub paths: Vec<Pathway>,
     /// The roads of the scene together with those.
     pub roads: Arc<Network>,
+    /// Everything that shines on its surroundings at night.
+    pub lamps: Vec<Lamp>,
+    crossing: Option<underpass::Crossing>,
     /// How many buildings each town has.
     pub counts: HashMap<Id, u32>,
     /// For each level of detail, the squares that hold something.
@@ -91,7 +136,7 @@ impl Settled {
         let wanted = scene.towns.iter().any(|it| it.visible) || !scene.buildings.is_empty();
         let lined = network.ways.iter().any(|it| it.lines != studio_core::Lines::None);
         let mut green = green::boulevards(network);
-        if !wanted && !lined {
+        if !wanted && !lined && network.signals.is_empty() && network.ways.is_empty() {
             green.extend(green::weeds(network, heights));
             return Self { green, roads: Arc::new(network.clone()), ..Self::default() };
         }
@@ -109,20 +154,38 @@ impl Settled {
         paths.extend(alleys::spurs(&land, &taken.paths, &taken.lots, &facts));
         paths.extend(alleys::driveways(&land, &taken.lots, &facts));
         let roads = network.with_paths(&paths);
-        let made = lines::lines(scene, &land, &roads, &taken, &facts);
+        let posts = signals::posts(&roads, heights, &facts);
+        let road_signs = road_signs::signs(&roads, heights, &facts);
+        green.extend(signals::garden(&posts));
+        let mut made = lines::lines(scene, &land, &roads, &taken, &facts, &posts);
+        if let Some(club) = taken.lots.iter().find(|it| it.kind == BuildingKind::Merak) {
+            // Nothing hangs in front of its tail: there they run below the ground.
+            made.cables.retain(|it| it.serves.is_some() || !merak::is_before(club, it.from, it.to));
+        }
+        made.cables.extend(posts.iter().flat_map(Post::ropes));
+        made.cables.extend(taken.lots.iter().filter(|it| it.kind == BuildingKind::Harbour).flat_map(harbour::cables));
         green.extend(green::weeds(&roads, heights));
-        green.extend(green::street_trees(network, &roads, heights, &made.poles, &taken.lots, &facts));
+        green.extend(green::street_trees(network, &roads, heights, &made.poles, &posts, &taken.lots, &facts));
         let (pieces, trees) = park::furnish(&taken.lots, network, heights);
         green.extend(trees);
+        green.extend(merak::horizon(&taken.lots, network, heights));
+        let crossing = underpass::Crossing::find(scene, network, heights);
+        if let Some(crossing) = &crossing {
+            green.extend(crossing.trees(network, heights));
+        }
         let mut settled = Self {
             lots: taken.lots,
             facts,
             poles: made.poles,
             cables: made.cables,
+            posts,
+            road_signs,
             pieces,
             green,
             paths,
+            crossing,
             roads: Arc::new(roads),
+            lamps: Vec::new(),
             counts: HashMap::new(),
             squares: Default::default(),
         };
@@ -173,13 +236,40 @@ impl Settled {
         found
     }
 
+    /// The lamps of everything that stands there. They are the same at every level of detail.
+    fn light_up(&mut self) {
+        let mut mesh = Mesh::default();
+        for pole in &self.poles {
+            raise(&mut mesh, Detail::Distant, pole);
+        }
+        for piece in &self.pieces {
+            Kit::new(&mut mesh, Detail::Distant, piece.foot, -piece.ahead).furniture(piece);
+        }
+        if let Some(crossing) = &self.crossing {
+            for piece in 0..crossing.pieces() {
+                crossing.draw(&mut mesh, Detail::Distant, piece, &self.roads);
+            }
+        }
+        self.lamps = mesh.lamps;
+        self.lamps.extend(self.facts.iter().flat_map(|it| &it.lamps));
+    }
+
     fn sort(&mut self) {
+        self.light_up();
         self.counts.clear();
         for lot in &self.lots {
             *self.counts.entry(lot.owner).or_default() += 1;
         }
         let mut all: Vec<(Vec2, Thing, Vec3, Vec3)> = Vec::new();
         for (index, (lot, facts)) in self.lots.iter().zip(&self.facts).enumerate() {
+            if lot.kind == BuildingKind::Harbour {
+                for piece in 0..harbour::COUNT {
+                    let (low, high) = harbour::bounds(lot, piece);
+                    let middle = 0.5 * vec2(low.x + high.x, low.z + high.z);
+                    all.push((middle, Thing::Harbour(index as u32, piece as u32), low, high));
+                }
+                continue;
+            }
             let reach = vec2(lot.width, lot.depth).length() * 0.5 + 1.5;
             let middle = lot.middle();
             // From far away the points on its roofs are left out.
@@ -191,6 +281,14 @@ impl Settled {
                 vec3(middle.x + reach, top, middle.y + reach),
             ));
         }
+        if let Some(crossing) = &self.crossing {
+            for piece in 0..crossing.pieces() {
+                let (middle, low, high) = crossing.bounds(&self.roads, piece);
+                all.push((middle, Thing::Underpass(piece as u32), low, high));
+            }
+            // Nothing grows in the cut, nor on the banks above its walls.
+            self.green.retain(|plant| !crossing.covers(&self.roads, vec2(plant.place.x, plant.place.z)));
+        }
         for (index, pole) in self.poles.iter().enumerate() {
             let place = vec2(pole.foot.x, pole.foot.z);
             all.push((
@@ -199,6 +297,19 @@ impl Settled {
                 pole.foot - vec3(3.0, 0.5, 3.0),
                 pole.foot + vec3(3.0, pole.tall + 1.0, 3.0),
             ));
+        }
+        for (index, post) in self.posts.iter().enumerate() {
+            let reach = post.arm() + 1.0;
+            all.push((
+                vec2(post.foot.x, post.foot.z),
+                Thing::Post(index as u32),
+                post.foot - vec3(reach, 0.5, reach),
+                post.foot + vec3(reach, post.tall() + 0.5, reach),
+            ));
+        }
+        for (index, sign) in self.road_signs.iter().enumerate() {
+            let p = sign.foot;
+            all.push((vec2(p.x, p.z), Thing::RoadSign(index as u32), p - vec3(0.6, 0.5, 0.6), p + vec3(0.6, 2.8, 0.6)));
         }
         for (index, piece) in self.pieces.iter().enumerate() {
             let [reach, tall] = piece.kind.size();
@@ -226,7 +337,7 @@ impl Settled {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lots.is_empty() && self.poles.is_empty()
+        self.lots.is_empty() && self.poles.is_empty() && self.posts.is_empty() && self.road_signs.is_empty()
     }
 
     pub fn squares(&self, detail: Detail) -> &HashMap<(i32, i32), Square> {
@@ -241,6 +352,19 @@ impl Settled {
                 match *thing {
                     Thing::Lot(index) => build(&mut mesh, detail, &self.lots[index as usize]),
                     Thing::Pole(index) => raise(&mut mesh, detail, &self.poles[index as usize]),
+                    Thing::Post(index) => {
+                        let post = &self.posts[index as usize];
+                        Kit::new(&mut mesh, detail, post.foot, post.ahead).signal_post(post);
+                    }
+                    Thing::RoadSign(index) => {
+                        let sign = &self.road_signs[index as usize];
+                        Kit::new(&mut mesh, detail, sign.foot, sign.ahead).road_sign(sign);
+                    }
+                    Thing::Underpass(piece) => {
+                        let crossing = self.crossing.as_ref().expect("it has pieces");
+                        crossing.draw(&mut mesh, detail, piece as usize, &self.roads);
+                    }
+                    Thing::Harbour(index, piece) => harbour::draw(&mut mesh, detail, &self.lots[index as usize], piece as usize),
                     Thing::Piece(index) => {
                         let piece = &self.pieces[index as usize];
                         Kit::new(&mut mesh, detail, piece.foot, -piece.ahead).furniture(piece);
@@ -262,7 +386,9 @@ impl Settled {
         let corner = -0.5 * size;
         // Parks come last, and add their lawns to what is there.
         let (parks, built): (Vec<&Lot>, Vec<&Lot>) = self.lots.iter().partition(|it| it.kind.is_green());
-        for lot in built.into_iter().chain(parks) {
+        // Rice grows right up to a bank between its fields.
+        let built = built.into_iter().filter(|it| it.kind != BuildingKind::FieldBank);
+        for lot in built.chain(parks) {
             let corners = lot.corners();
             let low = corners.into_iter().fold(Vec2::MAX, Vec2::min) - Self::FURTHEST;
             let high = corners.into_iter().fold(Vec2::MIN, Vec2::max) + Self::FURTHEST;
@@ -270,7 +396,11 @@ impl Settled {
             for z in cell(low.y)..=cell(high.y) {
                 for x in cell(low.x)..=cell(high.x) {
                     let place = (vec2(x as f32, z as f32) + 0.5) * spacing + corner;
-                    let distance = lot.distance(place);
+                    let distance = match lot.kind {
+                        BuildingKind::Airport => airport::distance(lot, place),
+                        BuildingKind::Harbour => harbour::distance(lot, place),
+                        _ => lot.distance(place),
+                    };
                     if lot.kind.is_green() {
                         let here = &mut map[z * side + x][1];
                         if distance < 0.0 && *here < Self::LAWN {
@@ -282,7 +412,26 @@ impl Settled {
                     let byte = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
                     let here = &mut map[z * side + x];
                     if byte < here[0] {
+                        if lot.kind == BuildingKind::Airport {
+                            *here = [byte, Self::LAWN];
+                            continue;
+                        }
                         *here = [byte, (lot.manner.urban * f32::from(u8::MAX - Self::LAWN)) as u8];
+                    }
+                }
+            }
+        }
+        // Nothing wild grows in the cut of the underpass, nor on its banks.
+        if let Some(crossing) = &self.crossing {
+            let cell = |metres: f32| ((metres - corner) / spacing).floor().clamp(0.0, side as f32 - 1.0) as usize;
+            for piece in 0..crossing.pieces() {
+                let (_, low, high) = crossing.bounds(&self.roads, piece);
+                for z in cell(low.z)..=cell(high.z) {
+                    for x in cell(low.x)..=cell(high.x) {
+                        let place = (vec2(x as f32, z as f32) + 0.5) * spacing + corner;
+                        if crossing.covers(&self.roads, place) {
+                            map[z * side + x] = [0, Self::LAWN];
+                        }
                     }
                 }
             }
@@ -313,9 +462,13 @@ fn facts(lots: &[Lot]) -> Vec<Facts> {
                         mesh.corners.clear();
                         mesh.indices.clear();
                         mesh.small.clear();
+                        mesh.firm.clear();
+                        mesh.panes.clear();
+                        mesh.props.clear();
                         build(&mut mesh, Detail::Distant, lot);
                         let heights = mesh.corners.iter().map(|it| it.position[1]);
                         mesh.facts.top = heights.fold(lot.level + 1.0, f32::max);
+                        mesh.facts.lamps = std::mem::take(&mut mesh.lamps);
                         std::mem::take(&mut mesh.facts)
                     });
                     each.collect::<Vec<_>>()
@@ -339,7 +492,7 @@ pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
         BuildingKind::Cottage => home::cottage(&mut kit, lot),
         BuildingKind::Shophouses => shop::shophouses(&mut kit, lot),
         BuildingKind::Warung => shop::warung(&mut kit, lot),
-        BuildingKind::MiniMart => shop::mini_mart(&mut kit, lot),
+        BuildingKind::MiniMart | BuildingKind::GasStation => store::mini_mart(&mut kit, lot),
         BuildingKind::Guesthouse => shop::guesthouse(&mut kit, lot),
         BuildingKind::Office if bureau::is_grand(lot) => bureau::bureau(&mut kit, lot),
         BuildingKind::Office => shop::office(&mut kit, lot),
@@ -354,10 +507,25 @@ pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
         BuildingKind::Park => {}
         BuildingKind::Field => park::field(&mut kit, lot),
         BuildingKind::Square => park::square(&mut kit, lot),
+        BuildingKind::Parking => airport::parking(&mut kit, lot),
+        BuildingKind::Airport => airport::airport(&mut kit, lot),
+        BuildingKind::Statue => statue::statue(&mut kit, lot),
+        BuildingKind::Quarry => quarry::quarry(&mut kit, lot),
+        BuildingKind::NightClub => club::club(&mut kit),
+        BuildingKind::Harbour => harbour::harbour(&mut kit),
+        BuildingKind::Merak => merak::merak(&mut kit, lot),
+        BuildingKind::FieldBank => merak::field_bank(&mut kit, lot),
+        BuildingKind::Rental => rental::rental(&mut kit, lot),
+        BuildingKind::PickUp => rental::pick_up(&mut kit, lot),
+        BuildingKind::Komang => komang::komang(&mut kit, lot),
+        BuildingKind::Cinema => cinema::cinema(&mut kit, lot),
+        BuildingKind::Pawnshop => pawnshop::pawnshop(&mut kit, lot),
+        BuildingKind::Slipway => slipway::slipway(&mut kit, lot),
     }
 }
 
 fn raise(mesh: &mut Mesh, detail: Detail, pole: &Pole) {
+    mesh.lamps.extend(pole.light());
     // Poles are thin, and still they are what one sees above the roofs.
     let detail = match detail {
         Detail::Distant => return,
@@ -378,7 +546,7 @@ mod tests {
     fn town(mess: f32) -> (Scene, HeightField) {
         let mut scene = Scene::new(1024.0);
         let road = |id: u32, places: [(f32, f32); 2]| {
-            let points = places.map(|(x, z)| RoadPoint { place: vec2(x, z), height: 10.0, bridge: false });
+            let points = places.map(|(x, z)| RoadPoint { place: vec2(x, z), height: 10.0, bridge: false, tunnel: false });
             Road { id: Id(id), ..Road::new(RoadKind::Street, points.to_vec()) }
         };
         scene.roads = vec![
@@ -417,7 +585,9 @@ mod tests {
             road.lines = Lines::None;
         }
         let bare = settled(&scene, &ground);
-        assert!(bare.poles.is_empty() && bare.cables.is_empty() && !bare.lots.is_empty());
+        // The ropes of traffic lights serve nobody.
+        let ropes = 2 * bare.posts.len();
+        assert!(bare.poles.is_empty() && bare.cables.len() == ropes && !bare.lots.is_empty());
     }
 
     #[test]
@@ -441,17 +611,97 @@ mod tests {
         }
     }
 
+    #[test]
+    fn traffic_lights_stand_before_the_crossing_and_in_nobodys_way() {
+        let (mut scene, ground) = town(0.8);
+        (scene.roads[0].width, scene.roads[0].median) = (16.6, 2.4);
+        scene.roads[1].width = 14.0;
+        let network = Network::of(&scene);
+        let built = settled(&scene, &ground);
+        assert_eq!(built.posts.len(), 4);
+        assert_eq!(built.posts.iter().filter(|it| it.island).count(), 2);
+        let flat = |at: Vec3| vec2(at.x, at.z);
+        for post in &built.posts {
+            let place = flat(post.foot);
+            // The crossing begins eight metres before the junction, whose edge is as
+            // far from its middle as the other road is wide.
+            let half = if post.ahead.x.abs() > 0.5 { 7.0 } else { 8.3 };
+            let before = -place.dot(post.ahead) - half;
+            assert!((8.4..12.0).contains(&before), "{before}");
+            let near = network.at(place).expect("it stands close to its road");
+            assert_eq!(near.edge < 0.0, post.island, "{near:?}");
+            if post.island {
+                assert!(near.across.abs() < 0.01 && post.warrior().is_some());
+            } else {
+                // On the left side as one drives there, beside the road and beside every path.
+                assert!(studio_core::right_of(post.ahead).dot(place) < 0.0);
+                assert!(built.roads.at(place).is_none_or(|near| near.edge > 0.3));
+                assert!(built.lots.iter().all(|lot| lot.distance(place) > 0.0), "{place}");
+            }
+            assert!(built.poles.iter().all(|it| flat(it.foot).distance(place) > 1.5));
+            let trees = built.green.iter().filter(|it| ["slim_tree", "round_tree"].contains(&it.asset));
+            assert!(trees.filter(|it| flat(it.place).distance(place) < 5.0).count() == 0);
+        }
+    }
+
+    /// Whoever drives up to them sees all three lamps from far away: red on the left of
+    /// those over the road, and at the top of those on the pole.
+    #[test]
+    fn traffic_lights_have_their_lamps_in_order_at_every_distance() {
+        let (mut scene, ground) = town(0.0);
+        for road in &mut scene.roads {
+            road.width = 14.0;
+        }
+        let built = settled(&scene, &ground);
+        for post in &built.posts {
+            let mut last = usize::MAX;
+            for detail in Detail::ALL {
+                let mut mesh = Mesh::default();
+                Kit::new(&mut mesh, detail, post.foot, post.ahead).signal_post(post);
+                assert!(mesh.triangles() <= last);
+                last = mesh.triangles();
+                if detail == Detail::Distant {
+                    assert!(mesh.is_empty());
+                    continue;
+                }
+                // Where a lamp is, as metres to the right and up: over the road, or on the pole.
+                let lamp = |number: u8, over: bool| {
+                    let its = mesh.corners.iter().filter(|it| {
+                        let own = (f32::from(it.tint[3]) / 255.0 * 8.0).round() as u8;
+                        it.look[0] == mesh::look::SIGNAL && own == number && (it.position[1] - post.foot.y > 5.0) == over
+                    });
+                    let places: Vec<Vec2> = its
+                        .map(|it| {
+                            let timing = post.timing;
+                            assert_eq!(it.look[1..], [timing.cycle, timing.start, timing.green]);
+                            let away = Vec3::from(it.position) - post.foot;
+                            vec2(studio_core::right_of(post.ahead).dot(vec2(away.x, away.z)), away.y)
+                        })
+                        .collect();
+                    assert!(!places.is_empty(), "{detail:?}: lamp {number}");
+                    places.iter().sum::<Vec2>() / places.len() as f32
+                };
+                let [red, yellow, green] = [0, 1, 2].map(|it| lamp(it, true));
+                assert!(red.x < yellow.x && yellow.x < green.x && (red.y - green.y).abs() < 0.05, "{detail:?}");
+                let [red, yellow, green] = [0, 1, 2].map(|it| lamp(it, false));
+                assert!(red.y > yellow.y && yellow.y > green.y, "{detail:?}");
+                assert!(lamp(3, false).y > lamp(4, false).y, "{detail:?}");
+            }
+        }
+    }
+
     /// A piece of land for a kind of building. No two seeds have the same.
-    fn some_lot(kind: BuildingKind, seed: u32) -> Lot {
-        let size = kind.size();
+    pub(crate) fn some_lot(kind: BuildingKind, seed: u32) -> Lot {
+        let step = (seed % 12) as f32;
+        let size = (kind.size() * vec2(0.8 + 0.05 * step, 1.2 - 0.04 * step)).clamp(kind.smallest(), kind.largest());
         Lot {
             owner: Id::default(),
             kind,
             seed,
             front: vec2(100.0, 50.0),
             into: Vec2::from_angle(seed as f32),
-            width: size.x * (0.8 + 0.05 * (seed % 12) as f32),
-            depth: size.y * (1.2 - 0.04 * (seed % 12) as f32),
+            width: size.x,
+            depth: size.y,
             level: 10.4,
             low: 10.0,
             street: 10.1,
@@ -498,6 +748,62 @@ mod tests {
             }
         }
         assert!(problems.is_empty(), "{} differ:\n{}", problems.len(), problems.join("\n"));
+    }
+
+    /// What people walk around in the streets comes from the buildings as they look from afar.
+    /// So whatever stands in their way has to be known there, although nobody draws it.
+    #[test]
+    fn what_stands_in_the_way_stops_people_although_it_is_not_drawn_from_afar() {
+        let mut missing = std::collections::BTreeMap::new();
+        for kind in BuildingKind::ALL {
+            for seed in 0..40 {
+                let lot = some_lot(kind, seed);
+                let built = |detail| {
+                    let mut mesh = Mesh::default();
+                    build(&mut mesh, detail, &lot);
+                    mesh
+                };
+                let (near, far) = (built(Detail::Near), built(Detail::Far));
+                // The tyres of the harbour hang on its walls above the water, where nobody walks.
+                for placed in near.props.iter().filter(|it| (kind, it.prop) != (BuildingKind::Harbour, Prop::Tyre)) {
+                    for &[low, high] in &placed.prop.shape().firm {
+                        let middle = placed.now.transform_point3(0.5 * (low + high));
+                        let known = far.firm.iter().any(|it| {
+                            let (low, high) = (it.places.into_iter().fold(Vec3::MAX, Vec3::min), it.places.into_iter().fold(Vec3::MIN, Vec3::max));
+                            (middle - low + 0.1).min(high + 0.1 - middle).min_element() > 0.0
+                        });
+                        if !known && high.y - low.y > 0.35 {
+                            let foot = placed.now.transform_point3(Vec3::ZERO).y - lot.level;
+                            *missing.entry(format!("{kind:?} {:?} {:.1} m high, {foot:.1} m up", placed.prop, high.y - low.y)).or_insert(0) += 1;
+                        }
+                    }
+                }
+            }
+        }
+        for (what, count) in &missing {
+            println!("{count:4} times {what}");
+        }
+        assert!(missing.is_empty(), "{} kinds of things stop nobody", missing.len());
+    }
+
+    /// What shines is taken from the coarsest building, whichever one is drawn.
+    #[test]
+    fn buildings_have_the_same_lamps_at_every_distance() {
+        for kind in BuildingKind::ALL {
+            for seed in 0..12 {
+                let lot = some_lot(kind, seed);
+                let lamps = |detail| {
+                    let mut mesh = Mesh::default();
+                    build(&mut mesh, detail, &lot);
+                    mesh.lamps
+                };
+                let all = lamps(Detail::Distant);
+                for detail in [Detail::Near, Detail::Middle, Detail::Far] {
+                    assert_eq!(lamps(detail), all, "{kind:?} {seed} {detail:?}");
+                }
+                assert!(all.iter().all(|it| it.reach >= 0.0 && it.colour.min_element() >= 0.0), "{kind:?} {seed}");
+            }
+        }
     }
 
     #[test]

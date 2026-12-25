@@ -1,7 +1,8 @@
 //! Walks along every road of the island and says where something is wrong with
-//! it: where the ground sticks out of it or falls away below it, where it is too
-//! steep or has a hump, where a bridge leaves the ground, and where roads that
-//! meet lie at different heights.
+//! it: where the ground sticks out of it or falls away below it, also where it
+//! meets others, where it is too
+//! steep or has a hump, where a bridge leaves the ground, where roads that meet
+//! lie at different heights, and where one ends in nothing.
 //! `cargo run --release -p studio-core --example road_check [-- NAME]`
 //! With a name it lists every problem of the roads that have it in theirs.
 
@@ -57,13 +58,23 @@ fn main() {
             }
             for share in [-0.95, -0.5, 0.0, 0.5, 0.95] {
                 let place = at.place + at.right() * share * way.half_at(along);
-                // Where roads meet, the more important one decides.
-                if network.at_without(place, index).is_some_and(|near| near.edge < 11.0) {
-                    continue;
-                }
                 let across = share * way.half_at(along);
                 let camber = 0.02 * ((across * across + 0.25).sqrt() - 0.5);
-                let off = heights.height(place.x, place.y) - (at.height - camber);
+                let ground = heights.height(place.x, place.y);
+                // Where roads meet, the ground lies between them, because the more
+                // important one decides.
+                let other = network.at_without(place, index).filter(|near| near.edge < 11.0 && !near.bridge);
+                let other = other.map(|near| near.station.height).filter(|it| (it - at.height).abs() < STOREY);
+                if let Some(other) = other.filter(|_| !bridge) {
+                    let (low, high) = (at.height.min(other), at.height.max(other));
+                    if ground > high + 0.12 {
+                        add(ground - high, place, "ground above a junction");
+                    } else if ground < low - 0.12 - camber - 0.06 {
+                        add(low - ground, place, "ground below a junction");
+                    }
+                    continue;
+                }
+                let off = ground - (at.height - camber);
                 if bridge {
                     if off > -0.25 {
                         add(off + 0.25, place, "ground in a bridge");
@@ -115,6 +126,9 @@ fn main() {
             let weight = if it.what == "too steep" { 10.0 } else { 1.0 };
             worst.push((it.size * weight, line));
         }
+    }
+    for (name, place) in scene.dead_ends(&network) {
+        println!("{name} leads nowhere: it ends at [{:.0}, {:.0}]", place.x, place.y);
     }
     if wanted.is_none() {
         worst.sort_by(|a, b| b.0.total_cmp(&a.0));

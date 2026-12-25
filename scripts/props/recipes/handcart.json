@@ -1,0 +1,15 @@
+{
+ "about": "A wooden cart that one pulls by hand. The handle is at its front.",
+ "turn": -90,
+ "long": 2.2,
+ "triangles": 16000,
+ "side": 1024,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4cf-212a-7da9-b6a6-7b2f9d4667e7",
+  "model": "01a2a4d0-f97e-7459-9199-0824523dc8b1",
+  "version": "v3.5-20261108",
+  "prompt": "One empty porter's handcart from a small harbour: a flat bed of worn grey wooden planks, 1.4 metres long and 80 cm wide, on a welded steel frame painted blue, with two large spoked wheels with thin black rubber tyres on one axle below the middle, two long handles of steel tube reaching out at one end joined by a cross bar, and a short steel leg below the handles on which it rests level. Low wooden side boards. The blue paint is chipped with rust below it, the planks are split and stained. Realistic, used every day, photorealistic, crisp details.",
+  "negative": "text, letters, logo, people, cargo, load, ground, floor, motor, four wheels, cartoon, low poly, blurry"
+ }
+}

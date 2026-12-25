@@ -1,9 +1,17 @@
 //! Reads textures and models, and prepares them so that the app can load them
 //! fast. It knows nothing about scenes, windows or the GPU.
 
+pub mod acts;
+pub mod cars;
+pub mod club;
+pub mod coarse;
 mod compress;
+pub mod crashes;
+pub mod crowd;
 mod foliage;
+pub mod garage;
 pub mod ground;
+pub mod hand;
 mod image;
 pub mod import;
 pub mod library;
@@ -11,10 +19,16 @@ pub mod mesh;
 pub mod model;
 mod pack;
 mod paint;
+pub mod people;
 pub mod plants;
+pub mod props;
 pub mod sheet;
+pub mod signal;
 pub mod simplify;
+pub mod sounds;
+pub mod story;
 pub mod town;
+pub mod voices;
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +56,16 @@ pub fn downloads() -> PathBuf {
 /// Where the pictures of signs lie, which are part of the repository.
 pub fn drawings() -> PathBuf {
     repository().join("town")
+}
+
+/// Where the story is written down, which is part of the repository.
+pub fn stories() -> PathBuf {
+    repository().join("story")
+}
+
+/// Where people from Blender lie, which are part of the repository, too.
+pub fn characters() -> PathBuf {
+    repository().join("people")
 }
 
 fn repository() -> PathBuf {

@@ -3,11 +3,12 @@
 //! runs to every house. In a messy town nobody has ever taken one down.
 
 use glam::{Vec2, Vec3, vec3};
-use studio_core::{Network, Pavement, RoadKind, right_of};
+use studio_core::{Lamp, Network, Pavement, RoadKind, right_of};
 
 use crate::dice::Dice;
 use crate::layout::{Land, Lot, Taken, town_at};
 use crate::mesh::{Facts, Kit, Paint, look};
+use crate::signals::Post;
 
 /// A cable that hangs between two places.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +94,27 @@ impl Pole {
         [arm + self.aside() * 0.95 + Vec3::Y * 0.28, self.at(self.tall) + Vec3::Y * 0.3, arm - self.aside() * 0.95 + Vec3::Y * 0.28]
     }
 
+    /// The arm of its lamp: where it leaves the pole, and where it holds the lamp.
+    fn arm(&self) -> [Vec3; 2] {
+        let from = self.at(if self.kind == PoleKind::High { 7.9 } else { 7.6 });
+        [from, from + self.aside() * 1.9 + Vec3::Y * 0.55]
+    }
+
+    /// When its lamp comes on: see [`Lamp::starts`]. Its glass knows that by its age, which
+    /// no other lamp has.
+    fn starts(&self) -> f32 {
+        (1 + self.seed % 255) as f32 / 255.0
+    }
+
+    /// What its lamp sheds on the street, if it has one.
+    pub fn light(&self) -> Option<Lamp> {
+        (self.lamp && self.kind != PoleKind::Telecom).then(|| {
+            let place = self.arm()[1] + self.aside() * 0.22 - Vec3::Y * 0.12;
+            let lamp = Lamp::new(place, vec3(1.0, 0.70, 0.38) * 15.0, 22.0);
+            Lamp { cone: Some(Lamp::DOWN), starts: self.starts(), haze: 1.0, ..lamp }
+        })
+    }
+
     /// Where the bundle for the houses is fixed.
     fn bundle(&self) -> Vec3 {
         let height = if self.kind == PoleKind::High { self.tall - 2.9 } else { self.tall - 0.45 };
@@ -108,8 +130,9 @@ pub struct Lines {
 }
 
 /// `facts` are those of the lots, in their order, and `paths` is the network of
-/// roads with the paths between houses.
-pub fn lines(scene: &studio_core::Scene, land: &Land<'_>, paths: &Network, taken: &Taken, facts: &[Facts]) -> Lines {
+/// roads with the paths between houses. Nothing stands in the way of the traffic
+/// lights on their `posts`.
+pub fn lines(scene: &studio_core::Scene, land: &Land<'_>, paths: &Network, taken: &Taken, facts: &[Facts], posts: &[Post]) -> Lines {
     let mut made = Lines::default();
     let gates: Vec<(Vec2, f32)> = facts
         .iter()
@@ -121,7 +144,9 @@ pub fn lines(scene: &studio_core::Scene, land: &Land<'_>, paths: &Network, taken
         })
         .collect();
     // Narrow gates only: a shop is open over its whole front, and its poles stand there anyway.
-    let gates = Gates::new(gates.into_iter().filter(|it| it.1 < 2.2).collect(), paths);
+    let gates = gates.into_iter().filter(|it| it.1 < 2.2);
+    let lights = posts.iter().map(|it| (Vec2::new(it.foot.x, it.foot.z), 1.8));
+    let gates = Gates::new(gates.chain(lights).collect(), paths);
     for (index, way) in land.network.ways.iter().enumerate() {
         if way.river || way.lines == studio_core::Lines::None {
             continue;
@@ -666,9 +691,7 @@ impl Kit<'_> {
                 }
                 if pole.lamp && self.sees(0.5) {
                     // A lamp on an arm over the street.
-                    let height = if pole.kind == PoleKind::High { 7.9 } else { 7.6 };
-                    let from = local(pole.at(height));
-                    let tip = from + toward * 1.9 + Vec3::Y * 0.55;
+                    let [from, tip] = pole.arm().map(local);
                     let mut kit = self.little();
                     let few = if kit.near() { 6 } else { 3 };
                     kit.tube(&[from, from + toward * 0.9 + Vec3::Y * 0.42, tip], &[0.03, 0.026, 0.024], few, steel);
@@ -680,7 +703,7 @@ impl Kit<'_> {
                     for (p, q, way) in [(a - half, b - half, -along), (b + half, a + half, along), (b - half, b + half, toward), (a + half, a - half, -toward)] {
                         kit.face([p - up, q - up, q + up, p + up], way, 0.9, grey);
                     }
-                    kit.face([a - half - up, a + half - up, b + half - up, b - half - up], Vec3::NEG_Y, 0.8, Paint::new(look::LAMP, [255, 226, 178]));
+                    kit.face([a - half - up, a + half - up, b + half - up, b - half - up], Vec3::NEG_Y, 0.8, Paint::new(look::LAMP, [255, 226, 178]).aged(pole.starts()));
                 }
             }
             PoleKind::Telecom => {

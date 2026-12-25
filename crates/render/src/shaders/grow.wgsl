@@ -65,7 +65,12 @@ fn exact_height(p: vec2f) -> f32 {
         );
         total += down[y] * dot(across, row);
     }
-    return total;
+    // Between the four samples around it, as `HeightField::height`.
+    let a = height_sample(cell);
+    let b = height_sample(cell + vec2i(1, 0));
+    let c = height_sample(cell + vec2i(0, 1));
+    let d = height_sample(cell + vec2i(1, 1));
+    return clamp(total, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));
 }
 
 fn painted(first: u32, p: vec2f) -> f32 {
@@ -198,7 +203,14 @@ const STRAY = 0.32;
 fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u) {
     let tile = tiles[group.x];
     let it = plantings[tile.planting];
-    let cell = vec2i(tile.x, tile.z) * 16 + vec2i(local.xy);
+    // The low four bits are view flags. Export supplies a sampling stride
+    // instead, visiting one original candidate per block on very dense layers.
+    let stride = i32(tile.views >> 4u);
+    var cell = vec2i(tile.x, tile.z) * 16 + vec2i(local.xy);
+    if stride > 1 {
+        let offset = scramble(bitcast<vec2u>(cell) + vec2u(it.seed)) % vec2u(u32(stride));
+        cell = cell * stride + vec2i(offset);
+    }
     let first = scramble(bitcast<vec2u>(cell) + vec2u(it.seed * 7919u, it.seed * 104729u));
     let second = scramble(first);
     let third = scramble(second);
@@ -217,7 +229,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     if rough_height < it.lowest {
         return;
     }
-    let away = distance(vec3f(p.x, rough_height, p.y), frame.eye);
+    let away = select(distance(vec3f(p.x, rough_height, p.y), frame.eye), 0.0, stride > 0);
     var chosen = 0u;
     for (var i = 0u; i < it.count; i++) {
         let choice = choices[it.choices + i];
@@ -287,8 +299,12 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
         // Between paddies only grass grows, on their banks, and a palm here and
         // there beside the tracks.
         let plot = field_at(p);
+        // On the bank that one can walk on there is only grass, and not everywhere.
+        if raised(p) > 0.1 && (tall > 0.7 || kept_free(p, odds.x)) {
+            return;
+        }
         if farmed(plot) {
-            let tracks = it.habit == SLENDER && plot.bank > 1.0 && plot.edge > 0.75 && odds.y < 0.5;
+            let tracks = it.habit == SLENDER && plot.bank > 1.0 && plot.bank < 2.0 && plot.edge > 0.75 && odds.y < 0.5;
             let low = tall < 0.7 && (plot.bank < 1.0 || plot.edge > 0.5);
             if plot.edge > plot.bank * 1.1 || !(low || tracks) {
                 return;
@@ -310,7 +326,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
             return;
         }
     }
-    let height = terraced(p, exact_height(p), 0.25, false).y;
+    let height = terraced(p, exact_height(p), 0.25, false).y + raised(p);
     // Nothing grows in water that is deeper than a step.
     let water = textureLoad(lakes, vec2i(uv * vec2f(textureDimensions(lakes))), 0).r;
     if height < water - 0.1 {
@@ -327,6 +343,12 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
         tip.w * spin.xyz + spin.w * tip.xyz + cross(tip.xyz, spin.xyz),
         tip.w * spin.w - dot(tip.xyz, spin.xyz),
     );
+    if stride > 0 {
+        // Each batch has room for one plant per invocation, before view culling.
+        let index = atomicAdd(&counters.instances, 1u);
+        instances[index] = Instance(vec3f(p.x, height, p.y) - up * it.sink, size, turn, chosen, odds.y, place.x, 0.0);
+        return;
+    }
     let shown = size * smoothstep(0.0, 0.2, left - luck.y);
     let position = vec3f(p.x, height, p.y) - up * it.sink;
     show(Instance(position, shown, turn, chosen, odds.y, place.x, 0.0), tile.views);
@@ -393,6 +415,38 @@ fn fields(@builtin(global_invocation_id) id: vec3u) {
         around = max(around, tillable(p + vec2f(cos(way), sin(way)) * 30.0));
     }
     textureStore(cover_map, id.xy, vec4f(share, around, 0.0, 1.0));
+}
+
+// Which squares of the world a farmed plot reaches into. The ground is drawn much
+// faster where there are none. See kinds.rs.
+@compute @workgroup_size(8, 8)
+fn tilled(@builtin(global_invocation_id) id: vec3u) {
+    // Looks a little beyond the square, because the corner of a plot could lie
+    // between two of the places it looks at.
+    const LOOKS = 8;
+    const BEYOND = 3.5;
+    let size = textureDimensions(cover_map);
+    if any(id.xy >= size) {
+        return;
+    }
+    let wide = 2.0 * frame.half_size / f32(size.x);
+    let middle = (vec2f(id.xy) + 0.5) * wide - frame.half_size;
+    var around = 0.0;
+    for (var i = 0; i < 9; i++) {
+        let to = vec2f(vec2i(i % 3, i / 3) - 1);
+        around = max(around, field_shares(middle + to * max(wide, 0.5 * wide + BEYOND)).g);
+    }
+    var found = 0.0;
+    if around > 0.05 {
+        for (var i = 0; i < LOOKS * LOOKS && found == 0.0; i++) {
+            let at = vec2f(vec2i(i % LOOKS, i / LOOKS)) / f32(LOOKS - 1) - 0.5;
+            let p = middle + at * (wide + 2.0 * BEYOND);
+            if field_shares(p).g > 0.05 && farmed(field_at(p)) {
+                found = 1.0;
+            }
+        }
+    }
+    textureStore(cover_map, id.xy, vec4f(found));
 }
 
 // How far the rules of any rice accept a place.

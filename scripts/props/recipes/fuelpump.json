@@ -1,0 +1,15 @@
+{
+ "about": "A fuel pump in the colours of Suluh, with hoses on both ends.",
+ "turn": -90,
+ "high": 2.0,
+ "triangles": 14000,
+ "side": 2048,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4c9-8c6c-7bd2-81a1-d19591ed8ea8",
+  "model": "01a2a4cb-4613-7dcd-837a-3113b7e893f0",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic modern petrol station fuel dispenser, free-standing, 1 metre wide, 2.2 metres tall, 0.6 metres deep, straight rectangular design. Dark charcoal grey metal body with a wide amber orange stripe, a plain glossy amber orange header panel on top, stainless steel side pillars and base. In the middle a large black glass display panel, below it a small keypad and a card slot. On the left and on the right side two fuel nozzles each hang in black holsters, nozzle grips in black, green, blue and yellow, with thick black rubber hoses that hang in smooth loops down to the body. Clean, slightly used, standing on a low steel plinth. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, car, floor, canopy, retro, vintage, blurry, melted, distorted, broken hoses"
+ }
+}

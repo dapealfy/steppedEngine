@@ -1,0 +1,16 @@
+{
+ "about": "A golden peacock of metal, 2 m high.",
+ "turn": 0,
+ "high": 2.0,
+ "triangles": 24000,
+ "side": 1024,
+ "boxes": 1,
+ "metal": 0.95,
+ "tripo": {
+  "task": "01a2a4c6-8525-7944-9ddf-4cf22790d0d4",
+  "model": "01a2a4c8-2384-7b64-b62b-a1c67e1808dd",
+  "version": "v3.5-20261108",
+  "prompt": "One single statue of a peacock, 2 metres high, cast in solid golden metal, polished brass with a warm gold shine. The bird stands upright on both feet, proud, chest out, the slender neck in an elegant S curve, the head turned slightly to one side, with a small fan-shaped crest on the head. The wings are closed against the body. The long folded train of tail feathers sweeps down behind it to the ground and ends in a soft curve, every long feather with its eye pattern chased in relief into the metal. Finely engraved scales on the neck and breast, crisp feathers on the wings. All of it one and the same gold metal, a little darker brown patina in the deep grooves. Realistic anatomy, high quality bronze casting, luxurious, crisp details.",
+  "negative": "blue, green, coloured feathers, open fan tail, spread tail, spread wings, pedestal, base, plinth, text, letters, logo, people, cartoon, cute, low poly, blurry"
+ }
+}

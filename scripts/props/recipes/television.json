@@ -1,0 +1,23 @@
+{
+ "about": "A television with a tube, some twenty years old.",
+ "from": "television_02",
+ "wide": 0.5,
+ "triangles": 2200,
+ "side": 512,
+ "boxes": 1,
+ "wipe": [
+  [
+   "television_02_diff",
+   [
+    274,
+    456,
+    294,
+    536
+   ],
+   [
+    250,
+    378
+   ]
+  ]
+ ]
+}

@@ -1,0 +1,867 @@
+{
+  "about": "Chapter 1 as it is filmed. docs/chapter-1.md tells the story, chapter-1-lines.json has every spoken line, marks.json the places. What the words in here mean is explained in docs/filming.md and in crates/play/src/story/script.rs. This chapter knows the moods of the prologue too.",
+  "moods": {
+    "dozes": { "lids": 1, "wet": 0, "hurt": 0.35, "mud": 0.12 }, "starts": { "brows": 0.75, "gape": 0.18, "smile": -0.35, "wet": 0, "hurt": 0.35, "mud": 0.12 },
+    "clean": { "brows": 0.2, "lids": 0.14, "smile": -0.12, "wet": 0.5, "hurt": 0.3, "mud": 0 },
+    "rested": { "brows": 0.05, "lids": 0.08, "wet": 0, "hurt": 0.22, "mud": 0 }, "aches": { "brows": 0.6, "lids": 0.2, "smile": 0.12 },
+    "still": { "brows": 0.25, "lids": 0.1, "smile": -0.2 }, "thanks": { "brows": 0.35, "lids": 0.12, "smile": 0.3 },
+    "proud": { "brows": 0.2, "lids": 0.15, "smile": 0.35 }, "mild": { "brows": 0.05, "lids": 0.22, "smile": 0.15 },
+    "dry": { "brows": 0.3, "lids": 0.32, "smile": 0.14 }, "sees": { "brows": 0.1, "lids": 0.05, "smile": -0.05 },
+    "strict": { "brows": -0.4, "lids": 0.18, "smile": -0.18 }, "counts": { "brows": 0.15, "lids": 0.25, "smile": -0.1 },
+    "lazy": { "brows": 0.15, "lids": 0.38, "smile": 0.4 }, "loud": { "brows": -0.25, "lids": 0.04, "smile": 0.3 }
+  },
+  "scenes": [
+    {
+      "id": "window", "about": "He wakes up, buys a ticket home, and lets the boat go without him.", "sun": [97, 4], "sun_to": [98, 7], "quiet": true,
+      "pays": [{ "what": "Ticket to Lombok", "rusos": 110000 }],
+      "cast": [
+        { "who": "rafael", "stand": "harbour.bench 0 0 0.3", "face": "harbour.bench 0 0 5", "act": "sleep", "mood": "dozes" },
+        { "who": "bag.flat", "stand": "harbour.bench -0.80 0.44 0" },
+        { "who": "shutter", "stand": "harbour.clerk", "open": 0 },
+        { "who": "gede", "stand": "harbour.clerk 0 0 0.47", "mood": "mild" },
+        { "who": "berth", "stand": "harbour.ferry", "open": 0 },
+        { "who": "home", "stand": "harbour.pier.end 10833 0 -1910", "face": "harbour.pier.end" }
+      ],
+      "extras": [
+        { "at": "1094.9 +0 -2371", "walk": "1097.2 +0 -2409", "luck": 3, "until": 24 },
+        { "at": "1096.6 +0 -2380", "walk": "1097.0 +0 -2410", "luck": 8, "until": 24 },
+        { "at": "1095.6 +0 -2366", "walk": "1096.8 +0 -2408", "luck": 14, "until": 24 },
+        { "at": "1096.2 +0 -2396", "walk": "1097.3 +0 -2411", "luck": 21, "until": 24 },
+        { "at": "1094.7 +0 -2405", "face": "harbour.ferry", "does": ["around"], "luck": 5, "until": 24 },
+        { "at": "1088.6 +0 -2351.0", "face": "harbour.ferry", "does": ["listen", "around"], "luck": 11 }
+      ],
+      "shots": [
+        {
+          "about": "Black, and metal that rattles. Then the first light on his face, and he starts up.", "seconds": 5.6, "join": { "black": 2.6 },
+          "eye": "harbour.bench -0.30 1.02 1.25", "eye_to": "harbour.bench -0.42 1.0 1.02", "look": "rafael.head", "lag": 0.16, "lens": 35, "blur": 0.9,
+          "music": { "play": "none", "fade": 1.5 }, "hush": 0,
+          "sounds": [{ "play": "dawn", "at": 0, "level": -8 }, { "play": "shutter", "at": 0.9, "of": "harbour.clerk 0 1.6 1", "level": 10 }],
+          "does": [{ "who": "rafael", "at": 2.3, "act": "wake", "then": "none", "mood": "starts" }]
+        },
+        {
+          "about": "The window from last night, and now it opens.", "seconds": 4.2, "eye": "harbour.ticket 1.7 1.4 -1.9", "eye_to": "harbour.ticket 1.55 1.44 -1.7",
+          "look": "harbour.ticket 0.16 1.52 0.95", "lens": 28, "blur": 0.4,
+          "does": [
+            { "who": "gede", "act": "shutter", "from": 0.9, "then": "none", "gaze": "harbour.ticket 0 0.9 0.6" },
+            { "who": "shutter", "at": 0.65, "open": 1, "seconds": 2 }
+          ],
+          "sounds": [{ "play": "shutter", "at": 0.5, "of": "harbour.clerk 0 1.6 1", "level": 0 }]
+        },
+        {
+          "about": "From behind the window. He comes with his bag, and Gede does not look up.", "seconds": 5, "eye": "harbour.clerk 0.85 1.62 -1.35",
+          "eye_to": "harbour.clerk 0.75 1.60 -1.15", "look": "harbour.ticket 0 1.5 -0.2", "lens": 30, "blur": 0.5, "hush": -4,
+          "does": [
+            { "who": "bag.flat", "away": true },
+            { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "act": "none", "gaze": "harbour.clerk 0.1 1.05 0.7" },
+            { "who": "rafael", "stand": "harbour.ticket 0.7 0 -5.2", "face": "harbour.ticket", "holds": ["bag left"], "act": "none", "gaze": "gede.head", "mood": "tired" },
+            { "who": "rafael", "at": 0.05, "walk": ["harbour.ticket"], "pace": 1.3 }
+          ],
+          "say": [{ "line": "window_1", "after": 2.2 }, { "line": "window_2", "after": 0.9 }], "rest": 0.3
+        },
+        {
+          "about": "An old man at work.", "seconds": 2.4, "eye": "rafael.head 0.42 0.06 -0.70", "eye_to": "rafael.head 0.40 0.06 -0.64", "look": "gede.head",
+          "lens": 42, "blur": 1, "does": [{ "who": "rafael", "stand": "harbour.ticket 0 0 0.2", "face": "harbour.clerk" }, { "who": "gede", "mood": "mild" }],
+          "say": ["window_3"]
+        },
+        {
+          "seconds": 3, "eye": "gede.head -0.42 0.02 -0.62", "eye_to": "gede.head -0.40 0.02 -0.56", "look": "rafael.head", "lens": 48, "blur": 1,
+          "does": [{ "who": "gede", "on": "window_4", "at": 0.8, "gaze": "rafael.head" }], "say": [{ "line": "window_4", "after": 0.6 }], "rest": 0.9
+        },
+        {
+          "about": "Now he has looked up, and says the price.", "seconds": 3, "eye": "rafael.head 0.40 0.06 -0.64", "eye_to": "rafael.head 0.38 0.05 -0.55",
+          "look": "gede.head", "lens": 48, "blur": 1, "say": ["window_5"], "rest": 0.5
+        },
+        {
+          "about": "He opens his bag to pay, and sees what lies on top.", "seconds": 3.4, "eye": "harbour.ticket -0.38 1.24 0.98",
+          "eye_to": "harbour.ticket -0.34 1.27 0.90", "look": "rafael.head", "lens": 35, "blur": 0.9,
+          "does": [
+            { "who": "rafael", "gaze": "harbour.ticket -0.42 0.55 0.45", "mood": "still" }, { "who": "rafael", "at": 1.9, "mood": "hurt" },
+            { "who": "rafael", "at": 2.8, "gaze": "gede.head", "mood": "still" }
+          ],
+          "sounds": [{ "play": "zipper", "at": 0.15, "of": "rafael.lefthand", "level": 0 }]
+        },
+        {
+          "about": "Not that money. Small notes out of his own pocket, and black nails.", "seconds": 4.8, "eye": "harbour.ticket 0.42 1.56 1.44",
+          "eye_to": "harbour.ticket 0.35 1.50 1.35", "look": "harbour.ticket 0.02 1.08 0.80", "lens": 38, "blur": 0.6,
+          "does": [
+            { "who": "rafael", "stand": "harbour.ticket 0 0 0.41", "face": "harbour.clerk", "act": "pays", "then": "none", "holds": [], "gaze": "nothing" },
+            { "who": "gede", "gaze": "rafael.hand" }
+          ],
+          "sounds": [
+            { "play": "bill_1", "at": 1.12, "of": "bills", "level": -5 }, { "play": "bill_2", "at": 1.67, "of": "bills", "level": -6 },
+            { "play": "bill_3", "at": 2.22, "of": "bills", "level": -5 }, { "play": "bill_1", "at": 2.75, "of": "bills", "level": -7 },
+            { "play": "bill_2", "at": 3.33, "of": "bills", "level": -5 }
+          ]
+        },
+        {
+          "about": "Gede has seen his hand.", "seconds": 3, "eye": "harbour.ticket 0.52 1.62 0.05", "eye_to": "harbour.ticket 0.46 1.62 0.14", "look": "gede.head",
+          "lens": 52, "blur": 1,
+          "does": [
+            { "who": "bills", "stand": "harbour.ticket 0.055 1.036 0.84", "face": "harbour.ticket 0.055 1.036 5" }, { "who": "rafael", "holds": ["bag left"] },
+            { "who": "gede", "gaze": "harbour.ticket 0 1.05 0.7", "mood": "sees" }, { "who": "gede", "on": "window_6", "at": 0.5, "gaze": "rafael.head" }
+          ],
+          "say": [{ "line": "window_6", "after": 0.9 }], "rest": 0.3
+        },
+        {
+          "about": "Too quick.", "seconds": 2.4, "eye": "gede.head -0.36 0.02 -0.34", "eye_to": "gede.head -0.35 0.02 -0.30", "look": "rafael.head", "lens": 58,
+          "blur": 1, "does": [{ "who": "rafael", "gaze": "gede.head", "mood": "starts" }, { "who": "rafael", "on": "window_7", "at": 0.7, "mood": "still" }],
+          "say": [{ "line": "window_7", "after": 0.15 }], "rest": 1
+        },
+        {
+          "seconds": 3, "eye": "harbour.ticket 0.46 1.62 0.14", "eye_to": "harbour.ticket 0.38 1.62 0.28", "look": "gede.head", "lens": 52, "blur": 1,
+          "does": [{ "who": "gede", "mood": "dry" }], "say": [{ "line": "window_8", "after": 0.6 }], "rest": 0.8
+        },
+        {
+          "about": "Gede goes down below the board. What does he have there?", "seconds": 3.2, "eye": "harbour.ticket 1.35 1.56 -0.75",
+          "eye_to": "harbour.ticket 1.25 1.55 -0.62", "look": "harbour.ticket 0.05 1.42 0.9", "lens": 32, "blur": 0.4,
+          "does": [
+            { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "act": "ducks", "then": "none", "gaze": "nothing" },
+            { "who": "rafael", "at": 0.7, "gaze": "harbour.clerk 0 1.0 0.5", "mood": "worry" }
+          ],
+          "sounds": [{ "play": "rummage", "at": 0.7, "of": "harbour.clerk 0 0.6 0.3", "level": -3 }]
+        },
+        {
+          "about": "His hand closes round the strap. He is about to run.", "seconds": 1.8, "eye": "rafael.lefthand -0.55 0.12 -0.62",
+          "eye_to": "rafael.lefthand -0.48 0.10 -0.54", "look": "rafael.lefthand 0 -0.04 0", "lens": 42, "blur": 0.9, "hand": 0.15
+        },
+        {
+          "about": "It is a shirt.", "seconds": 2.1, "eye": "harbour.ticket 0.42 1.60 0.50", "eye_to": "harbour.ticket 0.38 1.58 0.54", "look": "harbour.ticket -0.08 1.09 1.22",
+          "lens": 33, "blur": 0.7,
+          "does": [
+            { "who": "gede", "act": "ducks", "from": 3.2, "then": "none", "gaze": "nothing", "mood": "mild" },
+            { "who": "shirt", "at": 1.6, "stand": "harbour.ticket -0.11 1.036 1.195", "face": "harbour.ticket -0.11 1.036 -2" }
+          ],
+          "sounds": [{ "play": "cloth", "at": 0.85, "of": "harbour.ticket -0.11 1.05 1.2", "level": -2 }]
+        },
+        {
+          "seconds": 3, "eye": "rafael.head 0.40 0.05 -0.55", "eye_to": "rafael.head 0.38 0.05 -0.48", "look": "gede.head 0 -0.08 0", "lens": 44, "blur": 0.8,
+          "does": [{ "who": "gede", "gaze": "shirt", "mood": "mild" }, { "who": "gede", "on": "window_9", "at": 0.5, "gaze": "rafael.head" }],
+          "say": [{ "line": "window_9", "after": 0.3 }], "rest": 0.5
+        },
+        {
+          "seconds": 3, "eye": "gede.head -0.40 0.02 -0.50", "eye_to": "gede.head -0.37 0.02 -0.42", "look": "rafael.head", "lens": 55, "blur": 1,
+          "does": [
+            { "who": "shirt", "stand": "harbour.ticket -0.33 1.036 0.90", "face": "harbour.ticket -0.33 1.036 -2" }, { "who": "rafael", "gaze": "shirt", "mood": "worry" },
+            { "who": "rafael", "on": "window_10", "at": -0.3, "gaze": "gede.head", "mood": "aches" }
+          ],
+          "say": [{ "line": "window_10", "after": 0.9 }], "rest": 0.7
+        },
+        {
+          "about": "He only tears off the ticket and pushes it over to him.", "seconds": 2.6, "eye": "harbour.ticket 0.52 1.66 0.56", "eye_to": "harbour.ticket 0.47 1.62 0.60",
+          "look": "harbour.clerk -0.02 1.09 0.76", "lens": 31, "blur": 0.6, "does": [{ "who": "gede", "act": "tears", "then": "none", "gaze": "nothing" }],
+          "sounds": [
+            { "play": "tear", "at": 0.77, "of": "harbour.clerk -0.06 1.05 0.7", "level": -2 }, { "play": "slide", "at": 1.8, "of": "harbour.clerk 0 1.05 0.8", "level": -3 }
+          ]
+        },
+        {
+          "seconds": 3.4, "out": 0.5, "eye": "harbour.ticket 1.05 1.52 -0.25", "eye_to": "harbour.ticket 0.92 1.50 -0.12", "look": "gede.head 0 -0.14 0.1", "lens": 38, "blur": 0.6,
+          "does": [
+            { "who": "gede", "gaze": "rafael.head", "mood": "mild" },
+            { "who": "ticket.flat", "at": 1.15, "stand": "harbour.clerk 0.03 1.036 0.91", "face": "harbour.clerk 0.03 1.036 5" },
+            { "who": "pad", "at": 1.15, "stand": "harbour.clerk -0.06 1.036 0.70", "face": "harbour.clerk -0.06 1.036 5" }
+          ],
+          "say": [{ "line": "window_11", "after": 0.3 }], "rest": 0.9
+        },
+        {
+          "about": "Seven o'clock. The boat lies at the pier, and he stands on the quay with a wet face.", "seconds": 6.4, "join": { "black": 0.7 },
+          "sun": [100, 10], "eye": "harbour.quay -3.4 2.15 -7.2", "eye_to": "harbour.quay -2.9 2.0 -6.1", "look": "harbour.quay 0.5 1.75 9", "lens": 30, "hush": -5,
+          "does": [
+            { "who": "rafael", "stand": "harbour.quay", "face": "harbour.quay 0.6 0 9", "act": "none", "gaze": "harbour.ferry 0 3 0", "mood": "clean", "wears": "shirt" },
+            { "who": "bills", "away": true }, { "who": "shirt", "away": true }, { "who": "ticket.flat", "away": true }, { "who": "pad", "away": true },
+            { "who": "gede", "stand": "harbour.clerk 0 0 0.2" }
+          ],
+          "sounds": [{ "play": "ringtone", "at": 4.4, "of": "rafael.chest", "level": -4 }]
+        },
+        {
+          "about": "Mama. He takes a breath before he takes it.", "seconds": 4, "eye": "rafael.head 0.62 0.02 1.32", "eye_to": "rafael.head 0.56 0.02 1.2",
+          "look": "rafael.head", "lens": 45, "blur": 0.9, "hush": -8,
+          "does": [
+            { "who": "rafael", "act": "read", "gaze": "nothing", "mood": "worry" },
+            { "who": "rafael", "at": 1.9, "act": "phone", "gaze": "harbour.ferry 0 3 0", "mood": "clean" }
+          ],
+          "sounds": [{ "play": "ringtone", "at": 1.8, "ends": true }, { "play": "pick", "at": 1.8, "level": -4 }],
+          "phone": [{ "at": 0, "from": "Mama", "call": true, "text": "Calling…" }, { "at": 1.8, "from": "Mama", "call": true, "text": "00:01" }, { "at": 3.4 }],
+          "say": [{ "line": "quay_1", "after": 2.5 }, { "line": "quay_2", "after": 0.5 }], "rest": 0.3
+        },
+        {
+          "about": "She is so proud. The boat is behind him.", "seconds": 4, "eye": "harbour.quay 2.9 1.42 -2.5", "eye_to": "harbour.quay 2.7 1.42 -2.2",
+          "look": "harbour.quay -0.25 1.55 1.2", "lens": 36, "blur": 0.4, "does": [{ "who": "rafael", "mood": "aches" }],
+          "say": [{ "line": "quay_3", "after": 0.4 }], "rest": 0.8
+        },
+        {
+          "about": "The bracelets.", "seconds": 4, "eye": "rafael.head -0.95 0 0.85", "eye_to": "rafael.head -0.85 0 0.78", "look": "rafael.head", "lens": 55, "blur": 1,
+          "does": [{ "who": "rafael", "gaze": "harbour.quay 0.4 0.9 2.2", "mood": "hurt" }], "say": [{ "line": "quay_4", "after": 0.3 }, { "line": "quay_5", "after": 0.5 }],
+          "rest": 0.4
+        },
+        {
+          "about": "A promise.", "seconds": 4, "eye": "rafael.head 0.40 0 1.05", "eye_to": "rafael.head 0.36 0 0.95", "look": "rafael.head", "lens": 58, "blur": 1,
+          "does": [{ "who": "rafael", "gaze": "harbour.ferry 0 3 0", "mood": "aches" }], "say": [{ "line": "quay_6", "after": 0.3 }, { "line": "quay_7", "after": 0.6 }],
+          "rest": 0.6
+        },
+        {
+          "about": "He puts the phone away. The horn of the boat calls everybody.", "seconds": 4.2, "eye": "harbour.quay -1.9 1.5 -2.7",
+          "eye_to": "harbour.quay -1.7 1.5 -2.4", "look": "harbour.quay 0.7 1.75 4.5", "lens": 35, "blur": 0.2,
+          "does": [{ "who": "rafael", "act": "lower", "then": "none", "gaze": "harbour.ferry 0 3 0", "mood": "still" }],
+          "sounds": [{ "play": "hang", "at": 0.1, "level": -10 }, { "play": "horn", "at": 1.6, "of": "harbour.ferry 0 6 0", "level": 2 }]
+        },
+        {
+          "about": "The boat leaves, and he stands where he stood.", "seconds": 11.3, "eye": "harbour.quay -0.85 1.72 -3.7", "eye_to": "harbour.quay -0.75 1.70 -3.1",
+          "look": "harbour.quay 1.2 2.2 24", "lens": 40, "blur": 0.15, "ease": "both",
+          "music": { "play": "nobody", "at": 0, "level": 0, "fade": 0.3, "meets": [32, 46] },
+          "does": [{ "who": "berth", "at": 0.5, "open": 0.36, "seconds": 26 }, { "who": "rafael", "gaze": "berth 0 3 0" }]
+        },
+        {
+          "about": "His face, and behind him somebody with two glasses of tea.", "seconds": 4.4, "eye": "harbour.quay 0.75 1.56 2.35",
+          "eye_to": "harbour.quay 0.65 1.56 2.15", "look": "rafael.head -0.15 -0.03 0", "lens": 48, "blur": 0.8,
+          "does": [
+            { "who": "gede", "stand": "harbour.quay -2.1 0 -2.8", "face": "harbour.quay", "holds": ["glass", "glass left"], "gaze": "harbour.quay 0 1.5 6", "mood": "mild" },
+            { "who": "gede", "at": 0.05, "walk": ["harbour.quay -0.92 0 -0.05"], "pace": 0.95 },
+            { "who": "gede", "at": 3, "face": "harbour.quay -0.7 0 9" }
+          ],
+          "say": [{ "line": "quay_8", "after": 2.8 }], "rest": 0.6
+        },
+        {
+          "about": "Two men and the water.", "seconds": 4, "eye": "harbour.quay -0.45 1.50 3.1", "eye_to": "harbour.quay -0.45 1.50 2.85",
+          "look": "harbour.quay -0.45 1.45 0", "lens": 40, "blur": 0.6,
+          "does": [
+            { "who": "gede", "stand": "harbour.quay -0.92 0 -0.05", "face": "harbour.quay -0.4 0 9", "act": "sips", "from": 1, "holds": ["glass"] },
+            { "who": "rafael", "stand": "harbour.quay", "face": "harbour.quay -0.2 0 9", "act": "sips", "from": 11, "holds": ["glass"], "gaze": "berth 0 3 0", "mood": "still" }
+          ],
+          "say": [{ "line": "quay_9", "after": 0.8 }, { "line": "quay_10", "after": 0.6 }], "rest": 0.4
+        },
+        {
+          "about": "He takes a sip before he answers. For nobody.", "seconds": 2.6, "eye": "rafael.head -0.38 0 1.20", "eye_to": "rafael.head -0.35 0 1.12", "look": "rafael.head", "lens": 60, "blur": 1,
+          "does": [{ "who": "rafael", "gaze": "harbour.quay 0 1 6", "mood": "tired" }], "say": [{ "line": "quay_11", "after": 1.3 }], "rest": 0.8
+        },
+        {
+          "about": "Gede says it as somebody who knows, and drinks.", "seconds": 3.4, "eye": "gede.head 0.42 0 1.20", "eye_to": "gede.head 0.38 0 1.10", "look": "gede.head", "lens": 58, "blur": 1,
+          "does": [{ "who": "gede", "gaze": "rafael.head", "mood": "dry" }, { "who": "gede", "on": "quay_12", "at": 1.6, "gaze": "berth 0 3 0" }],
+          "say": [{ "line": "quay_12", "after": 0.5 }], "rest": 1.5
+        },
+        {
+          "about": "He wants to give back what he has not used.", "seconds": 4.5, "eye": "harbour.quay 0.72 1.50 2.05", "eye_to": "harbour.quay 0.64 1.50 1.90",
+          "look": "harbour.quay -0.38 1.40 0", "lens": 36, "blur": 0.6,
+          "does": [
+            { "who": "rafael", "stand": "harbour.quay", "face": "harbour.quay -0.2 0 9", "act": "ticket", "holds": [], "gaze": "gede.head", "mood": "still" },
+            { "who": "gede", "act": "sips", "from": 5, "holds": ["glass"], "gaze": "rafael.hand" },
+            { "who": "gede", "on": "quay_14", "at": 0.3, "gaze": "rafael.head", "mood": "mild" }
+          ],
+          "say": [{ "line": "quay_13", "after": 0.4 }, { "line": "quay_14", "after": 0.7 }], "rest": 0.5
+        },
+        {
+          "about": "He folds it and puts it into the pocket at his chest. It stays there for the whole game.", "seconds": 4.6, "eye": "rafael.chest -0.36 0.14 1.00",
+          "eye_to": "rafael.chest -0.62 0.17 1.42", "look": "rafael.chest 0.07 -0.02 0.33", "look_to": "rafael.chest -0.03 0.14 0.12", "lens": 38, "ease": "both", "blur": 0.7,
+          "does": [
+            { "who": "rafael", "stand": "harbour.quay", "face": "harbour.quay -0.2 0 9", "act": "stows", "then": "none", "holds": [], "gaze": "nothing", "mood": "aches" },
+            { "who": "rafael", "at": 3.7, "gaze": "gede.head" }
+          ],
+          "say": [{ "line": "quay_15", "after": 1.5 }], "over": true, "rest": 0.1
+        },
+        {
+          "about": "Gede goes back to his window.", "seconds": 4.6, "eye": "harbour.quay 1.7 1.55 2.6", "eye_to": "harbour.quay 1.6 1.55 2.4",
+          "look": "harbour.quay -0.4 1.4 -0.8", "lens": 35, "blur": 0.4,
+          "does": [
+            { "who": "gede", "act": "none", "gaze": "rafael.head", "mood": "mild" }, { "who": "rafael", "gaze": "gede.head", "mood": "thanks" },
+            { "who": "gede", "at": 2.4, "walk": ["harbour.quay -5 0 -9", "harbour.quay -9 0 -16"], "pace": 1.05, "gaze": "none" }
+          ],
+          "rest": 0.3
+        },
+        {
+          "about": "The boat is small now. He does not look for long.", "seconds": 8, "out": 1.2, "eye": "harbour.quay -2.4 1.85 -5.6",
+          "eye_to": "harbour.quay -2.1 1.75 -4.6", "look": "harbour.quay 3.6 2.4 26", "lens": 32, "ease": "both",
+          "title": { "small": "Chapter one", "large": "Nobody", "at": 1.2, "seconds": 5.4, "across": 0.28, "high": 0.32, "size": 0.9 },
+          "sounds": [{ "play": "gong", "at": 0.9, "level": -4 }], "hush": -4,
+          "does": [{ "who": "berth", "open": 0.66 }, { "who": "gede", "stand": "harbour.clerk 0 0 0.2" }, { "who": "rafael", "gaze": "berth 0 3 0", "mood": "clean" }]
+        }
+      ]
+    },
+    {
+      "id": "komang", "about": "Ibu Komang gives him something to eat, a room, and a scooter.", "sun": [111, 18], "sun_to": [112, 19], "quiet": true,
+      "cast": [
+        { "who": "rafael", "stand": "komang.table 0 0 0.30", "face": "komang.table 0 0 5", "act": "eat", "holds": [], "mood": "rested" },
+        { "who": "komang", "stand": "komang.table 1.0 0 0.95", "face": "komang.table 0 0 0.3", "act": "crossed", "gaze": "rafael.head", "mood": "strict" },
+        { "who": "plate", "stand": "komang.table 0 0.75 0.67", "face": "komang.table 0 0.75 5", "lit": 0.72 },
+        { "who": "plate.a", "stand": "komang.table -0.36 0.75 0.80", "face": "komang.table 1 0.75 5", "lit": 0 },
+        { "who": "plate.b", "stand": "komang.table -0.355 0.771 0.802", "face": "komang.table -3 0.771 4", "lit": 0 },
+        { "who": "glass", "stand": "komang.table 0.21 0.75 0.86", "lit": 0.8 },
+        { "who": "berth", "stand": "harbour.ferry", "open": 1 }
+      ],
+      "shots": [
+        {
+          "about": "The warung in the morning, open to its lane.", "seconds": 4.6, "join": { "black": 0.8 }, "eye": "komang.front -4.3 1.65 -6.6",
+          "eye_to": "komang.front -3.9 1.62 -5.7", "look": "komang.front -1.4 1.62 2", "lens": 26
+        },
+        {
+          "about": "This is his third plate.", "seconds": 3.6, "eye": "komang.table 0.50 1.30 1.55", "eye_to": "komang.table 0.44 1.26 1.42",
+          "look": "komang.table -0.12 0.80 0.66", "lens": 40, "blur": 0.6, "music": { "play": "rice", "at": 0.2, "level": -1.5, "fade": 0.1 },
+          "sounds": [{ "play": "spoon", "at": 1.42, "of": "plate", "level": -5 }]
+        },
+        {
+          "about": "She stands over him.", "seconds": 3, "eye": "komang.table -0.55 1.36 -0.12", "eye_to": "komang.table -0.50 1.36 -0.10", "look": "komang.head",
+          "lens": 36, "blur": 0.8, "say": [{ "line": "table_1", "after": 0.5 }], "rest": 0.4,
+          "sounds": [{ "play": "spoon", "at": 0.46, "of": "plate", "level": -9 }]
+        },
+        {
+          "seconds": 2.6, "eye": "komang.head -0.42 -0.02 -0.55", "eye_to": "komang.head -0.40 -0.02 -0.50", "look": "rafael.head", "lens": 45, "blur": 0.9,
+          "does": [{ "who": "rafael", "at": 0.3, "gaze": "komang.head", "mood": "rested" }, { "who": "rafael", "on": "table_2", "at": 0.9, "gaze": "nothing" }],
+          "say": [{ "line": "table_2", "after": 0.6 }], "rest": 0.3
+        },
+        {
+          "about": "Gede has sent her one more.", "seconds": 5, "eye": "komang.table -1.75 1.36 1.65", "eye_to": "komang.table -1.65 1.35 1.60",
+          "look": "komang.table 0.42 1.22 0.55", "lens": 36, "blur": 0.5,
+          "does": [{ "who": "rafael", "on": "table_4", "at": -0.2, "gaze": "komang.head" }, { "who": "komang", "on": "table_5", "at": 0.3, "mood": "dry" }],
+          "say": [{ "line": "table_3", "after": 0.4 }, { "line": "table_4", "after": 0.4 }, { "line": "table_5", "after": 0.4 }], "rest": 0.5
+        },
+        {
+          "about": "He stops chewing. He has heard that before.", "seconds": 5, "eye": "komang.table 0.40 1.24 2.10", "eye_to": "komang.table 0.32 1.22 1.62",
+          "look": "rafael.head", "lens": 52, "blur": 1, "ease": "both", "music": { "play": "none", "at": 0.35, "fade": 0.12 },
+          "does": [{ "who": "rafael", "act": "looks_up", "gaze": "nothing", "mood": "still" }, { "who": "rafael", "at": 1.6, "gaze": "komang.head", "mood": "worry" }],
+          "say": [{ "line": "table_6", "after": 2.2 }], "rest": 0.5
+        },
+        {
+          "about": "She counts them on her fingers.", "seconds": 5, "eye": "komang.table -0.62 1.22 1.12", "eye_to": "komang.table -0.54 1.22 1.10",
+          "look": "komang.head 0 -0.10 0", "lens": 42, "blur": 0.8,
+          "does": [
+            { "who": "komang", "on": "table_7", "act": "fingers", "then": "crossed", "mood": "counts" }, { "who": "komang", "on": "table_8", "at": -0.2, "gaze": "rafael.head", "mood": "dry" }
+          ],
+          "say": [{ "line": "table_7", "after": 0.6 }, { "line": "table_8", "after": 0.9 }], "rest": 0.7
+        },
+        {
+          "about": "For the first time he nearly laughs.", "seconds": 3.2, "eye": "komang.table 0.34 1.22 1.72", "eye_to": "komang.table 0.32 1.22 1.62",
+          "look": "rafael.head", "lens": 52, "blur": 1, "music": { "play": "rice", "at": 1.1, "level": -1.5, "fade": 0.1 },
+          "does": [{ "who": "rafael", "act": "looks_up", "gaze": "komang.head", "mood": "still" }, { "who": "rafael", "at": 0.9, "act": "eat", "gaze": "nothing", "mood": "thanks" }],
+          "sounds": [{ "play": "spoon", "at": 1.14, "of": "plate", "level": -6 }]
+        },
+        {
+          "about": "The rules of the house.", "seconds": 5, "eye": "komang.table -1.75 1.36 1.65", "eye_to": "komang.table -1.62 1.35 1.58",
+          "look": "komang.table 0.42 1.22 0.55", "lens": 36, "blur": 0.5, "does": [{ "who": "komang", "act": "round", "then": "crossed", "mood": "strict" }],
+          "say": [{ "line": "table_9", "after": 0.4 }], "rest": 0.3,
+          "sounds": [{ "play": "spoon", "at": 0.71, "of": "plate", "level": -9 }, { "play": "spoon", "at": 3.72, "of": "plate", "level": -10 }]
+        },
+        {
+          "seconds": 2.8, "eye": "komang.head -0.42 -0.02 -0.55", "eye_to": "komang.head -0.40 -0.02 -0.50", "look": "rafael.head", "lens": 48, "blur": 0.9,
+          "music": { "play": "none", "fade": 0.9 },
+          "does": [{ "who": "rafael", "act": "looks_up", "gaze": "komang.head", "mood": "worry" }], "say": [{ "line": "table_10", "after": 0.4 }], "rest": 0.3
+        },
+        {
+          "seconds": 3, "eye": "komang.table -0.55 1.36 -0.12", "eye_to": "komang.table -0.48 1.36 -0.10", "look": "komang.head", "lens": 45, "blur": 0.9,
+          "does": [{ "who": "komang", "mood": "strict" }, { "who": "komang", "on": "table_11", "at": 2.2, "mood": "mild" }], "say": [{ "line": "table_11", "after": 0.2 }],
+          "rest": 0.3
+        },
+        {
+          "about": "He wants it.", "seconds": 3, "eye": "komang.table 0.34 1.22 1.68", "eye_to": "komang.table 0.31 1.22 1.55", "look": "rafael.head", "lens": 55, "blur": 1,
+          "does": [{ "who": "rafael", "mood": "aches" }], "say": [{ "line": "table_12", "after": 0.7 }], "rest": 0.6
+        },
+        {
+          "about": "She is already busy with something else, and points behind her.", "seconds": 2.6, "eye": "komang.table -1.75 1.36 1.65",
+          "eye_to": "komang.table -1.70 1.36 1.62", "look": "komang.table 0.42 1.22 0.55", "lens": 36, "blur": 0.5,
+          "does": [{ "who": "komang", "act": "round", "then": "none", "mood": "mild" }], "say": [{ "line": "table_13", "after": 0.3 }], "over": true, "rest": 0.1
+        },
+        {
+          "about": "The scooter in the yard.", "seconds": 5.2, "eye": "komang.scooter -2.3 1.15 1.15", "eye_to": "komang.scooter -2.0 1.05 1.05",
+          "look": "komang.scooter 0 0.6 0", "lens": 32, "blur": 0.3, "over": true, "music": { "play": "rice", "at": 0, "level": 0, "fade": 0.1, "meets": [14, 14.25] }
+        },
+        {
+          "about": "And with that she throws him the key.", "seconds": 3.3, "eye": "komang.table -1.50 1.32 2.12", "eye_to": "komang.table -1.41 1.31 2.05",
+          "look": "komang.table 0.44 1.05 0.64", "lens": 25, "blur": 0.25, "focus": "komang.table 0.2 0.8 0.75",
+          "does": [
+            { "who": "komang", "at": 0.9, "act": "tosses", "then": "none" }, { "who": "rafael", "act": "looks_up", "gaze": "komang.head", "mood": "thanks" },
+            { "who": "key.flat", "at": 1.61, "stand": "komang.table 0.61 0.88 0.94" }, { "who": "key.flat", "at": 1.62, "glide": "komang.table 0.205 0.752 0.745", "seconds": 0.26 },
+            { "who": "rafael", "at": 1.9, "gaze": "komang.table 0.205 0.76 0.745" }, { "who": "komang", "at": 2.5, "walk": ["komang.table 2.2 0 1.6", "komang.counter -0.2 0 1.6"], "gaze": "none" }
+          ],
+          "sounds": [{ "play": "key", "at": 1.87, "of": "komang.table 0.205 0.76 0.745", "level": 0 }]
+        },
+        {
+          "about": "Now he has a room and a scooter, and nothing to pay for them with.", "seconds": 2.8, "eye": "komang.table 0.63 1.10 0.86", "eye_to": "komang.table 0.60 1.08 0.85",
+          "look": "komang.table 0.19 0.755 0.765", "lens": 42, "blur": 0.7, "ease": "out", "out": 0.9, "music": { "play": "none", "at": 1.9, "fade": 0.3 }
+        }
+      ]
+    },
+    {
+      "id": "supper", "about": "He pays the first part of his rent, gets a name, and finds out whose the bags are.", "sun": [272, 4], "sun_to": [273, 3], "quiet": true,
+      "pays": [{ "what": "Rent, Ibu Komang", "rusos": 100000 }],
+      "cast": [
+        { "who": "rafael", "stand": "komang.table 0 0 0.30", "face": "komang.table 0 0 5", "act": "table", "holds": [], "gaze": "komang.table 0 0.8 0.7", "mood": "tired" },
+        { "who": "komang", "stand": "komang.table 1.0 0 0.95", "face": "komang.table 0 0 0.3", "act": "crossed", "gaze": "rafael.head", "mood": "strict" },
+        { "who": "glass", "stand": "komang.table -0.30 0.75 0.80" },
+        { "who": "rucksack.teal", "stand": "komang.car -0.5 0.625 -1.735", "face": "komang.car -0.630 0.625 -2.735" },
+        { "who": "rucksack.mustard", "stand": "komang.car -0.155 0.625 -1.76", "face": "komang.car -0.065 0.655 -2.760" },
+        { "who": "rucksack.red", "stand": "komang.car 0.2 0.625 -1.74", "face": "komang.car 0.400 0.625 -2.740" },
+        { "who": "parcel", "stand": "komang.car 0.535 0.625 -1.90", "face": "komang.car -0.6 0.625 -1.98" },
+        { "who": "tag.YOSEP", "stand": "komang.car -0.46 0.762 -1.93", "face": "komang.car -0.38 4 -3.4" },
+        { "who": "tag.ADI", "stand": "komang.car -0.12 0.762 -1.95", "face": "komang.car -0.10 4 -3.4" },
+        { "who": "tag.MARTEN", "stand": "komang.car 0.21 0.762 -1.93", "face": "komang.car 0.24 4 -3.4" },
+        { "who": "certificate", "stand": "komang.car 0.33 0.685 -2.03", "face": "komang.car 0.26 5 -3.6" },
+        { "who": "lining", "stand": "komang.car 0 0.625 -1.795" },
+        { "who": "mobile", "stand": "komang.car 0.02 0.631 -2.065", "face": "komang.car 0.10 5 -2.9", "page": "call.MAMA", "lit": 0 },
+        { "who": "glow.boot", "stand": "komang.car 0 1.0 -1.95", "lit": 0 }, { "who": "car", "open": 0 }
+      ],
+      "shots": [
+        {
+          "about": "Evening. The lamps are on in the warung, and the car stands in front of it.", "seconds": 4.6, "join": { "black": 0.8 },
+          "eye": "komang.front -3.6 1.75 -7.2", "eye_to": "komang.front -3.2 1.7 -6.4", "look": "komang.front -0.3 1.4 0", "lens": 28
+        },
+        {
+          "about": "Notes, sorted by size.", "seconds": 6.1, "eye": "komang.table 0.44 1.46 1.50", "eye_to": "komang.table 0.38 1.40 1.40",
+          "look": "komang.table 0 0.82 0.60", "look_to": "komang.table 0.02 0.78 0.74", "lens": 35, "ease": "both", "blur": 0.6,
+          "does": [
+            { "who": "rafael", "act": "lays", "from": 0.9, "then": "table", "gaze": "nothing", "mood": "proud" },
+            { "who": "rafael", "on": "supper_1", "at": 0.7, "gaze": "komang.head" }, { "who": "notes", "at": 5.9, "stand": "komang.table 0 0.75 0.73", "face": "komang.table 0 0.75 5" }
+          ],
+          "sounds": [
+            { "play": "bill_1", "at": 0.55, "of": "komang.table 0 0.76 0.6", "level": -4 }, { "play": "bill_2", "at": 1.8, "of": "komang.table 0 0.76 0.6", "level": -4 },
+            { "play": "bill_3", "at": 3.05, "of": "komang.table 0 0.76 0.6", "level": -4 }, { "play": "slide", "at": 4.1, "of": "komang.table 0 0.76 0.7", "level": -3 }
+          ],
+          "say": [{ "line": "supper_1", "after": 3.9 }], "rest": 0.4
+        },
+        {
+          "about": "Tomorrow is a Wednesday.", "seconds": 4, "eye": "komang.table -0.55 1.36 -0.12", "eye_to": "komang.table -0.50 1.36 -0.10", "look": "komang.head",
+          "lens": 40, "blur": 0.8,
+          "does": [
+            { "who": "notes", "stand": "komang.table 0 0.75 0.73", "face": "komang.table 0 0.75 5" }, { "who": "komang", "gaze": "notes", "mood": "counts" },
+            { "who": "komang", "on": "supper_2", "at": 0.5, "gaze": "rafael.head", "mood": "strict" }
+          ],
+          "say": [{ "line": "supper_2", "after": 0.6 }], "rest": 0.4
+        },
+        {
+          "about": "She opens a school notebook.", "seconds": 5, "eye": "komang.table -1.75 1.36 1.65", "eye_to": "komang.table -1.62 1.35 1.58",
+          "look": "komang.table 0.42 1.22 0.55", "lens": 36, "blur": 0.5,
+          "does": [{ "who": "komang", "act": "book", "gaze": "rafael.head", "mood": "counts" }, { "who": "rafael", "gaze": "komang.head", "mood": "rested" }],
+          "say": [{ "line": "supper_3", "after": 0.9 }, { "line": "supper_4", "after": 0.6 }, { "line": "supper_5", "after": 0.6 }], "rest": 0.3
+        },
+        {
+          "about": "He does not say it.", "seconds": 3.4, "eye": "komang.table 0.36 1.24 1.75", "eye_to": "komang.table 0.33 1.22 1.60", "look": "rafael.head", "lens": 55,
+          "blur": 1, "does": [{ "who": "rafael", "gaze": "komang.head", "mood": "still" }, { "who": "rafael", "on": "supper_6", "at": -0.6, "gaze": "notes" }],
+          "say": [{ "line": "supper_6", "after": 1.3 }], "rest": 0.4
+        },
+        {
+          "about": "What she writes: Rafael Saja.", "seconds": 5, "eye": "komang -0.26 1.52 0.07", "eye_to": "komang -0.24 1.48 0.10", "look": "komang 0.04 1.10 0.34",
+          "lens": 40, "blur": 0.5, "does": [{ "who": "komang", "act": "jots", "from": 0.9, "gaze": "nothing" }],
+          "sounds": [{ "play": "pen", "at": 0.3, "of": "komang.hand", "level": -7 }],
+          "say": [{ "line": "supper_7", "after": 1.9 }], "rest": 0.7
+        },
+        {
+          "about": "Something rings outside.", "seconds": 4.4, "eye": "komang.table 1.9 1.45 2.7", "eye_to": "komang.table 1.8 1.45 2.6", "look": "komang.table 0.35 1.2 0.6",
+          "lens": 34, "blur": 0.4,
+          "does": [
+            { "who": "komang", "act": "none", "gaze": "rafael.head", "mood": "mild" },
+            { "who": "rafael", "at": 0.9, "gaze": "komang.car", "mood": "still" }, { "who": "komang", "at": 1.2, "gaze": "komang.car 0 1 0", "mood": "sees" },
+            { "who": "komang", "on": "supper_8", "at": 1.4, "gaze": "rafael.head" }
+          ],
+          "sounds": [{ "play": "buzz", "at": 0.6, "of": "komang.car 0 0.5 -1.9", "level": 1 }, { "play": "buzz", "at": 2.4, "of": "komang.car 0 0.5 -1.9", "level": -2 }],
+          "say": [{ "line": "supper_8", "after": 1.8 }], "rest": 0.3
+        },
+        {
+          "about": "He lies.", "seconds": 3.2, "eye": "komang.table 0.36 1.24 1.70", "eye_to": "komang.table 0.33 1.22 1.58", "look": "rafael.head", "lens": 55, "blur": 1,
+          "does": [{ "who": "rafael", "gaze": "komang.head", "mood": "starts" }, { "who": "rafael", "on": "supper_9", "at": 0.1, "mood": "hope" }],
+          "sounds": [{ "play": "buzz", "at": 0.5, "of": "komang.car 0 0.5 -1.9", "level": -1 }], "say": [{ "line": "supper_9", "after": 0.9 }], "rest": 0.6
+        },
+        {
+          "about": "She knows more about it than she wants to.", "seconds": 5, "eye": "komang.table -0.62 1.24 1.12", "eye_to": "komang.table -0.50 1.24 1.08",
+          "look": "komang.head", "lens": 50, "blur": 0.9, "out": 0.7,
+          "does": [{ "who": "komang", "gaze": "rafael.head", "mood": "aches" }], "say": [{ "line": "supper_10", "after": 0.6 }], "rest": 1.4
+        },
+        {
+          "about": "Behind the car, in the last light. It rings again.", "seconds": 5.4, "join": { "black": 0.7 }, "sun": [273, 2.6],
+          "eye": "komang.car 3.3 1.5 -6.9", "eye_to": "komang.car 2.9 1.45 -6.3", "look": "komang.car 0.1 0.95 -2.2", "lens": 34, "blur": 0.3,
+          "does": [
+            { "who": "komang", "stand": "komang.counter", "act": "none", "gaze": "none" },
+            { "who": "rafael", "stand": "komang.car -0.9 0 -4.9", "face": "komang.car 0 0 -2.4", "act": "none", "gaze": "komang.car 0 0.8 -2.0", "mood": "still" },
+            { "who": "rafael", "at": 0.3, "walk": ["komang.car 0.1 0 -3.0"], "pace": 0.95 }
+          ],
+          "sounds": [{ "play": "buzz", "at": 0.6, "of": "komang.car 0 0.5 -1.9", "level": 2 }, { "play": "buzz", "at": 2.4, "of": "komang.car 0 0.5 -1.9", "level": 2 }]
+        },
+        {
+          "about": "Out of the boot, up at him.", "seconds": 3.2, "eye": "komang.car 0.20 0.86 -1.45", "eye_to": "komang.car 0.18 0.87 -1.52", "look": "rafael.head",
+          "lens": 26, "blur": 0.7,
+          "does": [
+            { "who": "rafael", "stand": "komang.car 0.1 0 -3.0", "face": "komang.car 0.1 0 0", "gaze": "komang.car 0 0.9 -2.0" },
+            { "who": "car", "at": 0.3, "open": 1, "seconds": 0.9 }, { "who": "glow.boot", "at": 0.5, "lit": 1.2, "seconds": 0.2 },
+            { "who": "mobile", "lit": 1 }, { "who": "rafael", "at": 1.2, "gaze": "mobile", "mood": "hurt" }
+          ],
+          "sounds": [{ "play": "pick", "at": 0.25, "of": "komang.car 0 0.9 -2.3", "level": 6 }, { "play": "buzz", "at": 1, "of": "mobile", "level": 2 }]
+        },
+        {
+          "about": "Mama, forty-one missed calls. Then it goes dark.", "seconds": 4, "eye": "komang.car 0.08 1.25 -2.31", "eye_to": "komang.car 0.05 1.10 -2.25",
+          "look": "mobile", "lens": 38, "blur": 0.6,
+          "does": [
+            { "who": "mobile", "at": 1.0, "page": "missed.MAMA.41", "lit": 1 }, { "who": "mobile", "at": 3.1, "lit": 0, "seconds": 0.3 }
+          ]
+        },
+        {
+          "about": "He turns the names to the light, one after the other. One sees them as he does.", "seconds": 7, "eye": "komang.car -0.42 1.15 -2.06",
+          "eye_to": "komang.car 0.24 1.14 -2.08", "look": "komang.car -0.09 -36 8.4", "focus": "komang.car -0.09 0.78 -1.95", "lens": 24, "ease": "both", "blur": 0.4,
+          "does": [
+            { "who": "rafael", "stand": "komang.car -0.30 0 -2.56", "face": "komang.car -0.30 0 0", "act": "tags", "then": "none", "gaze": "nothing", "mood": "aches" }
+          ],
+          "say": [{ "line": "bags_1", "after": 1.4 }], "rest": 0.8,
+          "music": { "play": "nobody", "at": 0, "level": -3, "fade": 0.8, "meets": [13, 25.1] }
+        },
+        {
+          "about": "The last one had no bag, only a plastic one with a school certificate in it. It goes on from there without a cut.", "seconds": 4.2,
+          "eye": "komang.car 0.24 1.14 -2.08", "eye_to": "komang.car 0.325 0.99 -2.095", "look": "komang.car -0.09 -36 8.4", "focus": "certificate", "lens": 24,
+          "ease": "both", "blur": 0.4,
+          "does": [
+            { "who": "tag.YOSEP", "at": 1.2, "stand": "komang.car -0.46 0.762 -1.93", "face": "komang.car -0.38 4 -3.4" },
+            { "who": "tag.ADI", "at": 1.2, "stand": "komang.car -0.12 0.762 -1.95", "face": "komang.car -0.10 4 -3.4" },
+            { "who": "tag.MARTEN", "at": 1.2, "stand": "komang.car 0.21 0.762 -1.93", "face": "komang.car 0.24 4 -3.4" }
+          ],
+          "say": [{ "line": "bags_2", "after": 1.4 }], "rest": 1
+        },
+        {
+          "about": "To a phone that has stopped ringing.", "seconds": 4.4, "eye": "komang.car 0.18 0.95 -1.50", "eye_to": "komang.car 0.17 0.97 -1.58",
+          "look": "rafael.head", "lens": 50, "blur": 1,
+          "does": [{ "who": "rafael", "stand": "komang.car 0.1 0 -3.0", "face": "komang.car 0.1 0 0", "act": "none", "gaze": "mobile", "mood": "hurt" }],
+          "say": [{ "line": "bags_3", "after": 1 }], "rest": 1.4
+        },
+        {
+          "about": "He shuts it, and stays there for a while.", "seconds": 5.5, "out": 1.4, "eye": "komang.car 3.4 1.55 -7.2", "eye_to": "komang.car 3.7 1.6 -7.8",
+          "look": "komang.car 0 0.95 -1.6", "lens": 32, "blur": 0.2,
+          "does": [
+            { "who": "car", "at": 0.5, "open": 0, "seconds": 0.35 }, { "who": "glow.boot", "at": 0.8, "lit": 0, "seconds": 0.1 }, { "who": "rafael", "gaze": "none", "mood": "still" }
+          ],
+          "sounds": [{ "play": "boot", "at": 0.8, "of": "komang.car 0 0.9 -2.3" }], "music": { "play": "none", "at": 0.82, "fade": 0.06 }
+        }
+      ]
+    },
+    {
+      "id": "sink", "about": "He lets Bobby's car roll into the sea, and keeps what is not his.", "sun": [300, -30], "quiet": true,
+      "cast": [
+        { "who": "car", "stand": "sinks.stop 0 0 2.9", "lit": 0, "open": 1 },
+        { "who": "rafael", "stand": "sinks.stop 0.25 0 -0.75", "face": "sinks.stop 0.2 0 3", "act": "none", "holds": [], "gaze": "sinks.stop 3.3 0.3 1.6", "mood": "still" },
+        { "who": "rucksack.teal", "stand": "sinks.stop 3.3 0.02 0.9", "face": "sinks.stop -3 0.02 0.9" },
+        { "who": "rucksack.mustard", "stand": "sinks.stop 3.35 0.02 1.55", "face": "sinks.stop -3 0.02 1.6" },
+        { "who": "rucksack.red", "stand": "sinks.stop 3.3 0.02 2.2", "face": "sinks.stop -3 0.02 2.3" },
+        { "who": "parcel", "stand": "sinks.stop 0.535 0.575 1.0", "face": "sinks.stop -0.6 0.575 0.92" }, { "who": "lining", "stand": "sinks.stop 0 0.575 1.105" },
+        { "who": "glow.boot", "stand": "sinks.stop 0 0.95 0.85", "lit": 1.2 }
+      ],
+      "shots": [
+        {
+          "about": "The car at the top of the old ramp, its boot open, and the sea below it.", "seconds": 6, "join": { "black": 1.2 }, "eye": "sinks.stop -3.6 2.3 -6.5",
+          "eye_to": "sinks.stop -3.0 2.1 -5.6", "look": "sinks.stop 0.4 0.6 7", "lens": 28, "blur": 0.2, "music": { "play": "none", "fade": 1 }, "hush": 0,
+          "sounds": [{ "play": "frogs", "at": 0, "level": -8 }]
+        },
+        {
+          "about": "Three bags beside each other on the stones, like people who wait for a bus.", "seconds": 5, "eye": "sinks.stop 1.5 0.5 0.1",
+          "eye_to": "sinks.stop 1.4 0.55 0.5", "look": "sinks.stop 3.4 0.25 1.6", "lens": 35, "blur": 0.5
+        },
+        {
+          "about": "Out of the boot, up at him. What the others died for is still in it. Then the lid comes down.", "seconds": 9.2, "eye": "sinks.stop 0.2 0.80 1.3",
+          "eye_to": "sinks.stop 0.2 0.82 1.2", "look": "rafael.head 0 -0.05 0", "lens": 26, "blur": 0.7,
+          "does": [
+            { "who": "parcel", "away": true }, { "who": "lining", "stand": "sinks.stop 0 0.60 1.105" },
+            { "who": "rafael", "stand": "sinks.stop 0.30 0 0.315", "face": "sinks.stop 0.30 0 5", "act": "weighs", "gaze": "nothing", "mood": "still" },
+            { "who": "rafael", "at": 5.0, "act": "puts", "then": "none", "gaze": "nothing" },
+            { "who": "parcel", "at": 7.7, "stand": "sinks.stop 0.26 0.60 0.935", "face": "sinks.stop 0.26 0.60 5" },
+            { "who": "car", "at": 8.2, "open": 0, "seconds": 0.4 }, { "who": "glow.boot", "at": 8.4, "lit": 0, "seconds": 0.15 }
+          ],
+          "say": [{ "line": "sink_4", "after": 3.6 }], "rest": 1.4, "sounds": [{ "play": "boot", "at": 8.5, "of": "sinks.stop 0 0.9 0.5" }]
+        },
+        {
+          "about": "In the glove box he has found Bobby's gold watch. He turns it over.", "seconds": 2.7, "eye": "sinks.stop 0.42 1.53 4.32",
+          "eye_to": "sinks.stop 0.45 1.52 4.28", "look": "sinks.stop 1.32 1.355 3.72", "lens": 18, "blur": 0.6, "ease": "both",
+          "does": [
+            { "who": "rafael", "stand": "sinks.stop 1.5 0 3.7", "face": "sinks.stop 0 0 3.7", "act": "turns", "holds": [], "gaze": "nothing", "mood": "still" },
+            { "who": "glow.boot", "stand": "sinks.stop 0.95 1.62 4.0", "lit": 3.0 }, { "who": "lining", "away": true }, { "who": "parcel", "away": true }
+          ]
+        },
+        {
+          "about": "What is engraved on its back, as he sees it.", "seconds": 2.6, "eye": "sinks.stop 1.26 1.385 3.70", "look": "sinks.stop 1.155 1.155 3.70", "lens": 33,
+          "blur": 0.4, "say": [{ "line": "sink_2", "after": 0.7 }], "rest": 0.2, "does": [{ "who": "glow.boot", "stand": "sinks.stop 1.73 1.39 3.70", "lit": 2.0 }]
+        },
+        {
+          "about": "Bobby, who was always late.", "seconds": 3.0, "eye": "sinks.stop 0.50 1.45 4.30", "look": "sinks.stop 1.42 1.51 3.70", "lens": 29, "blur": 0.7,
+          "say": [{ "line": "sink_3", "after": 0.8 }], "rest": 1.2, "eye_to": "sinks.stop 0.53 1.45 4.27",
+          "does": [{ "who": "glow.boot", "stand": "sinks.stop 0.95 1.62 4.0", "lit": 3.0 }]
+        },
+        {
+          "about": "He lets go of the brake, and its lamps come on.", "seconds": 5, "eye": "sinks.stop 3.7 1.25 7.4", "eye_to": "sinks.stop 3.4 1.25 7.0",
+          "look": "sinks.stop 1.0 1.05 3.7", "lens": 35, "blur": 0.4,
+          "does": [
+            { "who": "glow.boot", "lit": 0 },
+            { "who": "rafael", "stand": "sinks.stop 1.5 0 3.7", "face": "sinks.stop 0 0 3.7", "act": "none", "holds": [], "gaze": "sinks.stop 0.45 0.95 4.0", "mood": "still" },
+            { "who": "car", "at": 1.9, "lit": 1, "seconds": 0.15 }, { "who": "car", "at": 2.7, "glide": "sinks.stop 0 0 3.5", "seconds": 2.3, "ease": "in" }
+          ],
+          "sounds": [{ "play": "brake", "at": 2.1, "of": "car" }]
+        },
+        {
+          "about": "He puts his shoulder to it, and it goes.", "seconds": 6.5, "eye": "sinks.stop -3.6 0.95 -3.0", "look": "sinks.stop 0.3 0.80 0.6", "lens": 32,
+          "blur": 0.3,
+          "does": [
+            { "who": "rafael", "stand": "sinks.stop 0.25 0 0.40", "face": "sinks.stop 0.25 0 5", "act": "pushes", "then": "none", "gaze": "nothing", "mood": "still" },
+            { "who": "car", "at": 2.1, "glide": "sinks.edge 0 0 3", "seconds": 6.4, "ease": "in" }, { "who": "rafael", "at": 4.2, "gaze": "car" }
+          ],
+          "eye_to": "sinks.stop -3.3 1.0 -2.6", "sounds": [{ "play": "rolls", "at": 1.5, "of": "car" }]
+        },
+        {
+          "about": "From the foot of the ramp. It comes down faster and faster, and meets the sea.", "seconds": 5.5, "eye": "sinks.edge -1.7 0.45 2.2",
+          "look": "car 0 0.7 0", "lag": 0.2, "lens": 24, "blur": 0.2, "does": [{ "who": "car", "at": 2.0, "glide": "sinks.adrift", "seconds": 10, "ease": "out" }],
+          "sounds": [{ "play": "frogs", "at": 1.9, "ends": true }, { "play": "splash", "at": 1.96, "of": "sinks.water", "level": 6 }]
+        },
+        {
+          "about": "It floats, and turns round slowly as if it looked at him.", "seconds": 9, "eye": "sinks.stop 1.9 1.75 3.4", "eye_to": "sinks.stop 1.7 1.75 4.0",
+          "look": "car 0 0.4 0", "lag": 0.4, "lens": 50, "blur": 0.25,
+          "does": [{ "who": "rafael", "stand": "sinks.stop 0.6 -1.02 8.5", "face": "sinks.adrift", "act": "none", "gaze": "car", "mood": "still" }],
+          "music": { "play": "under", "at": 0.5, "fade": 0.5 }
+        },
+        {
+          "about": "It goes under, nose first. Its lights go on burning below the water, and then they do not.", "seconds": 10, "eye": "sinks.edge 6.5 1.6 2",
+          "eye_to": "sinks.edge 6.2 1.5 3", "look": "car 0 0.3 0", "lag": 0.5, "lens": 40, "blur": 0.2,
+          "does": [{ "who": "car", "at": 0.6, "glide": "sinks.deep", "seconds": 7.5, "ease": "both" }, { "who": "car", "at": 8.6, "lit": 0, "seconds": 0.5 }],
+          "sounds": [{ "play": "gurgle", "at": 2.2, "of": "car", "level": 2 }]
+        },
+        {
+          "about": "He stands above it. The frogs begin again.", "seconds": 6, "out": 1.6, "eye": "sinks.stop -0.7 0.45 11.2", "eye_to": "sinks.stop -0.6 0.5 10.9",
+          "look": "rafael.head 0 -0.05 0", "lens": 50, "blur": 0.7, "does": [{ "who": "rafael", "gaze": "sinks.adrift 0 0 0", "mood": "still" }],
+          "music": { "play": "none", "fade": 4 }, "sounds": [{ "play": "frogs", "at": 0.6, "level": -8 }]
+        }
+      ]
+    },
+    {
+      "id": "shelf", "about": "He counts Bobby's money, and does not know yet whose it is.", "sun": [300, -30], "quiet": true,
+      "cast": [
+        { "who": "rafael", "stand": "komang.room.bed -0.25 0 0.465", "face": "komang.room.bed -0.25 0 3", "act": "sit", "holds": [], "gaze": "nothing", "mood": "counts" },
+        { "who": "mobile", "stand": "komang.room.shelf -0.36 0.012 0", "face": "komang.room.shelf -0.36 5 0.6", "page": "call.MAMA", "lit": 0 },
+        { "who": "mobile.b", "stand": "komang.room.shelf -0.12 0.012 0", "face": "komang.room.shelf -0.10 5 0.6", "lit": 0 },
+        { "who": "mobile.c", "stand": "komang.room.shelf 0.12 0.012 0", "face": "komang.room.shelf 0.15 5 0.6", "lit": 0 },
+        { "who": "mobile.d", "stand": "komang.room.shelf 0.36 0.012 0", "face": "komang.room.shelf 0.34 5 0.6", "lit": 0 }
+      ],
+      "shots": [
+        {
+          "about": "Four phones stand in a row on the shelf.", "seconds": 5, "join": { "black": 1 }, "eye": "komang.room.shelf -0.75 0.16 0.55",
+          "eye_to": "komang.room.shelf -0.6 0.15 0.5", "look": "komang.room.shelf 0.05 0.04 0", "lens": 40, "blur": 0.6, "music": { "play": "none", "fade": 1 }, "hush": 0
+        },
+        {
+          "about": "On the mattress he counts what Bobby had with him.", "seconds": 6.4, "eye": "komang.room.bed 0.95 1.10 1.45",
+          "eye_to": "komang.room.bed 0.93 1.09 1.40", "look": "komang.room.bed -0.02 0.86 0.15", "lens": 18, "blur": 0.3,
+          "does": [
+            { "who": "rafael", "stand": "komang.room.bed -0.25 0 0.465", "face": "komang.room.bed -0.25 0 3", "act": "heaps", "gaze": "nothing", "mood": "counts" }
+          ],
+          "say": [{ "line": "shelf_1", "after": 3.2 }], "rest": 0.4
+        },
+        {
+          "about": "Five heaps.", "seconds": 2.4, "eye": "komang.room.bed 0.97 1.20 0.415", "look": "komang.room.bed 0.17 0.60 0.045", "lens": 19, "blur": 0.4,
+          "say": [{ "line": "shelf_2", "after": 0.4 }]
+        },
+        {
+          "about": "He pulls them into one.", "seconds": 4.2, "eye": "komang.room.bed 0.93 1.09 1.40", "eye_to": "komang.room.bed 0.78 1.10 1.18",
+          "look": "komang.room.bed -0.02 0.86 0.15", "look_to": "komang.room.bed -0.07 0.98 0.17", "lens": 18, "blur": 0.4, "say": [{ "line": "shelf_3", "after": 2.4 }],
+          "rest": 0.8
+        },
+        {
+          "about": "One of the phones lights up. He does not answer it.", "seconds": 7.5, "out": 1.8, "eye": "komang.room.shelf -0.75 0.16 0.55",
+          "eye_to": "komang.room.shelf -0.85 0.17 0.6", "look": "komang.room.shelf -0.2 0.05 0", "lens": 40, "blur": 0.6,
+          "does": [{ "who": "mobile", "at": 0.8, "lit": 1 }],
+          "sounds": [
+            { "play": "buzz", "at": 0.8, "of": "mobile", "level": 2 }, { "play": "buzz", "at": 2.7, "of": "mobile", "level": 2 },
+            { "play": "buzz", "at": 4.6, "of": "mobile", "level": 2 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rusli", "about": "The foreman on the pier has work for somebody thin.", "sun": [122, 28], "sun_to": [123, 29],
+      "cast": [
+        { "who": "rusli", "stand": "harbour.rusli", "face": "harbour.rusli 1.0 0 2.8", "act": "none", "gaze": "rafael.head", "mood": "loud" },
+        { "who": "rafael", "stand": "harbour.work 0.4 0 -2.4", "face": "harbour.rusli", "act": "none", "holds": [], "gaze": "rusli.head", "mood": "rested" },
+        { "who": "plasticcrate.1", "stand": "harbour.crates -0.36 0.0 0" }, { "who": "plasticcrate.2", "stand": "harbour.crates 0.36 0.0 0" },
+        { "who": "plasticcrate.3", "stand": "harbour.crates -0.36 0.31 0" }, { "who": "plasticcrate.4", "stand": "harbour.crates 0.36 0.31 0" },
+        { "who": "plasticcrate.5", "stand": "harbour.crates -0.36 0.62 0" }, { "who": "plasticcrate.6", "stand": "harbour.crates 0.36 0.62 0" }
+      ],
+      "shots": [
+        {
+          "about": "The pier in the morning, a boat full of fish, and a man who shouts.", "seconds": 5.2, "join": { "black": 0.8 }, "eye": "harbour.work 1.2 1.5 -8.0",
+          "eye_to": "harbour.work 1.1 1.5 -7.4", "look": "harbour.work -0.5 1.2 -0.6", "lens": 30, "blur": 0.3, "music": { "play": "none", "fade": 1 },
+          "say": [{ "line": "pier_1", "after": 1.0 }], "rest": 0.5, "does": [{ "who": "rusli", "at": 0.35, "act": "bawls", "then": "none" }]
+        },
+        {
+          "about": "He does not have to think about it.", "seconds": 3, "eye": "harbour.work -1.25 1.62 0.5", "look": "rafael.head 0 -0.04 0", "lens": 50, "blur": 0.7,
+          "say": [{ "line": "pier_2", "after": 0.7 }], "rest": 0.6
+        },
+        {
+          "about": "What it pays, and what it costs.", "seconds": 8, "eye": "harbour.work 1.0 1.5 -2.6", "eye_to": "harbour.work 0.9 1.5 -2.4",
+          "look": "rusli.head 0 -0.06 0", "lens": 45, "blur": 0.7, "does": [{ "who": "rusli", "at": 0.4, "act": "sell", "then": "none" }],
+          "say": [{ "line": "pier_3", "after": 0.6 }], "rest": 0.7, "out": 0.6
+        }
+      ]
+    },
+    {
+      "id": "paid", "about": "Rusli pays what he said he would.", "sun": [130, 38],
+      "cast": [
+        { "who": "rusli", "stand": "harbour.truck.back 1.3 0 0.3", "face": "harbour.truck.back 0 0 0.9", "act": "none", "gaze": "rafael.head", "mood": "loud" },
+        { "who": "rafael", "stand": "harbour.truck.back 0 0 0.9", "face": "harbour.truck.back 1.3 0 0.3", "act": "none", "holds": [], "gaze": "rusli.head", "mood": "rested" }
+      ],
+      "shots": [
+        {
+          "about": "Rusli counts notes into his hand.", "seconds": 4.8, "join": { "black": 0.8 }, "out": 0.6,
+          "eye": "harbour.truck.back -1.9 1.5 2.9", "eye_to": "harbour.truck.back -1.7 1.5 2.7", "look": "harbour.truck.back 0.7 1.35 0.6", "lens": 40, "blur": 0.5,
+          "music": { "play": "none", "fade": 1 }, "say": [{ "line": "pier_6", "after": 0.9 }], "rest": 0.7
+        }
+      ]
+    },
+    {
+      "id": "lex", "about": "A man on a bollard has the noise, and no room for it.", "sun": [130, 38], "sun_to": [132, 40],
+      "cast": [
+        { "who": "rafael", "stand": "harbour.bollard -1.6 0 -4.2", "face": "harbour.bollard", "act": "none", "holds": [], "gaze": "lex.head", "mood": "rested" },
+        { "who": "lex", "stand": "harbour.bollard", "face": "harbour.bollard 0 0 5", "act": "perches", "gaze": "harbour.bollard 0 1 60", "mood": "worn" }
+      ],
+      "shots": [
+        {
+          "about": "At the end of the pier sits somebody in a linen shirt, his shoes beside him.", "seconds": 5, "join": { "black": 0.6 },
+          "eye": "harbour.bollard -4.5 1.4 -5.5", "eye_to": "harbour.bollard -4.0 1.35 -5.0", "look": "harbour.bollard 0 0.9 0", "lens": 35, "blur": 0.4,
+          "music": { "play": "none", "fade": 1 }, "does": [{ "who": "rafael", "at": 0.2, "walk": ["harbour.bollard -1.2 0 -0.5"], "pace": 1.1 }]
+        },
+        {
+          "about": "He has watched him all the time.", "seconds": 13.5, "eye": "harbour.bollard -0.7 1.25 3.3", "eye_to": "harbour.bollard -0.65 1.25 3.1",
+          "look": "harbour.bollard -0.6 1.2 -0.1", "lens": 35, "blur": 0.25,
+          "does": [{ "who": "rafael", "stand": "harbour.bollard -1.2 0 -0.5", "face": "harbour.bollard 0 0 0.2", "act": "none", "gaze": "lex.head" }],
+          "say": [{ "line": "lex_1", "after": 0.8 }, { "line": "lex_2", "after": 0.6 }, { "line": "lex_3", "after": 0.5 }], "rest": 0.6, "focus": "lex.head"
+        },
+        {
+          "about": "He presses a key.", "seconds": 2.2, "eye": "harbour.bollard -0.75 1.25 0.95", "look": "harbour.bollard -0.05 0.72 -0.05", "lens": 40, "blur": 0.5,
+          "does": [{ "who": "lex", "act": "presses", "then": "perches", "gaze": "nothing" }],
+          "sounds": [{ "play": "cassette", "at": 1.1, "of": "lex.hand" }, { "play": "bigroom_tape", "at": 1.6, "of": "lex.hand", "level": -8 }]
+        },
+        {
+          "about": "A big sound comes out of a small box.", "seconds": 16, "eye": "harbour.bollard -3.4 1.45 -2.4", "eye_to": "harbour.bollard -3.2 1.45 -2.2",
+          "look": "harbour.bollard -0.45 1.05 0.0", "lens": 30, "blur": 0.5, "does": [{ "who": "lex", "at": 0.3, "gaze": "rafael.head" }],
+          "say": [
+            { "line": "lex_4", "after": 0.7999999999999998 }, { "line": "lex_5", "after": 0.6 }, { "line": "lex_6", "after": 0.8 }, { "line": "lex_7", "after": 0.5 }
+          ],
+          "rest": 0.6
+        },
+        {
+          "about": "Two names.", "seconds": 12, "eye": "harbour.bollard 1.6 1.05 1.5", "eye_to": "harbour.bollard 1.7 1.05 1.6", "look": "lex.head 0 -0.02 0", "lens": 50,
+          "blur": 0.7, "does": [{ "who": "lex", "gaze": "rafael.head" }],
+          "say": [{ "line": "lex_8", "after": 0.6 }, { "line": "lex_9", "after": 0.7 }, { "line": "lex_10", "after": 0.4 }, { "line": "lex_11", "after": 0.5 }],
+          "rest": 0.5
+        },
+        {
+          "about": "He leaves the cassette player running and looks at the sea. So does Rafael, now.", "seconds": 11, "out": 1.8, "eye": "harbour.bollard -1.9 1.55 -3.4",
+          "eye_to": "harbour.bollard -1.7 1.6 -3.0", "look": "harbour.bollard -0.5 1.3 6", "lens": 32, "blur": 0.3,
+          "does": [{ "who": "lex", "at": 5.0, "gaze": "harbour.bollard 0 1 60" }, { "who": "rafael", "at": 6.2, "gaze": "harbour.bollard -2 1.5 60" }],
+          "say": [{ "line": "lex_12", "after": 0.8 }], "rest": 3
+        }
+      ]
+    }
+  ],
+  "errands": [
+    {
+      "id": "hungry", "day": { "from": 7.2, "pace": 0.2, "until": 9 },
+      "steps": [
+        {
+          "goal": "Go to Warung Komang.", "to": "komang.front", "name": "Warung Komang", "within": 9
+        }
+      ],
+      "cast": [
+        { "who": "rafael", "stand": "harbour.quay", "mood": "rested" }, { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "mood": "mild" },
+        { "who": "komang", "stand": "komang.counter", "mood": "strict" }, { "who": "berth", "stand": "harbour.ferry", "open": 1 }
+      ],
+      "title": { "small": "Chapter 1", "large": "Something to eat", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 }
+    },
+    {
+      "id": "earn", "day": { "from": 8.5, "pace": 0.6, "until": 16.5 }, "weather": true,
+      "steps": [
+        { "goal": "Take the scooter in the yard and earn 100K with RydeGo Driver on your phone.", "earns": 100000 },
+        {
+          "goal": "Go back to Warung Komang.", "to": "komang.front", "name": "Warung Komang", "within": 9, "needs": 100000,
+          "without": "Ibu Komang wants 100K for the room. You have {}.",
+          "writes": [{ "from": "Ibu Komang", "text": "The rice is ready. Don't be late." }]
+        }
+      ],
+      "cast": [
+        { "who": "rafael", "stand": "komang.scooter -1.65 0 0.15", "face": "komang.scooter", "mood": "rested" },
+        { "who": "komang", "stand": "komang.counter", "mood": "mild" }, { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "mood": "mild" },
+        { "who": "berth", "stand": "harbour.ferry", "open": 1 }
+      ],
+      "talks": [
+        {
+          "meets": { "who": "kadek", "at": "job.stop 4.2 0 1.6", "scooter": "job.stop 5.3 0 1.7" }, "seconds": 3,
+          "say": ["kadek_1", { "line": "kadek_2", "after": 0.5 }, { "line": "kadek_3", "after": 0.6 }, { "line": "kadek_4", "after": 0.9 }],
+          "does": [
+            { "who": "kadek", "face": "rafael", "mood": "lazy" }, { "who": "kadek", "on": "kadek_3", "act": "sell", "then": "none" },
+            { "who": "kadek", "on": "kadek_4", "act": "wave", "then": "none" }
+          ],
+          "knows": [{ "name": "Kadek", "about": "RydeGo rider" }]
+        }
+      ],
+      "knows": [{ "name": "Ibu Komang", "about": "Landlady" }],
+      "title": { "small": "Chapter 1", "large": "Rides for money", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 }
+    },
+    {
+      "id": "dark", "day": { "from": 21.5, "pace": 0.1, "until": 23.5 },
+      "steps": [
+        {
+          "goal": "Let Bobby's car roll into the sea at the old boat ramp east of the town.", "to": "sinks.stop", "name": "Old boat ramp", "within": 14,
+          "drives": true, "without": "Come back with Bobby's car."
+        }
+      ],
+      "cast": [
+        { "who": "rafael", "stand": "komang.car 1.7 0 -1.0", "face": "komang.car 0 0 -1.0", "mood": "still" },
+        { "who": "komang", "stand": "komang.counter", "mood": "mild" }
+      ],
+      "talks": [
+        {
+          "driven": 260, "seconds": 11, "say": [{ "line": "sink_1", "after": 5.2 }],
+          "sounds": [
+            { "play": "buzz", "at": 0.3, "of": "car 0 0.5 -1.9", "level": 2 }, { "play": "buzz", "at": 2.2, "of": "car 0 0.5 -1.9", "level": 2 },
+            { "play": "buzz", "at": 4.1, "of": "car 0 0.5 -1.9", "level": 2 }, { "play": "buzz", "at": 8.4, "of": "car 0 0.5 -1.9", "level": 2 }
+          ]
+        }
+      ],
+      "title": { "small": "Chapter 1", "large": "Get rid of the car", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 }
+    },
+    {
+      "id": "pier", "day": { "from": 6.8, "pace": 0.4 }, "bed": "komang.room.bed",
+      "title": { "small": "Chapter 1", "large": "Crates on the pier", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 },
+      "steps": [
+        {
+          "goal": "Ask for Rusli on the pier.", "to": "harbour.rusli", "name": "Rusli, on the pier", "within": 5,
+          "writes": [{ "from": "Ibu Komang", "text": "Gede says they need people on the pier. Breakfast first." }]
+        }
+      ],
+      "cast": [
+        { "who": "rafael", "stand": "komang.room.bed 0 0 0.85", "face": "komang.room.bed 0 0 3", "mood": "rested" },
+        { "who": "komang", "stand": "komang.counter", "mood": "mild" }, { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "mood": "mild" },
+        { "who": "rusli", "stand": "harbour.rusli", "face": "harbour.rusli 1.0 0 2.8", "act": "bawls", "mood": "loud" },
+        { "who": "plasticcrate.1", "stand": "harbour.crates -0.36 0.0 0" }, { "who": "plasticcrate.2", "stand": "harbour.crates 0.36 0.0 0" },
+        { "who": "plasticcrate.3", "stand": "harbour.crates -0.36 0.31 0" }, { "who": "plasticcrate.4", "stand": "harbour.crates 0.36 0.31 0" },
+        { "who": "plasticcrate.5", "stand": "harbour.crates -0.36 0.62 0" }, { "who": "plasticcrate.6", "stand": "harbour.crates 0.36 0.62 0" }
+      ]
+    },
+    {
+      "id": "crates", "day": { "from": 8.0, "pace": 0.3 },
+      "steps": [
+        {
+          "goal": "Carry six crates from the boat to the truck.",
+          "carries": { "thing": "plasticcrate", "from": "harbour.crates", "to": "harbour.truck.back", "stacks": ["harbour.truck -0.31 0.70 -1.3", "harbour.truck 0.31 0.70 -1.3", "harbour.truck -0.31 0.70 -1.85", "harbour.truck 0.31 0.70 -1.85", "harbour.truck -0.31 1.01 -1.3", "harbour.truck 0.31 1.01 -1.3"], "what": "Crates, Rusli", "pays": 20000, "costs": 20000, "counts": "Crates on the truck: {} of 6", "fallen": "That one is lost. It costs you 20K.", "heard": "crate" }
+        }
+      ],
+      "cast": [
+        { "who": "rafael", "stand": "harbour.work 0.4 0 -2.4", "face": "harbour.crates", "mood": "rested" },
+        { "who": "rusli", "stand": "harbour.rusli", "face": "harbour.rusli 1.0 0 2.8", "act": "bawls", "mood": "loud" },
+        { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "mood": "mild" }, { "who": "plasticcrate.1", "stand": "harbour.crates -0.36 0.0 0" },
+        { "who": "plasticcrate.2", "stand": "harbour.crates 0.36 0.0 0" }, { "who": "plasticcrate.3", "stand": "harbour.crates -0.36 0.31 0" },
+        { "who": "plasticcrate.4", "stand": "harbour.crates 0.36 0.31 0" }, { "who": "plasticcrate.5", "stand": "harbour.crates -0.36 0.62 0" },
+        { "who": "plasticcrate.6", "stand": "harbour.crates 0.36 0.62 0" }
+      ],
+      "talks": [
+        { "driven": 30, "seconds": 3.5, "say": ["pier_4"] },
+        { "driven": 150, "seconds": 3, "say": ["pier_5"] }
+      ]
+    },
+    {
+      "id": "roam", "day": { "from": 9.5, "pace": 0.5 }, "weather": true, "bed": "komang.room.bed",
+      "title": { "small": "Chapter 1", "large": "A room in Macanraja", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 },
+      "steps": [
+        { "goal": "The story goes on here soon. Press F at your bed to sleep and save." }
+      ],
+      "cast": [
+        { "who": "rafael", "stand": "harbour.bollard -1.2 0 -0.5", "face": "harbour.bollard 0 0 6", "mood": "rested" },
+        { "who": "komang", "stand": "komang.counter", "mood": "mild" }, { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "mood": "mild" },
+        { "who": "rusli", "stand": "harbour.rusli", "face": "harbour.rusli 1.0 0 2.8", "act": "bawls", "mood": "loud" },
+        { "who": "lex", "stand": "harbour.bollard", "face": "harbour.bollard 0 0 5", "act": "perches", "gaze": "harbour.bollard 0 1 60", "mood": "worn" }
+      ]
+    }
+  ]
+}

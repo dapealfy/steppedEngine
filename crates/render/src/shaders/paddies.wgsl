@@ -57,7 +57,182 @@ fn lie_of_land(p: vec2f) -> vec2f {
     return textureSampleLevel(surface, surface_sampler, uv, log2(64.0 / frame.spacing)).xy;
 }
 
+// The field with a bank that one can walk on is laid out by hand: the bank runs straight
+// through its middle, and the plots lie along it on both sides. These are half the width of
+// the path and of the foot of its bank, how high it is, how far the field reaches to both
+// sides and beyond its end, and how far from its beginning it starts. The first three match
+// `field_bank` in studio-town.
+const TRODDEN = 0.6;
+const BANK_FOOT = 0.98;
+const BANK_HIGH = 0.35;
+const FIELD_ASIDE = 54.0;
+const FIELD_BEYOND = 3.0;
+const YARD_ENDS = 2.0;
+
+// Metres along the bank, across it, and how long it is.
+fn beside_bank(p: vec2f) -> vec3f {
+    let way = frame.bank.zw - frame.bank.xy;
+    let long = length(way);
+    let ahead = way / max(long, 1e-3);
+    let away = p - frame.bank.xy;
+    return vec3f(dot(away, ahead), dot(away, right_of(ahead)), long);
+}
+
+// How far inside of that field a place is, and which way its closest border lies.
+fn inside_field(at: vec3f) -> vec3f {
+    if at.z < 1.0 {
+        return vec3f(-1e6, 1.0, 0.0);
+    }
+    let ends = vec2f(at.x - YARD_ENDS, at.z + FIELD_BEYOND - at.x);
+    let end = min(ends.x, ends.y);
+    let side = FIELD_ASIDE - abs(at.y);
+    if side < end {
+        return vec3f(side, 0.0, sign(at.y));
+    }
+    return vec3f(end, select(1.0, -1.0, ends.x < ends.y), 0.0);
+}
+
+// On its left side the path is wider for a while, and nobody plants rice there: four boys lie
+// under it. From where to where along it, how far out its edge and its foot are, what is heaped
+// up on it, and where the open grave is. Matches graves.rs of studio-town.
+const STRIP = vec4f(1.4, 15.2, 3.4, 3.95);
+// How far along and out the middle of a mound is, how far it is askew, and how high it is; and
+// half of how long and wide it is.
+struct Mound {
+    at: vec4f,
+    half: vec2f,
+}
+const MOUNDS = array<Mound, 5>(
+    Mound(vec4f(3.2, 1.78, 0.07, 0.18), vec2f(0.98, 0.46)),
+    Mound(vec4f(5.6, 1.68, -0.05, 0.25), vec2f(1.0, 0.47)),
+    Mound(vec4f(8.0, 1.82, 0.03, 0.33), vec2f(1.02, 0.48)),
+    Mound(vec4f(10.35, 1.72, -0.04, 0.42), vec2f(1.02, 0.52)),
+    Mound(vec4f(12.75, 2.78, 0.05, 0.46), vec2f(1.2, 0.62)),
+);
+const OPEN = vec4f(11.9, 13.8, 1.2, 2.06);
+
+// How far out the upper edge and the foot of the bank are, on this side of it.
+fn bank_edges(at: vec3f) -> vec2f {
+    let opened = smoothstep(STRIP.x - 1.0, STRIP.x, at.x) * (1.0 - smoothstep(STRIP.y, STRIP.y + 1.0, at.x));
+    return mix(vec2f(TRODDEN, BANK_FOOT), STRIP.zw, select(0.0, opened, at.y < 0.0));
+}
+
+// How high what was heaped up is there, `out` metres to the left of the path.
+fn piled(along: f32, out: f32) -> f32 {
+    var mounds = MOUNDS;
+    var high = 0.0;
+    for (var i = 0u; i < 5u; i++) {
+        let it = mounds[i];
+        let off = vec2f(along - it.at.x, out - it.at.y);
+        let place = vec2f(off.x + it.at.z * off.y, off.y - it.at.z * off.x) / it.half;
+        high = max(high, it.at.w * (1.0 - smoothstep(0.12, 1.0, length(vec2f(place.x * place.x, place.y)))));
+    }
+    return high;
+}
+
+// How much higher the ground is on the bank, for what grows there.
+fn raised(p: vec2f) -> f32 {
+    let at = beside_bank(p);
+    let edges = bank_edges(at);
+    if at.z < 1.0 || at.x < 0.0 || at.x > at.z || abs(at.y) > edges.y {
+        return 0.0;
+    }
+    let high = (BANK_HIGH + 0.05) * clamp((at.z - at.x) / 3.0, 0.0, 1.0);
+    let bank = high * (1.0 - smoothstep(edges.x, edges.y, abs(at.y)));
+    if edges.y > BANK_FOOT + 0.01 {
+        return bank + piled(at.x, -at.y);
+    }
+    return bank;
+}
+
+// Where nothing grows on the bank: in the middle of the path, which people keep free, between it
+// and the graves, where somebody has carried and dug, and on what they dug. The older a grave
+// is, the greener it is. `luck` goes from 0 to 1.
+fn kept_free(p: vec2f, luck: f32) -> bool {
+    let at = beside_bank(p);
+    let dug = at.y < 0.0 && bank_edges(at).x > TRODDEN + 0.05;
+    if abs(at.y) < select(0.32, 1.10, dug) + 0.1 * luck {
+        return true;
+    }
+    if !dug {
+        return false;
+    }
+    let green = 1.0 - smoothstep(2.0, 9.6, at.x) * (1.0 - smoothstep(STRIP.y - 0.3, STRIP.y + 0.6, at.x));
+    // Its edge towards the rice stays as it was.
+    let edge = smoothstep(STRIP.z - 0.35, STRIP.z, -at.y) * 0.8;
+    return luck > max(0.92 * green, edge);
+}
+
+// A plot of that field, `at` as `beside_bank` says.
+fn laid_plot(p: vec2f, at: vec3f, border: vec3f) -> Plot {
+    let ahead = (frame.bank.zw - frame.bank.xy) / at.z;
+    let aside = right_of(ahead);
+    // Away from the path banks are as crooked as everywhere.
+    let crooked = smoothstep(2.0, 9.0, abs(at.y));
+    let local = at.xy + crooked * vec2f(
+        0.8 * sin(at.y / 7.0 + 1.0) + 0.4 * sin(at.y / 3.1),
+        0.7 * sin(at.x / 8.3 + 2.0) + 0.35 * sin(at.x / 3.7),
+    );
+    const WIDE = 18.0;
+    let side = select(-1.0, 1.0, local.y > 0.0);
+    let strip = min(floor(abs(local.y) / WIDE), 2.0);
+    let own_strip = field_dice(vec2i(i32(side * (strip + 1.0)), 19), 5u);
+    var long = mix(21.0, 30.0, own_strip.x);
+    var first = own_strip.y * long;
+    if strip < 0.5 {
+        // Beside the path everybody sees where they lie.
+        long = select(33.5, 23.0, side > 0.0);
+        first = 0.0;
+    }
+    let number = floor((local.x + first) / long);
+    let size = vec2f(long, WIDE);
+    let in_plot = vec2f(local.x + first - number * long, abs(local.y) - strip * WIDE);
+    let own = field_dice(vec2i(i32(side * (strip + 1.0)) * 31, i32(number)), 6u);
+
+    var plot: Plot;
+    let room = min(in_plot, size - in_plot);
+    plot.bank = mix(0.30, 0.42, own_strip.z);
+    if room.x < room.y {
+        plot.edge = room.x;
+        plot.toward = ahead * sign(in_plot.x - 0.5 * size.x);
+    } else {
+        plot.edge = room.y;
+        plot.toward = aside * side * sign(in_plot.y - 0.5 * size.y);
+    }
+    let foot = bank_edges(at).y;
+    if abs(at.y) - foot < plot.edge - plot.bank {
+        plot.edge = abs(at.y);
+        plot.toward = -aside * side;
+        plot.bank = foot;
+    }
+    if border.x < plot.edge {
+        plot.edge = border.x;
+        plot.toward = ahead * border.y + aside * border.z;
+    }
+    let middle = (0.5 * size - in_plot) * vec2f(1.0, side);
+    plot.middle = p + ahead * middle.x + aside * middle.y;
+    plot.rows = ahead;
+    plot.size = size;
+    plot.across = local.y;
+    // Near the yard it is tall enough to hide somebody who lies on the path. Further out it is
+    // so young that one sees the sky in the water between its rows.
+    let young = strip < 0.5 && number > 0.5;
+    plot.ripe = select(mix(0.36, 0.60, own.x), mix(0.19, 0.30, own.x), young);
+    plot.tone = own.z;
+    // Flooded, with the sky in it: the second plot on the right, and some others.
+    let flooded = (strip < 0.5 && side > 0.0 && number == 1.0) || (strip > 0.5 && own.y > 0.72);
+    if flooded {
+        plot.ripe = 0.03;
+    }
+    return plot;
+}
+
 fn plot_at(p: vec2f) -> Plot {
+    let beside = beside_bank(p);
+    let rim = inside_field(beside);
+    if rim.x > 0.0 {
+        return laid_plot(p, beside, rim);
+    }
     // Nobody lays out a field with a ruler.
     let bent = p + vec2f(
         sin(p.y / 23.0 + 1.3) + 0.6 * sin(p.y / 9.7 + p.x / 41.0),
@@ -141,6 +316,12 @@ fn plot_at(p: vec2f) -> Plot {
         plot.ripe = 1.2;
     }
     plot.tone = own.z;
+    if -rim.x < plot.edge {
+        let ahead = normalize(frame.bank.zw - frame.bank.xy);
+        plot.edge = -rim.x;
+        plot.toward = -ahead * rim.y - right_of(ahead) * rim.z;
+        plot.bank = 0.4;
+    }
     return plot;
 }
 
@@ -163,7 +344,12 @@ fn field_at(p: vec2f) -> Plot {
 }
 
 fn land_at(p: vec2f) -> f32 {
-    return height_sample(vec2i(round((p + frame.half_size) / frame.spacing)));
+    let at = (p + frame.half_size) / frame.spacing;
+    let cell = vec2i(floor(at));
+    let f = fract(at);
+    let a = mix(height_sample(cell), height_sample(cell + vec2i(1, 0)), f.x);
+    let b = mix(height_sample(cell + vec2i(0, 1)), height_sample(cell + vec2i(1, 1)), f.x);
+    return mix(a, b, f.y);
 }
 
 // By how much the land may rise from one side of a plot to the other, in metres.
@@ -173,6 +359,9 @@ const MOST_STEP = 1.5;
 // Whether somebody farms a plot. It is all of it or nothing, so that fields end
 // at a bank.
 fn farmed(plot: Plot) -> bool {
+    if plot.edge >= 0.0 && inside_field(beside_bank(plot.middle)).x > 0.0 {
+        return true;
+    }
     if plot.edge < 0.0 || field_share(plot.middle) < 0.5 {
         return false;
     }
@@ -223,6 +412,10 @@ fn terraced(p: vec2f, natural: f32, quad: f32, moves: bool) -> vec3f {
     if quad > 5.0 || !has_terraces() || field_shares(p).g < 0.05 {
         return plain;
     }
+    // The field that is laid out by hand was levelled before.
+    if inside_field(beside_bank(p)).x > 0.0 {
+        return plain;
+    }
     // Next to houses the ground stays as they need it, and so it does beside roads.
     var share = 1.0 - smoothstep(2.5, 5.0, quad);
     share *= smoothstep(2.4, 7.4, room_beside_lots(p));
@@ -238,34 +431,12 @@ fn terraced(p: vec2f, natural: f32, quad: f32, moves: bool) -> vec3f {
     if tilled {
         mine = level_of(own);
     }
-    var at = p;
-    var height = mine;
-    // So close to a bank, the corners of the grid belong to it.
-    let top = 0.71 * quad;
-    let end = 1.9 * quad;
-    // On the side of a road its border lies the other way.
-    let edge = abs(own.edge);
-    let way = own.toward * select(-1.0, 1.0, own.edge >= 0.0);
-    if edge < max(end, 2.0 * own.bank + 0.6) {
-        let beyond = field_at(p + way * (edge + 0.3));
-        let used = farmed(beyond);
-        if tilled || used {
-            var theirs = natural;
-            if used {
-                theirs = level_of(beyond);
-            }
-            // High steps need a wider bank to hold them.
-            let wide = max(own.bank, min(0.32 * abs(mine - theirs), 0.7));
-            let foot = 1.2 * wide;
-            var away = edge;
-            if moves && edge < end {
-                away = select(mix(min(foot, end), end, (edge - top) / (end - top)), 0.0, edge < top);
-                away = mix(edge, away, share);
-                at += way * (edge - away);
-            }
-            let crest = max(mine, theirs) + 0.17;
-            height = mix(crest, mine, smoothstep(0.45 * wide, foot, away));
-        }
-    }
-    return vec3f(at.x, mix(natural, height, share), at.y);
+    // Return to the undisturbed surface on both sides of every plot boundary.
+    // This makes neighbouring plots meet even when only one is farmed, and
+    // keeps the grid intact instead of folding vertices onto narrow banks.
+    let transition = max(2.5, 2.0 * frame.spacing);
+    let interior = smoothstep(0.0, transition, max(own.edge, 0.0));
+    let displacement = clamp(mine - natural, -0.45, 0.45);
+    let bank = select(0.0, 0.08 * sin(3.14159265 * clamp(own.edge / transition, 0.0, 1.0)), tilled);
+    return vec3f(p.x, natural + share * (interior * displacement + bank), p.y);
 }

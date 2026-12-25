@@ -2,6 +2,7 @@
 //! markets, guesthouses, offices and cafés.
 
 use glam::{Vec2, Vec3, vec2, vec3};
+use studio_core::Lamp;
 
 use crate::carving::{GateRoof, Masonry};
 use crate::dice::Dice;
@@ -186,7 +187,8 @@ impl Kit<'_> {
         let (c, d) = (vec3(from, high - drop, z - reach), vec3(to, high - drop, z - reach));
         self.sheet([a, b], [c, d], paint, paint.shaded(0.7));
         if cloth && self.sees(0.22) {
-            let (c, d) = (vec2(c.x, c.z), vec2(d.x, d.z));
+            // Its hem hangs before the edge of the cloth.
+            let (c, d) = (vec2(c.x, c.z - 0.004), vec2(d.x, d.z - 0.004));
             self.upright(c, d, high - drop - 0.24, high - drop, [0.8, 0.9], paint);
         }
         let steel = Paint::new(look::PAINT, [80, 80, 82]).with([70, 0, 0]);
@@ -259,7 +261,7 @@ pub fn shophouses(kit: &mut Kit<'_>, lot: &Lot) {
         let floors = if together { common } else { 2 + u32::from(most > 2 && own.fork(2).chance(0.45)) + u32::from(most > 3 && own.fork(3).chance(0.3)) };
         let x0 = -half + left as f32 * wide;
         let x1 = x0 + count as f32 * wide;
-        block_of_shops(kit, &own, &style, [x0, z0, x1, z0 + deep], count, floors, [ground_high, upper_high], lot);
+        block_of_shops(kit, &own, &style, [x0, z0, x1, z0 + deep], (count, floors), [ground_high, upper_high], lot);
         left += count;
     }
     kit.way_in(-half, half);
@@ -302,13 +304,22 @@ pub fn shophouses(kit: &mut Kit<'_>, lot: &Lot) {
 }
 
 #[allow(clippy::too_many_arguments)]
+impl Kit<'_> {
+    /// What a tube or a bulb below the ceiling of a shop sheds on its goods, and on the
+    /// pavement in front of it. Most of them close in the evening, and a few never do.
+    fn shop_light(&mut self, place: Vec3, bright: f32, reach: f32, dice: &Dice) {
+        let mut dice = dice.fork(0x1a77);
+        let colour = if dice.chance(0.6) { Lamp::WHITE } else { Lamp::WARM };
+        self.glows(Lamp { ends: dice.range(0.1, 1.3), haze: 0.0, ..Lamp::new(place, colour * bright, reach) });
+    }
+}
+
 fn block_of_shops(
     kit: &mut Kit<'_>,
     dice: &Dice,
     style: &Style,
     [x0, z0, x1, z1]: [f32; 4],
-    units: usize,
-    floors: u32,
+    (units, floors): (usize, u32),
     [ground_high, upper_high]: [f32; 2],
     lot: &Lot,
 ) {
@@ -332,6 +343,11 @@ fn block_of_shops(
         let shade = Shade { ground: Some(floor), eaves: Some(head + 0.5) };
         let front = Wall { from: vec2(clear[0], z0 + 0.12), to: vec2(clear[1], z0 + 0.12), low: floor, high: head, paint: wall, shade, thick: 0.05 };
         let inside = [clear[0], z0 + 0.16, clear[1], z0 + 4.6];
+        // Behind glass, less of it gets out.
+        let bright = [0.0, 6.0, 2.6, 4.0][state];
+        if bright > 0.0 {
+            kit.shop_light(vec3(0.5 * (a + b), head - 0.3, z0 + 1.1), bright, 8.5, &dice.fork(400 + unit as u32));
+        }
         match state {
             // Closed.
             0 => kit.wall(&front, &[Opening::new(0.5 * span, span, 0.0, head - floor, Fill::Shutter(paint, 0.0))]),
@@ -498,10 +514,12 @@ fn block_of_shops(
     if plan.chance(0.55) {
         let walls = vec2(0.5 * (x1 - x0), 0.5 * (z1 - z0));
         let half = walls + vec2(0.35, 0.7);
+        // The eaves of neighbours reach into each other, so no two lie at the same height.
+        let place = ((x0 + 0.5 * lot.width) / wide).round() % 5.0;
         kit.hip(&Roof {
             middle: vec2(0.5 * (x0 + x1), 0.5 * (z0 + z1)),
             half,
-            eaves: top,
+            eaves: top + 0.006 * place,
             rise: half.min_element() * plan.range(0.5, 0.7),
             cover: style.roof,
             thick: 0.06,
@@ -562,11 +580,13 @@ pub fn warung(kit: &mut Kit<'_>, lot: &Lot) {
     let top = floor + plan.range(2.5, 2.9);
     let food = plan.chance(0.65);
     let wall = plan.weigh(&[(style.wall, 3.0), (Paint::new(look::BAMBOO, [176, 148, 104]).aged(0.4), 1.4), (Paint::new(look::WOOD, [122, 92, 66]).aged(0.6), 1.0)]);
-    kit.block(vec3(x0, -0.5, z0 - 1.2), vec3(x1, floor, z1), Paint::new(look::FLOOR, [150, 76, 60]).aged(0.6));
+    // Its walls stand around it down to the ground.
+    kit.block(vec3(x0 + 0.03, -0.5, z0 - 1.2), vec3(x1 - 0.03, floor, z1 - 0.03), Paint::new(look::FLOOR, [150, 76, 60]).aged(0.6));
     let long = x1 - x0;
     let shade = Shade { ground: Some(floor), eaves: Some(top) };
     let gap = long * plan.range(0.6, 0.8);
     let counter = 0.95;
+    kit.shop_light(vec3(x0 + 0.5 * gap, top - 0.35, z0 + 0.4), 5.0, 8.5, &dice);
     if kit.sees(0.35) {
         // Open above a counter.
         let from = x0 + 0.15;
@@ -638,77 +658,6 @@ pub fn warung(kit: &mut Kit<'_>, lot: &Lot) {
     garden(kit, &mut green, [-half + 0.8, z1 + 0.8, half - 0.8, depth - 0.8], 4);
 }
 
-/// A small supermarket with glass across its front and a wide band of colour.
-pub fn mini_mart(kit: &mut Kit<'_>, lot: &Lot) {
-    let dice = Dice::new(lot.seed);
-    kit.banners(lot, &mut dice.fork(32));
-    let mut plan = dice.fork(2);
-    let style = Style::new(&dice.fork(1), &lot.manner, false);
-    let (half, depth) = (0.5 * lot.width, lot.depth);
-    kit.yard(lot, Paint::new(look::PAVERS, [150, 146, 138]).aged(0.5));
-    kit.ramp(lot, -half + 0.6, half - 0.6);
-    let z0 = (0.32 * depth).clamp(4.5, 7.0);
-    let z1 = (z0 + plan.range(9.0, 12.0)).min(depth - 0.8);
-    let (x0, x1) = (-half + 0.9, half - 0.9);
-    let (floor, top) = (0.18, 4.1);
-    let white = Paint::new(look::PLASTER, [226, 224, 216]).aged(0.3);
-    let long = x1 - x0;
-    let frame = Paint::new(look::JOINERY, [206, 206, 202]);
-    kit.block(vec3(x0 - 0.1, -0.4, z0 - 1.3), vec3(x1 + 0.1, floor, z1), Paint::new(look::FLOOR, [186, 182, 172]));
-    let front = Wall { from: vec2(x0, z0), to: vec2(x1, z0), low: floor, high: top, paint: white, shade: Shade { ground: Some(floor), eaves: Some(3.2) }, thick: 0.08 };
-    let glass = Opening::new(0.5 * long, long - 0.8, 0.05, 2.65, Fill::GlassDoor { frame, panes: (long / 1.4) as u8 });
-    kit.wall(&front, &[glass]);
-    let shade = Shade { ground: Some(0.0), eaves: None };
-    for (from, to) in [(vec2(x1, z0), vec2(x1, z1)), (vec2(x1, z1), vec2(x0, z1)), (vec2(x0, z1), vec2(x0, z0))] {
-        kit.wall(&Wall { from, to, low: 0.0, high: top, paint: white.aged(0.6), shade, thick: 0.1 }, &[]);
-    }
-    // The band runs around the front and sticks out over the entrance.
-    let colours = plan.pick(&[[[198, 28, 36], [22, 78, 160], [240, 196, 40]], [[26, 118, 70], [236, 120, 36], [240, 240, 236]], [[24, 70, 150], [240, 200, 50], [204, 40, 40]]]);
-    let reach = 1.2;
-    let (low, high) = (2.95, 3.95);
-    let tall = (high - low) / 3.0;
-    for (stripe, colour) in colours.into_iter().enumerate() {
-        let paint = Paint::new(look::PAINT, colour).with([120, 0, 0]);
-        let y = high - tall * (stripe + 1) as f32;
-        kit.block_shaded(vec3(x0 - 0.15, y, z0 - reach), vec3(x1 + 0.15, y + tall, z0), paint, [0.85, 0.95], stripe == 2);
-    }
-    kit.sign(vec3(0.0, 0.5 * (low + high), z0 - reach - 0.01), 3.7, 15, false);
-    if plan.chance(0.5 + 0.4 * lot.manner.tradition) {
-        // The council wants Balinese roofs, even here.
-        let walls = vec2(0.5 * long, 0.5 * (z1 - z0));
-        kit.hip(&Roof {
-            middle: vec2(0.0, 0.5 * (z0 + z1)),
-            half: walls + 0.5,
-            eaves: top,
-            rise: (walls.min_element() + 0.5) * 0.55,
-            cover: style.roof,
-            thick: 0.06,
-            under: Under::Soffit(walls, white),
-            board: white,
-            ridge: style.ridge,
-            crown: Some(Crown { paint: style.crown, finial: 0.75, horns: 0.6 }),
-        });
-    } else {
-        kit.flat([x0, z0, x1, z1], top, 0.35, Paint::new(look::CONCRETE, [150, 146, 138]), white);
-    }
-    if kit.sees(0.6) {
-        // A sign on a pole at the street, and a box with a cash machine.
-        let steel = Paint::new(look::PAINT, [170, 172, 174]).with([110, 0, 0]);
-        let x = -half + 0.8;
-        kit.tube(&[vec3(x, 0.0, 0.6), vec3(x, 5.6, 0.6)], &[0.09, 0.07], 8, steel);
-        kit.square_sign(vec3(x, 5.0, 0.6), 1.5, 8, true);
-        let box_paint = Paint::new(look::PAINT, [24, 48, 104]).with([110, 0, 0]);
-        kit.block(vec3(x1 - 1.6, floor, z0 - 1.15), vec3(x1 - 0.5, 2.35, z0 - 0.02), box_paint);
-        kit.square_sign(vec3(x1 - 1.05, 1.85, z0 - 1.16), 0.8, 0, false);
-    }
-    for one in 0..3 {
-        kit.at(vec3(x1, 0.4 + 0.9 * one as f32, z0 + 2.0), -std::f32::consts::FRAC_PI_2).cooler(Vec3::ZERO);
-    }
-    kit.hook(vec3(x1, top - 0.2, z0));
-    let mut green = dice.fork(6);
-    garden(kit, &mut green, [half - 0.7, 1.0, half - 0.5, z0 - 1.0], 2);
-}
-
 /// Rooms along open corridors, on two or three floors under a Balinese roof.
 pub fn guesthouse(kit: &mut Kit<'_>, lot: &Lot) {
     let dice = Dice::new(lot.seed);
@@ -757,7 +706,13 @@ pub fn guesthouse(kit: &mut Kit<'_>, lot: &Lot) {
     for level in 0..floors {
         let base = floor + story * level as f32;
         let top = base + story;
-        kit.level([x0, z0, x1, z0 + walk], base + 0.02, 0.5, style.floor);
+        kit.level([x0, z0, x1, z0 + walk], base + 0.03, 0.5, style.floor);
+        // Bulbs along the walkway.
+        let bulbs = (long / 8.0).ceil();
+        for bulb in 0..bulbs as usize {
+            let place = vec3(x0 + (bulb as f32 + 0.5) * long / bulbs, top - 0.35, z0 + 0.6 * walk);
+            kit.lamp(place, Lamp::WARM * 2.4, 7.0);
+        }
         let shade = Shade { ground: Some(base), eaves: Some(top) };
         let openings: Vec<Opening> = (0..rooms)
             .flat_map(|it| {
@@ -996,6 +951,10 @@ pub fn cafe(kit: &mut Kit<'_>, lot: &Lot) {
                 kit.tube(&[vec3(x, y + 0.13, z), vec3(x, eaves + 0.3, z)], &[0.006], 3, Paint::new(look::PAINT, [30, 30, 30]));
             }
         }
+    }
+    for x in [0.17, 0.5, 0.83] {
+        let bulbs = vec3(x0 + long * x, eaves - 0.6, z0 + 0.3 * deep);
+        kit.glows(Lamp { ends: 0.6, haze: 0.0, ..Lamp::new(bulbs, Lamp::WARM * 3.2, 7.0) });
     }
     kit.tables([x0 + 1.0, z0 + 1.0, x1 - 1.0, back - 4.2], floor, 6, &mut dice.fork(4));
     let half_roof = vec2(0.5 * long, 0.5 * deep) + 0.8;

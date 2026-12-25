@@ -658,8 +658,10 @@ impl Kit<'_> {
             let next = (side + 1) % 4;
             self.sheet([high[side], high[next]], [low[side], low[next]], cover, below);
             if self.sees(thick) {
-                let (a, b) = (low[side], low[next]);
-                self.upright(vec2(a.x, a.z), vec2(b.x, b.z), eaves - thick, eaves, [0.6, 0.85], cover.shaded(0.72));
+                // Its thick edge hangs before the thin one of the sheet.
+                let (a, b) = (vec2(low[side].x, low[side].z), vec2(low[next].x, low[next].z));
+                let before = crate::mesh::out_of(a, b) * 0.004;
+                self.upright(a + before, b + before, eaves - thick, eaves, [0.6, 0.85], cover.shaded(0.72));
             }
         }
     }

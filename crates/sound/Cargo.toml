@@ -1,0 +1,11 @@
+[package]
+name = "studio-sound"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+studio-assets.workspace = true
+kira.workspace = true
+rtrb.workspace = true

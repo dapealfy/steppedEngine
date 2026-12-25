@@ -118,6 +118,15 @@ impl Bench {
         over
     }
 
+    /// Ends a run before its time: the last minute so far, and the peak of memory.
+    pub fn finish(&mut self) {
+        if !self.frames.is_empty() {
+            self.print_minute();
+            self.frames.clear();
+        }
+        println!("peak memory {} MB", memory().peak / 1_000_000);
+    }
+
     fn print_minute(&self) {
         let mut intervals: Vec<f32> = self.frames.iter().filter_map(|f| f.interval).collect();
         intervals.sort_by(|a, b| b.total_cmp(a));
@@ -163,7 +172,8 @@ pub fn memory() -> Memory {
     debug_assert_eq!(status, 0, "a process may always ask about itself");
     Memory {
         now: usage.ri_phys_footprint,
-        peak: usage.ri_lifetime_max_phys_footprint,
+        // The system reads one after the other, while the other threads go on.
+        peak: usage.ri_lifetime_max_phys_footprint.max(usage.ri_phys_footprint),
     }
 }
 

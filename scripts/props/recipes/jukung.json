@@ -1,0 +1,20 @@
+{
+ "about": "A painted fishing boat with outriggers, 7 m long.",
+ "turn": -90,
+ "long": 7,
+ "water": 0.28,
+ "lid": [
+  0.12,
+  0.62
+ ],
+ "triangles": 16000,
+ "side": 2048,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4c2-c386-7b49-ae08-a7e850abc780",
+  "model": "01a2a4c4-2e37-773e-857c-23a0edd896f0",
+  "version": "v3.5-20261108",
+  "prompt": "One single traditional Balinese outrigger fishing boat, a jukung, 7 metres long, complete, without any water. A slender wooden dugout hull with an open top, narrow and deep, whose bow sweeps up into the painted head of a fantasy sea creature with an open mouth and round eyes, and whose stern rises into a curved fin. On both sides a long straight white bamboo float lies parallel to the hull, held by two arched wooden outrigger arms that reach across the hull. Painted by hand in white with blue, yellow and red stripes along the side, the paint faded, chipped and stained by salt, bare grey wood showing at the edges. Inside the hull two plank seats, a coil of rope and a small folded net. No sail, no mast. Realistic, weathered, photorealistic materials, crisp details.",
+  "negative": "water, waves, sea, sand, people, text, letters, numbers, logo, flag, sail, mast, stand, pedestal, toy, cartoon, low poly, blurry"
+ }
+}

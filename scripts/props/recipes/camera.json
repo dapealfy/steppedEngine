@@ -1,0 +1,36 @@
+{
+ "about": "A camera for film with its strap.",
+ "from": "Camera_01",
+ "wide": 0.214,
+ "triangles": 3500,
+ "side": 512,
+ "boxes": 0,
+ "wipe": [
+  [
+   "Camera_01_body_diff",
+   [
+    625,
+    572,
+    877,
+    682
+   ],
+   [
+    60,
+    540
+   ]
+  ],
+  [
+   "Camera_01_lens_body_diff",
+   [
+    15,
+    208,
+    367,
+    234
+   ],
+   [
+    15,
+    323
+   ]
+  ]
+ ]
+}

@@ -11,6 +11,7 @@ studio-assets.workspace = true
 studio-town.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+half.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]

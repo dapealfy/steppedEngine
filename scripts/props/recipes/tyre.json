@@ -1,0 +1,15 @@
+{
+ "about": "An old tractor tyre that stands upright, as it hangs on a pier. One looks through it from the front.",
+ "turn": -90,
+ "high": 1.0,
+ "triangles": 7000,
+ "side": 1024,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4d9-e792-73f6-98dc-f88f596c8b8d",
+  "model": "01a2a4dc-3ad3-714f-9103-729075ea1b3e",
+  "version": "v3.1-20260211",
+  "prompt": "One old truck tyre without a rim, standing upright on its tread, 100 cm across and 28 cm wide, hollow inside so that one can look through the hole in its middle and see the inner side of the rubber. Worn down tread with deep zigzag grooves, thick sidewalls with raised rings, black rubber turned grey and dusty, small cracks, scuffs, dried mud in the grooves and white salt stains, as it hangs on the side of a quay to protect boats. Realistic, photorealistic, crisp details.",
+  "negative": "text, letters, numbers, logo, brand, rim, wheel, hub, spokes, people, ground, floor, rope, chain, cartoon, low poly, blurry"
+ }
+}

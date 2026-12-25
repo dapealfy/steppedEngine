@@ -1,0 +1,42 @@
+{
+ "name": "lex",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm",
+   "file": "calm.wav",
+   "language": "en",
+   "text": "I used to have a driver, you know. And a man who carried my records. Lovely fellow. Now I've got a scooter with one brake, and honestly, I've never felt so alive.",
+   "say": "I used to have a driver, you know. And a man who carried my records. Lovely fellow. Now I've got a scooter with one brake, and honestly, I've never felt so alive.",
+   "how": "A British man in his late forties, worn-out, low, hoarse, ironic voice, unhurried, dry humour, charming",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 1475194931,
+   "seeds": [1475194931, 552239269, 3118715167, 3471106441, 1350595626, 663176380],
+   "played": 1.0,
+   "hertz": 103,
+   "tempo": 4.7,
+   "seconds": 12.1,
+   "sha256": "e83e11879dc682eadda8ca750a99664fcc839a38eeb05fe5008af029e51d8b82"
+  },
+  {
+   "mood": "upset",
+   "file": "upset.wav",
+   "language": "en",
+   "text": "Nobody panic! Nobody move! Where's the light? Who's standing on my cable?",
+   "say": "Nobody panic! Nobody move! Where's the light? Who's standing on my cable?",
+   "how": "shouting, alarmed, half laughing",
+   "of": "calm",
+   "closely": 2.6,
+   "steps": 9,
+   "seed": 3814829330,
+   "seeds": [225430590, 2053700776, 3814829330, 2489752964, 167905319, 2097494193],
+   "played": 1.0,
+   "hertz": 112,
+   "tempo": 5.1,
+   "seconds": 5.1,
+   "sha256": "187d4350324534c715ed8cb0e64af77800350b99e5788f0b598a117ffafa2c8b"
+  }
+ ]
+}

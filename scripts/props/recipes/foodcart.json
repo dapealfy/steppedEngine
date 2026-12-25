@@ -1,0 +1,15 @@
+{
+ "about": "A stall on wheels that sells food. Its long side is its front.",
+ "turn": -90,
+ "high": 2.05,
+ "triangles": 28000,
+ "side": 2048,
+ "boxes": 2,
+ "tripo": {
+  "task": "01a2a4c6-880f-74a4-9b80-bc370d906cab",
+  "model": "01a2a4c8-6a86-7f42-ac8f-3f3a59b27762",
+  "version": "v3.5-20261108",
+  "prompt": "One single Indonesian street food cart, a gerobak kaki lima that sells noodle soup, 1.9 metres long, 75 cm wide and 2 metres high. A wooden box body painted turquoise with yellow frames, faded and chipped, standing on two bicycle wheels with spokes and black tyres on the axle in the middle and on two short wooden legs at one end, two push handles of steel pipe at the other end. On top of the body, at one end, a glass display case with a thin aluminium frame, with stacked white bowls, yellow noodles and green vegetables inside, at the other end a counter of worn sheet steel with a large steel soup pot with its lid and a small gas burner. Four thin wooden posts carry a flat roof of corrugated metal, slightly rusty. Some plastic bottles of sauce, a ladle and a dish cloth hang on the side. Realistic, used every day, greasy, weathered, photorealistic, crisp details.",
+  "negative": "text, letters, writing, sign, numbers, logo, people, ground, floor, pedestal, umbrella, toy, cartoon, low poly, blurry"
+ }
+}

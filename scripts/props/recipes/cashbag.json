@@ -1,0 +1,15 @@
+{
+ "about": "A sports bag full of banknotes, half open.",
+ "turn": -90,
+ "wide": 0.5,
+ "triangles": 10000,
+ "side": 1024,
+ "boxes": 0,
+ "tripo": {
+  "task": "01a2a4c8-5ab2-74ca-9fe7-0f8c5fec10e4",
+  "model": "01a2a4c9-e387-7298-aa38-7670c2fdfe59",
+  "version": "v3.5-20261108",
+  "prompt": "One single small dark navy blue sports bag, 45 cm long, 25 cm wide and 25 cm high, standing on its flat bottom, its zipper open along the whole top so that one looks right into it. The top gapes half open, the soft nylon sides sag outwards. Inside it is filled to the brim with many bundles of banknotes, neat rectangular stacks of paper money, reddish and some blue, each held together by a plain white paper band, piled criss-cross, a few of them sticking out over the edge. Two short carrying handles of black webbing fall to both sides, black plastic buckles, a metal zipper with its slider at one end, sewn seams, creases in the cloth, a little worn. Realistic, photorealistic cloth and paper, crisp details.",
+  "negative": "text, letters, numbers, portrait, face, logo, label, brand, people, hands, ground, floor, pedestal, coins, closed bag, cartoon, low poly, blurry"
+ }
+}

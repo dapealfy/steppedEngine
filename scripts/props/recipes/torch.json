@@ -1,0 +1,11 @@
+{
+ "about": "A large torch with a handle.",
+ "from": "pastic_torch_6v",
+ "long": 0.224,
+ "triangles": 2000,
+ "side": 512,
+ "boxes": 0,
+ "without": [
+  "pastic_torch_6v_glass"
+ ]
+}

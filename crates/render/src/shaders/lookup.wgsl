@@ -198,6 +198,10 @@ fn room_beside_roads(p: vec2f) -> vec3f {
     let first = entry & 0xffffffu;
     for (var i = 0u; i < count; i++) {
         let piece = pieces[road_tiles[first + i]];
+        // Plants grow above tunnels as anywhere else.
+        if (piece.flags & TUNNEL) != 0u {
+            continue;
+        }
         let here = reach_of(piece, p, vec2u(FIRST, LAST));
         var beside = select(0.1, 2.0, pavement_of(piece.flags) != UNPAVED);
         if (piece.flags & RIVER) != 0u {
@@ -238,6 +242,9 @@ fn beside_road(p: vec2f) -> Beside {
     let first = entry & 0xffffffu;
     for (var i = 0u; i < count; i++) {
         let piece = pieces[road_tiles[first + i]];
+        if (piece.flags & TUNNEL) != 0u {
+            continue;
+        }
         let here = reach_of(piece, p, vec2u(FIRST, LAST));
         if here.w == 0.0 || here.x >= result.room {
             continue;
@@ -246,4 +253,42 @@ fn beside_road(p: vec2f) -> Beside {
         result = Beside(here.x, on / max(length(on), 1e-3), crown(piece, here.y), (piece.flags & RIVER) != 0u);
     }
     return result;
+}
+
+// From the crown of a tunnel's road to the top of its roof, how far beyond its
+// edges its walls stand, and how far before and after it the ground steps up
+// from the road to the ground above. Matches structures.rs.
+const TUNNEL_TOP = 6.0;
+const TUNNEL_WALL = 0.6;
+const TUNNEL_MOUTH = 4.0;
+
+// Whether a place lies inside a tunnel, from its road up to the top of its roof.
+// The ground has a hole there, which only matters at its mouths: there it steps
+// up from the road before them to the ground above, and the deck of the tunnel
+// covers the road.
+fn in_tunnel(p: vec3f) -> bool {
+    let across = i32(round(2.0 * frame.half_size / ROAD_TILE));
+    let cell = vec2i(floor((p.xz + frame.half_size) / ROAD_TILE));
+    if any(cell < vec2i(0)) || any(cell >= vec2i(across)) {
+        return false;
+    }
+    let entry = road_tiles[cell.y * across + cell.x];
+    let count = entry >> 24u;
+    let first = entry & 0xffffffu;
+    for (var i = 0u; i < count; i++) {
+        let piece = pieces[road_tiles[first + i]];
+        if (piece.flags & TUNNEL) == 0u {
+            continue;
+        }
+        let at = locate(piece, p.xz);
+        if at.x < -TUNNEL_MOUTH || at.x > piece.length + TUNNEL_MOUTH {
+            continue;
+        }
+        let along = clamp(at.x, 0.0, piece.length);
+        let road = crown(piece, along);
+        if abs(at.y) < half_at(piece, along) + TUNNEL_WALL && p.y > road - 0.02 && p.y < road + TUNNEL_TOP {
+            return true;
+        }
+    }
+    return false;
 }

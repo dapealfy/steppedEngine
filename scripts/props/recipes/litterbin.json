@@ -1,0 +1,15 @@
+{
+ "about": "A grey litter bin with a flap.",
+ "turn": -90,
+ "high": 0.95,
+ "triangles": 3000,
+ "side": 512,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4e0-3e97-77c1-9dc0-1820f56cb7e2",
+  "model": "01a2a4e2-2da8-7eca-a6e6-9521d46c03e2",
+  "version": "v3.1-20260211",
+  "prompt": "One realistic outdoor litter bin as it stands in front of a shop, 0.45 metres wide, 0.4 metres deep and 0.95 metres high: a sturdy rectangular dark grey steel body with rounded edges, a sloped lid with a wide swing flap opening on the front, a small round steel ashtray on top, four short feet, slightly scratched paint with a little dust near the ground and a plain yellow stripe around it. The edge of a black bin bag shows under the lid. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted"
+ }
+}

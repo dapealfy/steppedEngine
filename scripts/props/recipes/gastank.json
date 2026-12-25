@@ -1,0 +1,36 @@
+{
+ "about": "A small bottle of gas, green as those of three kilos are on the islands.",
+ "from": "small_lpg_tank",
+ "high": 0.42,
+ "triangles": 2500,
+ "side": 512,
+ "boxes": 1,
+ "dye": [
+  [
+   140,
+   28,
+   26
+  ],
+  [
+   92,
+   142,
+   62
+  ]
+ ],
+ "wipe": [
+  [
+   "small_lpg_tank_diff",
+   [
+    680,
+    810,
+    840,
+    965
+   ],
+   [
+    480,
+    651
+   ],
+   "turned"
+  ]
+ ]
+}

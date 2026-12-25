@@ -1,0 +1,24 @@
+{
+ "name": "operator",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Terima kasih telah menghubungi layanan kami. Untuk informasi, tekan satu. Untuk bantuan, tekan dua. Mohon tunggu sebentar.",
+   "say": "Terima kasih telah menghubungi layanan kami. Untuk informasi, tekan satu. Untuk bantuan, tekan dua. Mohon tunggu sebentar.",
+   "how": "A woman in her thirties, clear, bright, polite and neutral voice of a recorded telephone announcement, even pace",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 3493708302,
+   "seeds": [3493708302, 2805658264, 1043571490, 1228182452],
+   "played": 1.0,
+   "hertz": 214,
+   "tempo": 5.8,
+   "seconds": 7.3,
+   "sha256": "e9785c42de72f3bf47bf32237a5a4f1719f2c6f397db8a0c8e9bf959593eb720"
+  }
+ ]
+}

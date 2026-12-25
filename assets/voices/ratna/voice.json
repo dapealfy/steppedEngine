@@ -1,0 +1,42 @@
+{
+ "name": "ratna",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Saya tidak suka menunggu. Semua orang di kota ini tahu itu. Jadi tolong, jangan bohong. Katakan saja, pelan-pelan, di mana barang saya.",
+   "say": "Saya tidak suka menunggu. Semua orang di kota ini tahu itu. Jadi tolong, jangan bohong. Katakan saja, pelan-pelan, di mana barang saya.",
+   "how": "An Indonesian woman in her forties, low, dark, smooth, breathy voice, slow and very controlled, quietly dangerous",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 1666532193,
+   "seeds": [4200338139, 2371560013, 340947959, 1666532193],
+   "played": 0.86,
+   "hertz": 167,
+   "tempo": 5.5,
+   "seconds": 11.6,
+   "sha256": "48dcc7d1012c8443bb243f3fd206487303c2a2214df06b19ad7c2171e902a58d"
+  },
+  {
+   "mood": "calm",
+   "file": "calm.wav",
+   "language": "en",
+   "text": "I don't raise my voice. I never have to. People in this city know what happens when I wait too long. So take your time, and then tell me the truth.",
+   "say": "I don raise my voice. I never have to. People in dis city know what happens when I wait too long. So take your time, en den tell me de truth.",
+   "how": "speaking English with an Indonesian accent, low, calm, slow, quietly dangerous",
+   "of": "calm_id",
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 2907659348,
+   "seeds": [1128349048, 877006318, 2907659348, 3662179522, 1143798113, 858507767],
+   "played": 1.0,
+   "hertz": 166,
+   "tempo": 3.8,
+   "seconds": 11.5,
+   "sha256": "27f5ed6b0c48b277cb1e3fb687b627dbfa980b66ca15679e85ee80334f57a82d"
+  }
+ ]
+}

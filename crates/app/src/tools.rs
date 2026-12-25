@@ -489,7 +489,7 @@ impl Desk<'_> {
                     .target
                     .as_ref()
                     .map_or(Vec3::ZERO, |it| place(it, 0.0));
-                let lowest = navigate::lowest_eye(eye, heights);
+                let lowest = navigate::lowest_eye_among(eye, heights, studio.ground.network());
                 if eye.y < lowest {
                     note = Some(format!(
                         "The eye was underground, so it was raised to {lowest:.1}."

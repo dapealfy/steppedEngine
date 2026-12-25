@@ -20,7 +20,7 @@ enum Source {
     /// building can give it a colour of its own.
     Scan,
     Made(fn() -> Relief),
-    /// Drawn by scripts/make-signs.py, and kept as it is.
+    /// Drawn by scripts/make-signs.py or scripts/make-notes.py, and kept as it is.
     Picture,
 }
 
@@ -44,12 +44,20 @@ const SURFACES: [(&str, Source); RELIEFS] = [
     ("carved panel", Source::Made(panel)),
 ];
 
-/// Pages of signs, `signs-1` and so on, which come after all surfaces. The goods
-/// on the shelves of shops are the last layer.
+/// Pages of signs, `signs-1` and so on, which come after all surfaces, and after them those
+/// of the stores and of the banknotes. The goods on the shelves of shops are the last layer.
 const SIGN_PAGES: usize = 41;
+const STORES: [&str; 4] = ["stores/cicak", "stores/nyala", "stores/suluh", "stores/goods"];
+/// The banknotes, `notes-1` for a thousand rusos up to a hundred thousand: the front of each
+/// in the upper half of its page and the back in the lower one.
+pub const NOTE_PAGES: usize = 7;
+/// Which page of the signs the first of them is.
+pub const FIRST_NOTE: usize = SIGN_PAGES + STORES.len();
 
 fn layers() -> impl Iterator<Item = (String, Source)> {
-    let pages = (1..=SIGN_PAGES).map(|page| format!("signs-{page}")).chain(["shelves".into()]);
+    let notes = (1..=NOTE_PAGES).map(|page| format!("notes-{page}"));
+    let pages = (1..=SIGN_PAGES).map(|page| format!("signs-{page}"))
+        .chain(STORES.map(String::from)).chain(notes).chain(["shelves".into()]);
     SURFACES.map(|(name, source)| (name.to_string(), source)).into_iter().chain(pages.map(|it| (it, Source::Picture)))
 }
 
@@ -64,7 +72,7 @@ pub struct TownIndex {
 }
 
 /// How many layers there are, and how many of them have a relief. Those come first.
-pub const LAYERS: usize = RELIEFS + SIGN_PAGES + 1;
+pub const LAYERS: usize = RELIEFS + SIGN_PAGES + STORES.len() + NOTE_PAGES + 1;
 pub const RELIEFS: usize = 16;
 
 /// The pictures of a pack, for programs that cannot read it.
@@ -134,9 +142,9 @@ pub fn prepare(
         if let Some(folder) = look_at {
             let mut solid = colours.clone();
             solid.pixels.iter_mut().for_each(|it| it[3] = 255);
-            solid.write_for_viewing(&folder.join(format!("{name}.png")))?;
+            solid.write_for_viewing(&folder.join(format!("{}.png", name.replace('/', "-"))))?;
         }
-        let levels = colours.levels(Content::Colour);
+        let levels = if name.starts_with("notes-") { print_levels(colours) } else { colours.levels(Content::Colour) };
         count = levels.len() as u32;
         let blocks = levels.iter().flat_map(|level| compress(level, Format::Colour));
         pack.add(&blocks.collect::<Vec<u8>>())?;
@@ -154,6 +162,37 @@ pub fn prepare(
         levels: count,
         layers: layers().map(|it| it.0).collect(),
     })
+}
+
+/// A page of fine print with all its smaller versions. Lines that lie closer than the pixels
+/// of a smaller version would turn into stripes that are not there if four pixels were simply
+/// made one, and those flicker as soon as a note moves. So each pixel is weighed out of eight
+/// along each side, which takes such lines away and leaves the rest sharp.
+fn print_levels(image: Image) -> Vec<Image> {
+    const WEIGHTS: [f32; 8] = [-0.00887, -0.04194, 0.1165, 0.43431, 0.43431, 0.1165, -0.04194, -0.00887];
+    let mut levels = vec![image];
+    while let Some(last) = levels.last().filter(|last| last.width.max(last.height) > 1) {
+        let (wide, high) = (last.width as usize, last.height as usize);
+        let (width, height) = ((wide / 2).max(1), (high / 2).max(1));
+        let light: Vec<[f32; 3]> = last.pixels.iter().map(|it| [linear(it[0]), linear(it[1]), linear(it[2])]).collect();
+        // What lies around a place along one side, from three before it to four after it.
+        let weighed = |around: &dyn Fn(usize) -> [f32; 3], most: usize, middle: usize| {
+            let mut sum = [0.0_f32; 3];
+            for (step, weight) in WEIGHTS.iter().enumerate() {
+                let part = around((2 * middle + step).saturating_sub(3).min(most - 1));
+                (0..3).for_each(|it| sum[it] += weight * part[it]);
+            }
+            sum
+        };
+        let rows: Vec<[f32; 3]> = (0..width * high).map(|at| weighed(&|x| light[at / width * wide + x], wide, at % width)).collect();
+        let pixels = (0..width * height).map(|at| {
+            let [red, green, blue] = weighed(&|y| rows[y * width + at % width], high, at / width);
+            [srgb(red), srgb(green), srgb(blue), last.pixels[0][3]]
+        });
+        let next = Image { width: width as u32, height: height as u32, pixels: pixels.collect() };
+        levels.push(next);
+    }
+    levels
 }
 
 /// A scan whose average is a middle grey, with its height in alpha.
@@ -435,6 +474,26 @@ fn panel() -> Relief {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fine_lines_are_gone_from_the_smaller_versions_of_a_print() {
+        // Lines three pixels apart: halved, they would be stripes six pixels apart.
+        let stripe = |x: u32| if x.is_multiple_of(3) { [40, 40, 40, 128] } else { [230, 230, 230, 128] };
+        let image = Image { width: 96, height: 96, pixels: (0..96 * 96).map(|at| stripe(at % 96)).collect() };
+        let spread = |image: &Image| {
+            let row = &image.pixels[image.width as usize * 8..][8..image.width as usize - 8];
+            let (low, high) = row.iter().fold((255, 0), |(low, high), it| (low.min(it[0]), high.max(it[0])));
+            high - low
+        };
+        let plain = image.clone().levels(Content::Colour);
+        let print = print_levels(image);
+        assert_eq!(print.len(), plain.len());
+        assert!(print.iter().zip(&plain).all(|(a, b)| (a.width, a.height) == (b.width, b.height)));
+        assert!(spread(&plain[1]) > 45 && spread(&print[1]) < 25, "{} and {}", spread(&plain[1]), spread(&print[1]));
+        // What is even stays as it is, as light as before.
+        let even = print_levels(Image { width: 16, height: 16, pixels: vec![[180, 90, 20, 128]; 256] });
+        assert!(even.iter().all(|it| it.pixels.iter().all(|it| it[0].abs_diff(180) <= 1 && it[1].abs_diff(90) <= 1 && it[3] == 128)));
+    }
 
     #[test]
     fn carvings_have_depth_and_no_seam() {

@@ -280,6 +280,24 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             hand: building.seed.wrapping_mul(31) % 997,
         };
         level(land, &mut lot);
+        if matches!(building.kind, BuildingKind::Airport | BuildingKind::Statue | BuildingKind::Quarry) {
+            // The centre is graded. The lot corners may lie on a beach or a hillside.
+            lot.level = land.ground(building.place) + 0.05;
+            lot.low = lot.low.min(lot.level);
+        }
+        let paved = |it: &&Lot| it.kind == BuildingKind::Parking && it.distance(building.place) < 0.0;
+        if matches!(building.kind, BuildingKind::Rental | BuildingKind::PickUp)
+            && let Some(yard) = taken.lots.iter().find(paved)
+        {
+            // It stands on what a car park is paved with.
+            (lot.level, lot.street, lot.low) = (yard.level, yard.level, yard.low);
+        }
+        if building.kind == BuildingKind::Harbour {
+            // Its plan counts heights from the sea, on ground that was dug for it.
+            lot.level = land.sea.unwrap_or(0.0);
+            lot.street = lot.level + studio_core::harbour::TOP;
+            lot.low = lot.level - 2.0;
+        }
         if building.kind == BuildingKind::TollGate
             && let Some(near) = land.network.at(building.place)
         {
@@ -322,6 +340,18 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
     landmarks(scene, land, &sides, &mut taken);
     for side in &mut sides {
         front_row(scene, land, side, &mut taken);
+    }
+    // Use existing shop plots so stations don't displace their neighbours.
+    let mut stations: Vec<_> = taken.lots.iter().filter(|lot| lot.kind == BuildingKind::GasStation)
+        .map(Lot::middle).collect();
+    for lot in &mut taken.lots[scene.buildings.len()..] {
+        if lot.kind == BuildingKind::MiniMart && lot.width >= 14.0 && lot.depth >= 22.0
+            && lot.level - lot.street <= 0.42
+            && stations.iter().all(|at| at.distance(lot.middle()) > 450.0)
+        {
+            lot.kind = BuildingKind::GasStation;
+            stations.push(lot.middle());
+        }
     }
     // Then row after row behind them, all streets in turn, so that the rows from
     // opposite streets meet in the middle.
@@ -726,7 +756,7 @@ fn fitting(kind: BuildingKind, lot: &Lot) -> BuildingKind {
         Shophouses if fits(8.0, 11.0) => Shophouses,
         House if fits(9.0, 12.5) => House,
         Compound | Villa | Guesthouse | Office | MiniMart if fits(9.0, 12.5) => House,
-        Temple | Hall | TollGate | Billboard | Warung | Monument | Park | Field | Square => kind,
+        Temple | Hall | TollGate | Billboard | Warung | Monument | Park | Field | Square | Statue | Quarry => kind,
         Unfinished if fits(9.0, 12.5) => Unfinished,
         _ => Cottage,
     }
@@ -741,7 +771,7 @@ mod tests {
     pub(crate) fn town() -> (Scene, HeightField) {
         let mut scene = Scene::new(1024.0);
         let road = |id: u32, places: [(f32, f32); 2]| {
-            let points = places.map(|(x, z)| RoadPoint { place: vec2(x, z), height: 10.0, bridge: false });
+            let points = places.map(|(x, z)| RoadPoint { place: vec2(x, z), height: 10.0, bridge: false, tunnel: false });
             Road { id: Id(id), ..Road::new(RoadKind::Street, points.to_vec()) }
         };
         scene.roads = vec![

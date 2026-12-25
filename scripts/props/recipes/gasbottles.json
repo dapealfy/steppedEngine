@@ -1,0 +1,14 @@
+{
+ "about": "A cage with gas bottles for the kitchen.",
+ "turn": 0,
+ "high": 1.5,
+ "triangles": 14000,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4d2-735d-7a7e-8d54-de0d7f190af6",
+  "model": "01a2a4d5-d6e1-7ac3-ab85-e2007368fc17",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic outdoor rack with cooking gas bottles as it stands in front of a small shop in Indonesia, 1.6 metres wide, 0.6 metres deep, 1.5 metres high. A sturdy welded steel frame of square tubes with two levels and a wire mesh back, painted grey and a little rusty at the welds. On the lower level stand four small round bulging green steel gas cylinders of 3 kilograms with a collar and a brass valve on top. On the upper level stand three taller blue steel gas cylinders of 12 kilograms with a round collar and a brass valve. The paint is scratched and worn. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted, fire"
+ }
+}

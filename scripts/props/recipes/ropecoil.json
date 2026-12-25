@@ -1,0 +1,16 @@
+{
+ "about": "A coil of thick rope, and a piece that lies beside it, half sunk into the ground.",
+ "turn": -90,
+ "wide": 0.85,
+ "sink": 0.025,
+ "triangles": 9000,
+ "side": 1024,
+ "boxes": 0,
+ "tripo": {
+  "task": "01a2a4d6-634f-7dd7-9bf6-31e832a85659",
+  "model": "01a2a4d8-0b4d-7df2-92f0-d76ec0edc507",
+  "version": "v3.1-20260211",
+  "prompt": "One coil of thick mooring rope lying flat, as sailors leave it on a quay: a neat round coil of six to eight turns of hemp rope, 5 cm thick, laid on top of each other, 70 cm across and 28 cm high, with an open round middle and the loose end of the rope lying across the top and hanging down on one side. Three twisted strands are clearly visible, with frayed fibres. Pale brown, dirty grey and a little darker from wet and tar in places. Realistic, photorealistic, crisp details.",
+  "negative": "text, letters, logo, people, ground, floor, pedestal, bollard, hook, basket, cartoon, low poly, blurry"
+ }
+}

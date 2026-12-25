@@ -1,0 +1,15 @@
+{
+ "about": "A rack with bottles of engine oil, as it stands between fuel pumps.",
+ "turn": -90,
+ "high": 1.35,
+ "triangles": 8000,
+ "side": 1024,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a510-14d2-7900-9474-05d4e6ee8f68",
+  "model": "01a2a512-4a93-7127-a08a-a740c7aea181",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic small metal display rack with engine oil bottles as it stands between the pumps of a petrol station, 0.8 metres wide, 0.4 metres deep, 1.3 metres high. A straight rectangular frame of red painted steel with a closed back panel and four level shelves. On every shelf stand straight neat rows of one-litre plastic engine oil bottles with side handles and screw caps, sorted by colour: gold, red, blue, silver and black bottles, each a separate crisp three-dimensional object with a plain label in one colour. Four larger four-litre oil canisters on the lowest shelf. No text, no letters, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted, empty shelves, curved shelves, wheels"
+ }
+}

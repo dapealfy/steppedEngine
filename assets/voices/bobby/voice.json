@@ -1,0 +1,60 @@
+{
+ "name": "bobby",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Halo, halo, Bos! Apa kabar? Santai saja, sama saya semua beres. Kerja enak, gaji besar, besok langsung berangkat. Percaya sama Bobby, ya?",
+   "say": "Halo, halo, Bos! Apa kabar? Santai saja, sama saya semua beres. Kerja enak, gaji besar, besok langsung berangkat. Percaya sama Bobby, ya?",
+   "how": "An Indonesian man in his late forties, smooth-talking salesman, loud, jovial, smoky and slightly nasal voice, fast, always smiling",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 44,
+   "seeds": [41, 42, 43, 44, 45, 46],
+   "played": 0.86,
+   "hertz": 160,
+   "tempo": 5.1,
+   "seconds": 11.1,
+   "sha256": "ceef3e1dad535441c5f4b5caea01cad354ac6189f65df038f3f7212750eb4fda"
+  },
+  {
+   "mood": "calm",
+   "file": "calm.wav",
+   "language": "en",
+   "text": "Relax, my friend, relax! With me everything is easy. Good job, good money, nice hotel. You just sign here, and Bobby takes care of the rest. Okay?",
+   "say": "Relax, my fren, relax! Wit me everyting is easy. Good job, good money, nice hotel. You jus sign here, en Bobby takes care of de rest. Oke?",
+   "how": "speaking English with an Indonesian accent, a smooth salesman, warm, smiling, persuading, fast",
+   "of": "calm_id",
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 2130039719,
+   "seeds": [2130039719, 166912817, 2432414347, 3892085277],
+   "played": 1.0,
+   "hertz": 175,
+   "tempo": 5.4,
+   "seconds": 8.4,
+   "sha256": "8b0774f50b5f42c20ee6cbe968aef260df2d8197b4af80c67ae61f54a08acefe"
+  },
+  {
+   "mood": "upset",
+   "file": "upset.wav",
+   "language": "en",
+   "text": "How many times do I have to tell you? I am a busy man! Don't call me, don't come here, don't waste my time! Get out!",
+   "say": "How many times do I have to tell you? I am a busy man! Don't call me, don't come here, don't waste my time! Get out!",
+   "how": "annoyed, full of contempt, the smile is gone",
+   "of": "calm",
+   "closely": 2.6,
+   "steps": 9,
+   "seed": 338354732,
+   "seeds": [4196696832, 2367927190, 338354732, 1663947450, 4249437977, 2320398223],
+   "played": 1.0,
+   "hertz": 205,
+   "tempo": 4.5,
+   "seconds": 6.9,
+   "sha256": "d1e75387a843602ab30c618a30d359f97c21d9cb7c26adb88209bc09d33e7614"
+  }
+ ]
+}

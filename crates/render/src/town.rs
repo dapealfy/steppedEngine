@@ -8,16 +8,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{Vec2, Vec3, Vec4, vec4};
 use studio_assets::town::{LAYERS, RELIEFS, TownIndex};
 use studio_assets::{Format, Pack};
-use studio_core::{Building, Gpu, Network, Scene, Town};
+use studio_core::{Building, BuildingKind, Gpu, Lamp, Network, Scene, Town};
 use studio_town::mesh::look;
-use studio_town::{CableKind, Corner, Detail, Mesh, Plant, Settled};
+use studio_town::{CableKind, Corner, Detail, Lot, Mesh, Placed, Plant, Settled, merak};
 use wgpu::util::DeviceExt;
 
 use crate::World;
 use crate::frame::{CASCADES, Cascade, Volume};
+use crate::lamps::Shade;
 use crate::plants::{Targets, sunward};
 
 /// Up to these distances the finer levels of detail are used, in metres.
@@ -74,6 +75,10 @@ pub const SKINS: [[f32; 4]; look::COUNT] = [
     [-1.0, 1.0, 0.5, 0.0],   // lamp
     [-1.0, 1.0, 0.8, 0.0],   // leaf
     [-1.0, 1.0, 1.0, 0.0],   // inside
+    [-1.0, 2.4, 0.62, 0.0],  // copper
+    [-1.0, 1.0, 0.25, 0.0],  // lamp of a traffic light
+    [-1.0, 1.0, 0.18, 0.0],  // tube of light
+    [-1.0, 1.0, 0.16, 0.0],  // glazed tiles
 ];
 
 impl Skins {
@@ -184,8 +189,12 @@ struct Held {
     /// How many of its indices belong to things that throw shadows.
     casting: u32,
     count: u32,
+    /// After them come those of glass that one looks through.
+    panes: std::ops::Range<u32>,
     low: Vec3,
     high: Vec3,
+    /// What the library holds of it: see props.rs.
+    props: Vec<Placed>,
     /// The last frame that drew it.
     used: u64,
 }
@@ -226,6 +235,7 @@ struct Stage {
 pub struct Towns {
     scene: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
     cable: wgpu::RenderPipeline,
     pub skins: Skins,
     /// Where lots are. It is replaced when a town changes.
@@ -248,15 +258,16 @@ pub struct Towns {
 impl Towns {
     pub fn new(gpu: &Gpu, targets: &Targets<'_>) -> Self {
         let device = &gpu.device;
-        let source = concat!(
-            include_str!("shaders/frame.wgsl"),
-            include_str!("shaders/atmosphere.wgsl"),
-            include_str!("shaders/clouds.wgsl"),
-            include_str!("shaders/light.wgsl"),
-            include_str!("shaders/noise.wgsl"),
-            include_str!("shaders/surfaces.wgsl"),
-            include_str!("shaders/town.wgsl"),
-        );
+        let source = wgsl!(
+                "shaders/frame.wgsl",
+                "shaders/atmosphere.wgsl",
+                "shaders/clouds.wgsl",
+                "shaders/light.wgsl",
+                "shaders/noise.wgsl",
+                "shaders/surfaces.wgsl",
+                "shaders/rooms.wgsl",
+                "shaders/town.wgsl",
+            );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("town"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -319,9 +330,49 @@ impl Towns {
                 cache: None,
             })
         };
+        let glass = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("glass of shops"),
+            layout: Some(targets.late),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("town"),
+                compilation_options: Default::default(),
+                buffers: &corners,
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: targets.depth,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("shade_pane"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: targets.light,
+                    // It leaves the marks in the alpha of what lies behind it alone.
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING.color,
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let cable = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("cables"),
-            layout: Some(targets.scene),
+            // Drawn after the water, which may lie behind them.
+            layout: Some(targets.late),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("cable"),
@@ -334,15 +385,13 @@ impl Towns {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: targets.depth,
-                depth_write_enabled: Some(false),
+                // Later frames find a cable again by its depth (history.wgsl).
+                depth_write_enabled: Some(true),
                 depth_compare: Some(wgpu::CompareFunction::Greater),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: wgpu::MultisampleState {
-                count: targets.samples,
-                ..Default::default()
-            },
+            multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("shade_cable"),
@@ -359,6 +408,7 @@ impl Towns {
         Self {
             scene: solid(true),
             shadow: solid(false),
+            glass,
             cable,
             skins: Skins::plain(gpu),
             map: town_map(gpu, &Settled::default(), 1.0),
@@ -392,9 +442,42 @@ impl Towns {
         if Arc::ptr_eq(&self.shown.roads, roads) { &self.shown.settled.roads } else { roads }
     }
 
+    fn only(&self, kind: BuildingKind) -> Option<&Lot> {
+        self.shown.settled.lots.iter().find(|it| it.kind == kind)
+    }
+
+    /// Where the bank in the rice begins and ends that one can walk on, or zeros.
+    pub fn bank(&self) -> Vec4 {
+        self.only(BuildingKind::FieldBank).map_or(Vec4::ZERO, |lot| {
+            let end = lot.at(0.0, lot.depth);
+            vec4(lot.front.x, lot.front.y, end.x, end.y)
+        })
+    }
+
+    /// The middle of the tail above the doors of Merak.
+    pub fn tail(&self) -> Option<Vec3> {
+        self.only(BuildingKind::Merak).map(merak::tail_of)
+    }
+
+    /// What that and its kitchen shed on what is around them. See `merak::lights`.
+    pub fn lights_of_merak(&self, lit: f32, open: f32) -> Vec<Lamp> {
+        let all = self.only(BuildingKind::Merak).map(|lot| merak::lights(lot, lit, open));
+        all.into_iter().flatten().filter(|it| it.colour != Vec3::ZERO).collect()
+    }
+
+    /// Where the hinge of its kitchen door is on the plan.
+    pub fn hinge(&self) -> Option<Vec2> {
+        self.only(BuildingKind::Merak).map(merak::hinge_of)
+    }
+
     /// The plants in all gardens.
     pub fn gardens(&self) -> impl Iterator<Item = &Plant> {
         self.shown.settled.facts.iter().flat_map(|it| &it.plants)
+    }
+
+    /// Everything in the squares of this frame that the library holds.
+    pub fn props(&self) -> impl Iterator<Item = &Placed> {
+        self.chosen.iter().filter_map(|it| self.shown.held.get(it)).flat_map(|it| &it.props)
     }
 
     /// The hedges and trees on boulevards.
@@ -541,6 +624,12 @@ impl Towns {
         }
     }
 
+    /// What draws buildings into the scene, or into the maps of shadows, for
+    /// others that look like them.
+    pub fn pipeline(&self, shaded: bool) -> &wgpu::RenderPipeline {
+        if shaded { &self.scene } else { &self.shadow }
+    }
+
     /// Expects every group of the scene pass to be bound.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, seen: &Volume) {
         if self.chosen.is_empty() {
@@ -564,6 +653,30 @@ impl Towns {
         };
         let squares = &self.casting[index as usize];
         self.draw_squares(pass, squares, &seen, Some(index));
+    }
+
+    /// Draws what stands in the light of a lamp into the map of its shadows, as finely as the
+    /// camera sees it.
+    pub fn draw_lamp_shadow(&self, pass: &mut wgpu::RenderPass<'_>, shade: &Shade) {
+        if self.chosen.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.shadow);
+        self.draw_squares(pass, &self.casting[0], &|low, high| shade.touches(low, high), Some(0));
+    }
+
+    /// Glass that one looks through comes after what is solid behind it.
+    pub fn draw_panes(&self, pass: &mut wgpu::RenderPass<'_>, seen: &Volume) {
+        let shown = self.chosen.iter().filter_map(|key| self.shown.held.get(key));
+        let shown = shown.filter(|it| !it.panes.is_empty() && seen.touches(it.low, it.high));
+        for (index, held) in shown.enumerate() {
+            if index == 0 {
+                pass.set_pipeline(&self.glass);
+            }
+            pass.set_vertex_buffer(0, held.corners.slice(..));
+            pass.set_index_buffer(held.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(held.panes.clone(), 0, 0..1);
+        }
     }
 
     /// Cables are see-through at their edges, so they come after everything
@@ -660,12 +773,13 @@ impl Stage {
     }
 
     fn take(&mut self, gpu: &Gpu, key: Key, mesh: &Mesh, frame: u64) {
-        if mesh.is_empty() {
+        if mesh.is_empty() && mesh.props.is_empty() {
             self.empty.push(key);
             return;
         }
         let (low, high) = mesh.bounds();
-        let indices: Vec<u32> = mesh.indices.iter().chain(&mesh.small).copied().collect();
+        let indices: Vec<u32> = mesh.indices.iter().chain(&mesh.small).chain(&mesh.panes).copied().collect();
+        let count = (mesh.indices.len() + mesh.small.len()) as u32;
         let buffer = |label, contents: &[u8], usage| {
             gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
@@ -679,9 +793,11 @@ impl Stage {
                 corners: buffer("corners of a town", bytemuck::cast_slice(&mesh.corners), wgpu::BufferUsages::VERTEX),
                 indices: buffer("triangles of a town", bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
                 casting: mesh.indices.len() as u32,
-                count: indices.len() as u32,
+                count,
+                panes: count..indices.len() as u32,
                 low,
                 high,
+                props: mesh.props.clone(),
                 used: frame,
             },
         );
@@ -877,4 +993,19 @@ fn town_map(gpu: &Gpu, settled: &Settled, size: f32) -> wgpu::Texture {
         Default::default(),
         bytemuck::cast_slice(&texels),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use studio_core::signals::{PAUSE, YELLOW};
+
+    /// Whoever drives asks the clock what a light shows, and the shader draws it.
+    #[test]
+    fn lights_change_when_the_clock_says_so() {
+        let shader = include_str!("shaders/town.wgsl");
+        for (name, seconds) in [("YELLOW", YELLOW), ("PAUSE", PAUSE)] {
+            let line = format!("const SIGNAL_{name} = {seconds}.0;");
+            assert!(shader.contains(&line), "{line}");
+        }
+    }
 }

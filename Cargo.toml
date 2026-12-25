@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/assets", "crates/town", "crates/render", "crates/mcp", "crates/app"]
+members = ["crates/core", "crates/assets", "crates/town", "crates/render", "crates/mcp", "crates/play", "crates/sound", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,8 @@ studio-assets = { path = "crates/assets" }
 studio-town = { path = "crates/town" }
 studio-render = { path = "crates/render" }
 studio-mcp = { path = "crates/mcp" }
+studio-play = { path = "crates/play" }
+studio-sound = { path = "crates/sound" }
 
 # wgpu and winit are held at the versions egui-wgpu and egui-winit are built
 # against; move all four together or not at all.
@@ -33,16 +35,27 @@ tokio = { version = "1.54.2", features = ["rt", "net", "sync", "time", "io-util"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.23.1"
 rfd = { version = "0.18.0", default-features = false }
+# Physics for Play: the person, the car and what they touch. Single-threaded,
+# since the world around the player is small.
+rapier3d = { version = "0.36.1", default-features = false, features = ["dim3", "f32", "std"] }
+# Gamepads, for Play.
+gilrs = "0.11.2"
+# Sound in Play: kira mixes and keeps the loudspeakers going when another device
+# is plugged in, and rtrb hands samples to its thread without waiting.
+kira = { version = "0.12.6", default-features = false, features = ["cpal"] }
+rtrb = "0.4.1"
 
 bytemuck = { version = "1.25", features = ["derive"] }
 png = "0.18.1"
 zune-jpeg = "0.5.17"
 # Without its own way of loading files, which would bring a second image library.
-gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names", "extras", "KHR_materials_pbrSpecularGlossiness"] }
 meshopt = "0.7.0"
 half = "2.7.1"
 # Compresses textures on the processor; its GPU half would bring a second wgpu.
 block_compression = { version = "0.11.0", default-features = false, features = ["bc15", "bc7"] }
+# Reads recordings when the sounds are prepared. The app itself only reads the pack.
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "flac", "ogg", "vorbis"] }
 jpeg-encoder = "0.7.1"
 pollster = "1.0"
 libc = "0.2"

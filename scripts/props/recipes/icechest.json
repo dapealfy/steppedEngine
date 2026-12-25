@@ -1,0 +1,40 @@
+{
+ "about": "An ice cream chest without its lid and without what was in it: `ices` in room.rs fills it and closes it with panes that slide.",
+ "turn": -90,
+ "wide": 1.45,
+ "triangles": 10000,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4cf-ce4a-74d6-aafb-45add454f2b7",
+  "model": "01a2a4d2-fca9-721d-b4be-94ed94f1f19a",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic ice cream chest freezer from a convenience store, 1.5 metres long, 0.7 metres deep, 0.9 metres high, a straight box on small black feet. White enamelled steel body with rounded edges, a plain teal and yellow wave pattern along the front, a ventilation grille low on one side. The top is two curved sliding clear glass lids in a grey plastic frame, one of them pushed half open. Inside, wire baskets full of colourful wrapped ice cream bars, cones and small ice cream cups are clearly visible, sorted by colour, with a little frost on the inner walls. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted, opaque lid"
+ },
+ "cut": [
+  [
+   [
+    -2,
+    -2,
+    0.835
+   ],
+   [
+    2,
+    2,
+    3
+   ]
+  ],
+  [
+   [
+    -0.645,
+    -0.37,
+    0.12
+   ],
+   [
+    0.655,
+    0.283,
+    0.9
+   ]
+  ]
+ ]
+}

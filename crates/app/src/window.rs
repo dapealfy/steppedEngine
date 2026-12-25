@@ -10,12 +10,13 @@ use glam::uvec2;
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use studio_core::{Gpu, Scene};
 use studio_mcp::{App, Call, Reply, Server, oneshot};
+use studio_play::story::Part;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::WindowEvent;
+use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::platform::macos::WindowExtMacOS;
-use winit::window::{Theme, Window, WindowId};
+use winit::window::{CursorGrabMode, Theme, Window, WindowId};
 
 use crate::cli::Flight;
 use crate::files::{self, Answer, FileAction, Files, Next, Question};
@@ -41,7 +42,7 @@ enum Message {
     Call(Box<Call>, oneshot::Sender<Reply>),
 }
 
-pub fn run(project: Option<PathBuf>, flight: Option<Flight>) -> Result<(), Box<dyn Error>> {
+pub fn run(project: Option<PathBuf>, flight: Option<Flight>, play: bool, story: Option<String>) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::with_user_event().build()?;
     let (files, scene, message) = match &flight {
         // A measurement shows what it is told to, and leaves no traces.
@@ -67,6 +68,8 @@ pub fn run(project: Option<PathBuf>, flight: Option<Flight>) -> Result<(), Box<d
         control: None,
         asking: false,
         bench: flight.as_ref().map(|flight| Bench::new(flight.length)),
+        play: play || flight.as_ref().is_some_and(|it| !it.drive.is_empty()),
+        story: story.as_deref().and_then(Part::named),
         flight,
         failure: None,
     };
@@ -86,6 +89,10 @@ struct Shell {
     /// Whether the user has a question to answer.
     asking: bool,
     bench: Option<Bench>,
+    /// Play as soon as the window is open.
+    play: bool,
+    /// Play the story from this part on.
+    story: Option<Part>,
     flight: Option<Flight>,
     failure: Option<Box<dyn Error>>,
 }
@@ -129,6 +136,29 @@ impl ApplicationHandler<Message> for Shell {
         });
         if self.bench.is_none() {
             self.start_server();
+        }
+        if std::mem::take(&mut self.play) {
+            let drive = self.flight.as_ref().map(|it| it.drive.clone()).unwrap_or_default();
+            let Some(main) = &mut self.main else { return };
+            if let Err(problem) = main.studio.start_play(&self.gpu, &drive, false) {
+                if drive.is_empty() {
+                    main.studio.tell(problem);
+                } else {
+                    return self.fail(event_loop, problem.into());
+                }
+            }
+        }
+        if let (Some(part), Some(main)) = (self.story.take(), &mut self.main)
+            && let Err(problem) = main.studio.start_story(&self.gpu, part)
+        {
+            main.studio.tell(problem);
+        }
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        // Raw motion, which goes on while the pointer is caught for Play.
+        if let (Some(main), DeviceEvent::MouseMotion { delta }) = (&mut self.main, event) {
+            main.studio.mouse_moved(glam::vec2(delta.0 as f32, delta.1 as f32));
         }
     }
 
@@ -176,6 +206,10 @@ impl ApplicationHandler<Message> for Shell {
         match event {
             WindowEvent::CloseRequested => self.act(event_loop, FileAction::Quit),
             WindowEvent::Occluded(false) => main.wake(),
+            // Another app gets the pointer back while it is in front.
+            WindowEvent::Focused(focused) if main.studio.playing.is_some() => {
+                catch_pointer(&main.window, focused && main.studio.wants_pointer_lock());
+            }
             WindowEvent::Resized(size) => {
                 main.resize(&self.gpu, size);
                 // Draw at once, or the old picture is stretched to the new size.
@@ -368,7 +402,10 @@ impl Shell {
                     self.act(event_loop, action);
                 }
                 if let (Some(bench), Some(main)) = (&mut self.bench, &mut self.main) {
-                    main.studio.tour(bench.seconds());
+                    let driving = main.studio.playing.is_some();
+                    if !driving {
+                        main.studio.tour(bench.seconds());
+                    }
                     main.wake();
                     let (window, scene) = (&main.config, main.studio.view.drawn);
                     let setting = || {
@@ -377,7 +414,12 @@ impl Shell {
                             window.width, window.height, scene.x, scene.y
                         )
                     };
-                    if bench.add(frame, setting) {
+                    let report = main.studio.playing.as_ref().and_then(|it| it.arrived());
+                    if bench.add(frame, setting) || report.is_some() {
+                        if let Some(report) = report {
+                            bench.finish();
+                            println!("{report}");
+                        }
                         event_loop.exit();
                     }
                 }
@@ -416,6 +458,8 @@ impl MainWindow {
         surface.configure(&gpu.device, &config);
 
         let mut studio = Studio::new(gpu, FORMAT, scene);
+        // Nobody listens to a measurement.
+        studio.loud = flight.is_none_or(|it| !it.drive.is_empty());
         studio.load_library(gpu);
         if let Some(flight) = flight {
             studio.view.resolution = flight.resolution;
@@ -507,6 +551,9 @@ impl MainWindow {
         let target = texture.texture.create_view(&Default::default());
         let size = uvec2(self.config.width, self.config.height);
         let output = self.studio.frame(gpu, input, &target, size, interval);
+        if let Some(catch) = output.catch {
+            catch_pointer(&self.window, catch);
+        }
         self.window.pre_present_notify();
         gpu.queue.present(texture);
         self.input
@@ -522,6 +569,17 @@ impl MainWindow {
         }
         Ok(Some((output.cost, output.files)))
     }
+}
+
+/// Catches the pointer for Play, so that the mouse turns the view without
+/// leaving the window, or lets it go again.
+fn catch_pointer(window: &Window, catch: bool) {
+    let mode = if catch { CursorGrabMode::Locked } else { CursorGrabMode::None };
+    // Where it can't be locked, it can at least be kept in the window.
+    if window.set_cursor_grab(mode).is_err() && catch {
+        let _ = window.set_cursor_grab(CursorGrabMode::Confined);
+    }
+    window.set_cursor_visible(!catch);
 }
 
 #[cfg(test)]

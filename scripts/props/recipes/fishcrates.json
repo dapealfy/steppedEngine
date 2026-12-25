@@ -1,0 +1,15 @@
+{
+ "about": "Two stacks of crates, the upper ones full of fish on ice.",
+ "turn": -90,
+ "high": 1.05,
+ "triangles": 14000,
+ "side": 1024,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4cb-66c8-71ab-82a6-7fed263c154f",
+  "model": "01a2a4cd-c6c1-7016-aca6-e9a0bbb23fc9",
+  "version": "v3.5-20261108",
+  "prompt": "One pile of fish crates from a fishing port, 1.4 metres wide, 80 cm deep and 90 cm high. Seven rectangular plastic crates with slotted sides and hand holes, each 60 cm long, 40 cm wide and 25 cm high, most of them faded blue, one orange and one white, stacked two and three high beside each other, a little askew. The two crates on top are open and filled with fresh silver fish, mackerel and small tuna, lying on crushed ice. The plastic is scratched, stained and bleached by the sun, wet at the edges, with some fish scales on it. Realistic, used every day, photorealistic, crisp details.",
+  "negative": "text, letters, numbers, logo, people, ground, floor, pallet, pedestal, wood, cartoon, low poly, blurry"
+ }
+}

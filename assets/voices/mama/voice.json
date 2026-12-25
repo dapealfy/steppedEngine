@@ -1,0 +1,24 @@
+{
+ "name": "mama",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Ibu di rumah saja, Nak. Tadi sore hujan, sekarang sudah reda. Ibu masak sayur, masih ada di dapur. Kapan kamu pulang? Ibu kangen.",
+   "say": "Ibu di rumah saja, Nak. Tadi sore hujan, sekarang sudah reda. Ibu masak sayur, masih ada di dapur. Kapan kamu pulang? Ibu kangen.",
+   "how": "An old Indonesian mother, sixty-five years old, thin, soft, slightly shaky and frail voice, gentle, tender, sleepy",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 2796377554,
+   "seeds": [2796377554, 3517605188, 1218655486, 1067713640],
+   "played": 1.0,
+   "hertz": 193,
+   "tempo": 6.9,
+   "seconds": 10.5,
+   "sha256": "29aa6e715a0ddb2e1e9ceef3b974b869c087f13e3162aa8961f01546385149f0"
+  }
+ ]
+}

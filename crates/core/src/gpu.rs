@@ -1,6 +1,7 @@
 use std::error::Error;
 
-/// The graphics device that everything shares.
+/// The graphics device that everything shares. A copy of it stands for the same one.
+#[derive(Clone)]
 pub struct Gpu {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
@@ -29,7 +30,7 @@ impl Gpu {
             max_storage_buffers_per_shader_stage: most.max_storage_buffers_per_shader_stage.min(12),
             max_sampled_textures_per_shader_stage: most
                 .max_sampled_textures_per_shader_stage
-                .min(24),
+                .min(30),
             ..Default::default()
         };
         let (device, queue) =

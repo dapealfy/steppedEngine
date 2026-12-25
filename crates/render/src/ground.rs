@@ -9,6 +9,7 @@ use studio_core::{Gpu, HeightField, Terrain};
 use wgpu::util::DeviceExt;
 
 use crate::frame::Volume;
+use crate::kinds::{DEEP, FIELDS, Kinds, ROADS};
 use crate::materials::Splat;
 use crate::roads::Lists;
 use crate::surfaces::Surfaces;
@@ -29,6 +30,9 @@ pub fn finest_reach(half_height: f32) -> f32 {
     FINEST_REACH * (NORMAL / half_height).max(1.0)
 }
 const QUARTER: u32 = 1 << 18;
+/// What there may be on patches that have a pipeline of their own. All others are
+/// drawn with one that knows everything.
+const SIMPLE: [u8; 4] = [0, ROADS, FIELDS, DEEP];
 
 /// Matches `Patch` in ground.wgsl.
 #[repr(C)]
@@ -44,6 +48,11 @@ struct Patch {
 pub struct Selection {
     whole: Vec<Patch>,
     quarters: Vec<Patch>,
+    /// The same where the ground may have holes, at the mouths of tunnels.
+    holed: Vec<Patch>,
+    holed_quarters: Vec<Patch>,
+    /// The same where some kinds of ground can't be, for each of [`SIMPLE`].
+    simple: [(Vec<Patch>, Vec<Patch>); SIMPLE.len()],
     walls: Vec<Patch>,
     /// Boxes around the patches, as their centre and half their size.
     boxes: Vec<(Vec3, Vec3)>,
@@ -62,6 +71,59 @@ impl Selection {
         };
         selection.visit(&search, field.coarsest(), 0, 0);
         selection
+    }
+
+    /// Sets apart the patches that overlap any of `holes`, boxes seen from above
+    /// as their lowest and highest corners. Those are drawn with holes in them.
+    pub fn open(&mut self, holes: &[(Vec2, Vec2)]) {
+        if holes.is_empty() {
+            return;
+        }
+        let overlaps = |patch: &Patch| {
+            let count = if patch.bits & QUARTER != 0 { QUADS / 2 } else { QUADS };
+            let (low, high) = (patch.origin, patch.origin + patch.quad * count as f32);
+            let apart = |(a, b): &(Vec2, Vec2)| low.cmpge(*b).any() || high.cmple(*a).any();
+            !holes.iter().all(apart)
+        };
+        let (holed, kept) = self.whole.drain(..).partition(overlaps);
+        (self.holed, self.whole) = (holed, kept);
+        let (holed, kept) = self.quarters.drain(..).partition(overlaps);
+        (self.holed_quarters, self.quarters) = (holed, kept);
+    }
+
+    /// Sets apart the patches that a simpler pipeline can draw. Where only a part
+    /// of a patch is simple, its quarters go their own ways.
+    pub fn simplify(&mut self, kinds: &Kinds, field: &HeightField) {
+        let simple = |kind: u8| SIMPLE.iter().position(|it| *it == kind);
+        let of = |patch: &Patch| simple(kinds.at(field, (patch.bits & 255) as usize, patch.origin));
+        for patch in std::mem::take(&mut self.whole) {
+            let half = patch.quad * (QUADS / 2) as f32;
+            let quarters = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE].map(|corner| Patch {
+                origin: patch.origin + corner * half,
+                bits: patch.bits | QUARTER,
+                ..patch
+            });
+            let found = quarters.each_ref().map(of);
+            if found.iter().all(|it| *it == found[0]) {
+                match found[0] {
+                    Some(kind) => self.simple[kind].0.push(patch),
+                    None => self.whole.push(patch),
+                }
+                continue;
+            }
+            for (quarter, kind) in quarters.into_iter().zip(found) {
+                match kind {
+                    Some(kind) => self.simple[kind].1.push(quarter),
+                    None => self.quarters.push(quarter),
+                }
+            }
+        }
+        for patch in std::mem::take(&mut self.quarters) {
+            match of(&patch) {
+                Some(kind) => self.simple[kind].1.push(patch),
+                None => self.quarters.push(patch),
+            }
+        }
     }
 
     /// The nearest and furthest distance ahead of the camera.
@@ -164,6 +226,9 @@ impl Search<'_> {
 pub struct Batch {
     whole: Range<u32>,
     quarters: Range<u32>,
+    holed: Range<u32>,
+    holed_quarters: Range<u32>,
+    simple: [(Range<u32>, Range<u32>); SIMPLE.len()],
     walls: Range<u32>,
 }
 
@@ -184,6 +249,16 @@ pub struct Ground {
     surface_sampler: wgpu::Sampler,
     surfaces: Surfaces,
     ground: wgpu::RenderPipeline,
+    /// For patches with holes at the mouths of tunnels.
+    holed: wgpu::RenderPipeline,
+    simple: [wgpu::RenderPipeline; SIMPLE.len()],
+    /// Gives all of these their colour, and the layout of what it needs for that.
+    colours: wgpu::RenderPipeline,
+    bare: wgpu::BindGroupLayout,
+    tile_colour: wgpu::RenderPipeline,
+    tile_height: wgpu::RenderPipeline,
+    /// The land from above, for reflections.
+    land: wgpu::RenderPipeline,
     wall: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     indices: wgpu::Buffer,
@@ -270,26 +345,30 @@ impl Ground {
                 ),
             ],
         });
-        let source = concat!(
-            include_str!("shaders/frame.wgsl"),
-            include_str!("shaders/atmosphere.wgsl"),
-            include_str!("shaders/clouds.wgsl"),
-            include_str!("shaders/light.wgsl"),
-            include_str!("shaders/noise.wgsl"),
-            include_str!("../../core/src/terrain/pieces.wgsl"),
-            include_str!("shaders/surfaces.wgsl"),
-            include_str!("shaders/lookup.wgsl"),
-            include_str!("shaders/roads.wgsl"),
-            include_str!("shaders/falls.wgsl"),
-            include_str!("shaders/lots.wgsl"),
-            include_str!("shaders/paddies.wgsl"),
-            include_str!("shaders/ground.wgsl"),
-        );
+        let source = wgsl!(
+                "shaders/frame.wgsl",
+                "shaders/atmosphere.wgsl",
+                "shaders/clouds.wgsl",
+                "shaders/light.wgsl",
+                "shaders/noise.wgsl",
+                "../../core/src/terrain/pieces.wgsl",
+                "shaders/surfaces.wgsl",
+                "shaders/lookup.wgsl",
+                "shaders/roads.wgsl",
+                "shaders/spray.wgsl",
+                "shaders/lots.wgsl",
+                "shaders/paddies.wgsl",
+                "shaders/ground.wgsl",
+                "shaders/bare.wgsl",
+            );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ground"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let pipeline = |vertex: &str, shaded: bool, cull_mode| {
+        let of_kind = |kind: u8, vertex: &str, shaded: bool, cull_mode, fragment: &str, format| {
+            let has = |it| if kind & it == 0 { 0.0 } else { 1.0 };
+            let constants = [("ROADS", has(ROADS)), ("FIELDS", has(FIELDS))];
+            let bake = vertex == "tile_vertex";
             // The same groups as everything else in the same pass, even those that are
             // not used. With gaps, wgpu 30 mixes up the textures on Metal.
             let third = if shaded { light } else { nothing };
@@ -318,7 +397,7 @@ impl Ground {
                     cull_mode,
                     ..Default::default()
                 },
-                depth_stencil: Some(wgpu::DepthStencilState {
+                depth_stencil: (!bake).then_some(wgpu::DepthStencilState {
                     format: depth,
                     depth_write_enabled: Some(true),
                     // The camera's depth is reversed, a shadow map's is not.
@@ -339,23 +418,79 @@ impl Ground {
                     },
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: if shaded { samples } else { 1 },
+                    count: if shaded && !bake { samples } else { 1 },
                     ..Default::default()
                 },
                 fragment: shaded.then_some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some("shade"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(target.into())],
+                    entry_point: Some(fragment),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState::from(format))],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
+        let pipeline = |vertex: &str, shaded, cull_mode, fragment: &str, format| {
+            of_kind(ROADS | FIELDS, vertex, shaded, cull_mode, fragment, format)
+        };
+        let bare = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ground without its colour"),
+            entries: &[
+                for_shading(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                texture_entry(8, wgpu::ShaderStages::FRAGMENT, true),
+                texture_entry(9, wgpu::ShaderStages::FRAGMENT, true),
+                texture_entry(20, wgpu::ShaderStages::FRAGMENT, false),
+                for_shading(
+                    21,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: true,
+                    },
+                ),
+            ],
+        });
+        let everywhere = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("colour of the ground"),
+            bind_group_layouts: &[Some(frame), Some(&layout), Some(light), Some(&bare)],
+            immediate_size: 0,
+        });
+        let colours = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("colour of the ground"),
+            layout: Some(&everywhere),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("everywhere"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("colour_ground"),
+                compilation_options: Default::default(),
+                targets: &[Some(target.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         Self {
-            ground: pipeline("ground", true, Some(wgpu::Face::Back)),
-            wall: pipeline("wall", true, None),
-            shadow: pipeline("ground_shadow", false, None),
+            colours,
+            bare,
+            simple: SIMPLE.map(|kind| of_kind(kind, "ground", true, Some(wgpu::Face::Back), "leave_bare", target)),
+            ground: pipeline("ground", true, Some(wgpu::Face::Back), "leave_bare", target),
+            holed: pipeline("ground", true, Some(wgpu::Face::Back), "shade_holed", target),
+            tile_colour: pipeline("tile_vertex", true, None, "tile_colour", wgpu::TextureFormat::Rgba8UnormSrgb),
+            tile_height: pipeline("tile_vertex", true, None, "tile_height", wgpu::TextureFormat::R32Float),
+            land: pipeline("tile_vertex", true, None, "land_above", crate::land::LandMap::format()),
+            wall: pipeline("wall", true, None, "shade", target),
+            shadow: pipeline("ground_shadow", false, None, "shade", target),
             indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("patch indices"),
                 contents: bytemuck::cast_slice(&patch_indices()),
@@ -512,6 +647,9 @@ impl Ground {
                 Batch {
                     whole: append(&view.whole),
                     quarters: append(&view.quarters),
+                    holed: append(&view.holed),
+                    holed_quarters: append(&view.holed_quarters),
+                    simple: view.simple.each_ref().map(|(whole, quarters)| (append(whole), append(quarters))),
                     walls: append(&view.walls),
                 }
             })
@@ -524,29 +662,135 @@ impl Ground {
         batches
     }
 
+    /// North-to-south colour texels, then terrace offsets on the height grid.
+    pub fn bake_tile(
+        &self, gpu: &Gpu, groups: [&wgpu::BindGroup; 3], origin: Vec2, width: f32, cells: u32,
+    ) -> (Vec<u8>, Vec<u8>) {
+        let spacing = width / cells as f32;
+        let render = |pipeline: &wgpu::RenderPipeline, format, side, border| {
+            let patch = Patch {
+                origin: origin - Vec2::splat(border * 0.5),
+                quad: width + border,
+                bits: 0,
+            };
+            let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("export grid"), contents: bytemuck::bytes_of(&patch),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("export tile"),
+                size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+                format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = target.create_view(&Default::default());
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_bind_group(0, groups[0], &[]);
+            pass.set_bind_group(1, &self.maps.as_ref().expect("a completed frame").group, &[]);
+            pass.set_bind_group(2, groups[1], &[]);
+            pass.set_bind_group(3, groups[2], &[]);
+            pass.draw(0..3, 0..1);
+            drop(pass);
+            gpu.queue.submit([encoder.finish()]);
+            studio_core::read_texture(gpu, &target)
+        };
+        // Half a sample of padding places the outer pixel centres on shared edges.
+        (render(&self.tile_colour, wgpu::TextureFormat::Rgba8UnormSrgb, 2048, 0.0),
+         render(&self.tile_height, wgpu::TextureFormat::R32Float, cells + 1, spacing))
+    }
+
+    /// The whole world of a size from above, with how high it reaches. `groups`
+    /// are the frame, the light and the plants.
+    pub fn draw_land(&self, gpu: &Gpu, pass: &mut wgpu::RenderPass<'_>, groups: [&wgpu::BindGroup; 3], size: f32) {
+        let whole = Patch { origin: Vec2::splat(-0.5 * size), quad: size, bits: 0 };
+        let corners = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("land from above"),
+            contents: bytemuck::bytes_of(&whole),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        pass.set_pipeline(&self.land);
+        pass.set_vertex_buffer(0, corners.slice(..));
+        pass.set_bind_group(0, groups[0], &[]);
+        pass.set_bind_group(1, self.maps.as_ref().map(|it| &it.group), &[]);
+        pass.set_bind_group(2, groups[1], &[]);
+        pass.set_bind_group(3, groups[2], &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// The maps of the terrain, for other passes.
+    pub fn group(&self) -> Option<&wgpu::BindGroup> {
+        self.maps.as_ref().map(|it| &it.group)
+    }
+
     /// Draws the terrain and the walls around it. Expects the frame and the
-    /// light to be bound, and leaves the maps of the ground bound.
+    /// light to be bound, and leaves the maps of the ground bound. Most of it has
+    /// no colour yet, which [`Ground::colour`] adds: so flat a triangle is often
+    /// smaller than a pixel, and then each of them would be shaded there.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
         pass.set_pipeline(&self.ground);
-        self.draw_patches(pass, batch);
+        self.draw_patches(pass, &batch.whole, &batch.quarters);
+        for (pipeline, (whole, quarters)) in self.simple.iter().zip(&batch.simple) {
+            pass.set_pipeline(pipeline);
+            self.draw_patches(pass, whole, quarters);
+        }
+        if !(batch.holed.is_empty() && batch.holed_quarters.is_empty()) {
+            pass.set_pipeline(&self.holed);
+            self.draw_patches(pass, &batch.holed, &batch.holed_quarters);
+        }
         pass.set_pipeline(&self.wall);
         pass.draw(0..QUADS * 6, batch.walls.clone());
+    }
+
+    /// Colours all pixels that show the ground. `bare` is the picture that [`Ground::draw`] and
+    /// everything else solid is in, and `depth` how far away that is. Of the plants it needs
+    /// their sampler, and the maps of trees and of fields. Expects the frame and the light to
+    /// be bound.
+    pub fn colour(
+        &self,
+        gpu: &Gpu,
+        pass: &mut wgpu::RenderPass<'_>,
+        [bare, depth]: [&wgpu::TextureView; 2],
+        (sampler, [cover, fields]): (&wgpu::Sampler, [&wgpu::Texture; 2]),
+    ) {
+        use wgpu::BindingResource::{Sampler, TextureView};
+        let [cover, fields] = [cover, fields].map(|it| it.create_view(&Default::default()));
+        let resources = [(7, Sampler(sampler)), (8, TextureView(&cover)), (9, TextureView(&fields)), (20, TextureView(bare)), (21, TextureView(depth))];
+        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ground without its colour"),
+            layout: &self.bare,
+            entries: &resources.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }),
+        });
+        pass.set_pipeline(&self.colours);
+        pass.set_bind_group(1, self.maps.as_ref().map(|it| &it.group), &[]);
+        pass.set_bind_group(3, &group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     /// Draws the terrain into a shadow map. Expects the other groups to be bound.
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
         pass.set_pipeline(&self.shadow);
-        self.draw_patches(pass, batch);
+        self.draw_patches(pass, &batch.whole, &batch.quarters);
+        self.draw_patches(pass, &batch.holed, &batch.holed_quarters);
     }
 
-    fn draw_patches(&self, pass: &mut wgpu::RenderPass<'_>, batch: &Batch) {
+    fn draw_patches(&self, pass: &mut wgpu::RenderPass<'_>, whole: &Range<u32>, quarters: &Range<u32>) {
         let maps = self.maps.as_ref().map(|it| &it.group);
         pass.set_bind_group(1, maps, &[]);
         pass.set_vertex_buffer(0, self.patches.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
         let all = QUADS * QUADS * 6;
-        pass.draw_indexed(0..all, 0, batch.whole.clone());
-        pass.draw_indexed(0..all / 4, 0, batch.quarters.clone());
+        pass.draw_indexed(0..all, 0, whole.clone());
+        pass.draw_indexed(0..all / 4, 0, quarters.clone());
     }
 }
 

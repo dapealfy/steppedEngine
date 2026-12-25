@@ -1,0 +1,49 @@
+{
+ "about": "A television from the seventies in a case of wood.",
+ "from": "Television_01",
+ "wide": 0.6,
+ "triangles": 1800,
+ "side": 1024,
+ "boxes": 1,
+ "wipe": [
+  [
+   "Television_01_diff",
+   [
+    380,
+    709,
+    478,
+    733
+   ],
+   [
+    380,
+    976
+   ]
+  ],
+  [
+   "Television_01_diff",
+   [
+    514,
+    748,
+    538,
+    850
+   ],
+   [
+    600,
+    745
+   ]
+  ],
+  [
+   "Television_01_diff",
+   [
+    848,
+    46,
+    885,
+    122
+   ],
+   [
+    796,
+    46
+   ]
+  ]
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "about": "A cast iron bollard, black and rusty.",
+ "turn": -90,
+ "wide": 0.55,
+ "triangles": 4000,
+ "side": 1024,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4d6-66a4-7edd-bc40-16a0e13014bc",
+  "model": "01a2a4d8-3901-7569-a0b3-d5114be80353",
+  "version": "v3.1-20260211",
+  "prompt": "One mooring bollard of a small harbour, made of heavy cast iron: a short thick round post 50 cm high with a wide mushroom head that has two short horns to the left and right, standing on a round base plate with six large bolts. Old black paint worn away to bare polished dark metal around the neck where ropes have rubbed, orange brown rust in the corners, on the bolts and along the edges, salt stains. Realistic, photorealistic, solid, crisp details.",
+  "negative": "text, letters, numbers, logo, people, rope, chain, ground, concrete, floor, pedestal, cartoon, low poly, blurry"
+ }
+}

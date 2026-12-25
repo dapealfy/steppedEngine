@@ -1,0 +1,14 @@
+{
+ "about": "A cabinet with a coffee machine, cups and what belongs to that.",
+ "turn": -90,
+ "high": 1.5,
+ "triangles": 14000,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4d7-d89c-72d4-9c3d-6635e640cae5",
+  "model": "01a2a4d9-a56e-7755-b38e-9ee2397eea98",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic self-service coffee corner from a convenience store: a white cabinet with a light oak wood top, 1.1 metres wide, 0.6 metres deep and 0.9 metres high, with two plain doors. On its top stand a tall black and steel automatic coffee machine with a dark glossy touch screen, two coffee spouts and a drip tray, next to it two stacks of brown paper cups upside down, a stack of white lids, a small wooden box with sugar sticks and stirrers, and a clear jar of coffee beans. Straight clean edges. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted"
+ }
+}

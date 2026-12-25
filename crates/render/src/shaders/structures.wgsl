@@ -153,13 +153,17 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
     if dot(detailed, frame.sun) > 0.0 {
         lit = sun_reaches(in.world, normal);
     }
-    var seen = reflected(it.colour, it.roughness, detailed, view, open, lit, 1.0);
+    var sheen = 1.0;
+    if sky_engine() {
+        sheen -= 0.63 * smoothstep(0.22, 0.68, it.roughness);
+    }
+    var seen = reflected(in.world, it.colour, it.roughness, detailed, view, open, lit, sheen);
     if material == LAMP {
-        let dusk = 1.0 - smoothstep(0.02, 0.17, frame.sun.y);
-        let around = light.ground.rgb + skylight(vec3f(0.0, 1.0, 0.0));
-        seen += vec3f(1.0, 0.66, 0.30) * dusk * 8.0 * dot(around, vec3f(0.33));
+        // As structures.rs has it for the light of this lamp.
+        seen += vec3f(1.0, 0.66, 0.30) * street_lamp(fract(in.along * 0.0193)) * 13.3 * own_light();
     }
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
-    return vec4f(through_air(seen, screen, away) * light.exposure, 1.0);
+    let shine = wet_reflection(it.roughness, normal, view);
+    return vec4f(through_air(seen, screen, away) * light.exposure, 1.0 + select(0.0, shine, sky_engine()));
 }

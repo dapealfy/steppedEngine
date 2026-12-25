@@ -184,7 +184,9 @@ impl HeightField {
     }
 
     /// Height at any place, along the same smooth curve that the renderer
-    /// draws up close. Outside the world it continues the edge.
+    /// draws up close. It stays between the four samples around the place, so
+    /// that it does not ring beside a step, as at the mouth of a tunnel. Outside
+    /// the world it continues the edge.
     pub fn height(&self, x: f32, z: f32) -> f32 {
         let last = (self.resolution - 1) as f32;
         let locate = |metres: f32| {
@@ -196,14 +198,18 @@ impl HeightField {
             let last = self.resolution as isize - 1;
             self.heights[z.clamp(0, last) as usize * self.resolution + x.clamp(0, last) as usize]
         };
-        (0..4)
+        let curve: f32 = (0..4)
             .map(|j| {
                 let row: f32 = (0..4)
                     .map(|i| across[i as usize] * sample(ix + i - 1, iz + j - 1))
                     .sum();
                 down[j as usize] * row
             })
-            .sum()
+            .sum();
+        let around = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| sample(ix + i, iz + j));
+        let low = around.into_iter().fold(f32::MAX, f32::min);
+        let high = around.into_iter().fold(f32::MIN, f32::max);
+        curve.clamp(low, high)
     }
 
     /// Where a ray first meets the ground, if it does within `reach` metres.

@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 block_compression.workspace = true
-bytemuck.workspace = true
+bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 glam.workspace = true
 gltf.workspace = true
 half.workspace = true
@@ -16,4 +16,5 @@ meshopt.workspace = true
 png.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+symphonia.workspace = true
 zune-jpeg.workspace = true

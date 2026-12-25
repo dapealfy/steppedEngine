@@ -1,0 +1,23 @@
+{
+  "about": "What the player's character and his clothes were made of in Tripo Studio, in the account of the user on 2026-12-23. The files belong into assets/downloads/tripo under the names given here; make.py does the rest. All four came from the HD model v3.5-20261108, with Tripo's own light taken out of the pictures.",
+  "player-body.glb": {
+    "what": "his body with the head and the hair, in boxer briefs",
+    "model": "01a2a22f-ad0f-74eb-a165-48e1e4dbf8d1",
+    "from": "the picture that the user sent, which shows him from the front"
+  },
+  "player-shirt.glb": {
+    "what": "the sleeveless shirt",
+    "model": "01a2a26c-8a3b-78ba-a50d-3f3902a6ee4a",
+    "from": "A single men's sleeveless shirt, a tank top of plain dark charcoal cotton jersey, crew neck, wide shoulder straps, narrow ribbed binding around the neck and the armholes, straight hem at hip length, slightly loose athletic fit in the shape of a muscular male torso, soft natural folds at the waist and below the arms, stitched hem, ghost mannequin product shot, hollow inside, nobody wearing it, upright, symmetrical, realistic, plain without any print"
+  },
+  "player-shorts.glb": {
+    "what": "the shorts",
+    "model": "01a2a26c-be9b-73d9-aa63-6afa25d0c1a0",
+    "from": "A single pair of men's black short pants, plain black woven cotton, elastic waistband with a short black drawstring, straight legs ending just above the knee, side seams, side pockets, stitched hems, slightly loose fit in the shape of an athletic man standing with his legs a little apart, soft natural folds at the crotch, ghost mannequin product shot, hollow inside, nobody wearing them, upright, symmetrical, realistic, plain without any print"
+  },
+  "player-shoe.glb": {
+    "what": "the left shoe; the right one is its mirror image",
+    "model": "01a2a26c-dbc4-7c3a-83a7-d88acd903c99",
+    "from": "One single white low-top leather sneaker for the left foot, plain clean white smooth leather, white laces tied in a bow, white rubber cup sole, padded collar, stitched panels, tongue, open and hollow where the foot goes in, minimal design, standing flat on its sole, realistic, plain white without any brand"
+  }
+}

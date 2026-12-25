@@ -174,13 +174,12 @@ pub fn upload(
 ) -> Result<(), String> {
     let mut rest = blocks;
     for level in 0..texture.mip_level_count() {
-        let side = (texture.width() >> level).max(1);
-        let Some((now, later)) = rest.split_at_checked(format.size(side, side)) else {
+        let [width, height] = [texture.width(), texture.height()].map(|side| (side >> level).max(1));
+        let Some((now, later)) = rest.split_at_checked(format.size(width, height)) else {
             return Err("a texture ends too early".into());
         };
         rest = later;
         // Blocks are never cut, so small levels are written as if they were larger.
-        let whole = side.next_multiple_of(4);
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 mip_level: level,
@@ -194,12 +193,12 @@ pub fn upload(
             now,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(format.row(side)),
+                bytes_per_row: Some(format.row(width)),
                 rows_per_image: None,
             },
             wgpu::Extent3d {
-                width: whole,
-                height: whole,
+                width: width.next_multiple_of(4),
+                height: height.next_multiple_of(4),
                 depth_or_array_layers: 1,
             },
         );

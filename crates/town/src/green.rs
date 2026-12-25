@@ -11,6 +11,7 @@ use crate::dice::Dice;
 use crate::layout::Lot;
 use crate::lines::Pole;
 use crate::mesh::{Facts, Plant};
+use crate::signals::Post;
 
 /// The forms of the asset `shrub`, as in library.rs of studio-assets: with small
 /// leaves, with flowers, with orange leaves, and with large leaves.
@@ -24,6 +25,7 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
             continue;
         }
         let lamps = median_lamps(network, index);
+        let lights: Vec<f32> = network.approaches(index).map(|it| it.before(it.lights())).collect();
         // Nothing takes root on a bridge, or right below a lamp.
         let rooted = |along: f32, room: f32| {
             let bridge = way.bridges.iter().any(|it| (it.start - 2.0..it.end + 2.0).contains(&along));
@@ -38,7 +40,15 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
         let earth = way.median - 0.22;
         for run in runs {
             let mut dice = Dice::new(way.id.0.wrapping_mul(7919) ^ run.start as u32);
-            let (first, last) = (run.start + 0.6 * way.median, run.end - 0.6 * way.median);
+            let (mut first, mut last) = (run.start + 0.6 * way.median, run.end - 0.6 * way.median);
+            // Traffic lights keep the end that they stand on to themselves.
+            for light in lights.iter().filter(|it| run.contains(it)) {
+                if light - run.start < run.end - light {
+                    first = first.max(light + 0.8);
+                } else {
+                    last = last.min(light - 0.8);
+                }
+            }
             let mut turf = dice.fork(5);
             let mut from = first + 0.3;
             while from < last - 1.0 {
@@ -78,7 +88,9 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                 if to + gap < last && rooted(middle, 1.6) {
                     let tree = dice.weigh(&[("slim_tree", 1.6), ("round_tree", 1.0), ("", 0.6)]);
                     let scale = if tree == "slim_tree" { dice.range(0.36, 0.55) } else { dice.range(0.24, 0.36) };
-                    if !tree.is_empty() {
+                    let station = way.course.at(middle);
+                    let hides = lights.iter().any(|it| (it - middle).abs() < 16.0);
+                    if !tree.is_empty() && !hides && network.room(station.place, station.height + studio_core::STOREY..f32::MAX) > 3.0 {
                         plants.push(Plant { asset: tree, form: dice.next() % 8, place: at(middle, 0.0), scale, turn: dice.range(0.0, std::f32::consts::TAU) });
                     }
                     let below = dice.pick(&["calathea", "anthurium", "taro", "fern"]);
@@ -183,6 +195,7 @@ pub fn street_trees(
     paths: &Network,
     heights: &HeightField,
     poles: &[Pole],
+    posts: &[Post],
     lots: &[Lot],
     facts: &[Facts],
 ) -> Vec<Plant> {
@@ -198,6 +211,7 @@ pub fn street_trees(
         );
         let close = |at: &Vec2| at.cmpgt(low - 14.0).all() && at.cmplt(high + 14.0).all();
         let poles: Vec<Vec2> = poles.iter().map(|it| flat(it.foot)).filter(close).collect();
+        let lights: Vec<Vec2> = posts.iter().map(|it| flat(it.foot)).filter(close).collect();
         let gates: Vec<[Vec2; 2]> = facts.iter().flat_map(|it| &it.ways_in).map(|it| it.map(flat)).filter(|it| close(&it[0])).collect();
         let around = |it: &&Lot| it.middle().cmpgt(low - 60.0).all() && it.middle().cmplt(high + 60.0).all();
         let lots: Vec<&Lot> = lots.iter().filter(|it| !it.kind.is_green()).filter(around).collect();
@@ -214,7 +228,8 @@ pub fn street_trees(
                 let corner = network.at_without(place, index).is_some_and(|near| near.edge < room)
                     || paths.at_without(place, index).is_some_and(|near| near.edge < 1.2);
                 let built = lots.iter().any(|it| it.distance(place) < 0.9);
-                let pole = poles.iter().any(|it| it.distance(place) < 2.4);
+                // A crown would hide the lights from those who drive up to them.
+                let pole = poles.iter().any(|it| it.distance(place) < 2.4) || lights.iter().any(|it| it.distance(place) < 13.0);
                 let gate = gates.iter().any(|[a, b]| {
                     let t = ((place - *a).dot(*b - *a) / a.distance_squared(*b).max(1e-3)).clamp(0.0, 1.0);
                     a.lerp(*b, t).distance(place) < 2.6

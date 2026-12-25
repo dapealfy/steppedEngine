@@ -1,0 +1,14 @@
+{
+ "about": "A rack with six large water bottles.",
+ "turn": -90,
+ "high": 1.25,
+ "triangles": 9000,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4dc-59c3-7b71-b606-3292811921f5",
+  "model": "01a2a4de-93c2-7e4d-a485-cbc0191dd94d",
+  "version": "v3.1-20260211",
+  "prompt": "One realistic metal rack with large water cooler bottles as it stands in front of a small shop in Indonesia, 1.3 metres wide, 0.45 metres deep, 1.5 metres high. A simple frame of welded blue steel tubes with three levels. On each level lie or stand four big 19 litre translucent light blue plastic water bottles with ribbed sides, short necks and blue caps, full of clear water, with a plain light blue label band. Slightly scratched, clean straight tubes. No text, no letters, no numbers, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted"
+ }
+}

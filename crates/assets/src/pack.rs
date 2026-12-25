@@ -118,17 +118,26 @@ impl<T: DeserializeOwned> Pack<T> {
     }
 
     pub fn read(&mut self, block: usize) -> Result<Vec<u8>, String> {
+        let length = self.blocks.get(block).map_or(0, |it| it[1]);
+        let mut bytes = vec![0; length as usize];
+        self.read_part(block, 0, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Fills `bytes` with what lies so many bytes into a block.
+    pub fn read_part(&mut self, block: usize, offset: u64, bytes: &mut [u8]) -> Result<(), String> {
         let &[from, length] = self
             .blocks
             .get(block)
             .ok_or_else(|| format!("{} has no block {block}", self.path.display()))?;
-        let mut bytes = vec![0; length as usize];
+        if offset.checked_add(bytes.len() as u64).is_none_or(|end| end > length) {
+            return Err(format!("block {block} of {} is shorter than that", self.path.display()));
+        }
         let mut read = || {
-            self.file.seek(SeekFrom::Start(from))?;
-            self.file.read_exact(&mut bytes)
+            self.file.seek(SeekFrom::Start(from + offset))?;
+            self.file.read_exact(bytes)
         };
-        read().map_err(|error| problem(&self.path, error))?;
-        Ok(bytes)
+        read().map_err(|error| problem(&self.path, error))
     }
 }
 
@@ -155,6 +164,10 @@ mod tests {
         assert_eq!(pack.read(0).unwrap(), b"first");
         assert_eq!(pack.read(1).unwrap(), [7; 1000]);
         assert!(pack.read(2).is_err());
+        let mut part = [0; 3];
+        pack.read_part(0, 2, &mut part).unwrap();
+        assert_eq!(&part, b"rst");
+        assert!(pack.read_part(0, 3, &mut part).is_err(), "it must not run into the next block");
 
         let whole = fs::read(&path).unwrap();
         for bad in [&whole[..whole.len() - 9], &whole[1..], b"terrain pack 1\n"] {

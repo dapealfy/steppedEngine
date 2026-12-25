@@ -1,0 +1,11 @@
+{
+ "about": "A generator in its frame of tubes, for when the power is gone.",
+ "from": "portable_generator",
+ "wide": 0.818,
+ "triangles": 4000,
+ "side": 1024,
+ "boxes": 1,
+ "without": [
+  "portable_generator_glass"
+ ]
+}

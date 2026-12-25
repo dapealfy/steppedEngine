@@ -1,0 +1,15 @@
+{
+ "about": "A shelf with instant noodles, one side of a row.",
+ "turn": -90,
+ "high": 1.6,
+ "triangles": 12000,
+ "side": 2048,
+ "boxes": 1,
+ "tripo": {
+  "task": "01a2a4cc-253d-7832-8325-bc7ef121a177",
+  "model": "01a2a4ce-5c0f-7479-abc0-015a6f1b6d67",
+  "version": "v3.5-20261108",
+  "prompt": "One realistic supermarket gondola shelf unit seen from the front, 1.2 metres wide, 1.5 metres tall, 0.45 metres deep, a straight rectangular rack of white painted steel with a closed back panel and a low kick plate. Five level shelves with slim price rails along their front edges, completely filled up to the top edge with groceries in straight neat rows without gaps: rows of upright instant noodle packets in yellow, red, green and orange foil, paper noodle cups with lids, tin cans, soy sauce and chili sauce bottles, golden cooking oil bottles, and on the lowest shelf big bags of rice and flour. Every package is a separate crisp three-dimensional object in a bright colour with a simple picture of food on it. No text, no letters, no logos.",
+  "negative": "text, letters, numbers, logos, brand names, people, room, floor, wall, blurry, melted, distorted, empty shelves, empty space on top, curved shelves"
+ }
+}

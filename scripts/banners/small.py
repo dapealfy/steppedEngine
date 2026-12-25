@@ -457,7 +457,7 @@ def atm():
     ad.shape([(0, 100), (0, 62), (100, 40), (100, 100)], (0, 74, 150))
     ad.text(40, 34, "ATM", "black", WHITE, wide=60)
     ad.box(72, 18, 92, 50, WHITE, 2)
-    ad.text(82, 34, "Rp", "black", (0, 98, 190), wide=13)
+    ad.text(82, 34, "R", "black", (0, 98, 190), wide=13)
     ad.text(50, 68, "BANK NUSA", "black", (255, 206, 40), wide=78)
     ad.text(50, 86, "cash inside, cold AC too", "medium", WHITE, wide=78)
     return ad

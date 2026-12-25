@@ -49,10 +49,48 @@ pub enum BuildingKind {
     Field,
     /// A paved square with a mosaic.
     Square,
+    /// A coastal airport with a runway, apron and terminal.
+    Airport,
+    Parking,
+    /// A colossal statue of Vishnu riding Garuda, of copper gone green with a
+    /// crown of gold, on a tower above a white hall: 121 m in all, after Garuda
+    /// Wisnu Kencana.
+    Statue,
+    /// A court cut out of a limestone hill: a lawn between towering pillars of
+    /// rock that were left standing, with the head of Garuda at its far end,
+    /// after the Lotus Pond of Garuda Wisnu Kencana.
+    Quarry,
+    /// An old harbour: a gate and a drive down to a quay, a hall where tickets are sold, a pier
+    /// with boats, and all that lies around. The ground has to be dug for it: see `harbour`.
+    Harbour,
+    /// A fuel forecourt and a walk-in mini mart.
+    GasStation,
+    /// An old warehouse full of antiques and plants, with a garden in front, bars, a
+    /// dance floor and a roof terrace. One can walk through all of it.
+    NightClub,
+    /// The club Merak: a dark front with the lit tail of a peacock above its doors, a
+    /// passage beside it, and behind it a yard that is open to the fields.
+    Merak,
+    /// A bank of earth with a path on it that leads into the rice.
+    FieldBank,
+    /// A stand that lends scooters.
+    Rental,
+    /// A shelter where drivers fetch those who have called them.
+    PickUp,
+    /// The warung of Ibu Komang: an eating house that is open to its lane, and behind it a yard
+    /// with rooms to let. One can walk through all of it.
+    Komang,
+    /// The cinema Utara, which has been shut for years: a foyer and a hall that one can walk into.
+    Cinema,
+    /// A pawnshop: a counter behind bars, and shelves full of what people have given for money.
+    Pawnshop,
+    /// An old boat ramp that goes down from a road into the sea. The ground has to be heaped up
+    /// for it: see `slipway`.
+    Slipway,
 }
 
 impl BuildingKind {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 34] = [
         Self::Compound,
         Self::House,
         Self::Villa,
@@ -72,11 +110,26 @@ impl BuildingKind {
         Self::Park,
         Self::Field,
         Self::Square,
+        Self::Airport,
+        Self::Parking,
+        Self::Statue,
+        Self::Quarry,
+        Self::Harbour,
+        Self::GasStation,
+        Self::NightClub,
+        Self::Merak,
+        Self::FieldBank,
+        Self::Rental,
+        Self::PickUp,
+        Self::Komang,
+        Self::Cinema,
+        Self::Pawnshop,
+        Self::Slipway,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Compound => "Balinese home",
+            Self::Compound => "Island home",
             Self::House => "House",
             Self::Villa => "Villa",
             Self::Cottage => "Cottage",
@@ -95,6 +148,21 @@ impl BuildingKind {
             Self::Park => "Park",
             Self::Field => "Sports ground",
             Self::Square => "Square",
+            Self::Airport => "Airport",
+            Self::Parking => "Car park",
+            Self::Statue => "Colossal statue",
+            Self::Quarry => "Limestone court",
+            Self::Harbour => "Harbour",
+            Self::GasStation => "Gas station",
+            Self::NightClub => "Night club",
+            Self::Merak => "Club Merak",
+            Self::FieldBank => "Bank in the rice",
+            Self::Rental => "Scooter rental",
+            Self::PickUp => "Pick-up point",
+            Self::Komang => "Warung Komang",
+            Self::Cinema => "Cinema",
+            Self::Pawnshop => "Pawnshop",
+            Self::Slipway => "Boat ramp",
         }
     }
 
@@ -120,6 +188,21 @@ impl BuildingKind {
             Self::Park => (60.0, 60.0),
             Self::Field => (52.0, 84.0),
             Self::Square => (24.0, 24.0),
+            Self::Parking => (282.0, 39.0),
+            Self::Airport => (1050.0, 300.0),
+            Self::Statue => (120.0, 140.0),
+            Self::Quarry => (150.0, 160.0),
+            Self::Harbour => (crate::harbour::SIZE.x, crate::harbour::SIZE.y),
+            Self::GasStation => (20.0, 26.0),
+            Self::NightClub => (28.0, 44.0),
+            Self::Merak => (43.0, 54.0),
+            Self::FieldBank => (2.0, 64.0),
+            Self::Rental => (13.0, 8.0),
+            Self::PickUp => (7.4, 2.4),
+            Self::Komang => (10.0, 24.0),
+            Self::Cinema => (22.0, 42.0),
+            Self::Pawnshop => (7.0, 11.0),
+            Self::Slipway => (14.0, 46.0),
         };
         Vec2::new(width, depth)
     }
@@ -128,14 +211,30 @@ impl BuildingKind {
     pub fn largest(self) -> Vec2 {
         match self {
             Self::Monument => Vec2::splat(200.0),
-            Self::Park | Self::Field => Vec2::splat(400.0),
+            Self::Park | Self::Field | Self::Parking => Vec2::splat(400.0),
+            Self::Airport => Vec2::new(1400.0, 500.0),
+            Self::Statue | Self::Quarry => Vec2::splat(260.0),
+            Self::NightClub | Self::Harbour | Self::Merak | Self::Rental | Self::PickUp | Self::Komang | Self::Cinema | Self::Pawnshop | Self::Slipway => self.size(),
+            Self::FieldBank => Vec2::new(2.0, 120.0),
             _ => Vec2::new(80.0, 100.0),
+        }
+    }
+
+    /// The smallest land it can stand on, in metres. A night club and a harbour always need the same.
+    pub fn smallest(self) -> Vec2 {
+        match self {
+            Self::Airport => Vec2::new(400.0, 180.0),
+            Self::GasStation => Vec2::new(14.0, 22.0),
+            Self::NightClub | Self::Harbour | Self::Merak | Self::Rental | Self::PickUp | Self::Komang | Self::Cinema | Self::Pawnshop | Self::Slipway => self.size(),
+            Self::FieldBank => Vec2::new(2.0, 12.0),
+            Self::MiniMart => Vec2::new(12.0, 15.0),
+            _ => Vec2::new(6.0, 8.0),
         }
     }
 
     /// Whether the ground of its land stays as it is, with a lawn on it.
     pub fn is_green(self) -> bool {
-        matches!(self, Self::Monument | Self::Park | Self::Field)
+        matches!(self, Self::Monument | Self::Park | Self::Field | Self::Quarry)
     }
 }
 
@@ -300,8 +399,15 @@ impl Building {
         Vec2::new(-sin, cos)
     }
 
+    /// How many metres a place lies outside of its land.
+    pub fn away(&self, place: Vec2) -> f32 {
+        let (into, from) = (self.inward(), place - self.place);
+        let off = Vec2::new(from.perp_dot(into), from.dot(into)).abs() - 0.5 * Vec2::new(self.width, self.depth);
+        off.max(Vec2::ZERO).length()
+    }
+
     pub fn settings(&mut self) -> Vec<Setting<'_>> {
-        let most = self.kind.largest();
+        let (least, most) = (self.kind.smallest(), self.kind.largest());
         vec![
             Setting::new(
                 "Facing",
@@ -313,14 +419,14 @@ impl Building {
             Setting::new(
                 "Width",
                 Unit::Metres,
-                6.0..=most.x,
+                least.x..=most.x,
                 &mut self.width,
                 "Of its land, along the front",
             ),
             Setting::new(
                 "Depth",
                 Unit::Metres,
-                8.0..=most.y,
+                least.y..=most.y,
                 &mut self.depth,
                 "Of its land, from the front to the back",
             ),
@@ -380,5 +486,14 @@ mod tests {
         // One that faces south is entered towards the north.
         assert!(into(180.0).abs_diff_eq(Vec2::new(0.0, -1.0), 1e-6));
         assert!(into(90.0).abs_diff_eq(Vec2::new(-1.0, 0.0), 1e-6));
+    }
+
+    #[test]
+    fn buildings_know_how_far_away_a_place_is() {
+        let hall = Building { width: 30.0, depth: 10.0, ..Building::new(BuildingKind::Hall, Vec2::ZERO, 90.0, 1) };
+        // Its front looks east, so it is wide from north to south.
+        assert_eq!(hall.away(Vec2::new(4.0, -14.0)), 0.0);
+        assert!((hall.away(Vec2::new(8.0, 0.0)) - 3.0).abs() < 1e-5);
+        assert!((hall.away(Vec2::new(-8.0, 19.0)) - 5.0).abs() < 1e-5);
     }
 }

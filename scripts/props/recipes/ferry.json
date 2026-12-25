@@ -1,0 +1,17 @@
+{
+ "about": "A white fast boat for some 80 passengers, 24 m long.",
+ "turn": 90,
+ "long": 24,
+ "water": 0.5,
+ "triangles": 40000,
+ "side": 2048,
+ "boxes": 4,
+ "metal": 0.0,
+ "tripo": {
+  "task": "01a2a4c1-5b93-77a9-8680-9efb4d9bd3d2",
+  "model": "01a2a4c3-07ca-7bea-92b1-5ca4bc55d89d",
+  "version": "v3.5-20261108",
+  "prompt": "One single white passenger fast boat, 24 metres long, the kind that carries eighty travellers between the islands of Indonesia, shown complete with its whole hull and keel, without any water. Long slender fibreglass hull with a sharp high raked bow, white, with one broad dark blue band along the side. A long low enclosed passenger cabin with a continuous row of dark tinted side windows, a raked wraparound windscreen at the front, a sliding door at the stern end. On its flat roof an open upper deck with thin stainless steel railings around it, two rows of simple bench seats and a small wheelhouse with a sun roof and radar mast. A low railing around the bow, black rubber fender strip along the whole edge of the deck, an open stern platform with four big black outboard engines side by side. Used every day: salt stains, scuffs, light rust streaks below the fittings. Realistic proportions of a real vessel, photorealistic, crisp details.",
+  "negative": "water, waves, sea, people, text, letters, numbers, logo, flag, stand, pedestal, toy, cartoon, low poly, blurry, sailing yacht"
+ }
+}

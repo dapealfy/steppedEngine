@@ -1,0 +1,3663 @@
+{
+ "gold_2": {
+  "recipe": "386958c302dd",
+  "seed": 1362260640,
+  "of": 6,
+  "mark": -0.02,
+  "faults": {
+   "unsure": -0.02
+  },
+  "understood": "15000000 is a lot of money, boss.",
+  "like": 0.73,
+  "hertz": 105,
+  "seconds": 2.8,
+  "sample": "rafael/calm",
+  "say": "Fifteen million is a lot of money, boss.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, careful, worried",
+  "closely": 2.0
+ },
+ "gold_1": {
+  "recipe": "39498a87297f",
+  "seed": 589183094,
+  "of": 6,
+  "mark": -0.4,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.1,
+   "restless": -0.28
+  },
+  "understood": "Raphael, my friend, you are a lucky boy, you know that?",
+  "like": 1.12,
+  "hertz": 169,
+  "seconds": 3.64,
+  "sample": "bobby/calm",
+  "say": "Rafael! My friend. You are a lucky boy, you know that?",
+  "how": "speaking English with an Indonesian accent, a smooth salesman, warm, low, charming, slow, chuckling",
+  "closely": 2.0
+ },
+ "gold_3": {
+  "recipe": "18edd26de45b",
+  "seed": 670509057,
+  "of": 3,
+  "mark": -0.73,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.52,
+   "flat": -0.2
+  },
+  "understood": "It's not money, it's a door. You pay one time and the door is open.",
+  "sample": "bobby/calm",
+  "say": "It's not money. It's a door. You pay one time, and the door is open.",
+  "how": "speaking English with an Indonesian accent, persuading, amused, as if he told a secret",
+  "closely": 2.0
+ },
+ "gold_4": {
+  "recipe": "eb2d7c93750e",
+  "seed": 1438584338,
+  "of": 6,
+  "mark": 0,
+  "faults": {},
+  "understood": "It is my mother's gold.",
+  "like": 0.92,
+  "hertz": 100,
+  "seconds": 1.6,
+  "sample": "rafael/calm",
+  "say": "It is my mother's gold.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, ashamed, slow",
+  "closely": 2.0
+ },
+ "gold_5": {
+  "recipe": "c6ca47c33911",
+  "seed": 1417503781,
+  "of": 6,
+  "mark": -1.23,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.45,
+   "restless": -0.68,
+   "pause": -0.08
+  },
+  "understood": "Then she will be proud. Tomorrow you fly. Tomorrow you start. Trust me.",
+  "like": 1.18,
+  "hertz": 163,
+  "seconds": 6.09,
+  "sample": "bobby/calm",
+  "say": "Then she will be proud. Tomorrow you fly. Tomorrow you start. Trust me.",
+  "how": "speaking English with an Indonesian accent, warm, sure of himself, sealing a deal",
+  "closely": 2.0
+ },
+ "wait_1": {
+  "recipe": "bf3396da4ea5",
+  "seed": 2715017618,
+  "of": 3,
+  "mark": -0.04,
+  "faults": {
+   "tempo": -0.04
+  },
+  "understood": null,
+  "sample": "operator/calm_id",
+  "say": "Nomor yang Anda tuju sedang tidak aktif. Cobalah beberapa saat lagi.",
+  "how": "a recorded announcement, polite and flat",
+  "closely": 2.0
+ },
+ "wait_2": {
+  "recipe": "a15c5c6187de",
+  "seed": 983305841,
+  "of": 6,
+  "mark": -0.39,
+  "faults": {
+   "words": -0.05,
+   "tempo": -0.06,
+   "restless": -0.08,
+   "pause": -0.2
+  },
+  "understood": null,
+  "like": 0.82,
+  "hertz": 113,
+  "seconds": 2.17,
+  "sample": "rafael/calm_id",
+  "say": "Ayo, Bos. Angkat.",
+  "how": "in a full, clear voice, to himself, impatient, tired",
+  "closely": 2.0
+ },
+ "wait_3": {
+  "recipe": "c52f8fe79858",
+  "seed": 996041798,
+  "of": 6,
+  "mark": -0.73,
+  "faults": {
+   "tempo": -0.53,
+   "pause": -0.2
+  },
+  "understood": null,
+  "like": 0.92,
+  "hertz": 110,
+  "seconds": 3.5,
+  "sample": "rafael/calm_id",
+  "say": "Canggala. Oke, Bos. Saya yang ke sana.",
+  "how": "in a full, clear voice, reading a word slowly, then making up his mind",
+  "closely": 2.0
+ },
+ "rent_1": {
+  "recipe": "1bcfdeb30073",
+  "seed": 2574297831,
+  "of": 3,
+  "mark": -0.21,
+  "faults": {
+   "words": -0.12,
+   "tempo": -0.09
+  },
+  "understood": null,
+  "like": 0.96,
+  "hertz": 150,
+  "seconds": 5.13,
+  "sample": "nyoman/calm_id",
+  "say": "Motor, Dik? Delapan puluh ribu, satu hari. Bensin penuh. Hampir.",
+  "how": "an old man, dry humour, friendly",
+  "closely": 2.0
+ },
+ "rent_2": {
+  "recipe": "67a20a9d1780",
+  "seed": 2604012734,
+  "of": 3,
+  "mark": -0.5,
+  "faults": {
+   "words": -0.08,
+   "tempo": -0.4,
+   "pause": -0.02
+  },
+  "understood": null,
+  "like": 0.7,
+  "hertz": 110,
+  "seconds": 3.15,
+  "sample": "rafael/calm_id",
+  "say": "Sehari cukup, Pak. Besok saya mulai kerja di Merak.",
+  "how": "in a full, clear voice, friendly, a little proud",
+  "closely": 2.0
+ },
+ "rent_3": {
+  "recipe": "79e93a1ffc37",
+  "seed": 3936258566,
+  "of": 6,
+  "mark": -0.67,
+  "faults": {
+   "words": -0.02,
+   "tempo": -0.58,
+   "restless": -0.07
+  },
+  "understood": null,
+  "like": 0.91,
+  "hertz": 122,
+  "seconds": 4.11,
+  "sample": "nyoman/calm_id",
+  "say": "Syukurlah. Tulis namanya di sini. Nama lengkap, ya.",
+  "how": "matter of fact",
+  "closely": 2.0
+ },
+ "rent_4": {
+  "recipe": "c7b4d92476e2",
+  "seed": 2564205589,
+  "of": 6,
+  "mark": -0.14,
+  "faults": {
+   "words": -0.03,
+   "tempo": -0.01,
+   "restless": -0.1
+  },
+  "understood": null,
+  "like": 0.72,
+  "hertz": 114,
+  "seconds": 1.14,
+  "sample": "rafael/calm_id",
+  "say": "Rafael Pello.",
+  "how": "in a full, clear voice, plain, clear",
+  "closely": 2.0
+ },
+ "rent_5": {
+  "recipe": "8ee77d3c9c61",
+  "seed": 2658730555,
+  "of": 3,
+  "mark": -0.01,
+  "faults": {
+   "tempo": -0.01
+  },
+  "understood": null,
+  "like": 1.1,
+  "hertz": 157,
+  "seconds": 2.45,
+  "sample": "nyoman/calm_id",
+  "say": "Pello. Nama orang mana itu?",
+  "how": "curious",
+  "closely": 2.0
+ },
+ "rent_6": {
+  "recipe": "d4b43f6e65ca",
+  "seed": 3946351860,
+  "of": 6,
+  "mark": -0.2,
+  "faults": {
+   "words": -0.05,
+   "tempo": -0.07,
+   "flat": -0.08
+  },
+  "understood": null,
+  "like": 0.75,
+  "hertz": 101,
+  "seconds": 2.76,
+  "sample": "rafael/calm_id",
+  "say": "Bapak saya orang Timor. Saya dari Lombok.",
+  "how": "in a full, clear voice, friendly, a small smile",
+  "closely": 2.0
+ },
+ "rent_7": {
+  "recipe": "ce51ac2f81ef",
+  "seed": 3942311619,
+  "of": 3,
+  "mark": -1.53,
+  "faults": {
+   "tempo": -1.53
+  },
+  "understood": null,
+  "like": 0.97,
+  "hertz": 123,
+  "seconds": 4.75,
+  "sample": "nyoman/calm_id",
+  "say": "Jauh juga dari rumah. ... Yang terakhir ke Merak, motornya pulang. Orangnya tidak.",
+  "how": "kind, worried, slow, a warning",
+  "closely": 2.0
+ },
+ "bike_1": {
+  "recipe": "9e059c0678f2",
+  "seed": 791076409,
+  "of": 3,
+  "mark": -0.15,
+  "faults": {
+   "words": -0.11,
+   "not the voice": -0.04
+  },
+  "understood": null,
+  "like": 0.64,
+  "hertz": 210,
+  "seconds": 4.3,
+  "sample": "udin/calm_id",
+  "say": "Rafael? Raid Go! Helmnya dipakai, Bang. Pegangan ke saya, atau pegangan ke Tuhan.",
+  "how": "cheerful, loud, excited, grinning",
+  "closely": 2.0
+ },
+ "bike_2": {
+  "recipe": "810ece91ce48",
+  "seed": 761290848,
+  "of": 3,
+  "mark": -0.18,
+  "faults": {
+   "words": -0.06,
+   "pitch": -0.06,
+   "not the voice": -0.06
+  },
+  "understood": null,
+  "like": 0.63,
+  "hertz": 124,
+  "seconds": 1.29,
+  "sample": "udin/calm_id",
+  "say": "Baru pertama kali ke Nirwana?",
+  "how": "chatty, curious",
+  "closely": 2.0
+ },
+ "bike_3": {
+  "recipe": "784309c3dd7d",
+  "seed": 735039054,
+  "of": 6,
+  "mark": -0.71,
+  "faults": {
+   "words": -0.44,
+   "tempo": -0.1,
+   "flat": -0.16,
+   "dull": -0.01
+  },
+  "understood": null,
+  "like": 0.88,
+  "hertz": 134,
+  "seconds": 1.85,
+  "sample": "rafael/calm_id",
+  "say": "Baru pertama kali naik pesawat.",
+  "how": "in a full, clear voice, loud, with an embarrassed smile",
+  "closely": 2.0
+ },
+ "bike_4": {
+  "recipe": "859dd5069681",
+  "seed": 2967752040,
+  "of": 3,
+  "mark": -0.77,
+  "faults": {
+   "words": -0.04,
+   "not the voice": -0.67,
+   "pause": -0.06
+  },
+  "understood": null,
+  "like": 0.48,
+  "hertz": 201,
+  "seconds": 2.3,
+  "sample": "udin/calm_id",
+  "say": "Ha! Terus? Gimana rasanya?",
+  "how": "amused, smiling, relaxed, low",
+  "closely": 2.0
+ },
+ "bike_5": {
+  "recipe": "70b2206aa16a",
+  "seed": 1596474995,
+  "of": 6,
+  "mark": -0.07,
+  "faults": {
+   "words": -0.01,
+   "dull": -0.06
+  },
+  "understood": null,
+  "like": 0.93,
+  "hertz": 111,
+  "seconds": 1.64,
+  "sample": "rafael/calm_id",
+  "say": "Nggak tahu. Saya merem.",
+  "how": "in a full, clear voice, honest, dry, loud",
+  "closely": 2.0
+ },
+ "bike_6": {
+  "recipe": "eff66c87fd5b",
+  "seed": 1567553578,
+  "of": 3,
+  "mark": -0.01,
+  "faults": {
+   "words": -0.01
+  },
+  "understood": null,
+  "like": 0.79,
+  "hertz": 142,
+  "seconds": 3.63,
+  "sample": "udin/calm_id",
+  "say": "Ke Canggala mau ngapain? Surfing? Yoga? Cari jati diri?",
+  "how": "chatty, amused",
+  "closely": 2.0
+ },
+ "bike_7": {
+  "recipe": "49d246816ba2",
+  "seed": 751199890,
+  "of": 6,
+  "mark": -0.26,
+  "faults": {
+   "words": -0.17,
+   "restless": -0.09
+  },
+  "understood": null,
+  "like": 0.81,
+  "hertz": 102,
+  "seconds": 3.65,
+  "sample": "rafael/calm_id",
+  "say": "Kerja. Jadi bartender. Mulai besok.",
+  "how": "in a full, clear voice, proud",
+  "closely": 2.0
+ },
+ "bike_8": {
+  "recipe": "93db845dab7b",
+  "seed": 553117110,
+  "of": 3,
+  "mark": -0.67,
+  "faults": {
+   "words": -0.18,
+   "tempo": -0.32,
+   "restless": -0.01,
+   "not the voice": -0.16
+  },
+  "understood": null,
+  "like": 0.61,
+  "hertz": 138,
+  "seconds": 4.01,
+  "sample": "udin/calm_id",
+  "say": "Di Merak? Wah. Itu punya Ratna. Isinya orang besar, Bang. Jangan dilihat lama-lama.",
+  "how": "impressed, then low and serious, a warning",
+  "closely": 2.0
+ },
+ "bike_9": {
+  "recipe": "1cd2defb37e9",
+  "seed": 643320728,
+  "of": 6,
+  "mark": -0.16,
+  "faults": {
+   "words": -0.16
+  },
+  "understood": null,
+  "like": 0.72,
+  "hertz": 135,
+  "seconds": 1.14,
+  "sample": "rafael/calm_id",
+  "say": "Ratna itu siapa?",
+  "how": "in a full, clear voice, puzzled, loud",
+  "closely": 2.0
+ },
+ "bike_10": {
+  "recipe": "cd2e38b7ef1c",
+  "seed": 533568243,
+  "of": 6,
+  "mark": -1.31,
+  "faults": {
+   "words": -0.35,
+   "tempo": -0.76,
+   "breathy": -0.07,
+   "not the voice": -0.13
+  },
+  "understood": null,
+  "like": 0.62,
+  "hertz": 135,
+  "seconds": 1.79,
+  "sample": "udin/calm_id",
+  "say": "Kalau masih tanya, bagus. Biar begitu saja.",
+  "how": "serious, low, quiet",
+  "closely": 2.0
+ },
+ "bike_11": {
+  "recipe": "d023f71a9073",
+  "seed": 504361156,
+  "of": 3,
+  "mark": -0.41,
+  "faults": {
+   "words": -0.09,
+   "flat": -0.18,
+   "not the voice": -0.14
+  },
+  "understood": null,
+  "like": 0.62,
+  "hertz": 160,
+  "seconds": 3.13,
+  "sample": "udin/calm_id",
+  "say": "Merak! Bintang lima, ya, Bang? Dan makan dulu. Mukanya sudah kayak hantu.",
+  "how": "cheerful, laughing, loud",
+  "closely": 2.0
+ },
+ "car_1": {
+  "recipe": "e84e3d441153",
+  "seed": 3851058884,
+  "of": 3,
+  "mark": -0.41,
+  "faults": {
+   "restless": -0.19,
+   "breathy": -0.03,
+   "hard": -0.19
+  },
+  "understood": null,
+  "like": 0.86,
+  "hertz": 210,
+  "seconds": 3.09,
+  "sample": "tini/calm_id",
+  "say": "Rafael? Masuk, Nak, masuk. Di dalam dingin.",
+  "how": "warm, motherly, welcoming",
+  "closely": 2.0
+ },
+ "car_2": {
+  "recipe": "13396f866a9d",
+  "seed": 163750321,
+  "of": 3,
+  "mark": -0.24,
+  "faults": {
+   "flat": -0.24
+  },
+  "understood": null,
+  "like": 1.07,
+  "hertz": 228,
+  "seconds": 1.22,
+  "sample": "tini/calm_id",
+  "say": "Aslinya dari mana?",
+  "how": "curious, motherly",
+  "closely": 2.0
+ },
+ "car_3": {
+  "recipe": "a10799cf2d08",
+  "seed": 134269830,
+  "of": 9,
+  "mark": -0.89,
+  "faults": {
+   "tempo": -0.59,
+   "flat": -0.18,
+   "dull": -0.12
+  },
+  "understood": null,
+  "like": 1.0,
+  "hertz": 108,
+  "seconds": 0.78,
+  "sample": "rafael/calm_id",
+  "say": "Lombok, Bu.",
+  "how": "in a full, clear voice, polite, clear",
+  "closely": 2.0
+ },
+ "car_4": {
+  "recipe": "dc5ceddd1f98",
+  "seed": 2469087392,
+  "of": 6,
+  "mark": -0.23,
+  "faults": {
+   "words": -0.08,
+   "tempo": -0.15
+  },
+  "understood": null,
+  "like": 0.8,
+  "hertz": 226,
+  "seconds": 7.07,
+  "sample": "tini/calm_id",
+  "say": "Anak Ibu seumur kamu. Kerjanya di kapal. Tiap hari Minggu dia telepon. Kamu sudah telepon ibumu?",
+  "how": "fond, a little sad",
+  "closely": 2.0
+ },
+ "car_5": {
+  "recipe": "9ed5c68d1468",
+  "seed": 2508514958,
+  "of": 6,
+  "mark": -0.31,
+  "faults": {
+   "tempo": -0.1,
+   "restless": -0.21
+  },
+  "understood": null,
+  "like": 0.67,
+  "hertz": 123,
+  "seconds": 3.82,
+  "sample": "rafael/calm_id",
+  "say": "Nanti, Bu, kalau sudah kerja. Biar ada kabar baik dulu.",
+  "how": "in a full, clear voice, evasive, hesitating",
+  "closely": 2.0
+ },
+ "car_6": {
+  "recipe": "6a2e9e7b4e4d",
+  "seed": 3771033665,
+  "of": 3,
+  "mark": -0.48,
+  "faults": {
+   "words": -0.1,
+   "restless": -0.23,
+   "breathy": -0.15
+  },
+  "understood": null,
+  "like": 0.68,
+  "hertz": 242,
+  "seconds": 5.5,
+  "sample": "tini/calm_id",
+  "say": "Aduh. Seorang ibu nggak butuh kabar baik, Nak. Dia cuma mau dengar suaramu.",
+  "how": "gently scolding, smiling",
+  "closely": 2.0
+ },
+ "car_7": {
+  "recipe": "0c74f642ea08",
+  "seed": 3865757295,
+  "of": 6,
+  "mark": -0.85,
+  "faults": {
+   "restless": -0.01,
+   "breathy": -0.84
+  },
+  "understood": null,
+  "like": 0.74,
+  "hertz": 179,
+  "seconds": 3.08,
+  "sample": "tini/calm_id",
+  "say": "Kerja apa, kalau Ibu boleh tahu?",
+  "how": "friendly, a careful question",
+  "closely": 2.0
+ },
+ "car_8": {
+  "recipe": "37efdd179df9",
+  "seed": 3931850059,
+  "of": 6,
+  "mark": -0.11,
+  "faults": {
+   "tempo": -0.11
+  },
+  "understood": null,
+  "like": 0.87,
+  "hertz": 116,
+  "seconds": 2.85,
+  "sample": "rafael/calm_id",
+  "say": "Bartender, Bu. Bos saya Mister Bobby.",
+  "how": "in a full, clear voice, proud",
+  "closely": 2.0
+ },
+ "car_9": {
+  "recipe": "1bffa603d037",
+  "seed": 3952684924,
+  "of": 3,
+  "mark": 0,
+  "faults": {},
+  "understood": null,
+  "like": 0.94,
+  "hertz": 193,
+  "seconds": 1.6,
+  "sample": "tini/calm_id",
+  "say": "Mister Bobby. Hm.",
+  "how": "suddenly careful, slow, worried",
+  "closely": 2.0
+ },
+ "car_10": {
+  "recipe": "e88920f0a900",
+  "seed": 2987899173,
+  "of": 6,
+  "mark": -0.37,
+  "faults": {
+   "tempo": -0.37
+  },
+  "understood": null,
+  "like": 0.9,
+  "hertz": 102,
+  "seconds": 0.97,
+  "sample": "rafael/calm_id",
+  "say": "Ibu kenal?",
+  "how": "in a full, clear voice, alert",
+  "closely": 2.0
+ },
+ "car_11": {
+  "recipe": "6a6429ae3a96",
+  "seed": 3017134866,
+  "of": 3,
+  "mark": -0.52,
+  "faults": {
+   "tempo": -0.11,
+   "hard": -0.01,
+   "clicks": -0.4
+  },
+  "understood": null,
+  "like": 0.83,
+  "hertz": 231,
+  "seconds": 5.45,
+  "sample": "tini/calm_id",
+  "say": "Sudah banyak anak muda yang Ibu antar ke Merak, Nak. Belum pernah ada yang Ibu antar pulang.",
+  "how": "quiet, worried",
+  "closely": 2.0
+ },
+ "car_12": {
+  "recipe": "41005b727318",
+  "seed": 3070142802,
+  "of": 6,
+  "mark": -0.91,
+  "faults": {
+   "words": -0.14,
+   "tempo": -0.77
+  },
+  "understood": null,
+  "like": 1.07,
+  "hertz": 197,
+  "seconds": 5.54,
+  "sample": "tini/calm_id",
+  "say": "Ini dia. Kalau nggak ada yang buka pintu, telepon Ibu. Jangan aplikasinya. Ibu.",
+  "how": "warm, serious",
+  "closely": 2.0
+ },
+ "door_1": {
+  "recipe": "b37a3b53d13d",
+  "seed": 1522645690,
+  "of": 6,
+  "mark": -1.73,
+  "faults": {
+   "words": -0.23,
+   "tempo": -1.16,
+   "restless": -0.01,
+   "hard": -0.03,
+   "pause": -0.3
+  },
+  "understood": null,
+  "like": 1.12,
+  "hertz": 125,
+  "seconds": 2.88,
+  "sample": "togar/calm_id",
+  "say": "Tutup. Balik lagi jam sepuluh.",
+  "how": "bored, deep, slow",
+  "closely": 2.0
+ },
+ "door_2": {
+  "recipe": "0b2332a5f46d",
+  "seed": 1485243619,
+  "of": 6,
+  "mark": -0.59,
+  "faults": {
+   "words": -0.16,
+   "tempo": -0.39,
+   "restless": -0.04
+  },
+  "understood": null,
+  "like": 0.82,
+  "hertz": 122,
+  "seconds": 3.44,
+  "sample": "rafael/calm_id",
+  "say": "Saya bukan tamu, Bang. Saya kerja di sini. Mulai besok.",
+  "how": "in a full, clear voice, polite, hopeful",
+  "closely": 2.0
+ },
+ "door_3": {
+  "recipe": "1bb39c271a54",
+  "seed": 1497722580,
+  "of": 3,
+  "mark": -0.04,
+  "faults": {
+   "hard": -0.04
+  },
+  "understood": null,
+  "like": 0.89,
+  "hertz": 82,
+  "seconds": 1.76,
+  "sample": "togar/calm_id",
+  "say": "Kata siapa?",
+  "how": "flat",
+  "closely": 2.0
+ },
+ "door_4": {
+  "recipe": "38fe8a61958b",
+  "seed": 3262049778,
+  "of": 9,
+  "mark": -1.08,
+  "faults": {
+   "tempo": -1.08
+  },
+  "understood": null,
+  "like": 0.74,
+  "hertz": 113,
+  "seconds": 0.91,
+  "sample": "rafael/calm_id",
+  "say": "Mister Bobby.",
+  "how": "in a full, clear voice, sure of it",
+  "closely": 2.0
+ },
+ "door_5": {
+  "recipe": "c589a912ff0a",
+  "seed": 1573392998,
+  "of": 3,
+  "mark": 0,
+  "faults": {},
+  "understood": null,
+  "like": 0.94,
+  "hertz": 102,
+  "seconds": 0.97,
+  "sample": "togar/calm_id",
+  "say": "[laughing] Satu lagi.",
+  "how": "a short dry laugh",
+  "closely": 2.0
+ },
+ "field_1": {
+  "recipe": "635d93bb8dc6",
+  "seed": 3621118934,
+  "of": 9,
+  "mark": -1.53,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.42,
+   "restless": -0.86,
+   "breathy": -0.23
+  },
+  "understood": "Yes, yes, the parcel is with me tonight. Trust me.",
+  "like": 1.03,
+  "hertz": 174,
+  "seconds": 3.16,
+  "sample": "bobby/calm",
+  "say": "Yes, yes. The parcel is with me. Tonight. Trust me.",
+  "how": "speaking English with an Indonesian accent, low, hushed, nervous, hurried, then smooth",
+  "closely": 2.0
+ },
+ "field_2": {
+  "recipe": "bdea63aded3c",
+  "seed": 1111589895,
+  "of": 12,
+  "mark": -0.16,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.08,
+   "restless": -0.03,
+   "hard": -0.03
+  },
+  "understood": "Raphael, look at you. You really came.",
+  "like": 0.95,
+  "hertz": 217,
+  "seconds": 2.7,
+  "sample": "bobby/calm",
+  "say": "Rafael! Look at you. You really came!",
+  "how": "speaking English with an Indonesian accent, a broad false smile, warm, low, slow, drawing out the words",
+  "closely": 2.0
+ },
+ "field_3": {
+  "recipe": "a8ca0cb6f44c",
+  "seed": 1245028891,
+  "of": 6,
+  "mark": -0.22,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.21
+  },
+  "understood": "I waited 4 hours, boss.",
+  "like": 0.77,
+  "hertz": 108,
+  "seconds": 1.57,
+  "sample": "rafael/calm",
+  "say": "I waited four hours, boss.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, tired, holding back",
+  "closely": 2.0
+ },
+ "field_4": {
+  "recipe": "d8dfe049dde1",
+  "seed": 2786660779,
+  "of": 12,
+  "mark": -1.05,
+  "faults": {
+   "unsure": -0.1,
+   "tempo": -0.6,
+   "restless": -0.35
+  },
+  "understood": "Traffic island life. You want a beer?",
+  "like": 1.11,
+  "hertz": 161,
+  "seconds": 2.6,
+  "sample": "bobby/calm",
+  "say": "Traffic! Island life. You want a beer?",
+  "how": "speaking English with an Indonesian accent, careless, amused, relaxed, smiling, waving it away",
+  "closely": 2.0
+ },
+ "field_5": {
+  "recipe": "c01aa499e1c1",
+  "seed": 2816179100,
+  "of": 6,
+  "mark": -0.11,
+  "faults": {
+   "unsure": -0.01,
+   "restless": -0.1
+  },
+  "understood": "I want to see the room. I start tomorrow.",
+  "like": 0.75,
+  "hertz": 121,
+  "seconds": 2.72,
+  "sample": "rafael/calm",
+  "say": "I want to see the room. I start tomorrow.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, patient, firm",
+  "closely": 2.0
+ },
+ "field_6": {
+  "recipe": "b898863648b8",
+  "seed": 1006194790,
+  "of": 6,
+  "mark": -5.0,
+  "faults": {
+   "words": -0.09,
+   "unsure": -0.23,
+   "tempo": -1.2,
+   "restless": -0.89,
+   "breathy": -2.59
+  },
+  "understood": "Hi, tomorrow, yes, about that. The hotel is full, my friend. Next month, maybe.",
+  "like": 1.05,
+  "hertz": 195,
+  "seconds": 5.94,
+  "sample": "bobby/calm",
+  "say": "[sigh] Tomorrow, yes. About that. The hotel is full, my friend. Next month, maybe.",
+  "how": "speaking English with an Indonesian accent, sighing, casual, bored",
+  "closely": 2.0
+ },
+ "field_7": {
+  "recipe": "33a4cb55438c",
+  "seed": 1295780551,
+  "of": 6,
+  "mark": -0.39,
+  "faults": {
+   "unsure": -0.02,
+   "restless": -0.14,
+   "dull": -0.05,
+   "cut off": -0.18
+  },
+  "understood": "One month you say tomorrow, tomorrow, I already pay you, 15 million.",
+  "like": 1.02,
+  "hertz": 159,
+  "seconds": 4.03,
+  "sample": "rafael/upset",
+  "say": "One month you say tomorrow, tomorrow. I already pay you. Fifteen million.",
+  "how": "speaking English with an Indonesian accent, holding back his anger, tense, getting louder",
+  "closely": 2.3
+ },
+ "field_8": {
+  "recipe": "1c94b3bd5051",
+  "seed": 2936269007,
+  "of": 6,
+  "mark": -1.82,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.85,
+   "restless": -0.76,
+   "breathy": -0.19
+  },
+  "understood": "And I said, thank you.",
+  "like": 1.17,
+  "hertz": 216,
+  "seconds": 1.39,
+  "sample": "bobby/calm",
+  "say": "And I said thank you.",
+  "how": "speaking English with an Indonesian accent, smiling, cold",
+  "closely": 2.0
+ },
+ "field_9": {
+  "recipe": "f742ebacaf2a",
+  "seed": 2931917560,
+  "of": 3,
+  "mark": -0.53,
+  "faults": {
+   "tempo": -0.31,
+   "restless": -0.22
+  },
+  "understood": "That is my mother's gold.",
+  "like": 0.94,
+  "hertz": 163,
+  "seconds": 1.36,
+  "sample": "rafael/upset",
+  "say": "That is my mother's gold.",
+  "how": "speaking English with an Indonesian accent, voice shaking, hurt, about to cry",
+  "closely": 2.3
+ },
+ "field_10": {
+  "recipe": "093a175ae24d",
+  "seed": 1843134506,
+  "of": 6,
+  "mark": -1.17,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.48,
+   "restless": -0.67
+  },
+  "understood": "Everybody's mother has gold, you know, how many boys I have, every week, a new one, they cry, they go home.",
+  "like": 1.0,
+  "hertz": 170,
+  "seconds": 6.56,
+  "sample": "bobby/calm",
+  "say": "Everybody's mother has gold. You know how many boys I have? Every week a new one. They cry, they go home.",
+  "how": "speaking English with an Indonesian accent, bored, amused",
+  "closely": 2.0
+ },
+ "field_11": {
+  "recipe": "39ecb0c904e3",
+  "seed": 2239614760,
+  "of": 6,
+  "mark": -1.06,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.65,
+   "restless": -0.02,
+   "breathy": -0.38
+  },
+  "understood": "Then give it back.",
+  "like": 1.17,
+  "hertz": 130,
+  "seconds": 1.01,
+  "sample": "rafael/upset",
+  "say": "Then give it back.",
+  "how": "speaking English with an Indonesian accent, demanding, voice breaking, close to tears",
+  "closely": 2.3
+ },
+ "field_12": {
+  "recipe": "053f988105ea",
+  "seed": 1851315268,
+  "of": 6,
+  "mark": -0.94,
+  "faults": {
+   "words": -0.28,
+   "unsure": -0.03,
+   "tempo": -0.37,
+   "restless": -0.22,
+   "dull": -0.04
+  },
+  "understood": "There is no job. There was never a job. Go home, village boy.",
+  "like": 1.13,
+  "hertz": 183,
+  "seconds": 4.35,
+  "sample": "bobby/upset",
+  "say": "There is no job. There was never a job. Go home, village boy.",
+  "how": "speaking English with an Indonesian accent, cold, full of contempt, spitting out the words",
+  "closely": 2.3
+ },
+ "field_13": {
+  "recipe": "2c2e1214f83a",
+  "seed": 535841532,
+  "of": 6,
+  "mark": -0.67,
+  "faults": {
+   "unsure": -0.18,
+   "tempo": -0.49
+  },
+  "understood": "Bobby.",
+  "like": 1.3,
+  "hertz": 121,
+  "seconds": 0.7,
+  "sample": "rafael/calm",
+  "say": "Bobby.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, very calm, slow, cold",
+  "closely": 2.0
+ },
+ "field_14": {
+  "recipe": "bd5e29e5a675",
+  "seed": 1667491037,
+  "of": 12,
+  "mark": -2.21,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -1.73,
+   "restless": -0.28,
+   "dull": -0.19
+  },
+  "understood": "What now?",
+  "like": 0.85,
+  "hertz": 241,
+  "seconds": 0.69,
+  "sample": "bobby/upset",
+  "say": "What now?",
+  "how": "speaking English with an Indonesian accent, annoyed, impatient, loud",
+  "closely": 2.3
+ },
+ "field_15": {
+  "recipe": "4cfcb29676d6",
+  "seed": 1796719297,
+  "of": 6,
+  "mark": -0.59,
+  "faults": {
+   "unsure": -0.03,
+   "restless": -0.02,
+   "breathy": -0.35,
+   "hard": -0.19
+  },
+  "understood": "Today.",
+  "like": 1.14,
+  "hertz": 105,
+  "seconds": 0.48,
+  "sample": "rafael/calm",
+  "say": "Today.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, final, slow, cold",
+  "closely": 2.0
+ },
+ "after_1": {
+  "recipe": "1f885a8b53e0",
+  "seed": 4204489113,
+  "of": 3,
+  "mark": -0.8,
+  "faults": {
+   "unsure": -0.54,
+   "breathy": -0.26
+  },
+  "understood": "Bobby? Bobby.",
+  "like": 0.8,
+  "hertz": 119,
+  "seconds": 1.18,
+  "sample": "rafael/calm",
+  "say": "Bobby? ... Bobby.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, out of breath, afraid, trembling",
+  "closely": 2.0
+ },
+ "after_2": {
+  "recipe": "858954654122",
+  "seed": 1641318010,
+  "of": 6,
+  "mark": -0.7,
+  "faults": {
+   "words": -0.58,
+   "restless": -0.12
+  },
+  "understood": null,
+  "like": 0.79,
+  "hertz": 112,
+  "seconds": 3.39,
+  "sample": "rafael/calm_id",
+  "say": "Ya Tuhan. Ya Tuhan, apa yang aku lakukan.",
+  "how": "horrified, voice shaking, close to panic",
+  "closely": 2.3
+ },
+ "after_3": {
+  "recipe": "fa7cc8b567ca",
+  "seed": 2383973729,
+  "of": 3,
+  "mark": -0.43,
+  "faults": {
+   "unsure": -0.06,
+   "restless": -0.34,
+   "hard": -0.03
+  },
+  "understood": "Bobby, where is my parcel?",
+  "sample": "ratna/calm",
+  "say": "Bobby. Where is my parcel?",
+  "how": "speaking English with an Indonesian accent, calm, low, slow, dangerous",
+  "closely": 2.0
+ },
+ "after_4": {
+  "recipe": "8edc043ffd8c",
+  "seed": 2337774564,
+  "of": 8,
+  "mark": -0.66,
+  "faults": {
+   "unsure": -0.18,
+   "no question": -0.25,
+   "tempo": -0.13,
+   "breathy": -0.1
+  },
+  "understood": "The P?",
+  "like": 0.82,
+  "hertz": 171,
+  "seconds": 0.75,
+  "sample": "ratna/calm",
+  "say": "Bobby?",
+  "how": "speaking English with an Indonesian accent, very low, slow, close to the microphone, cold, no smile, suspicious",
+  "closely": 2.0
+ },
+ "after_5": {
+  "recipe": "afe74b398c17",
+  "seed": 4254253381,
+  "of": 3,
+  "mark": -0.25,
+  "faults": {
+   "unsure": -0.01,
+   "restless": -0.08,
+   "pitch": -0.16
+  },
+  "understood": "Bobby, the boss wants you. Where are you?",
+  "sample": "guard/calm_id",
+  "say": "Bobby! The boss wants you! Where are you?",
+  "how": "speaking English with an Indonesian accent, shouting across a yard, impatient",
+  "closely": 2.3
+ },
+ "north_1": {
+  "recipe": "7d2d729d2aa1",
+  "seed": 3406635723,
+  "of": 9,
+  "mark": -1.23,
+  "faults": {
+   "tempo": -1.23
+  },
+  "understood": null,
+  "like": 0.97,
+  "hertz": 107,
+  "seconds": 3.49,
+  "sample": "rafael/calm_id",
+  "say": "Napas. Napas. Jalan saja.",
+  "how": "in a full, clear voice, out of breath, calming himself down",
+  "closely": 2.0
+ },
+ "north_2": {
+  "recipe": "404a2dbdafe2",
+  "seed": 3458619531,
+  "of": 12,
+  "mark": -1.1,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.4,
+   "hard": -0.11,
+   "clicks": -0.4,
+   "pause": -0.17
+  },
+  "understood": "I don't like it when you don't pick up, Bobby. You have until the morning.",
+  "like": 0.74,
+  "hertz": 211,
+  "seconds": 5.81,
+  "sample": "ratna/calm",
+  "say": "I don't like it when you don't pick up, Bobby. You have until the morning.",
+  "how": "speaking English with an Indonesian accent, very low, slow, close to the microphone, cold, no smile, a quiet threat",
+  "closely": 2.0
+ },
+ "north_3": {
+  "recipe": "023ac3b37594",
+  "seed": 3487838908,
+  "of": 6,
+  "mark": -0.34,
+  "faults": {
+   "tempo": -0.34
+  },
+  "understood": null,
+  "like": 0.72,
+  "hertz": 104,
+  "seconds": 2.52,
+  "sample": "rafael/calm_id",
+  "say": "Utara. Kapalnya berangkat dari utara.",
+  "how": "in a full, clear voice, to himself, making up his mind",
+  "closely": 2.0
+ },
+ "mama_1": {
+  "recipe": "51a0289e1eb5",
+  "seed": 3780969270,
+  "of": 6,
+  "mark": -1.98,
+  "faults": {
+   "words": -0.37,
+   "tempo": -0.96,
+   "restless": -0.18,
+   "breathy": -0.4,
+   "hard": -0.07
+  },
+  "understood": null,
+  "like": 0.67,
+  "hertz": 235,
+  "seconds": 1.84,
+  "sample": "mama/calm_id",
+  "say": "Rafa? Sudah sampai, Nak?",
+  "how": "an older mother, warm, sleepy",
+  "closely": 2.0
+ },
+ "mama_2": {
+  "recipe": "43667c4f02da",
+  "seed": 2645213650,
+  "of": 9,
+  "mark": -0.71,
+  "faults": {
+   "words": -0.13,
+   "restless": -0.02,
+   "breathy": -0.56
+  },
+  "understood": null,
+  "like": 0.73,
+  "hertz": 96,
+  "seconds": 0.96,
+  "sample": "rafael/calm_id",
+  "say": "Sudah, Ma.",
+  "how": "in a full, clear voice, warm, tired, pulling himself together",
+  "closely": 2.0
+ },
+ "mama_3": {
+  "recipe": "deb31021b7d4",
+  "seed": 2461213655,
+  "of": 12,
+  "mark": -1.01,
+  "faults": {
+   "words": -0.01,
+   "tempo": -0.93,
+   "dull": -0.07
+  },
+  "understood": null,
+  "like": 0.99,
+  "hertz": 175,
+  "seconds": 2.51,
+  "sample": "mama/calm_id",
+  "say": "Bagaimana kerjanya? Bosnya baik?",
+  "how": "slow, sleepy, warm, curious, tender",
+  "closely": 2.0
+ },
+ "mama_4": {
+  "recipe": "b6b5d26a5fd9",
+  "seed": 2045924478,
+  "of": 9,
+  "mark": -1.01,
+  "faults": {
+   "words": -0.24,
+   "breathy": -0.77
+  },
+  "understood": null,
+  "like": 0.91,
+  "hertz": 112,
+  "seconds": 3.61,
+  "sample": "rafael/calm_id",
+  "say": "[sigh] Baik, Ma. Bosnya baik sekali.",
+  "how": "in a full, clear voice, voice trembling, holding back tears, pretending to be happy",
+  "closely": 2.0
+ },
+ "mama_5": {
+  "recipe": "549064cb1a2e",
+  "seed": 2016427593,
+  "of": 3,
+  "mark": -0.21,
+  "faults": {
+   "words": -0.15,
+   "hard": -0.06
+  },
+  "understood": null,
+  "sample": "mama/calm_id",
+  "say": "Syukurlah. Jangan lupa makan, ya.",
+  "how": "relieved, happy",
+  "closely": 2.0
+ },
+ "mama_6": {
+  "recipe": "a89a643e9d32",
+  "seed": 169637023,
+  "of": 9,
+  "mark": -0.93,
+  "faults": {
+   "words": -0.53,
+   "tempo": -0.29,
+   "restless": -0.06,
+   "pause": -0.05
+  },
+  "understood": null,
+  "like": 0.94,
+  "hertz": 126,
+  "seconds": 3.46,
+  "sample": "rafael/calm_id",
+  "say": "Iya. Ma? Maaf, ya.",
+  "how": "in a full, clear voice, voice breaking, about to cry",
+  "closely": 2.0
+ },
+ "mama_7": {
+  "recipe": "f40e394a4562",
+  "seed": 2512030475,
+  "of": 3,
+  "mark": -0.77,
+  "faults": {
+   "words": -0.03,
+   "tempo": -0.65,
+   "flat": -0.09
+  },
+  "understood": null,
+  "sample": "mama/calm_id",
+  "say": "Maaf kenapa, Nak?",
+  "how": "puzzled, tender",
+  "closely": 2.0
+ },
+ "mama_8": {
+  "recipe": "d8ba692c46e0",
+  "seed": 4002166969,
+  "of": 6,
+  "mark": 0,
+  "faults": {},
+  "understood": null,
+  "like": 0.94,
+  "hertz": 108,
+  "seconds": 3.36,
+  "sample": "rafael/calm_id",
+  "say": "Nggak apa-apa. Sudah malam. Tidur, Ma.",
+  "how": "in a full, clear voice, swallowing his tears, warm",
+  "closely": 2.0
+ },
+ "harbour_1": {
+  "recipe": "a512515c6b44",
+  "seed": 975245093,
+  "of": 3,
+  "mark": -0.01,
+  "faults": {
+   "words": -0.01
+  },
+  "understood": null,
+  "like": 1.06,
+  "hertz": 110,
+  "seconds": 1.82,
+  "sample": "rafael/calm_id",
+  "say": "Buka jam enam.",
+  "how": "in a full, clear voice, reading aloud, tired, slow",
+  "closely": 2.0
+ },
+ "harbour_2": {
+  "recipe": "92d85f82d73f",
+  "seed": 946319740,
+  "of": 6,
+  "mark": -1.1,
+  "faults": {
+   "words": -0.3,
+   "tempo": -0.75,
+   "breathy": -0.05
+  },
+  "understood": null,
+  "like": 0.78,
+  "hertz": 104,
+  "seconds": 2.38,
+  "sample": "rafael/calm_id",
+  "say": "Besok aku pulang, Ma. Besok.",
+  "how": "in a full, clear voice, tired, slow, tender",
+  "closely": 2.0
+ },
+ "bike_12": {
+  "recipe": "38ae92361eb3",
+  "seed": 1800306187,
+  "of": 3,
+  "mark": -0.35,
+  "faults": {
+   "words": -0.15,
+   "flat": -0.2
+  },
+  "understood": null,
+  "like": 0.65,
+  "hertz": 148,
+  "seconds": 4.84,
+  "sample": "udin/calm_id",
+  "say": "Minggu lalu saya antar anak Flores ke sana. Bartender juga. Katanya mau traktir saya bir.",
+  "how": "chatty, remembering, amused",
+  "closely": 2.0
+ },
+ "bike_13": {
+  "recipe": "74602a14e491",
+  "seed": 2223142160,
+  "of": 3,
+  "mark": -0.68,
+  "faults": {
+   "words": -0.33,
+   "restless": -0.01,
+   "breathy": -0.1,
+   "dull": -0.05,
+   "not the voice": -0.19
+  },
+  "understood": null,
+  "like": 0.6,
+  "hertz": 106,
+  "seconds": 2.5,
+  "sample": "rafael/calm_id",
+  "say": "Terus? Dia di mana sekarang?",
+  "how": "in a full, clear voice, curious, loud",
+  "closely": 2.0
+ },
+ "bike_14": {
+  "recipe": "119fbe939867",
+  "seed": 2177721237,
+  "of": 3,
+  "mark": -0.67,
+  "faults": {
+   "words": -0.25,
+   "tempo": -0.24,
+   "restless": -0.04,
+   "not the voice": -0.14
+  },
+  "understood": null,
+  "like": 0.61,
+  "hertz": 143,
+  "seconds": 1.74,
+  "sample": "udin/calm_id",
+  "say": "Nggak tahu. Nomornya nggak aktif lagi.",
+  "how": "suddenly serious, low, slow",
+  "closely": 2.0
+ },
+ "door_6": {
+  "recipe": "08ba8d67e649",
+  "seed": 2978008339,
+  "of": 3,
+  "mark": -0.51,
+  "faults": {
+   "words": -0.02,
+   "tempo": -0.17,
+   "restless": -0.23,
+   "not the voice": -0.09
+  },
+  "understood": null,
+  "like": 0.63,
+  "hertz": 136,
+  "seconds": 2.26,
+  "sample": "rafael/calm_id",
+  "say": "Satu lagi? Yang lain di mana, Bang?",
+  "how": "in a full, clear voice, puzzled, a little worried",
+  "closely": 2.0
+ },
+ "door_7": {
+  "recipe": "c955bdce7632",
+  "seed": 2792650880,
+  "of": 12,
+  "mark": -1.27,
+  "faults": {
+   "words": -0.31,
+   "tempo": -0.9,
+   "hard": -0.06
+  },
+  "understood": null,
+  "like": 0.93,
+  "hertz": 85,
+  "seconds": 3.84,
+  "sample": "togar/calm_id",
+  "say": "Saya cuma jaga pintu depan. Lewat belakang sana.",
+  "how": "low, slow, evasive, almost sorry",
+  "closely": 2.0
+ },
+ "yard_1": {
+  "recipe": "80560aab157e",
+  "seed": 3452068597,
+  "of": 12,
+  "mark": -0.35,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.32,
+   "restless": -0.02
+  },
+  "understood": "Yes, yes, the parcel is with me. The new boy takes it tonight.",
+  "like": 0.97,
+  "hertz": 170,
+  "seconds": 3.52,
+  "sample": "bobby/calm",
+  "say": "Yes, yes. The parcel is with me. The new boy takes it tonight.",
+  "how": "speaking English with an Indonesian accent, low, nervous, hurried, then smooth",
+  "closely": 2.0
+ },
+ "yard_2": {
+  "recipe": "568e55cc9c7c",
+  "seed": 3481590956,
+  "of": 12,
+  "mark": -0.57,
+  "faults": {
+   "words": -0.11,
+   "unsure": -0.02,
+   "tempo": -0.1,
+   "restless": -0.34
+  },
+  "understood": "No, nobody will look for him. Nobody look for the others.",
+  "like": 1.06,
+  "hertz": 193,
+  "seconds": 3.43,
+  "sample": "bobby/calm",
+  "say": "No. Nobody will look for him. Nobody looked for the others.",
+  "how": "speaking English with an Indonesian accent, impatient, low, cold, sure of himself",
+  "closely": 2.0
+ },
+ "yard_3": {
+  "recipe": "4d94c5014123",
+  "seed": 3375067778,
+  "of": 12,
+  "mark": -1.98,
+  "faults": {
+   "unsure": -0.05,
+   "tempo": -1.09,
+   "restless": -0.84
+  },
+  "understood": "Tomorrow, yes, of course. Who knows that you are here?",
+  "like": 1.07,
+  "hertz": 226,
+  "seconds": 3.6,
+  "sample": "bobby/calm",
+  "say": "Tomorrow, yes. Of course. ... Who knows that you are here?",
+  "how": "speaking English with an Indonesian accent, casual, smiling, then a careful, curious question",
+  "closely": 2.0
+ },
+ "yard_4": {
+  "recipe": "a8c7b500d689",
+  "seed": 577373483,
+  "of": 3,
+  "mark": -0.01,
+  "faults": {
+   "unsure": -0.01
+  },
+  "understood": "Nobody, boss. I call my mother when there is good news.",
+  "like": 0.84,
+  "hertz": 110,
+  "seconds": 3.01,
+  "sample": "rafael/calm",
+  "say": "Nobody, boss. I call my mother when there is good news.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, friendly, honest, with a small smile",
+  "closely": 2.0
+ },
+ "yard_5": {
+  "recipe": "c2099acea3a6",
+  "seed": 3131129510,
+  "of": 3,
+  "mark": -0.01,
+  "faults": {
+   "unsure": -0.01
+  },
+  "understood": "Good boy. Put your bag in the car. I show you your room.",
+  "like": 0.9,
+  "hertz": 197,
+  "seconds": 3.09,
+  "sample": "bobby/calm",
+  "say": "Good boy. Put your bag in the car. I show you your room.",
+  "how": "speaking English with an Indonesian accent, pleased, warm, friendly",
+  "closely": 2.0
+ },
+ "boot_1": {
+  "recipe": "d95a7408cf3c",
+  "seed": 334382749,
+  "of": 3,
+  "mark": -0.42,
+  "faults": {
+   "unsure": -0.03,
+   "tempo": -0.07,
+   "restless": -0.32
+  },
+  "understood": "Boss, whose bags are these?",
+  "like": 0.86,
+  "hertz": 113,
+  "seconds": 2.02,
+  "sample": "rafael/calm",
+  "say": "Boss. Whose bags are these?",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, puzzled, slow, careful",
+  "closely": 2.0
+ },
+ "boot_2": {
+  "recipe": "9a8499d31efb",
+  "seed": 4289108456,
+  "of": 3,
+  "mark": -0.69,
+  "faults": {
+   "unsure": -0.03,
+   "tempo": -0.18,
+   "restless": -0.48
+  },
+  "understood": "The boys before you put yours on top.",
+  "like": 0.99,
+  "hertz": 215,
+  "seconds": 2.46,
+  "sample": "bobby/calm",
+  "say": "The boys before you. Put yours on top.",
+  "how": "speaking English with an Indonesian accent, flat, bored, cold",
+  "closely": 2.0
+ },
+ "boot_3": {
+  "recipe": "f995c35cc0fb",
+  "seed": 2305016649,
+  "of": 3,
+  "mark": -0.05,
+  "faults": {
+   "restless": -0.05
+  },
+  "understood": "His mother is calling.",
+  "like": 1.1,
+  "hertz": 106,
+  "seconds": 1.66,
+  "sample": "rafael/calm",
+  "say": "His mother is calling.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, shocked, slow",
+  "closely": 2.0
+ },
+ "boot_4": {
+  "recipe": "ac0970c78d25",
+  "seed": 2197249534,
+  "of": 12,
+  "mark": -1.64,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.37,
+   "restless": -0.95,
+   "breathy": -0.31
+  },
+  "understood": "Every night, they all stop after a while.",
+  "like": 0.88,
+  "hertz": 202,
+  "seconds": 3.15,
+  "sample": "bobby/calm",
+  "say": "Every night. They all stop, after a while.",
+  "how": "speaking English with an Indonesian accent, flat, plain, matter of fact, in a full, clear voice",
+  "closely": 2.0
+ },
+ "boot_5": {
+  "recipe": "eee2fe78eefb",
+  "seed": 350744129,
+  "of": 3,
+  "mark": -0.07,
+  "faults": {
+   "unsure": -0.02,
+   "flat": -0.05
+  },
+  "understood": "Where are they, Bobby?",
+  "like": 0.94,
+  "hertz": 103,
+  "seconds": 1.0,
+  "sample": "rafael/calm",
+  "say": "Where are they, Bobby?",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, tense, demanding, afraid",
+  "closely": 2.0
+ },
+ "boot_6": {
+  "recipe": "862257d8cdab",
+  "seed": 3146483058,
+  "of": 12,
+  "mark": -1.07,
+  "faults": {
+   "unsure": -0.24,
+   "restless": -0.77,
+   "breathy": -0.06
+  },
+  "understood": "You had until tomorrow, my friend.",
+  "like": 0.87,
+  "hertz": 162,
+  "seconds": 1.91,
+  "sample": "bobby/calm",
+  "say": "You had until tomorrow, my friend.",
+  "how": "speaking English with an Indonesian accent, cold, slow, almost friendly, final",
+  "closely": 2.0
+ },
+ "grave_1": {
+  "recipe": "850e58fc8dc1",
+  "seed": 1791500200,
+  "of": 12,
+  "mark": -0.1,
+  "faults": {
+   "restless": -0.1
+  },
+  "understood": null,
+  "like": 0.96,
+  "hertz": 151,
+  "seconds": 4.5,
+  "sample": "bobby/calm_id",
+  "say": "Malam, Bu. ... Iya, dia baik-baik saja. Kerjanya rajin.",
+  "how": "polite, warm, friendly, smooth",
+  "closely": 2.0
+ },
+ "grave_2": {
+  "recipe": "6f9cebeea8b2",
+  "seed": 2402716918,
+  "of": 12,
+  "mark": -0.16,
+  "faults": {
+   "words": -0.13,
+   "tempo": -0.02,
+   "restless": -0.01
+  },
+  "understood": null,
+  "like": 0.89,
+  "hertz": 162,
+  "seconds": 2.31,
+  "sample": "bobby/calm_id",
+  "say": "Besok dia telepon Ibu. Percaya saya.",
+  "how": "warm, reassuring, smooth",
+  "closely": 2.0
+ },
+ "after_6": {
+  "recipe": "60579bcf574c",
+  "seed": 2411629459,
+  "of": 12,
+  "mark": -2.67,
+  "faults": {
+   "unsure": -0.09,
+   "tempo": -1.37,
+   "pitch": -0.01,
+   "not the voice": -1.2
+  },
+  "understood": "Hey, you stop.",
+  "like": 0.35,
+  "hertz": 294,
+  "seconds": 1.52,
+  "sample": "guard/calm_id",
+  "say": "Hey! You! Stop!",
+  "how": "speaking English with an Indonesian accent, shouting across a yard, alarmed",
+  "closely": 2.3
+ },
+ "window_2": {
+  "recipe": "e7259adf26fb",
+  "seed": 2404629644,
+  "of": 3,
+  "mark": -0.26,
+  "faults": {
+   "words": -0.12,
+   "dull": -0.12,
+   "pause": -0.02
+  },
+  "understood": null,
+  "like": 1.05,
+  "hertz": 120,
+  "seconds": 2.2,
+  "sample": "rafael/calm_id",
+  "say": "Lombok, Pak. Satu orang.",
+  "how": "in a full, clear voice, tired, polite, low",
+  "closely": 2.0
+ },
+ "window_4": {
+  "recipe": "3a90e0994c98",
+  "seed": 1708171538,
+  "of": 3,
+  "mark": -0.4,
+  "faults": {
+   "words": -0.01,
+   "tempo": -0.39
+  },
+  "understood": null,
+  "like": 0.91,
+  "hertz": 103,
+  "seconds": 1.05,
+  "sample": "rafael/calm_id",
+  "say": "Pulang saja.",
+  "how": "in a full, clear voice, quiet, final",
+  "closely": 2.0
+ },
+ "window_7": {
+  "recipe": "4bc111c820e0",
+  "seed": 4031039171,
+  "of": 12,
+  "mark": -0.01,
+  "faults": {
+   "tempo": -0.01
+  },
+  "understood": null,
+  "like": 0.72,
+  "hertz": 101,
+  "seconds": 0.65,
+  "sample": "rafael/calm_id",
+  "say": "Ikan, Pak.",
+  "how": "in a full, clear voice, too quick, then holding still",
+  "closely": 2.0
+ },
+ "window_10": {
+  "recipe": "fbab74f23193",
+  "seed": 1185649416,
+  "of": 12,
+  "mark": -0.85,
+  "faults": {
+   "words": -0.35,
+   "restless": -0.32,
+   "breathy": -0.14,
+   "pause": -0.04
+  },
+  "understood": null,
+  "like": 0.76,
+  "hertz": 114,
+  "seconds": 1.45,
+  "sample": "rafael/calm_id",
+  "say": "Berapa, Pak?",
+  "how": "in a full, clear voice, unsure, moved, hiding it",
+  "closely": 2.0
+ },
+ "quay_1": {
+  "recipe": "53d3f2c641e4",
+  "seed": 2999682591,
+  "of": 12,
+  "mark": -0.81,
+  "faults": {
+   "words": -0.37,
+   "breathy": -0.13,
+   "hard": -0.31
+  },
+  "understood": null,
+  "like": 0.69,
+  "hertz": 200,
+  "seconds": 4.74,
+  "sample": "mama/calm_id",
+  "say": "Rafa! Mama sudah cerita ke semua orang. Ke tetangga, ke pasar, semua.",
+  "how": "excited, happy, proud",
+  "closely": 2.0
+ },
+ "quay_2": {
+  "recipe": "b3bfb3a8b341",
+  "seed": 212257121,
+  "of": 3,
+  "mark": -0.51,
+  "faults": {
+   "words": -0.04,
+   "tempo": -0.15,
+   "restless": -0.32
+  },
+  "understood": null,
+  "like": 0.91,
+  "hertz": 143,
+  "seconds": 1.46,
+  "sample": "rafael/calm_id",
+  "say": "Cerita apa, Ma?",
+  "how": "in a full, clear voice, warm, afraid of the answer",
+  "closely": 2.0
+ },
+ "quay_3": {
+  "recipe": "c8831cc284b7",
+  "seed": 224699222,
+  "of": 3,
+  "mark": -0.43,
+  "faults": {
+   "words": -0.11,
+   "tempo": -0.32
+  },
+  "understood": null,
+  "like": 1.04,
+  "hertz": 180,
+  "seconds": 2.88,
+  "sample": "mama/calm_id",
+  "say": "Anak Mama kerja di Nirwana! Sudah jadi orang.",
+  "how": "very proud, almost singing",
+  "closely": 2.0
+ },
+ "quay_4": {
+  "recipe": "2abe2279a120",
+  "seed": 137082323,
+  "of": 3,
+  "mark": -0.06,
+  "faults": {
+   "flat": -0.06
+  },
+  "understood": null,
+  "like": 1.0,
+  "hertz": 112,
+  "seconds": 1.08,
+  "sample": "rafael/calm_id",
+  "say": "Gelangnya, Ma...",
+  "how": "in a full, clear voice, ashamed, slow",
+  "closely": 2.0
+ },
+ "quay_5": {
+  "recipe": "0c5a6dc66829",
+  "seed": 2129588082,
+  "of": 3,
+  "mark": -0.36,
+  "faults": {
+   "tempo": -0.29,
+   "restless": -0.05,
+   "hard": -0.02
+  },
+  "understood": null,
+  "like": 0.92,
+  "hertz": 227,
+  "seconds": 4.66,
+  "sample": "mama/calm_id",
+  "say": "Ah, gelang. Emas bisa dibeli lagi, Nak.",
+  "how": "waving it away, tender",
+  "closely": 2.0
+ },
+ "quay_6": {
+  "recipe": "26ecc0f0ba67",
+  "seed": 196043197,
+  "of": 3,
+  "mark": -0.19,
+  "faults": {
+   "words": -0.1,
+   "tempo": -0.07,
+   "restless": -0.02
+  },
+  "understood": null,
+  "like": 0.89,
+  "hertz": 100,
+  "seconds": 2.22,
+  "sample": "rafael/calm_id",
+  "say": "Iya, Ma. Rafa belikan yang baru.",
+  "how": "in a full, clear voice, a promise, swallowing",
+  "closely": 2.0
+ },
+ "quay_9": {
+  "recipe": "b670dbdea561",
+  "seed": 4009576364,
+  "of": 3,
+  "mark": -0.46,
+  "faults": {
+   "tempo": -0.45,
+   "restless": -0.01
+  },
+  "understood": null,
+  "like": 0.77,
+  "hertz": 106,
+  "seconds": 2.4,
+  "sample": "rafael/calm_id",
+  "say": "Saya tahu. Di sini ada kerja, Pak?",
+  "how": "in a full, clear voice, low, made up his mind",
+  "closely": 2.0
+ },
+ "quay_11": {
+  "recipe": "27930bae7b1f",
+  "seed": 2654754454,
+  "of": 9,
+  "mark": -0.55,
+  "faults": {
+   "tempo": -0.55
+  },
+  "understood": null,
+  "like": 0.84,
+  "hertz": 98,
+  "seconds": 1.28,
+  "sample": "rafael/calm_id",
+  "say": "Bukan siapa-siapa.",
+  "how": "in a full, clear voice, plain, tired",
+  "closely": 2.0
+ },
+ "quay_13": {
+  "recipe": "ce0489d47fb1",
+  "seed": 174742384,
+  "of": 9,
+  "mark": -0.12,
+  "faults": {
+   "words": -0.05,
+   "breathy": -0.07
+  },
+  "understood": null,
+  "like": 1.0,
+  "hertz": 103,
+  "seconds": 0.78,
+  "sample": "rafael/calm_id",
+  "say": "Tiketnya, Pak.",
+  "how": "in a full, clear voice, handing it back",
+  "closely": 2.0
+ },
+ "table_2": {
+  "recipe": "77ab9bec5285",
+  "seed": 2458475231,
+  "of": 9,
+  "mark": -0.5,
+  "faults": {
+   "words": -0.08,
+   "tempo": -0.29,
+   "restless": -0.1,
+   "dull": -0.03
+  },
+  "understood": null,
+  "like": 1.0,
+  "hertz": 115,
+  "seconds": 0.98,
+  "sample": "rafael/calm_id",
+  "say": "Dua, Bu.",
+  "how": "in a full, clear voice, with his mouth full, polite",
+  "closely": 2.0
+ },
+ "table_4": {
+  "recipe": "95901e5dc7af",
+  "seed": 2013939521,
+  "of": 9,
+  "mark": -0.42,
+  "faults": {
+   "words": -0.09,
+   "restless": -0.12,
+   "pitch": -0.21
+  },
+  "understood": null,
+  "like": 0.85,
+  "hertz": 161,
+  "seconds": 0.54,
+  "sample": "rafael/calm_id",
+  "say": "Iya, Bu.",
+  "how": "in a full, clear voice, short, eating",
+  "closely": 2.0
+ },
+ "table_6": {
+  "recipe": "a09c4810a084",
+  "seed": 199518112,
+  "of": 9,
+  "mark": -0.66,
+  "faults": {
+   "words": -0.1,
+   "tempo": -0.56
+  },
+  "understood": null,
+  "like": 0.77,
+  "hertz": 104,
+  "seconds": 2.33,
+  "sample": "rafael/calm_id",
+  "say": "Yang sebelum saya, di mana sekarang?",
+  "how": "in a full, clear voice, careful, suddenly tense",
+  "closely": 2.0
+ },
+ "table_10": {
+  "recipe": "37ca503d02e0",
+  "seed": 1152179668,
+  "of": 3,
+  "mark": -0.78,
+  "faults": {
+   "words": -0.13,
+   "tempo": -0.5,
+   "breathy": -0.03,
+   "dull": -0.12
+  },
+  "understood": null,
+  "like": 0.65,
+  "hertz": 113,
+  "seconds": 1.36,
+  "sample": "rafael/calm_id",
+  "say": "Saya belum punya segitu, Bu.",
+  "how": "in a full, clear voice, honest, ashamed",
+  "closely": 2.0
+ },
+ "table_12": {
+  "recipe": "35c68d7c8645",
+  "seed": 1193806266,
+  "of": 12,
+  "mark": -1.41,
+  "faults": {
+   "words": -0.75,
+   "tempo": -0.65,
+   "restless": -0.01
+  },
+  "understood": null,
+  "like": 0.89,
+  "hertz": 110,
+  "seconds": 0.75,
+  "sample": "rafael/calm_id",
+  "say": "Mau, Bu.",
+  "how": "in a full, clear voice, quiet, grateful",
+  "closely": 2.0
+ },
+ "kadek_2": {
+  "recipe": "9983a8c0977a",
+  "seed": 438242796,
+  "of": 3,
+  "mark": -0.58,
+  "faults": {
+   "words": -0.19,
+   "dull": -0.17,
+   "not the voice": -0.22
+  },
+  "understood": null,
+  "like": 0.6,
+  "hertz": 118,
+  "seconds": 0.9,
+  "sample": "rafael/calm_id",
+  "say": "Belum punya, Bang.",
+  "how": "in a full, clear voice, polite, a small smile",
+  "closely": 2.0
+ },
+ "supper_1": {
+  "recipe": "c22fb6b88a57",
+  "seed": 3017753908,
+  "of": 3,
+  "mark": -0.66,
+  "faults": {
+   "tempo": -0.18,
+   "restless": -0.48
+  },
+  "understood": null,
+  "like": 0.65,
+  "hertz": 151,
+  "seconds": 3.09,
+  "sample": "rafael/calm_id",
+  "say": "Seratus ribu, Bu. Sisanya besok.",
+  "how": "in a full, clear voice, proud, tired, putting money on the table",
+  "closely": 2.0
+ },
+ "supper_4": {
+  "recipe": "7d6cd65ae496",
+  "seed": 1528489715,
+  "of": 3,
+  "mark": -0.16,
+  "faults": {
+   "words": -0.15,
+   "restless": -0.01
+  },
+  "understood": null,
+  "like": 0.86,
+  "hertz": 105,
+  "seconds": 0.64,
+  "sample": "rafael/calm_id",
+  "say": "Rafael.",
+  "how": "in a full, clear voice, calm",
+  "closely": 2.0
+ },
+ "supper_6": {
+  "recipe": "917899a1a769",
+  "seed": 1486762653,
+  "of": 3,
+  "mark": -0.13,
+  "faults": {
+   "words": -0.03,
+   "restless": -0.1
+  },
+  "understood": null,
+  "like": 0.84,
+  "hertz": 122,
+  "seconds": 1.19,
+  "sample": "rafael/calm_id",
+  "say": "Rafael saja, Bu.",
+  "how": "in a full, clear voice, careful, evasive",
+  "closely": 2.0
+ },
+ "supper_9": {
+  "recipe": "c176973551c9",
+  "seed": 1405253024,
+  "of": 3,
+  "mark": -0.25,
+  "faults": {
+   "words": -0.08,
+   "dull": -0.17
+  },
+  "understood": null,
+  "like": 0.68,
+  "hertz": 105,
+  "seconds": 0.99,
+  "sample": "rafael/calm_id",
+  "say": "Punya teman, Bu.",
+  "how": "in a full, clear voice, a breath, then too friendly, lying",
+  "closely": 2.0
+ },
+ "bags_1": {
+  "recipe": "976ceb60add2",
+  "seed": 1789219627,
+  "of": 9,
+  "mark": -0.22,
+  "faults": {
+   "words": -0.01,
+   "restless": -0.05,
+   "pause": -0.16
+  },
+  "understood": null,
+  "like": 0.93,
+  "hertz": 108,
+  "seconds": 3.06,
+  "sample": "rafael/calm_id",
+  "say": "Yosep. Adi. Marten.",
+  "how": "in a full, clear voice, reading three name tags to himself, slow, low",
+  "closely": 2.0
+ },
+ "bags_2": {
+  "recipe": "1aff87b0b9cc",
+  "seed": 535092708,
+  "of": 3,
+  "mark": -0.66,
+  "faults": {
+   "words": -0.5,
+   "tempo": -0.13,
+   "dull": -0.03
+  },
+  "understood": null,
+  "like": 1.11,
+  "hertz": 116,
+  "seconds": 0.45,
+  "sample": "rafael/calm_id",
+  "say": "Dika.",
+  "how": "in a full, clear voice, finding the last one, his voice almost gone but full",
+  "closely": 2.0
+ },
+ "bags_3": {
+  "recipe": "8ef69310db3d",
+  "seed": 4277362381,
+  "of": 9,
+  "mark": -0.8,
+  "faults": {
+   "words": -0.74,
+   "tempo": -0.06
+  },
+  "understood": null,
+  "like": 0.87,
+  "hertz": 125,
+  "seconds": 0.66,
+  "sample": "rafael/calm_id",
+  "say": "Maaf, Bu.",
+  "how": "in a full, clear voice, to a phone that has stopped ringing, heavy",
+  "closely": 2.0
+ },
+ "window_1": {
+  "recipe": "b38b230878ef",
+  "seed": 4253021786,
+  "of": 12,
+  "mark": -1.75,
+  "faults": {
+   "words": -0.25,
+   "tempo": -1.44,
+   "restless": -0.06
+  },
+  "understood": null,
+  "like": 0.88,
+  "hertz": 109,
+  "seconds": 1.07,
+  "sample": "gede/calm_id",
+  "say": "Pagi. Ke mana?",
+  "how": "an old man at work, calm, sleepy, friendly",
+  "closely": 2.0
+ },
+ "window_3": {
+  "recipe": "7107f8b3d4b3",
+  "seed": 284508952,
+  "of": 9,
+  "mark": -0.27,
+  "faults": {
+   "words": -0.27
+  },
+  "understood": null,
+  "like": 0.77,
+  "hertz": 130,
+  "seconds": 0.79,
+  "sample": "gede/calm_id",
+  "say": "Pulang pergi?",
+  "how": "routine, not looking up",
+  "closely": 2.0
+ },
+ "window_5": {
+  "recipe": "3d1925834ee0",
+  "seed": 4202061446,
+  "of": 12,
+  "mark": -1.04,
+  "faults": {
+   "words": -0.09,
+   "tempo": -0.85,
+   "restless": -0.05,
+   "breathy": -0.05
+  },
+  "understood": null,
+  "like": 0.94,
+  "hertz": 106,
+  "seconds": 1.92,
+  "sample": "gede/calm_id",
+  "say": "Seratus sepuluh ribu rusos.",
+  "how": "routine, slow",
+  "closely": 2.0
+ },
+ "window_6": {
+  "recipe": "3a126364dd04",
+  "seed": 2402799689,
+  "of": 9,
+  "mark": -0.4,
+  "faults": {
+   "tempo": -0.39,
+   "flat": -0.01
+  },
+  "understood": null,
+  "like": 0.85,
+  "hertz": 125,
+  "seconds": 0.66,
+  "sample": "gede/calm_id",
+  "say": "Itu darah?",
+  "how": "calm, as if he asked about the weather",
+  "closely": 2.0
+ },
+ "window_8": {
+  "recipe": "db23b3c41c22",
+  "seed": 1825200246,
+  "of": 3,
+  "mark": -0.79,
+  "faults": {
+   "words": -0.12,
+   "tempo": -0.39,
+   "restless": -0.12,
+   "hard": -0.16
+  },
+  "understood": null,
+  "like": 1.19,
+  "hertz": 122,
+  "seconds": 1.68,
+  "sample": "gede/calm_id",
+  "say": "Ikannya besar, ya.",
+  "how": "slow, dry, not believing it",
+  "closely": 2.0
+ },
+ "window_9": {
+  "recipe": "42af3a92d217",
+  "seed": 2198229869,
+  "of": 12,
+  "mark": -1.41,
+  "faults": {
+   "words": -0.42,
+   "tempo": -0.81,
+   "hard": -0.18
+  },
+  "understood": null,
+  "like": 0.74,
+  "hertz": 132,
+  "seconds": 2.48,
+  "sample": "gede/calm_id",
+  "say": "Punya anak saya. Sudah nggak muat.",
+  "how": "gentle, plain",
+  "closely": 2.0
+ },
+ "window_11": {
+  "recipe": "f3b724baf2d4",
+  "seed": 922946992,
+  "of": 3,
+  "mark": -0.46,
+  "faults": {
+   "words": -0.1,
+   "tempo": -0.3,
+   "flat": -0.06
+  },
+  "understood": null,
+  "like": 0.86,
+  "hertz": 128,
+  "seconds": 2.64,
+  "sample": "gede/calm_id",
+  "say": "Kapalnya jam tujuh. Cuci muka dulu.",
+  "how": "kind, practical",
+  "closely": 2.0
+ },
+ "quay_7": {
+  "recipe": "95edb544881a",
+  "seed": 2483658281,
+  "of": 12,
+  "mark": -0.51,
+  "faults": {
+   "words": -0.13,
+   "tempo": -0.2,
+   "flat": -0.1,
+   "breathy": -0.07,
+   "pause": -0.01
+  },
+  "understood": null,
+  "like": 1.06,
+  "hertz": 197,
+  "seconds": 4.08,
+  "sample": "mama/calm_id",
+  "say": "Nggak usah yang baru. Kamu sehat saja, Mama sudah kaya.",
+  "how": "soft, warm, smiling",
+  "closely": 2.0
+ },
+ "quay_8": {
+  "recipe": "bca75660249c",
+  "seed": 1983282209,
+  "of": 3,
+  "mark": -0.75,
+  "faults": {
+   "words": -0.11,
+   "tempo": -0.64
+  },
+  "understood": null,
+  "like": 0.94,
+  "hertz": 105,
+  "seconds": 1.22,
+  "sample": "gede/calm_id",
+  "say": "Kapalnya sudah jalan, Dik.",
+  "how": "calm, beside him",
+  "closely": 2.0
+ },
+ "quay_10": {
+  "recipe": "3f0ee5999e7c",
+  "seed": 116878619,
+  "of": 12,
+  "mark": -1.65,
+  "faults": {
+   "tempo": -1.29,
+   "breathy": -0.24,
+   "cut off": -0.12
+  },
+  "understood": null,
+  "like": 0.83,
+  "hertz": 122,
+  "seconds": 1.18,
+  "sample": "gede/calm_id",
+  "say": "Ada. Buat siapa?",
+  "how": "dry, curious",
+  "closely": 2.0
+ },
+ "quay_12": {
+  "recipe": "5c071692cfcb",
+  "seed": 2091844049,
+  "of": 12,
+  "mark": -0.99,
+  "faults": {
+   "words": -0.08,
+   "tempo": -0.78,
+   "flat": -0.09,
+   "breathy": -0.03,
+   "hard": -0.01
+  },
+  "understood": null,
+  "like": 0.81,
+  "hertz": 99,
+  "seconds": 2.93,
+  "sample": "gede/calm_id",
+  "say": "Bagus. Bukan siapa-siapa, nggak ada yang cari.",
+  "how": "dry, kind, a small smile",
+  "closely": 2.0
+ },
+ "quay_14": {
+  "recipe": "01c5c11cd2a9",
+  "seed": 2680583968,
+  "of": 12,
+  "mark": -1.26,
+  "faults": {
+   "tempo": -1.15,
+   "restless": -0.08,
+   "hard": -0.03
+  },
+  "understood": null,
+  "like": 0.81,
+  "hertz": 101,
+  "seconds": 3.97,
+  "sample": "gede/calm_id",
+  "say": "Simpan. Nggak ada tanggalnya. Besok juga masih berlaku.",
+  "how": "slow, kind",
+  "closely": 2.0
+ },
+ "quay_15": {
+  "recipe": "38b2996f853b",
+  "seed": 3996307164,
+  "of": 3,
+  "mark": -0.79,
+  "faults": {
+   "words": -0.02,
+   "tempo": -0.77
+  },
+  "understood": null,
+  "like": 0.81,
+  "hertz": 115,
+  "seconds": 4.23,
+  "sample": "gede/calm_id",
+  "say": "Sekarang makan dulu. Warung Bu Komang. Bilang saja dari Gede.",
+  "how": "fatherly, practical",
+  "closely": 2.0
+ },
+ "table_1": {
+  "recipe": "57a72e85925f",
+  "seed": 2652138676,
+  "of": 12,
+  "mark": -0.73,
+  "faults": {
+   "words": -0.16,
+   "flat": -0.19,
+   "breathy": -0.36,
+   "not the voice": -0.02
+  },
+  "understood": null,
+  "like": 0.65,
+  "hertz": 190,
+  "seconds": 1.18,
+  "sample": "komang/calm_id",
+  "say": "Berapa hari nggak makan?",
+  "how": "dry, strict, watching him",
+  "closely": 2.0
+ },
+ "table_3": {
+  "recipe": "cc4732d2cdda",
+  "seed": 2471178472,
+  "of": 6,
+  "mark": -0.77,
+  "faults": {
+   "restless": -0.06,
+   "dull": -0.21,
+   "not the voice": -0.5
+  },
+  "understood": null,
+  "like": 0.52,
+  "hertz": 211,
+  "seconds": 1.22,
+  "sample": "komang/calm_id",
+  "say": "Gede yang suruh ke sini?",
+  "how": "dry, knowing",
+  "closely": 2.0
+ },
+ "table_5": {
+  "recipe": "32e6e4b543e3",
+  "seed": 3994744062,
+  "of": 12,
+  "mark": -0.51,
+  "faults": {
+   "words": -0.27,
+   "restless": -0.19,
+   "breathy": -0.05
+  },
+  "understood": null,
+  "like": 0.78,
+  "hertz": 172,
+  "seconds": 2.89,
+  "sample": "komang/calm_id",
+  "say": "Hm. Dia selalu kirim yang kurus-kurus.",
+  "how": "grumbling, not unkind",
+  "closely": 2.0
+ },
+ "table_7": {
+  "recipe": "e8b5ba0442b4",
+  "seed": 2469354541,
+  "of": 6,
+  "mark": -0.01,
+  "faults": {
+   "words": -0.01
+  },
+  "understood": null,
+  "like": 1.0,
+  "hertz": 177,
+  "seconds": 3.4,
+  "sample": "komang/calm_id",
+  "say": "Satu pulang. Satu kawin. Satu jadi polisi.",
+  "how": "counting on her fingers, flat",
+  "closely": 2.0
+ },
+ "table_8": {
+  "recipe": "1414c04aa53d",
+  "seed": 2445629243,
+  "of": 12,
+  "mark": 0,
+  "faults": {},
+  "understood": null,
+  "like": 0.78,
+  "hertz": 197,
+  "seconds": 2.37,
+  "sample": "komang/calm_id",
+  "say": "Kenapa? Kamu pikir saya masak mereka?",
+  "how": "deadpan, dry",
+  "closely": 2.0
+ },
+ "table_9": {
+  "recipe": "d46a45db5aa4",
+  "seed": 2665264446,
+  "of": 3,
+  "mark": -0.6,
+  "faults": {
+   "restless": -0.02,
+   "not the voice": -0.58
+  },
+  "understood": null,
+  "like": 0.51,
+  "hertz": 192,
+  "seconds": 6.11,
+  "sample": "komang/calm_id",
+  "say": "Kamarnya di belakang. Tiga ratus ribu seminggu. Nggak boleh bawa perempuan. Nggak boleh bawa polisi.",
+  "how": "house rules, quick, strict",
+  "closely": 2.0
+ },
+ "table_11": {
+  "recipe": "a81d49ec2aa5",
+  "seed": 1018302279,
+  "of": 12,
+  "mark": -0.42,
+  "faults": {
+   "tempo": -0.42
+  },
+  "understood": null,
+  "like": 0.71,
+  "hertz": 207,
+  "seconds": 3.22,
+  "sample": "komang/calm_id",
+  "say": "Saya nggak tanya kamu punya apa. Saya tanya kamu mau apa nggak.",
+  "how": "impatient, warm underneath",
+  "closely": 2.0
+ },
+ "table_13": {
+  "recipe": "3c2bd280f1ba",
+  "seed": 1189766029,
+  "of": 3,
+  "mark": -0.29,
+  "faults": {
+   "not the voice": -0.29
+  },
+  "understood": null,
+  "like": 0.58,
+  "hertz": 211,
+  "seconds": 6.78,
+  "sample": "komang/calm_id",
+  "say": "Itu motor anak saya. Masih jalan, kalau dipukul. Di sini semua orang narik Ride Go. Kamu punya hape, kan?",
+  "how": "practical, already busy with something else",
+  "closely": 2.0
+ },
+ "kadek_1": {
+  "recipe": "5b466dcd83b3",
+  "seed": 408531893,
+  "of": 3,
+  "mark": -0.78,
+  "faults": {
+   "words": -0.19,
+   "tempo": -0.36,
+   "restless": -0.12,
+   "breathy": -0.07,
+   "not the voice": -0.04
+  },
+  "understood": null,
+  "like": 0.64,
+  "hertz": 111,
+  "seconds": 2.45,
+  "sample": "kadek/calm_id",
+  "say": "Baru, ya? Jaketnya mana?",
+  "how": "a lazy young man, chewing, friendly, teasing",
+  "closely": 2.0
+ },
+ "kadek_3": {
+  "recipe": "94578cd10767",
+  "seed": 467494875,
+  "of": 3,
+  "mark": -0.01,
+  "faults": {
+   "words": -0.01
+  },
+  "understood": null,
+  "like": 0.91,
+  "hertz": 94,
+  "seconds": 5.4,
+  "sample": "kadek/calm_id",
+  "say": "Santai. Yang penting nasinya jangan tumpah. Kalau tumpah, bilang saja polisi tidur.",
+  "how": "amused, giving advice, slow",
+  "closely": 2.0
+ },
+ "kadek_4": {
+  "recipe": "9ac1e6de0b58",
+  "seed": 512913758,
+  "of": 3,
+  "mark": -0.19,
+  "faults": {
+   "tempo": -0.07,
+   "flat": -0.06,
+   "pause": -0.06
+  },
+  "understood": null,
+  "like": 0.73,
+  "hertz": 100,
+  "seconds": 8.13,
+  "sample": "kadek/calm_id",
+  "say": "Saya Kadek. Kalau butuh orang, telepon. Kami dua puluh orang di sini, dan semuanya bosan.",
+  "how": "cheerful, lazy, generous",
+  "closely": 2.0
+ },
+ "supper_2": {
+  "recipe": "46b58dcc479d",
+  "seed": 2979658605,
+  "of": 3,
+  "mark": -0.22,
+  "faults": {
+   "words": -0.07,
+   "tempo": -0.05,
+   "flat": -0.1
+  },
+  "understood": null,
+  "like": 0.8,
+  "hertz": 195,
+  "seconds": 3.55,
+  "sample": "komang/calm_id",
+  "say": "Besok, besok. Di rumah ini, besok itu hari Rabu.",
+  "how": "strict, dry",
+  "closely": 2.0
+ },
+ "supper_3": {
+  "recipe": "ad7ba41f5dc0",
+  "seed": 3224462805,
+  "of": 12,
+  "mark": -3.06,
+  "faults": {
+   "words": -0.05,
+   "tempo": -1.33,
+   "hard": -0.13,
+   "not the voice": -1.55
+  },
+  "understood": null,
+  "like": 0.51,
+  "hertz": 228,
+  "seconds": 0.59,
+  "sample": "komang/calm_id",
+  "say": "Nama?",
+  "how": "writing, short",
+  "closely": 2.0
+ },
+ "supper_5": {
+  "recipe": "a46f51c0ff06",
+  "seed": 716339275,
+  "of": 6,
+  "mark": -0.15,
+  "faults": {
+   "tempo": -0.15
+  },
+  "understood": null,
+  "like": 0.68,
+  "hertz": 215,
+  "seconds": 0.93,
+  "sample": "komang/calm_id",
+  "say": "Rafael siapa?",
+  "how": "impatient, pen in hand",
+  "closely": 2.0
+ },
+ "supper_7": {
+  "recipe": "b53a7e27acc3",
+  "seed": 3226798352,
+  "of": 6,
+  "mark": -0.08,
+  "faults": {
+   "flat": -0.08
+  },
+  "understood": null,
+  "like": 1.0,
+  "hertz": 170,
+  "seconds": 1.63,
+  "sample": "komang/calm_id",
+  "say": "'Saja.' Oke.",
+  "how": "writing it down word for word, deadpan",
+  "closely": 2.0
+ },
+ "supper_8": {
+  "recipe": "fc69281104d4",
+  "seed": 1375739799,
+  "of": 3,
+  "mark": -0.28,
+  "faults": {
+   "flat": -0.28
+  },
+  "understood": null,
+  "like": 0.74,
+  "hertz": 178,
+  "seconds": 2.17,
+  "sample": "komang/calm_id",
+  "say": "Itu mobil kamu, kan? Dari tadi bunyi terus.",
+  "how": "curious, dry",
+  "closely": 2.0
+ },
+ "supper_10": {
+  "recipe": "73053809204b",
+  "seed": 3567901109,
+  "of": 12,
+  "mark": -1.08,
+  "faults": {
+   "words": -0.03,
+   "tempo": -0.62,
+   "restless": -0.15,
+   "breathy": -0.19,
+   "not the voice": -0.09
+  },
+  "understood": null,
+  "like": 0.63,
+  "hertz": 186,
+  "seconds": 4.05,
+  "sample": "komang/calm_id",
+  "say": "Bilang temanmu, angkat teleponnya. Cuma ibu yang telepon sesering itu.",
+  "how": "suddenly quiet, serious",
+  "closely": 2.0
+ },
+ "poster_5": {
+  "recipe": "588fdeb51cad",
+  "seed": 483376628,
+  "of": 3,
+  "mark": -0.67,
+  "faults": {
+   "words": -0.21,
+   "flat": -0.35,
+   "not the voice": -0.11
+  },
+  "understood": null,
+  "like": 0.62,
+  "hertz": 166,
+  "seconds": 1.52,
+  "sample": "komang/calm_id",
+  "say": "Orang mabuk itu orang lapar.",
+  "how": "a fact of life, putting down a heavy pot",
+  "closely": 2.0
+ },
+ "poster_7": {
+  "recipe": "cc349593c73c",
+  "seed": 2252486688,
+  "of": 3,
+  "mark": -0.78,
+  "faults": {
+   "tempo": -0.04,
+   "flat": -0.18,
+   "dull": -0.04,
+   "not the voice": -0.52
+  },
+  "understood": null,
+  "like": 0.52,
+  "hertz": 191,
+  "seconds": 1.98,
+  "sample": "komang/calm_id",
+  "say": "Lima belas ribu. Buat kamu, dua puluh.",
+  "how": "deadpan",
+  "closely": 2.0
+ },
+ "night_5": {
+  "recipe": "9874b4dd0b94",
+  "seed": 3924053123,
+  "of": 3,
+  "mark": -0.79,
+  "faults": {
+   "tempo": -0.59,
+   "restless": -0.04,
+   "not the voice": -0.16
+  },
+  "understood": null,
+  "like": 0.61,
+  "hertz": 155,
+  "seconds": 2.53,
+  "sample": "kadek/calm_id",
+  "say": "Dua puluh, dan semuanya bosan!",
+  "how": "laughing, wind around him",
+  "closely": 2.0
+ },
+ "night_7": {
+  "recipe": "9b419c4c7ccb",
+  "seed": 2478579785,
+  "of": 12,
+  "mark": -0.7,
+  "faults": {
+   "words": -0.14,
+   "tempo": -0.44,
+   "pitch": -0.12
+  },
+  "understood": null,
+  "like": 0.87,
+  "hertz": 163,
+  "seconds": 3.76,
+  "sample": "kadek/calm_id",
+  "say": "Lima ribu? Bang, saya antar nenek saya!",
+  "how": "delighted, loud",
+  "closely": 2.0
+ },
+ "sink_1": {
+  "recipe": "38ed9f005a3d",
+  "seed": 10499281,
+  "of": 9,
+  "mark": -2.92,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -2.04,
+   "restless": -0.44,
+   "breathy": -0.42
+  },
+  "understood": "Quiet. Please be quiet.",
+  "like": 0.9,
+  "hertz": 123,
+  "seconds": 2.43,
+  "sample": "rafael/upset",
+  "say": "Quiet. Please, be quiet.",
+  "how": "speaking English with an Indonesian accent, desperate, raising his voice, close to tears, voice breaking",
+  "closely": 2.3
+ },
+ "sink_2": {
+  "recipe": "75612ea2e21b",
+  "seed": 1977727518,
+  "of": 6,
+  "mark": -0.18,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.16
+  },
+  "understood": "Always on time.",
+  "like": 1.11,
+  "hertz": 109,
+  "seconds": 1.26,
+  "sample": "rafael/calm",
+  "say": "Always on time.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, reading aloud, slow, flat",
+  "closely": 2.0
+ },
+ "sink_3": {
+  "recipe": "e9e15f53dfa4",
+  "seed": 52748479,
+  "of": 6,
+  "mark": -0.97,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.83,
+   "flat": -0.02,
+   "dull": -0.11
+  },
+  "understood": "Never once.",
+  "like": 1.08,
+  "hertz": 105,
+  "seconds": 0.84,
+  "sample": "rafael/calm",
+  "say": "Never once.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, dry, bitter, to himself",
+  "closely": 2.0
+ },
+ "sink_4": {
+  "recipe": "57b9c77053c9",
+  "seed": 107738682,
+  "of": 6,
+  "mark": -0.1,
+  "faults": {
+   "tempo": -0.1
+  },
+  "understood": "This is not mine.",
+  "like": 1.0,
+  "hertz": 104,
+  "seconds": 0.89,
+  "sample": "rafael/calm",
+  "say": "This is not mine.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, to himself, firm, made up his mind",
+  "closely": 2.0
+ },
+ "shelf_1": {
+  "recipe": "58b0b6111018",
+  "seed": 1776735802,
+  "of": 6,
+  "mark": -0.61,
+  "faults": {
+   "unsure": -0.58,
+   "restless": -0.03
+  },
+  "understood": "9,003, 9,004.",
+  "like": 0.92,
+  "hertz": 123,
+  "seconds": 2.66,
+  "sample": "rafael/calm",
+  "say": "Nine million three. Nine million four.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, counting aloud to himself, even, tired, low",
+  "closely": 2.0
+ },
+ "shelf_2": {
+  "recipe": "3ed146b31e1a",
+  "seed": 4071176665,
+  "of": 6,
+  "mark": -0.02,
+  "faults": {
+   "unsure": -0.02
+  },
+  "understood": "Five mothers.",
+  "like": 0.67,
+  "hertz": 107,
+  "seconds": 0.66,
+  "sample": "rafael/calm",
+  "say": "Five mothers.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, very quiet but full, heavy, to himself",
+  "closely": 2.0
+ },
+ "shelf_3": {
+  "recipe": "891c6abc495c",
+  "seed": 1829750349,
+  "of": 6,
+  "mark": -1.53,
+  "faults": {
+   "tempo": -1.3,
+   "breathy": -0.14,
+   "dull": -0.04,
+   "not the voice": -0.05
+  },
+  "understood": "Not yet.",
+  "like": 0.64,
+  "hertz": 114,
+  "seconds": 0.65,
+  "sample": "rafael/calm",
+  "say": "Not yet.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, deciding, heavy",
+  "closely": 2.0
+ },
+ "pier_2": {
+  "recipe": "2bba092c1c1a",
+  "seed": 2338228315,
+  "of": 6,
+  "mark": -2.07,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -1.96,
+   "flat": -0.1
+  },
+  "understood": "Yes, boss.",
+  "like": 0.81,
+  "hertz": 99,
+  "seconds": 1.15,
+  "sample": "rafael/calm",
+  "say": "Yes, boss.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, loud enough, short",
+  "closely": 2.0
+ },
+ "lex_1": {
+  "recipe": "9ad843249c04",
+  "seed": 3051643916,
+  "of": 3,
+  "mark": -0.67,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.16,
+   "breathy": -0.28,
+   "not the voice": -0.22
+  },
+  "understood": "Six crates, and you never once looked at the view.",
+  "like": 0.59,
+  "hertz": 103,
+  "seconds": 3.59,
+  "sample": "lex/calm",
+  "say": "Six crates, and you never once looked at the view.",
+  "how": "a worn-out British man, amused, unhurried",
+  "closely": 2.0
+ },
+ "lex_2": {
+  "recipe": "73039bb82520",
+  "seed": 3080903253,
+  "of": 6,
+  "mark": -0.03,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.02
+  },
+  "understood": "The view doesn't pay.",
+  "like": 0.67,
+  "hertz": 111,
+  "seconds": 0.87,
+  "sample": "rafael/calm",
+  "say": "The view doesn't pay.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, plain, dry, a little out of breath",
+  "closely": 2.0
+ },
+ "lex_3": {
+  "recipe": "ead4db319550",
+  "seed": 3244785908,
+  "of": 3,
+  "mark": -0.7,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.47,
+   "not the voice": -0.22
+  },
+  "understood": "No, I've been sending it invoices for 4 years.",
+  "like": 0.59,
+  "hertz": 129,
+  "seconds": 3.95,
+  "sample": "lex/calm",
+  "say": "No. I've been sending it invoices for four years.",
+  "how": "dry, ironic",
+  "closely": 2.0
+ },
+ "lex_4": {
+  "recipe": "b38808fb9c61",
+  "seed": 3276100200,
+  "of": 6,
+  "mark": -0.27,
+  "faults": {
+   "tempo": -0.11,
+   "breathy": -0.16
+  },
+  "understood": "What is this?",
+  "like": 0.84,
+  "hertz": 101,
+  "seconds": 0.72,
+  "sample": "rafael/calm",
+  "say": "What is this?",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, curious, quiet",
+  "closely": 2.0
+ },
+ "lex_5": {
+  "recipe": "9fa3fd001235",
+  "seed": 736402794,
+  "of": 3,
+  "mark": -0.11,
+  "faults": {
+   "unsure": -0.01,
+   "restless": -0.1
+  },
+  "understood": "That is 10,000 people in a field. And me, with both hands in the air.",
+  "like": 0.7,
+  "hertz": 109,
+  "seconds": 5.39,
+  "sample": "lex/calm",
+  "say": "That is ten thousand people in a field. And me, with both hands in the air.",
+  "how": "remembering, proud, then smaller",
+  "closely": 2.0
+ },
+ "lex_6": {
+  "recipe": "c82e9b593988",
+  "seed": 3233908230,
+  "of": 6,
+  "mark": -0.75,
+  "faults": {
+   "unsure": -0.06,
+   "tempo": -0.54,
+   "restless": -0.15
+  },
+  "understood": "And now?",
+  "like": 1.03,
+  "hertz": 116,
+  "seconds": 0.55,
+  "sample": "rafael/calm",
+  "say": "And now?",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, direct, not unkind",
+  "closely": 2.0
+ },
+ "lex_7": {
+  "recipe": "8d4a019fc04b",
+  "seed": 2976454846,
+  "of": 3,
+  "mark": -0.01,
+  "faults": {
+   "unsure": -0.01
+  },
+  "understood": "Now I do the breakfast buffet at the Hotel Mutiara. They clap for the omelette.",
+  "like": 0.87,
+  "hertz": 106,
+  "seconds": 5.5,
+  "sample": "lex/calm",
+  "say": "Now I do the breakfast buffet at the Hotel Mutiara. They clap for the omelette.",
+  "how": "deadpan",
+  "closely": 2.0
+ },
+ "lex_8": {
+  "recipe": "22f55d2a9517",
+  "seed": 3395267340,
+  "of": 9,
+  "mark": -0.93,
+  "faults": {
+   "unsure": -0.02,
+   "breathy": -0.91
+  },
+  "understood": "Lex. Short for Alexander. Short for nobody these days.",
+  "like": 0.7,
+  "hertz": 95,
+  "seconds": 5.52,
+  "sample": "lex/calm",
+  "say": "Lex. Short for Alexander. Short for nobody, these days.",
+  "how": "introducing himself, a tired smile",
+  "closely": 2.0
+ },
+ "lex_9": {
+  "recipe": "293a39aeb684",
+  "seed": 3153540532,
+  "of": 9,
+  "mark": -1.93,
+  "faults": {
+   "unsure": -0.09,
+   "tempo": -1.84
+  },
+  "understood": "Raphael.",
+  "like": 0.82,
+  "hertz": 110,
+  "seconds": 0.77,
+  "sample": "rafael/calm",
+  "say": "Rafael.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, calm",
+  "closely": 2.0
+ },
+ "lex_10": {
+  "recipe": "4f9eca119246",
+  "seed": 1055108348,
+  "of": 6,
+  "mark": -0.48,
+  "faults": {
+   "unsure": -0.05,
+   "tempo": -0.37,
+   "flat": -0.06
+  },
+  "understood": "Just Raphael?",
+  "like": 0.94,
+  "hertz": 103,
+  "seconds": 0.88,
+  "sample": "lex/calm",
+  "say": "Just Rafael?",
+  "how": "curious, amused, low, dry",
+  "closely": 2.0
+ },
+ "lex_11": {
+  "recipe": "fb6b792105c4",
+  "seed": 1210512989,
+  "of": 6,
+  "mark": -1.27,
+  "faults": {
+   "unsure": -0.03,
+   "tempo": -1.19,
+   "restless": -0.05
+  },
+  "understood": "Just Raphael.",
+  "like": 0.84,
+  "hertz": 112,
+  "seconds": 0.94,
+  "sample": "rafael/calm",
+  "say": "Just Rafael.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, firm, with a small smile",
+  "closely": 2.0
+ },
+ "lex_12": {
+  "recipe": "527b6ed0691c",
+  "seed": 3546880446,
+  "of": 3,
+  "mark": -0.39,
+  "faults": {
+   "unsure": -0.01,
+   "breathy": -0.38
+  },
+  "understood": "Well, just Raphael. If you ever find a room with a roof, I've got the noise.",
+  "like": 0.81,
+  "hertz": 95,
+  "seconds": 5.02,
+  "sample": "lex/calm",
+  "say": "Well, Just Rafael. If you ever find a room with a roof, I've got the noise.",
+  "how": "light, meaning it more than it sounds",
+  "closely": 2.0
+ },
+ "utara_1": {
+  "recipe": "39f8c59ea838",
+  "seed": 2689954064,
+  "of": 6,
+  "mark": -1.69,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.69,
+   "restless": -0.77,
+   "breathy": -0.12,
+   "hard": -0.02,
+   "not the voice": -0.07
+  },
+  "understood": "Hear that? 4 seconds. You can't buy that. People have tried.",
+  "like": 0.63,
+  "hertz": 143,
+  "seconds": 5.99,
+  "sample": "lex/calm",
+  "say": "Hear that? Four seconds. You can't buy that. People have tried.",
+  "how": "pleased, proud, low, hoarse, unhurried",
+  "closely": 2.0
+ },
+ "utara_2": {
+  "recipe": "c315d2e82c24",
+  "seed": 1277013605,
+  "of": 6,
+  "mark": -0.06,
+  "faults": {
+   "restless": -0.06
+  },
+  "understood": "There is a hole in the roof.",
+  "like": 0.67,
+  "hertz": 111,
+  "seconds": 1.38,
+  "sample": "rafael/calm",
+  "say": "There is a hole in the roof.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, plain, looking up",
+  "closely": 2.0
+ },
+ "utara_3": {
+  "recipe": "95e5fbdcb1f3",
+  "seed": 3570832872,
+  "of": 3,
+  "mark": -0.46,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.25,
+   "not the voice": -0.19
+  },
+  "understood": "Ventilation.",
+  "like": 0.6,
+  "hertz": 109,
+  "seconds": 1.05,
+  "sample": "lex/calm",
+  "say": "Ventilation.",
+  "how": "at once, without shame",
+  "closely": 2.0
+ },
+ "utara_4": {
+  "recipe": "56f421f071a2",
+  "seed": 1341986510,
+  "of": 6,
+  "mark": -0.22,
+  "faults": {
+   "unsure": -0.01,
+   "flat": -0.21
+  },
+  "understood": "How many seats?",
+  "like": 0.88,
+  "hertz": 124,
+  "seconds": 0.84,
+  "sample": "rafael/calm",
+  "say": "How many seats?",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, practical",
+  "closely": 2.0
+ },
+ "utara_5": {
+  "recipe": "cc527538ca67",
+  "seed": 3495684442,
+  "of": 3,
+  "mark": -0.81,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.65,
+   "not the voice": -0.1,
+   "pause": -0.05
+  },
+  "understood": "300 once. These days, it's more of a standing venue.",
+  "like": 0.62,
+  "hertz": 106,
+  "seconds": 4.74,
+  "sample": "lex/calm",
+  "say": "Three hundred, once. These days it's more of a standing venue.",
+  "how": "airy, selling it",
+  "closely": 2.0
+ },
+ "utara_6": {
+  "recipe": "263c6c6437c8",
+  "seed": 1259603641,
+  "of": 6,
+  "mark": -0.02,
+  "faults": {
+   "unsure": -0.02
+  },
+  "understood": "200 people, 10,000 at the door, one beer each, 4000000 a night.",
+  "like": 0.83,
+  "hertz": 121,
+  "seconds": 5.3,
+  "sample": "rafael/calm",
+  "say": "Two hundred people. Ten thousand at the door. One beer each. Four million a night.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, calculating aloud, quick, exact",
+  "closely": 2.0
+ },
+ "utara_7": {
+  "recipe": "ca505b2b3375",
+  "seed": 985438209,
+  "of": 6,
+  "mark": -0.29,
+  "faults": {
+   "flat": -0.29
+  },
+  "understood": "You did that in your head?",
+  "like": 0.7,
+  "hertz": 119,
+  "seconds": 1.38,
+  "sample": "lex/calm",
+  "say": "You did that in your head?",
+  "how": "impressed, low, dry",
+  "closely": 2.0
+ },
+ "utara_8": {
+  "recipe": "98ba13ba9de7",
+  "seed": 1189605290,
+  "of": 6,
+  "mark": -1.61,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -1.2,
+   "clicks": -0.4
+  },
+  "understood": "Where else?",
+  "like": 0.7,
+  "hertz": 122,
+  "seconds": 0.63,
+  "sample": "rafael/calm",
+  "say": "Where else?",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, honestly puzzled",
+  "closely": 2.0
+ },
+ "utara_9": {
+  "recipe": "60a805ed8a2b",
+  "seed": 927953170,
+  "of": 3,
+  "mark": -0.18,
+  "faults": {
+   "unsure": -0.01,
+   "flat": -0.17
+  },
+  "understood": "The owner wants 500,000 for one night. I've got 250 and a broken heart.",
+  "like": 0.78,
+  "hertz": 106,
+  "seconds": 5.95,
+  "sample": "lex/calm",
+  "say": "The owner wants five hundred thousand for one night. I've got two hundred and fifty, and a broken heart.",
+  "how": "rueful, charming",
+  "closely": 2.0
+ },
+ "utara_10": {
+  "recipe": "4402b5bcff64",
+  "seed": 2177397406,
+  "of": 6,
+  "mark": -0.47,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.03,
+   "restless": -0.27,
+   "dull": -0.15
+  },
+  "understood": "And me?",
+  "like": 0.74,
+  "hertz": 123,
+  "seconds": 0.5,
+  "sample": "rafael/calm",
+  "say": "And me?",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, careful",
+  "closely": 2.0
+ },
+ "utara_11": {
+  "recipe": "aadfc01432d3",
+  "seed": 4144834623,
+  "of": 3,
+  "mark": -0.71,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.26,
+   "restless": -0.02,
+   "breathy": -0.24,
+   "hard": -0.04,
+   "not the voice": -0.14
+  },
+  "understood": "You carry things.",
+  "like": 0.62,
+  "hertz": 95,
+  "seconds": 1.11,
+  "sample": "lex/calm",
+  "say": "You carry things.",
+  "how": "matter of fact",
+  "closely": 2.0
+ },
+ "utara_12": {
+  "recipe": "14ac9be6305b",
+  "seed": 1816315868,
+  "of": 6,
+  "mark": -2.68,
+  "faults": {
+   "unsure": -0.35,
+   "tempo": -2.1,
+   "flat": -0.01,
+   "hard": -0.22
+  },
+  "understood": "Half.",
+  "like": 0.8,
+  "hertz": 113,
+  "seconds": 0.45,
+  "sample": "rafael/calm",
+  "say": "Half.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, quiet, sure",
+  "closely": 2.0
+ },
+ "utara_13": {
+  "recipe": "e6d4dcd077bc",
+  "seed": 1837149675,
+  "of": 6,
+  "mark": -1.92,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.58,
+   "restless": -0.9,
+   "breathy": -0.25,
+   "not the voice": -0.18
+  },
+  "understood": "Half of what?",
+  "like": 0.61,
+  "hertz": 112,
+  "seconds": 0.94,
+  "sample": "lex/calm",
+  "say": "Half of what?",
+  "how": "amused, surprised, low, dry",
+  "closely": 2.0
+ },
+ "utara_14": {
+  "recipe": "6ff0d4e3483f",
+  "seed": 1758444398,
+  "of": 6,
+  "mark": -1.22,
+  "faults": {
+   "unsure": -0.11,
+   "tempo": -0.46,
+   "breathy": -0.65
+  },
+  "understood": "Of everything.",
+  "like": 0.87,
+  "hertz": 104,
+  "seconds": 0.74,
+  "sample": "rafael/calm",
+  "say": "Of everything.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, quiet, final",
+  "closely": 2.0
+ },
+ "utara_15": {
+  "recipe": "8e062c971b73",
+  "seed": 1851790656,
+  "of": 6,
+  "mark": -0.96,
+  "faults": {
+   "unsure": -0.01,
+   "tempo": -0.1,
+   "restless": -0.7,
+   "not the voice": -0.15
+  },
+  "understood": "Half of a hole in the roof. Deal.",
+  "like": 0.61,
+  "hertz": 111,
+  "seconds": 3.01,
+  "sample": "lex/calm",
+  "say": "Half of a hole in the roof. Deal.",
+  "how": "amused, warm, low, hoarse, with a laugh in his voice",
+  "closely": 2.0
+ },
+ "utara_16": {
+  "recipe": "2b08a2ff6b55",
+  "seed": 4064427706,
+  "of": 3,
+  "mark": -0.66,
+  "faults": {
+   "unsure": -0.03,
+   "tempo": -0.44,
+   "restless": -0.19
+  },
+  "understood": "250,000. Count it.",
+  "like": 0.86,
+  "hertz": 99,
+  "seconds": 2.98,
+  "sample": "rafael/calm",
+  "say": "Two hundred and fifty thousand. Count it.",
+  "how": "speaking English with an Indonesian accent, in a full, clear voice, proud, firm, plain",
+  "closely": 2.0
+ },
+ "utara_17": {
+  "recipe": "f2bbbc660d10",
+  "seed": 4085273741,
+  "of": 3,
+  "mark": -0.01,
+  "faults": {
+   "unsure": -0.01
+  },
+  "understood": "I believe you. You're the one who can count.",
+  "like": 0.67,
+  "hertz": 102,
+  "seconds": 2.95,
+  "sample": "lex/calm",
+  "say": "I believe you. You're the one who can count.",
+  "how": "warm, dry",
+  "closely": 2.0
+ },
+ "pier_1": {
+  "recipe": "c65b1e350131",
+  "seed": 4263446164,
+  "of": 12,
+  "mark": -3.82,
+  "faults": {
+   "unsure": -0.27,
+   "no question": -0.25,
+   "tempo": -0.76,
+   "flat": -0.53,
+   "breathy": -1.87,
+   "not the voice": -0.14
+  },
+  "understood": "You, the thin one, want to work.",
+  "like": 0.61,
+  "hertz": 285,
+  "seconds": 2.63,
+  "sample": "rusli/calm",
+  "say": "You! The thin one! Want to work?",
+  "how": "speaking English with an Indonesian accent, loud, rough, jovial",
+  "closely": 2.0
+ },
+ "pier_3": {
+  "recipe": "432a5fdaf330",
+  "seed": 1687323456,
+  "of": 12,
+  "mark": -1.43,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.3,
+   "flat": -0.65,
+   "breathy": -0.45,
+   "dull": -0.01
+  },
+  "understood": "6 crates from the boat to the truck, 20,000 each. You drop one, you pay for one.",
+  "like": 0.71,
+  "hertz": 249,
+  "seconds": 6.17,
+  "sample": "rusli/calm",
+  "say": "Six crates, from the boat to the truck. Twenty thousand each. You drop one, you pay for one.",
+  "how": "speaking English with an Indonesian accent, loud, quick, business",
+  "closely": 2.0
+ },
+ "pier_4": {
+  "recipe": "4b802a3a7e98",
+  "seed": 297230666,
+  "of": 12,
+  "mark": -4.59,
+  "faults": {
+   "unsure": -0.14,
+   "tempo": -0.79,
+   "flat": -1.07,
+   "breathy": -2.01,
+   "not the voice": -0.18,
+   "clicks": -0.4
+  },
+  "understood": "That's fish, not a baby, faster.",
+  "like": 0.6,
+  "hertz": 298,
+  "seconds": 2.62,
+  "sample": "rusli/calm",
+  "say": "That's fish, not a baby! Faster!",
+  "how": "speaking English with an Indonesian accent, loud, teasing, grinning",
+  "closely": 2.0
+ },
+ "pier_5": {
+  "recipe": "3b15a78602d4",
+  "seed": 4269501009,
+  "of": 12,
+  "mark": -2.19,
+  "faults": {
+   "unsure": -0.05,
+   "restless": -0.01,
+   "breathy": -2.13
+  },
+  "understood": "Careful, it's slippery.",
+  "like": 0.71,
+  "hertz": 208,
+  "seconds": 1.5,
+  "sample": "rusli/calm",
+  "say": "Careful, it's slippery!",
+  "how": "speaking English with an Indonesian accent, a loud warning",
+  "closely": 2.0
+ },
+ "pier_6": {
+  "recipe": "71bf9ad23e86",
+  "seed": 4075183162,
+  "of": 12,
+  "mark": -3.34,
+  "faults": {
+   "unsure": -0.02,
+   "tempo": -0.54,
+   "breathy": -2.78
+  },
+  "understood": "There, that's what I call a worker.",
+  "like": 0.83,
+  "hertz": 264,
+  "seconds": 2.6,
+  "sample": "rusli/calm",
+  "say": "There! That's what I call a worker!",
+  "how": "speaking English with an Indonesian accent, loud, pleased, laughing",
+  "closely": 2.0
+ }
+}

@@ -12,7 +12,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
 
 use crate::{
-    HeightField, Network, PackedFall, Road, RoadKind, STOREY, Way, right_of,
+    HeightField, Lamp, Network, PackedFall, Road, RoadKind, STOREY, Way, right_of,
 };
 
 /// A corner of a triangle. Matches structures.wgsl.
@@ -77,7 +77,7 @@ pub struct Part {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Flow {
     pub position: [f32; 3],
-    /// How far downstream, in metres.
+    /// Metres downstream, or negative distance from the impact in a plunge pool.
     pub along: f32,
     /// Which way the water flows, as east and south, times its speed in metres a second.
     pub velocity: [f32; 2],
@@ -119,16 +119,34 @@ pub struct Structures {
     pub sheet_indices: Vec<u32>,
     /// How many waterfalls there are.
     pub falls: u32,
+    /// Street lamps, where they shine from.
+    pub lamps: Vec<Lamp>,
 }
 
 /// How wide the pavement beside a road is, with its kerb.
 pub const PAVEMENT: f32 = 1.75;
+/// From the asphalt edge to the outside of the parapet.
+pub const BRIDGE_RIM: f32 = 0.55;
 /// So many metres of its deck lie on the ground at both ends of a bridge, and so
 /// much higher than the asphalt there.
 const DECK: f32 = 3.0;
 const LIP: f32 = 0.02;
 /// How high the kerb around a planted middle stands above the road.
 pub const MEDIAN: f32 = 0.27;
+/// From the crown of the road in a tunnel up to its ceiling, and to the top of
+/// its roof, in metres. Matches lookup.wgsl.
+pub const TUNNEL_CLEARANCE: f32 = 5.2;
+pub const TUNNEL_TOP: f32 = 6.0;
+/// From the edge of the road in a tunnel to the face of its walls, which are
+/// half a metre thick.
+pub const TUNNEL_WALL: f32 = 0.6;
+/// At the mouth of a tunnel the ground steps up from the road before it to the
+/// ground above it, within so many metres. A block of concrete behind the mouth
+/// hides that from above, and the ground has a hole in front of it. Matches
+/// lookup.wgsl.
+pub const TUNNEL_MOUTH: f32 = 4.0;
+/// How deep that block is.
+pub const TUNNEL_HEADWALL: f32 = 2.8;
 
 /// The outline of a kerb from the back of its top over its round edge to where it
 /// meets the road, as metres from the road and up.
@@ -151,6 +169,9 @@ impl Structures {
         for index in 0..network.ways.len() {
             for bridge in &network.ways[index].bridges {
                 made.bridge(network, index, bridge.clone(), ground, sea);
+            }
+            for tunnel in &network.ways[index].tunnels {
+                made.tunnel(network, index, tunnel.clone(), ground);
             }
             made.barrier(network, index);
             made.boulevard(network, index);
@@ -183,13 +204,13 @@ impl Structures {
             let half = packed.half + 1.2;
             // Steep stretches flow fast and turn white.
             let fall = (-at.grade).max(0.0);
-            let speed = (0.5 + 10.0 * fall.sqrt()).min(7.0);
+            let speed = river_speed(at.grade);
             let near_fall = network.falls.iter().map(|it| {
                 let lip = Vec2::from(it.lip);
                 1.0 - ((at.place.distance(lip) - 0.5 * it.width) / 25.0).clamp(0.0, 1.0)
             });
             let lip = near_fall.fold(0.0, f32::max);
-            let foam = (0.55 * ((fall - 0.05) / 0.15).clamp(0.0, 1.0)).max(lip);
+            let foam = (0.55 * ((fall - 0.05) / 0.15).clamp(0.0, 1.0)).max(0.35 * lip);
             for step in 0..=ACROSS {
                 let across = 2.0 * step as f32 / ACROSS as f32 - 1.0;
                 let place = frame.place + frame.right * across * half;
@@ -217,7 +238,7 @@ impl Structures {
         const RINGS: usize = 8;
         const SPOKES: usize = 32;
         let ahead = Vec2::from(fall.ahead);
-        let middle = Vec2::from(fall.lip) + ahead * (fall.reach + 0.45 * fall.pool);
+        let middle = fall.pool_middle();
         let landing = Vec2::from(fall.lip) + ahead * fall.reach;
         let level = pool_level(fall);
         let first = self.water.len() as u32;
@@ -230,7 +251,7 @@ impl Structures {
                 let close = place.distance(landing) / (0.5 * fall.width + 0.35 * fall.pool + 2.0);
                 self.water.push(Flow {
                     position: [place.x, level, place.y],
-                    along: place.distance(landing),
+                    along: -place.distance(landing),
                     velocity: (out * (0.6 + 1.5 * fall.flow)).to_array(),
                     across: 0.0,
                     foam: (1.0 - close).clamp(0.0, 1.0),
@@ -413,6 +434,89 @@ impl Structures {
         self.add(&corners, &[[0, 1, 2], [1, 3, 2]]);
     }
 
+    /// A tunnel: the road on a slab, walls and a ceiling of concrete, and at each
+    /// mouth a headwall up to the ground above, with wings that hide where the
+    /// ground steps up beside it. `inner` is where it is covered.
+    fn tunnel(&mut self, network: &Network, index: usize, inner: Range<f32>, ground: &HeightField) {
+        const THICK: f32 = 0.5;
+        /// How far the wings of a headwall reach beyond its walls.
+        const WINGS: f32 = 6.0;
+        let way = &network.ways[index];
+        let half = way.half;
+        let length = way.course.length;
+        let first = self.indices.len();
+        let camber = |x: f32| 0.02 * ((x * x + 0.25).sqrt() - 0.5) - LIP;
+        let edge = -camber(half);
+        let wall = half + TUNNEL_WALL;
+        // The road lies on a deck from a little before the ground steps up.
+        let mut slab: Vec<(Vec2, u32)> = vec![
+            (vec2(-wall, edge - 0.4), material::CONCRETE),
+            (vec2(wall, edge - 0.4), material::CONCRETE),
+            (vec2(wall, edge), material::CONCRETE),
+            (vec2(half, edge), material::CONCRETE),
+        ];
+        for step in (0..8).rev() {
+            let x = half * (step as f32 / 4.0 - 1.0);
+            slab.push((vec2(x, -camber(x)), material::DECK));
+        }
+        slab.push((vec2(-wall, edge), material::CONCRETE));
+        // It reaches beyond where the ground opens before each mouth.
+        let reach = TUNNEL_MOUTH + 0.5;
+        let deck = (inner.start - reach).max(0.0)..(inner.end + reach).min(length);
+        // Close together, so that walls on curves stay behind what is fixed to them.
+        self.sweep(&frames_every(way, deck, 2.0), &slab, true);
+        // The walls and the ceiling, seen from inside.
+        let shell = [
+            (vec2(-wall, edge - 0.4), material::PALE),
+            (vec2(-wall, TUNNEL_CLEARANCE), material::PALE),
+            (vec2(wall, TUNNEL_CLEARANCE), material::CONCRETE),
+            (vec2(wall, edge - 0.4), material::PALE),
+        ];
+        self.sweep(&frames_every(way, inner.clone(), 2.0), &shell, false);
+        // Lamps below the ceiling, now on one side and now on the other.
+        let count = ((inner.end - inner.start) / 14.0).ceil();
+        for one in 0..count as usize {
+            let at = way.course.at(inner.start + (one as f32 + 0.5) * (inner.end - inner.start) / count);
+            let side = if one % 2 == 0 { 0.5 } else { -0.5 };
+            let place = at.place + at.right() * side * half;
+            let place = vec3(place.x, at.height + TUNNEL_CLEARANCE - 0.3, place.y);
+            self.lamps.push(Lamp::new(place, Lamp::WARM * 9.0, 15.0));
+        }
+        for (mouth, inward) in [(inner.start, 1.0), (inner.end, -1.0)] {
+            let at = way.course.at(mouth);
+            let ahead = vec3(at.ahead.x, 0.0, at.ahead.y) * inward;
+            let right = vec3(-ahead.z, 0.0, ahead.x);
+            // The ground above, beyond where it steps up.
+            let inside = way.course.at(mouth + inward * (TUNNEL_MOUTH + 0.5));
+            let above = [-1.0, 0.0, 1.0]
+                .map(|share| inside.place + inside.right() * share * wall)
+                .map(|it| ground.height(it.x, it.y))
+                .into_iter()
+                .fold(at.height + TUNNEL_TOP, f32::max)
+                + 0.1;
+            let long = TUNNEL_HEADWALL + 0.3;
+            let place = vec3(at.place.x, 0.0, at.place.y) + ahead * (0.5 * long - 0.3);
+            let lintel = above - (at.height + TUNNEL_CLEARANCE);
+            self.block(
+                place + Vec3::Y * (at.height + TUNNEL_CLEARANCE + 0.5 * lintel),
+                ahead,
+                vec3(2.0 * (wall + THICK), lintel, long),
+                mouth,
+            );
+            for side in [-1.0, 1.0] {
+                let low = at.height - 0.5;
+                let middle = place + right * side * (wall + THICK + 0.5 * WINGS);
+                self.block(
+                    middle + Vec3::Y * (0.5 * (low + above)),
+                    ahead,
+                    vec3(WINGS, above - low, long),
+                    mouth,
+                );
+            }
+        }
+        self.part(first, 3000.0);
+    }
+
     /// Runs a wall along a road, `aside` metres to the right of its middle. It
     /// is open wherever it would stand in the way of another road, and closed
     /// at both of its ends.
@@ -545,7 +649,7 @@ impl Structures {
             top.push((vec2(x, -camber(x)), material::DECK));
         }
         let edge = -camber(half);
-        let rim = half + 0.55;
+        let rim = half + BRIDGE_RIM;
         // A short one is a slab with low beams, which leaves room for the water.
         let short = !highway && inner.end - inner.start < 48.0;
         let thick = if highway || short { 0.45 } else { 0.8 };
@@ -871,7 +975,16 @@ impl Structures {
         let ramp = way.half < Road::TWO_WAY;
         let first = self.indices.len();
         let mut along = LAMPS.start;
+        // Nor in tunnels, whose ceilings hold the lights, nor right before them.
+        let covered = |along: f32| {
+            let clear = 15.0;
+            way.tunnels.iter().any(|it| (it.start - clear..it.end + clear).contains(&along))
+        };
         while along < way.course.length - 10.0 {
+            if covered(along) {
+                along += LAMPS.end;
+                continue;
+            }
             let at = way.course.at(along);
             let right = vec3(at.right().x, 0.0, at.right().y);
             // Beside a ramp it stands where no other road is in the way.
@@ -922,6 +1035,10 @@ impl Structures {
         };
         bar(top - Vec3::Y * 0.05, tip, 0.07, 0.07, material::STEEL, material::STEEL);
         bar(tip - out * 0.15, tip + out * 0.55, 0.24, 0.10, material::STEEL, material::LAMP);
+        // structures.wgsl works out in the same way when its glass begins to shine.
+        let starts = (along * 0.0193).fract();
+        let lamp = Lamp::new(tip + out * 0.2 - Vec3::Y * 0.12, vec3(1.0, 0.66, 0.33) * 14.0, 24.0);
+        self.lamps.push(Lamp { cone: Some(Lamp::DOWN), starts, haze: 1.0, ..lamp });
     }
 }
 
@@ -933,11 +1050,16 @@ pub fn median_lamps(network: &Network, index: usize) -> Vec<f32> {
     if runs.is_empty() {
         return Vec::new();
     }
+    // Traffic lights stand on some of its ends, and must not hide behind a lamp.
+    let lights: Vec<f32> = network.approaches(index).map(|it| it.before(it.lights())).collect();
     let free = |along: &f32| {
         let inside = runs.iter().any(|run| (run.start + 2.5..run.end - 2.5).contains(along));
-        inside && {
+        inside && lights.iter().all(|it| (it - along).abs() > 8.0) && {
             let at = way.course.at(*along);
-            network.room(at.place, at.height + STOREY..f32::MAX) > 3.0
+            // Leave a clear approach to the portal as well as the deck itself.
+            [-12., 0., 12.].into_iter().all(|offset| {
+                network.room(at.place + at.ahead * offset, at.height + STOREY..at.height + 11.) > 3.
+            }) && network.room(at.place, at.height + STOREY..f32::MAX) > 3.0
         }
     };
     let count = (way.course.length / LAMPS.end) as usize;
@@ -945,6 +1067,12 @@ pub fn median_lamps(network: &Network, index: usize) -> Vec<f32> {
     // One that would stand in an opening moves to its edge.
     let near = |wanted: f32| (0..10).flat_map(move |step| [wanted + step as f32, wanted - step as f32]);
     wanted.filter_map(|wanted| near(wanted).find(free)).collect()
+}
+
+/// How fast a river flows that rises so many metres with each metre, which is
+/// less than nothing: in metres a second.
+pub fn river_speed(grade: f32) -> f32 {
+    (0.5 + 10.0 * (-grade).max(0.0).sqrt()).min(7.0)
 }
 
 /// The water in the pool below a waterfall stands this high.
@@ -1019,6 +1147,7 @@ mod tests {
             place: vec2(x, z),
             height,
             bridge,
+            tunnel: false,
         });
         Road {
             id: Id(id),

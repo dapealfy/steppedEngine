@@ -1,0 +1,19 @@
+{
+ "about": "Two stacks of beer crates with bottles in the upper ones.",
+ "turn": -90,
+ "high": 1.15,
+ "triangles": 16000,
+ "side": 2048,
+ "boxes": 2,
+ "rough": [
+  0.24,
+  1.0
+ ],
+ "tripo": {
+  "task": "01a2a4d2-7716-7d16-89cc-d9fdda1c7fae",
+  "model": "01a2a4d4-f9b6-72a9-9b9c-861f38dcae32",
+  "version": "v3.5-20261108",
+  "prompt": "Two stacks of plastic beer crates standing side by side behind a bar, one stack four crates high and the other three crates high, together 90 cm wide, 32 cm deep and 1.25 metres high. Each crate is a rectangular box, 42 cm long, 32 cm wide and 30 cm high, with open windows and hand holes in its sides, some of them red, some dark green. The two crates on top are open and full of empty brown glass bottles standing upright in rows, their necks showing above the rim, and brown bottles can be seen through the windows of the others. The plastic is scuffed, dusty and faded. Realistic, photorealistic, crisp details, glossy brown glass.",
+  "negative": "text, letters, numbers, logo, labels, people, ground, floor, pallet, pedestal, cans, wood, cartoon, low poly, blurry"
+ }
+}

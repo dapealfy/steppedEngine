@@ -1025,6 +1025,7 @@ fn fitted(line: &Line, heights: &[f32], bridge: &[bool]) -> Vec<RoadPoint> {
             height: heights[index],
             // What counts is what comes after the point.
             bridge: onto(index),
+            tunnel: false,
         })
         .collect()
 }
@@ -1104,6 +1105,7 @@ fn thinned(line: &[Vec2], heights: &[f32], bridge: &[bool]) -> Vec<RoadPoint> {
             height: heights[index],
             // What counts is what comes after the point.
             bridge: index < last && bridge[index] && bridge[index + 1],
+            tunnel: false,
         })
         .collect()
 }
@@ -1194,6 +1196,7 @@ mod tests {
                     place: vec2(x, 0.0),
                     height: 10.0 + x * 0.02,
                     bridge: false,
+                    tunnel: false,
                 })
                 .into(),
         );

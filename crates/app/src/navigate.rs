@@ -350,6 +350,11 @@ pub fn lowest_eye(eye: Vec3, heights: &HeightField) -> f32 {
     ground + CLEARANCE
 }
 
+/// The same for a camera set by hand: in a tunnel it may go as low as a car.
+pub fn lowest_eye_among(eye: Vec3, heights: &HeightField, roads: &studio_core::Network) -> f32 {
+    roads.tunnel_at(eye).map_or_else(|| lowest_eye(eye, heights), |road| road + 1.0)
+}
+
 /// A camera that has the whole world in view, whatever the shape of the
 /// picture. Where there is a sea, it only looks at the land.
 pub fn overview(

@@ -16,6 +16,16 @@ const MIE = 16.0e-3;
 const MIE_ABSORBED = 1.8e-3;
 const OZONE = vec3f(0.650e-3, 1.881e-3, 0.085e-3);
 
+// Every colour of a screen stands for many wavelengths. By day one for each is enough, but
+// when the sun is down its light comes a long way through the ozone, which swallows most of
+// what is orange. Without that, dusk would be purple and not blue. The haze has settled.
+const DUSKY_RAYLEIGH = vec3f(8.0e-3, 13.558e-3, 33.1e-3);
+const DUSKY_MIE = 6.0e-3;
+const DUSKY_MIE_ABSORBED = 0.7e-3;
+const DUSKY_OZONE = vec3f(2.9e-3, 2.25e-3, 0.11e-3);
+// Whether the numbers for dusk count.
+var<private> dusky: bool = false;
+
 struct Air {
     rayleigh: vec3f,
     mie: f32,
@@ -23,9 +33,15 @@ struct Air {
 }
 
 fn air_at(altitude: f32) -> Air {
-    let rayleigh = RAYLEIGH * exp(-altitude / 8.0);
     let haze = exp(-altitude / 1.2);
-    let ozone = OZONE * max(0.0, 1.0 - abs(altitude - 25.0) / 15.0);
+    let layer = max(0.0, 1.0 - abs(altitude - 25.0) / 15.0);
+    if dusky {
+        let rayleigh = DUSKY_RAYLEIGH * exp(-altitude / 8.0);
+        let mie = DUSKY_MIE * haze;
+        return Air(rayleigh, mie, rayleigh + mie + DUSKY_MIE_ABSORBED * haze + DUSKY_OZONE * layer);
+    }
+    let rayleigh = RAYLEIGH * exp(-altitude / 8.0);
+    let ozone = OZONE * layer;
     return Air(rayleigh, MIE * haze, rayleigh + (MIE + MIE_ABSORBED) * haze + ozone);
 }
 
@@ -114,11 +130,29 @@ fn sky_uv(altitude: f32, rise: f32, side: f32) -> vec2f {
     return (vec2f(u, v) * (SKY_SIZE - 1.0) + 0.5) / SKY_SIZE;
 }
 
-// Light from the sky in a direction, without the sun's disc.
+// Light from the sky in a direction, without the discs of sun and moon.
 fn sky_light(map: texture_2d<f32>, smooth_sampler: sampler, direction: vec3f) -> vec3f {
-    let level = max(length(direction.xz) * length(frame.sun.xz), 1e-5);
-    let side = clamp(dot(direction.xz, frame.sun.xz) / level, -1.0, 1.0);
-    return textureSampleLevel(map, smooth_sampler, sky_uv(camera_altitude(), direction.y, side), 0.0).rgb;
+    let level = max(length(direction.xz) * length(frame.day.xz), 1e-5);
+    let side = clamp(dot(direction.xz, frame.day.xz) / level, -1.0, 1.0);
+    let light = textureSampleLevel(map, smooth_sampler, sky_uv(camera_altitude(), direction.y, side), 0.0).rgb;
+    if frame.moon.w > 0.0 {
+        return light + moonshine(direction);
+    }
+    return light;
+}
+
+// The exposure does not rise any more once the sun is down (fill_light in sky_maps.wgsl), so
+// what shines at night is measured by the screen: this much light is white there.
+const NIGHT_WHITE = 1.0 / 160.0;
+// What the moon gives something that faces it.
+const MOONLIGHT = vec3f(0.32, 0.48, 0.74);
+
+// The air shines around the moon, most of all close to it.
+fn moonshine(direction: vec3f) -> vec3f {
+    let toward = max(dot(direction, frame.moon.xyz), 0.0);
+    let low = 1.0 - 0.75 * smoothstep(0.0, 0.35, direction.y);
+    let halo = 0.013 * pow(toward, 5.0) + 0.05 * pow(toward, 60.0) + 0.16 * pow(toward, 900.0);
+    return MOONLIGHT * NIGHT_WHITE * frame.moon.w * (halo + 0.006 * low) * smoothstep(-0.12, 0.02, direction.y);
 }
 
 fn camera_altitude() -> f32 {

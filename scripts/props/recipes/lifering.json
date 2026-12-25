@@ -1,0 +1,21 @@
+{
+ "about": "An orange life ring with white bands and a rope. It stands upright, as it hangs on a wall.",
+ "tilt": [
+  [
+   "y",
+   5
+  ]
+ ],
+ "turn": -90,
+ "high": 0.75,
+ "triangles": 7000,
+ "side": 1024,
+ "boxes": 0,
+ "tripo": {
+  "task": "01a2a4da-19a0-7e4d-968f-7670f59437e0",
+  "model": "01a2a4db-3255-7090-91ed-84f4dca80b32",
+  "version": "v3.1-20260211",
+  "prompt": "One lifebuoy ring from a ferry, standing upright and seen from the front: a round ring with an oval cross section, 75 cm across, 12 cm thick, with a large open round hole in its middle. Faded orange hard plastic with four broad white bands evenly around it, and a thin white grab rope held by the bands that hangs in four loose loops around its outer edge. Bleached by the sun, scuffed, small scratches and dirt, the rope a little frayed and grey. Realistic, photorealistic, crisp details.",
+  "negative": "text, letters, numbers, logo, name, people, holder, wall, ground, stand, pedestal, cartoon, low poly, blurry"
+ }
+}

@@ -6,15 +6,13 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use glam::Vec3;
-use studio_core::structures::{Corner, Flow, Part, Sheet, Structures, Worn};
-use studio_core::{Gpu, Network};
+use studio_core::structures::{Corner, Part, Structures, Worn};
+use studio_core::{Gpu, Lamp, Network};
 use wgpu::util::DeviceExt;
 
 use crate::World;
 use crate::frame::Volume;
-
-/// Drops of mist for each waterfall. Matches falls.wgsl.
-const MIST: u32 = 160;
+use crate::water::Flowing;
 
 /// So close to worn pavements they are drawn in detail, in metres. Further than
 /// twice as far away the details are forgotten.
@@ -78,9 +76,6 @@ impl Cause {
 pub struct Built {
     scene: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
-    river: wgpu::RenderPipeline,
-    sheet: wgpu::RenderPipeline,
-    mist: wgpu::RenderPipeline,
     /// Everything, but worn pavements only roughly.
     all: Option<Set>,
     /// Where those are, and the ones close to the camera in detail. Where they
@@ -92,6 +87,8 @@ pub struct Built {
     sheets: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
     /// How many waterfalls there are.
     falls: u32,
+    /// The street lamps on highways and boulevards.
+    pub lamps: Vec<Lamp>,
     made_from: Option<Cause>,
     /// Making them takes a while, so it happens beside the drawing.
     making: Option<(Cause, JoinHandle<Structures>)>,
@@ -107,18 +104,18 @@ impl Built {
         samples: u32,
     ) -> Self {
         let device = &gpu.device;
-        let source = concat!(
-            include_str!("shaders/frame.wgsl"),
-            include_str!("shaders/atmosphere.wgsl"),
-            include_str!("shaders/clouds.wgsl"),
-            include_str!("shaders/light.wgsl"),
-            include_str!("shaders/noise.wgsl"),
-            include_str!("../../core/src/terrain/pieces.wgsl"),
-            include_str!("shaders/surfaces.wgsl"),
-            include_str!("shaders/lookup.wgsl"),
-            include_str!("shaders/roads.wgsl"),
-            include_str!("shaders/structures.wgsl"),
-        );
+        let source = wgsl!(
+                "shaders/frame.wgsl",
+                "shaders/atmosphere.wgsl",
+                "shaders/clouds.wgsl",
+                "shaders/light.wgsl",
+                "shaders/noise.wgsl",
+                "../../core/src/terrain/pieces.wgsl",
+                "shaders/surfaces.wgsl",
+                "shaders/lookup.wgsl",
+                "shaders/roads.wgsl",
+                "shaders/structures.wgsl",
+            );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("structures"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -175,81 +172,9 @@ impl Built {
                 cache: None,
             })
         };
-        let water = concat!(
-            include_str!("shaders/frame.wgsl"),
-            include_str!("shaders/atmosphere.wgsl"),
-            include_str!("shaders/clouds.wgsl"),
-            include_str!("shaders/light.wgsl"),
-            include_str!("shaders/noise.wgsl"),
-            include_str!("../../core/src/terrain/pieces.wgsl"),
-            include_str!("shaders/water.wgsl"),
-            include_str!("shaders/rivers.wgsl"),
-            include_str!("shaders/falls.wgsl"),
-        );
-        let water = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("flowing water"),
-            source: wgpu::ShaderSource::Wgsl(water.into()),
-        });
-        // See-through, drawn after everything solid, and hiding nothing behind it.
-        let see_through = |vertex: &str,
-                           fragment: &str,
-                           buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
-                           writes: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(vertex),
-                layout: Some(scene),
-                vertex: wgpu::VertexState {
-                    module: &water,
-                    entry_point: Some(vertex),
-                    compilation_options: Default::default(),
-                    buffers,
-                },
-                primitive: Default::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: depth,
-                    depth_write_enabled: Some(writes),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &water,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let flows = wgpu::VertexBufferLayout {
-            array_stride: size_of::<Flow>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, 1 => Float32, 2 => Float32x2, 3 => Float32, 4 => Float32
-            ],
-        };
-        let sheets = wgpu::VertexBufferLayout {
-            array_stride: size_of::<Sheet>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, 1 => Float32, 2 => Float32, 3 => Float32, 4 => Uint32, 5 => Float32
-            ],
-        };
         Self {
             scene: pipeline(scene, "structure", true),
             shadow: pipeline(shadow, "structure_shadow", false),
-            river: see_through("river", "shade_river", &[Some(flows)], true),
-            sheet: see_through("sheet", "shade_sheet", &[Some(sheets)], false),
-            mist: see_through("mist", "shade_mist", &[], false),
             all: None,
             worn: Vec::new(),
             close: HashMap::new(),
@@ -257,6 +182,7 @@ impl Built {
             water: None,
             sheets: None,
             falls: 0,
+            lamps: Vec::new(),
             made_from: None,
             making: None,
         }
@@ -352,27 +278,15 @@ impl Built {
             &made.sheet_indices,
         );
         self.falls = made.falls;
+        self.lamps = made.lamps;
     }
 
-    /// Rivers, pools and waterfalls, after everything solid. Expects every
-    /// group of the scene pass to be bound.
-    pub fn draw_water(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some((corners, indices, count)) = &self.water {
-            pass.set_pipeline(&self.river);
-            pass.set_vertex_buffer(0, corners.slice(..));
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*count, 0, 0..1);
+    /// Rivers, pools and waterfalls, for the pass of the water.
+    pub fn flowing(&self) -> Flowing<'_> {
+        fn parts(list: &Option<(wgpu::Buffer, wgpu::Buffer, u32)>) -> Option<(&wgpu::Buffer, &wgpu::Buffer, u32)> {
+            list.as_ref().map(|(corners, indices, count)| (corners, indices, *count))
         }
-        if let Some((corners, indices, count)) = &self.sheets {
-            pass.set_pipeline(&self.sheet);
-            pass.set_vertex_buffer(0, corners.slice(..));
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*count, 0, 0..1);
-        }
-        if self.falls > 0 {
-            pass.set_pipeline(&self.mist);
-            pass.draw(0..6, 0..self.falls * MIST);
-        }
+        Flowing { water: parts(&self.water), sheets: parts(&self.sheets), falls: self.falls }
     }
 
     fn draw_parts(&self, pass: &mut wgpu::RenderPass<'_>, eye: Vec3, seen: &Volume, cascade: u32) {

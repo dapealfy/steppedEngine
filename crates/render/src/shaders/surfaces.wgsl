@@ -145,17 +145,34 @@ struct Covering {
     roughness: f32,
 }
 
+// Volcanic slopes have broad bands of dark stone and finer broken faces. The
+// scanned aerial textures alone become pale and uniform at island scale.
+fn volcanic_colour(colour: vec3f, world: vec3f, kind: u32) -> vec3f {
+    let broad = patches(world.xz / 105.0 + world.y / 180.0);
+    let broken = patches(world.xz / 24.0 + vec2f(world.y / 43.0, -world.y / 57.0));
+    let fine = patches(world.xz / 6.0 + vec2f(world.y / 13.0, 0.0));
+    let variation = 0.61 + 0.30 * broad + 0.25 * broken + 0.12 * fine;
+    let tint = select(vec3f(0.88, 0.91, 0.84), vec3f(0.80, 0.88, 0.72), kind == MOSSY);
+    return colour * tint * variation;
+}
+
 // Lays a material onto the ground. On steep slopes a picture seen from above
 // would be drawn out, so there it is seen from the sides instead.
 fn lay(kind: u32, at: Place) -> Covering {
     let roughness = materials[kind].roughness;
     let above = Spot(at.world.xz, at.dx.xz, at.dy.xz);
     let craggy = kind == ROCK || kind == MOSSY || kind == SCREE;
-    if !craggy || at.normal.y > 0.92 {
+    // Soil and grass lie on slopes, but where somebody cut into them they stand
+    // upright, and are seen from the side as well.
+    if at.normal.y > select(0.75, 0.92, craggy) {
         let it = grain(kind, above, at.away);
-        return Covering(it.colour, it.height, vec3f(it.lean.x, 0.0, -it.lean.y), roughness);
+        var colour = it.colour;
+        if craggy {
+            colour = volcanic_colour(colour, at.world, kind);
+        }
+        return Covering(colour, it.height, vec3f(it.lean.x, 0.0, -it.lean.y), roughness);
     }
-    var weights = pow(abs(at.normal), vec3f(4.0));
+    var weights = pow(abs(at.normal), vec3f(select(12.0, 4.0, craggy)));
     weights = max(weights / (weights.x + weights.y + weights.z) - 0.1, vec3f(0.0));
     weights /= weights.x + weights.y + weights.z;
     var sum = Covering(vec3f(0.0), 0.0, vec3f(0.0), roughness);
@@ -180,6 +197,9 @@ fn lay(kind: u32, at: Place) -> Covering {
         sum.colour += weights.z * it.colour;
         sum.height += weights.z * it.height;
         sum.bump += weights.z * vec3f(it.lean.x, it.lean.y, 0.0);
+    }
+    if craggy {
+        sum.colour = volcanic_colour(sum.colour, at.world, kind);
     }
     return sum;
 }

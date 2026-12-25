@@ -72,15 +72,28 @@ fn markings(road: RoadPlace, pixel: vec2f) -> f32 {
             white = stripe(road.kerb + select(0.28, 0.62, paved), 0.05, pixel.y);
         }
     }
-    if road.median > 0.0 {
+    let one_way = (road.flags & ONE_WAY) != 0u && kind != HIGHWAY;
+    if one_way {
+        // All lanes lead the same way: as many as fit, with broken lines between
+        // them that close up before junctions.
+        let room = 2.0 * (road.half - 0.6);
+        let lanes = max(round(room / 3.4), 1.0);
+        let lane = (t + 0.5 * room) / (room / lanes);
+        if (mark & JUNCTION) == 0u && (mark & (DASHED | SOLID)) != 0u && lanes > 1.0
+            && lane > 0.5 && lane < lanes - 0.5 {
+            let line = stripe((fract(lane + 0.5) - 0.5) * room / lanes, 0.06, pixel.y);
+            white += line * select(stripes(road.along, 3.0, 8.0, pixel.x), 1.0, (mark & SOLID) != 0u);
+        }
+    } else if road.median > 0.0 {
         // Between the planted middle and the edge as many lanes as fit.
         let inner = road.median + 0.32;
         let room = road.half - 0.6 - inner;
         let lanes = max(round(room / 3.0), 1.0);
         let lane = (abs(t) - inner) / (room / lanes);
-        if (mark & JUNCTION) == 0u && lanes > 1.0 && lane > 0.5 && lane < lanes - 0.5 {
+        if (mark & (DASHED | SOLID)) != 0u && (mark & JUNCTION) == 0u && lanes > 1.0
+            && lane > 0.5 && lane < lanes - 0.5 {
             white += stripe((fract(lane + 0.5) - 0.5) * room / lanes, 0.05, pixel.y)
-                * stripes(road.along, 3.0, 8.0, pixel.x);
+                * select(stripes(road.along, 3.0, 8.0, pixel.x), 1.0, (mark & SOLID) != 0u);
         }
     } else if (kind == MAIN || kind == STREET) && (road.flags & BLOCKS) == 0u {
         // Wide streets have two lanes each way, and a double line between them.
@@ -94,7 +107,7 @@ fn markings(road: RoadPlace, pixel: vec2f) -> f32 {
         }
         if wide && (mark & (DASHED | SOLID)) != 0u {
             white += stripe(abs(t) - 0.5 * road.half, 0.05, pixel.y)
-                * stripes(road.along, 3.0, 8.0, pixel.x);
+                * select(stripes(road.along, 3.0, 8.0, pixel.x), 1.0, (mark & SOLID) != 0u);
         }
     }
     let inside = smoothstep(-0.30, -0.42, road.kerb);
@@ -103,7 +116,7 @@ fn markings(road: RoadPlace, pixel: vec2f) -> f32 {
     }
     // Traffic keeps left, so it stops on the left side of the road.
     let waiting = stripe(fract(road.along) - 0.5, 0.17, pixel.x) * inside;
-    if (mark & STOP) != 0u && t < -0.1 {
+    if (mark & STOP) != 0u && (t < -0.1 || one_way) {
         white = max(white, waiting);
     }
     if (mark & STOP_BACK) != 0u && t > 0.1 {
@@ -181,6 +194,12 @@ fn tinted(at: Place, colour: vec3f, joint: f32) -> Covering {
     // Sand and moss in the joints.
     it.colour = mix(it.colour, vec3f(0.040, 0.036, 0.024), 0.85 * joint);
     it.height -= 0.5 * joint;
+    if sky_engine() {
+        // The worn face is smoother than the crumbling edges.
+        it.colour *= 0.84 + 0.27 * (it.height - 0.40);
+        it.bump *= 1.0 + 0.75 * joint;
+        it.roughness = mix(0.76, 0.97, joint);
+    }
     return it;
 }
 
@@ -417,7 +436,8 @@ fn repair(road: RoadPlace) -> vec4f {
         let long = select(7.0, 61.0, i == 1u);
         let cell = floor(at.x / long);
         let luck = dice(vec2i(i32(cell), 3 + i32(i)), road.way);
-        let odds = select(0.03 + 0.20 * road.wear, 0.03 + 0.18 * road.wear, i == 1u);
+        let odds = select(0.03 + 0.20 * road.wear, 0.03 + 0.18 * road.wear, i == 1u)
+            * select(1.0, 1.58, sky_engine());
         if luck.x > odds {
             continue;
         }
@@ -425,6 +445,10 @@ fn repair(road: RoadPlace) -> vec4f {
         let room = max(road.half - 0.8, 0.2);
         var middle = vec2f((cell + 0.4 + 0.2 * luck.y) * long, (2.0 * luck.z - 1.0) * room);
         var size = vec2f(mix(0.35, 2.4, more.x * more.x), mix(0.3, 1.25, more.y));
+        if sky_engine() {
+            // Traffic here is heavier, so they mend it in larger pieces.
+            size = vec2f(mix(0.6, 3.2, more.x), mix(0.5, 1.7, more.y));
+        }
         if i == 1u {
             size = vec2f(mix(8.0, 22.0, more.x), mix(0.22, 0.42, more.y));
         }
@@ -472,7 +496,8 @@ fn cracks(road: RoadPlace, age: f32, pixel: f32) -> f32 {
             + 0.30 * (patches(vec2f(along * 2.3, own + 11.0)) - 0.5)
             + 0.07 * (patches(vec2f(along * 11.0, own + 23.0)) - 0.5);
         // It gets finer towards both ends, and is closed here and there.
-        let wide = mix(0.0015, 0.0050, more.w) * (1.0 - smoothstep(0.35, 1.0, abs(along) / reach))
+        let widest = select(0.0050, 0.013, sky_engine());
+        let wide = mix(0.0015, widest, more.w) * (1.0 - smoothstep(0.35, 1.0, abs(along) / reach))
             * smoothstep(0.25, 0.60, patches(vec2f(along * 1.6, own + 37.0)));
         var line = stripe(across - course, wide, pixel);
         // A finer one leaves it on one side.
@@ -486,6 +511,55 @@ fn cracks(road: RoadPlace, age: f32, pixel: f32) -> f32 {
         covered = max(covered, line);
     }
     return covered;
+}
+
+// What years of traffic and road works leave on asphalt, for Play. `x` is how much rubber
+// lies there from wheels that were locked or spinning, `y` how much tar was poured into a
+// joint, and `z` how far outside of an iron cover the place is, whose middle is `w` away.
+fn traces(road: RoadPlace, pixel: f32) -> vec4f {
+    var it = vec4f(0.0, 0.0, 1e3, 1e3);
+    let at = vec2f(road.along, road.across);
+
+    const SKID = 31.0;
+    let cell = floor(at.x / SKID);
+    let luck = dice(vec2i(i32(cell), 211), road.way);
+    if luck.x < 0.55 {
+        let more = dice(vec2i(i32(cell), 223), road.way);
+        let long = mix(3.0, 11.0, more.x);
+        let along = at.x - (cell + 0.40 + 0.2 * luck.y) * SKID;
+        // It veers off to one side, further and further.
+        let turn = (more.y - 0.5) * 0.030;
+        let middle = (2.0 * luck.z - 1.0) * max(road.half - 1.7, 0.0) + turn * (along + long) * (along + long);
+        let off = abs(at.y - middle) - 0.74;
+        if abs(along) < long && abs(off) < 0.3 {
+            let ends = smoothstep(0.0, 0.35, 1.0 - abs(along) / long);
+            let ribs = 0.72 + 0.28 * patches(vec2f(at.x * 1.1, at.y * 21.0) + 7.0);
+            it.x = stripe(off, 0.095, max(pixel, 0.05)) * ends * ribs * mix(0.35, 1.0, more.z);
+        }
+    }
+
+    // A joint where one lane was laid beside the other, and some across, sealed with tar.
+    let wander = 0.05 * (patches(vec2f(at.x * 0.55, 3.0)) - 0.5) + 0.02 * (patches(vec2f(at.x * 3.7, 9.0)) - 0.5);
+    let whole = smoothstep(0.38, 0.56, patches(vec2f(at.x / 7.0, 41.0)));
+    it.y = stripe(at.y + 0.31 + wander, 0.011, pixel) * whole;
+    const JOINT = 17.0;
+    let number = floor(at.x / JOINT);
+    let odd = dice(vec2i(i32(number), 239), road.way);
+    if odd.x < 0.5 {
+        let course = 0.10 * (patches(vec2f(at.y * 0.8, 50.0 * odd.y)) - 0.5) + 0.03 * (patches(vec2f(at.y * 5.0, 70.0 * odd.y)) - 0.5);
+        let line = stripe(at.x - (number + 0.2 + 0.6 * odd.z) * JOINT + course, 0.013, pixel);
+        it.y = max(it.y, line * smoothstep(0.30, 0.5, patches(vec2f(at.y * 0.7, 90.0 * odd.w))));
+    }
+
+    const COVER = 47.0;
+    let place = floor(at.x / COVER);
+    let one = dice(vec2i(i32(place), 251), road.way);
+    if one.x < 0.7 && road.half > 2.4 {
+        let away = length(at - vec2f((place + 0.2 + 0.6 * one.y) * COVER, (one.z - 0.5) * road.half));
+        it.z = away - 0.36;
+        it.w = away;
+    }
+    return it;
 }
 
 // A hole in the road: how deep it is here from 0 to 1, which way it falls, and
@@ -554,11 +628,27 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
         it = tinted(at, colour, joint);
     } else {
         it = lay(ASPHALT, at);
+        if sky_engine() {
+            // Traffic has ground its stones and the tar between them down to one tone.
+            it.colour = mix(materials[ASPHALT].colour, it.colour, 0.38);
+            it.bump *= 0.55;
+        }
         // The sun bleaches it with the years, but not everywhere.
-        let old = smoothstep(0.42, 0.62, 0.75 * age + 0.35 * (fine - 0.5) + 0.12);
+        let mottled = select(0.35, 0.10, sky_engine());
+        let old = smoothstep(0.42, 0.62, 0.75 * age + mottled * (fine - 0.5) + 0.12);
         it.colour *= mix(vec3f(1.0), materials[BLEACHED].colour / materials[ASPHALT].colour, old);
+        var fatigue = age;
+        if sky_engine() {
+            // A charcoal binder is exposed where the road is new. It wears
+            // away unevenly, leaving the pale faces of the aggregate, which
+            // the sun and the dust have made warm.
+            let exposed = smoothstep(0.02, 0.80, age + 0.16 * (fine - 0.5));
+            let binder = mix(vec3f(0.78, 0.755, 0.72), vec3f(1.36, 1.27, 1.15), exposed);
+            it.colour *= mix(binder, vec3f(1.0), smoothstep(95.0, 280.0, at.away));
+            fatigue = mix(0.34, 1.0, age);
+        }
         if detail > 0.0 && open_road > 0.0 {
-            let crack = detail * cracks(road, age, max(pixel.x, pixel.y));
+            let crack = detail * cracks(road, fatigue, max(pixel.x, pixel.y));
             it.colour *= 1.0 - 0.72 * crack;
             it.height -= 0.5 * crack;
         }
@@ -593,6 +683,42 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     it.roughness -= 0.13 * rolled + 0.06 * oil;
     it.bump *= 1.0 - 0.25 * rolled;
 
+    if sky_engine() && !blocks && at.away < 110.0 {
+        // Rubber collects in the wheel paths. Exposed aggregate catches
+        // light on its edges, while dust settles in its hollows.
+        let close = 1.0 - smoothstep(65.0, 110.0, at.away);
+        let tracks = patches(vec2f(road.across * 5.2, road.along * 0.21) + 17.2);
+        let polished = clamp(rolled * (0.62 + tracks) + 0.28 * oil, 0.0, 1.0);
+        let grit = (it.height - 0.5) * (1.0 - smoothstep(0.012, 0.075, pixel.x));
+        let stains = (fine - 0.5) * 0.16 + (broad - 0.5) * 0.22;
+        it.colour *= 1.0 + close * (stains + 0.30 * grit - 0.20 * polished);
+        it.bump *= 1.0 + close * (0.25 - 0.35 * polished);
+        // Break up the rolled strip with finer grains from the pit-lane
+        // scan. Filter in both ground directions as the view gets shallower.
+        let near = 1.0 - smoothstep(0.018, 0.10, max(pixel.x, pixel.y));
+        if near > 0.0 {
+            let scan = materials[FRESH];
+            let scale = 0.48 * scan.scans.y;
+            let uv = p / scale;
+            let layer = u32(scan.scans.x);
+            let chip = textureSampleGrad(scan_colours, scan_sampler, uv, layer, at.dx.xz / scale, at.dy.xz / scale);
+            let normal = textureSampleGrad(scan_normals, scan_sampler, uv, layer, at.dx.xz / scale, at.dy.xz / scale);
+            let speckle = clamp(chip.g / scan.colour.g - 1.0, -0.55, 0.78);
+            let relief = near * (1.0 - 0.48 * polished);
+            it.colour *= 1.0 + relief * (0.15 * speckle + 0.10 * (chip.a - 0.5));
+            it.bump += 0.45 * vec3f(normal.x - 0.5, 0.0, 0.5 - normal.y) * relief;
+        }
+        it.roughness = clamp(it.roughness + close * (0.15 * grit - 0.06 * polished), 0.59, 1.0);
+        // Damp depressions in the worn verge. Broken up by the gravel
+        // scan, with the driest road left free of standing water.
+        let low = (1.0 - smoothstep(0.28, 1.05, inside)) * smoothstep(0.1, 0.36, inside);
+        let damp = low * close * smoothstep(0.42, 0.8, age)
+            * smoothstep(0.46, 0.74, fine * 0.8 + 0.2 * (1.0 - it.height));
+        it.roughness = mix(it.roughness, 0.16, damp);
+        it.colour *= 1.0 - damp * 0.53;
+        it.bump *= 1.0 - damp * 0.85;
+    }
+
     if paved {
         // A gutter of concrete runs along the kerb.
         let gutter = smoothstep(0.35, 0.31, inside);
@@ -610,7 +736,7 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
             mended = detail * smoothstep(0.012, -0.012, patch_.x);
             // Patches fade with the years, too.
             var fresh = lay(FRESH, at);
-            fresh.colour *= mix(0.85, 2.2, patch_.w * patch_.w) * (0.85 + 0.3 * fine);
+            fresh.colour *= mix(select(0.85, 1.55, sky_engine()), 2.2, patch_.w * patch_.w) * (0.85 + 0.3 * fine);
             it = blended(it, fresh, mended);
             let seam = detail * stripe(patch_.x, 0.014, max(pixel.x, pixel.y)) * (0.3 + 0.7 * fine);
             it.colour = mix(it.colour, vec3f(0.022), 0.60 * seam);
@@ -620,12 +746,40 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
         }
     }
 
+    if sky_engine() && detail > 0.0 && !blocks && kind != LANE {
+        let left = traces(road, max(pixel.x, pixel.y));
+        let tar = detail * left.y * (1.0 - mended);
+        it.colour = mix(it.colour, vec3f(0.024, 0.023, 0.022), 0.72 * tar);
+        it.roughness = mix(it.roughness, 0.50, tar);
+        let rubber = detail * left.x;
+        it.colour *= 1.0 - 0.58 * rubber;
+        it.roughness -= 0.10 * rubber;
+        if left.z < 0.24 && open_road > 0.0 {
+            // An iron cover, with a ring of concrete that holds its frame.
+            let size = max(pixel.x, pixel.y);
+            let ring = detail * smoothstep(0.17 + size, 0.17, left.z);
+            it.colour = mix(it.colour, vec3f(0.255, 0.240, 0.215) * (0.75 + 0.5 * fine), 0.75 * ring);
+            let covered = detail * smoothstep(0.5 * size, -0.5 * size, left.z);
+            let studs = 0.75 + 0.5 * stripes(left.w, 0.030, 0.060, max(pixel.x, 0.02));
+            it.colour = mix(it.colour, vec3f(0.060, 0.052, 0.046) * studs * (0.8 + 0.4 * fine), covered);
+            it.colour *= 1.0 - 0.75 * detail * stripe(left.z, 0.016, size);
+            it.roughness = mix(it.roughness, 0.46, covered);
+            it.bump *= 1.0 - 0.7 * covered;
+            mended = max(mended, ring);
+        }
+    }
+
     // Paint wears off where wheels roll and where the road is old, and whoever
     // mends a road does not paint it again.
     var white = markings(road, pixel);
     if white > 0.0 {
         let left = smoothstep(0.22, 0.50, 0.40 * it.height + 0.55 * fine + 0.75 * (1.0 - age) - 0.16 * rolled);
         white *= mix(0.80, left, detail) * (1.0 - 0.95 * mended);
+        if sky_engine() {
+            let chipped = 1.0 - smoothstep(0.19, 0.43, it.height + 0.24 * (fine - 0.5));
+            let dust = 0.18 + 0.26 * age + 0.12 * (fine - 0.5);
+            white *= (1.0 - dust) * (1.0 - (0.3 + 0.7 * age) * chipped * (1.0 - smoothstep(0.02, 0.12, pixel.x)));
+        }
         it.colour = mix(it.colour, vec3f(0.66, 0.65, 0.61) * (0.80 + 0.25 * broad), white);
         it.roughness = mix(it.roughness, 0.62, white);
         it.bump *= 1.0 - 0.35 * white;
@@ -658,7 +812,10 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
     let spot = Spot(p, at.dx.xz, at.dy.xz);
     let near = detail * (1.0 - smoothstep(60.0, 130.0, at.away));
     let usual = select(select(select(1.0, 0.5, kind == MAIN), 0.5, paved), 0.35, kind == HIGHWAY || blocks);
-    let loose = clamp((0.85 * rim + 0.55 * age * broad - 0.05) * calm, 0.0, 1.0) * usual;
+    // In Play the traffic has swept it from the lanes.
+    let swept = sky_engine() && kind != LANE;
+    let loose = clamp((0.85 * rim + select(0.55, 0.0, swept) * age * broad - 0.05) * calm, 0.0, 1.0)
+        * usual * select(1.0, 0.75, swept);
     if near > 0.0 && loose > 0.04 {
         // Half as large as on a beach.
         let stones = scattered(materials[PEBBLES].scans.x, 1.05, spot);
@@ -697,6 +854,13 @@ fn road_surface(at: Place, road: RoadPlace) -> Covering {
         it = blended(it, sand, t);
         // Even where no sand lies, its dust makes the road paler.
         it.colour = mix(it.colour, sand.colour, 0.22 * beach * (1.0 - t));
+    }
+    if frame.weather.z > 0.0 && (road.flags & TUNNEL) == 0u {
+        // Water gathers first on the quieter parts between tyre tracks.
+        let film = frame.weather.z * (0.65 + 0.35 * smoothstep(0.28, 0.68, broad + 0.1 * calm));
+        it.colour *= 1.0 - 0.42 * film;
+        it.roughness = mix(it.roughness, 0.08, film);
+        it.bump *= 1.0 - 0.65 * film;
     }
     return it;
 }

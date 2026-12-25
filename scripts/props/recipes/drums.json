@@ -1,0 +1,15 @@
+{
+ "about": "Three oil drums, blue, rusty and red.",
+ "turn": -90,
+ "high": 0.9,
+ "triangles": 9000,
+ "side": 1024,
+ "boxes": 3,
+ "tripo": {
+  "task": "01a2a4d9-ed90-7e96-976e-bb424f23ce19",
+  "model": "01a2a4dc-aa94-7ef4-b5e4-0c40fc4c2b75",
+  "version": "v3.1-20260211",
+  "prompt": "Three steel oil drums of 200 litres standing upright close together in a triangle, each 88 cm high and 58 cm across, with two raised rings around the body, a rolled rim at the top and at the bottom and two screw caps in the lid. One is painted faded blue, one dull red, one is bare rusty brown steel. The paint is chipped, dented and scratched, with streaks of rust running down from the rims, dark oil stains on the lids and dents in the sides. Realistic, photorealistic, crisp details.",
+  "negative": "text, letters, numbers, logo, labels, signs, people, ground, floor, pallet, pedestal, cartoon, low poly, blurry"
+ }
+}

@@ -252,7 +252,7 @@ const SHEET_LEVELS: usize = 6;
 
 /// Compresses a picture with its smaller versions, or finds the result of an
 /// earlier time.
-fn squeeze(
+pub(crate) fn squeeze(
     cache: &Option<PathBuf>,
     levels: &[Image],
     format: Format,
@@ -280,7 +280,7 @@ fn squeeze(
 }
 
 /// Deletes compressed pictures that nothing uses any more.
-fn forget(cache: &Path, used: &[PathBuf]) {
+pub(crate) fn forget(cache: &Path, used: &[PathBuf]) {
     for file in fs::read_dir(cache).into_iter().flatten().flatten() {
         let path = file.path();
         let old = path.extension().is_some_and(|it| it == "blocks") && !used.contains(&path);

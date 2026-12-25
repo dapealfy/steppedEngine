@@ -1,0 +1,11 @@
+{
+ "about": "An alarm clock with two bells.",
+ "from": "alarm_clock_01",
+ "high": 0.174,
+ "triangles": 2500,
+ "side": 512,
+ "boxes": 0,
+ "without": [
+  "alarm_clock_01_Glass"
+ ]
+}

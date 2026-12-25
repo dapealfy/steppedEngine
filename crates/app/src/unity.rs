@@ -7,6 +7,8 @@
 //! runs south. Every place and turn is converted here, in [`to_unity`] and
 //! [`turn_to_unity`], and the manifest holds them as Unity uses them.
 
+mod plants;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -70,6 +72,7 @@ pub fn write(
     splat: &Splat<'_>,
     settled: &Settled,
     camera: (Vec3, Vec3, f32),
+    mut baked: studio_render::BakedPlants,
 ) -> Result<Written, String> {
     let folder = assets.join(FOLDER);
     let problem = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
@@ -80,7 +83,7 @@ pub fn write(
         let path = folder.join(part);
         fs::create_dir_all(&path).map_err(|error| problem(&path, error))?;
     }
-    let mut left_out = Vec::new();
+    let mut left_out = baked.missing;
     let script = folder.join("Editor/TerrainStudioImporter.cs");
     fs::write(&script, SCRIPT).map_err(|error| problem(&script, error))?;
 
@@ -89,6 +92,11 @@ pub fn write(
     let (tiles, cells, tile_size, samples) =
         write_tiles(&folder, heights, splat, (lowest, highest))?;
     let layers = write_layers(&folder, scene)?;
+    let roads = road_surfaces(&settled.roads, heights);
+    if !roads.is_empty() {
+        studio_assets::ground::unity_layer(&studio_assets::downloads(), 9, &folder, "Layers/Road")?;
+    }
+    write_structures(&folder, &settled.roads, heights, scene.sea)?;
     let (mut models, mut objects, mut boxes) = write_objects(&folder, scene, heights, &mut left_out)?;
     if !settled.is_empty() {
         let built = crate::houses::write(&folder.join("Models/Buildings"), settled, crate::houses::pictures().as_deref())?;
@@ -107,9 +115,7 @@ pub fn write(
             boxes.push(json!({ "name": tile.name, "min": one.min(other).to_array(), "max": one.max(other).to_array() }));
         }
     }
-    if !settled.green.is_empty() || settled.facts.iter().any(|it| !it.plants.is_empty()) {
-        left_out.push("plants in gardens, parks and along roads".into());
-    }
+    plants::write(&folder, scene, &mut baked.instances)?;
 
     let half = scene.size * 0.5;
     let mut probes: Vec<Vec2> = vec![Vec2::ZERO];
@@ -134,6 +140,7 @@ pub fn write(
     let (eye, target, fov) = camera;
     let manifest = json!({
         "format": 1,
+        "plantCount": baked.instances.len(),
         "size": scene.size,
         "hasSea": scene.sea.is_some(),
         "sea": scene.sea.unwrap_or(0.0),
@@ -144,6 +151,7 @@ pub fn write(
         "alphamapResolution": cells,
         "tiles": tiles,
         "layers": layers,
+        "roads": roads,
         "sunDirection": sun.to_array(),
         "sunIntensity": 1.6,
         "sunColour": [1.0, 0.96, 0.9],
@@ -165,6 +173,13 @@ pub fn write(
     let mut note = format!(
         "Copy {FOLDER} into the Assets of a Unity project with URP, and choose Terrain Studio > Build Scene there."
     );
+    if !baked.instances.is_empty() {
+        note += &format!(" {} instanced plants and models.", baked.instances.len());
+    }
+    if !baked.thinned.is_empty() {
+        let names: Vec<_> = scene.plantings.iter().filter(|p| baked.thinned.contains(&p.id)).map(|p| p.name.as_str()).collect();
+        note += &format!(" Reduced density on large layers: {}.", names.join(", "));
+    }
     if !left_out.is_empty() {
         left_out.sort();
         left_out.dedup();
@@ -265,6 +280,43 @@ fn sample(splat: &Splat<'_>, place: Vec2, size: f32) -> [u8; 8] {
     shares.map(|share| (share / whole * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+/// The viewport's unlit material blend and the displacement of its paddies.
+/// The base height files stay untouched, so refreshing never stacks offsets.
+pub fn write_surface(
+    folder: &Path,
+    gpu: &studio_core::Gpu,
+    renderer: &studio_render::Renderer,
+    heights: &HeightField,
+) -> Result<(), String> {
+    let folder = folder.join("Surface");
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let cells = TILE_SAMPLES.min(heights.resolution()) - 1;
+    let across = (heights.resolution() - 1) / cells;
+    let width = heights.size() / across as f32;
+    let half = heights.size() * 0.5;
+    let (low, high) = heights.range();
+    let info = json!({"size": heights.size(), "samples": cells+1, "across": across,
+                      "lowest": low, "highest": high.max(low + 1.0)});
+    for z in 0..across {
+        for x in 0..across {
+            let origin = vec2(x as f32 * width - half, half - (z+1) as f32 * width);
+            let (colour, displacement) = renderer.bake_ground(gpu, origin, width, cells as u32);
+            let file = folder.join(format!("{x} {z}.png"));
+            crate::export::photo(&file, glam::UVec2::splat(2048), &colour)?;
+            // Unity heights have rows from the south. Signed millimetres.
+            let mut offsets = Vec::with_capacity(displacement.len() / 2);
+            for row in displacement.chunks_exact((cells+1)*4).rev() {
+                for sample in row.chunks_exact(4) {
+                    let metres = f32::from_le_bytes(sample.try_into().unwrap());
+                    offsets.extend(((metres * 1000.0).round() as i16).to_le_bytes());
+                }
+            }
+            fs::write(folder.join(format!("{x} {z}.bytes")), offsets).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::write(folder.join("surface.json"), info.to_string()).map_err(|e| e.to_string())
+}
+
 /// A terrain layer for each material, with textures for each look.
 fn write_layers(folder: &Path, scene: &Scene) -> Result<Vec<Value>, String> {
     let downloads = studio_assets::downloads();
@@ -314,14 +366,10 @@ fn write_objects(
     let (mut models, mut objects, mut boxes) = (Vec::new(), Vec::new(), Vec::new());
     for object in &scene.objects {
         let Some((source, forms, scale)) = studio_assets::library::scanned(&object.asset) else {
-            left_out.push(format!("{} (made by the studio)", object.asset));
+            // Included with the renderer’s packed models.
             continue;
         };
         let pieces = forms[object.form as usize % forms.len()];
-        let [piece_name] = pieces else {
-            left_out.push(format!("{} (in several pieces)", object.asset));
-            continue;
-        };
         if !read.contains_key(source) {
             let from = downloads.join(source);
             copy_folder(&from, &folder.join("Models").join(source))?;
@@ -330,52 +378,102 @@ fn write_objects(
             models.push(json!({ "key": source, "file": format!("Models/{source}/model.gltf") }));
         }
         let model = &read[source];
-        let Some(piece) = model.pieces.iter().find(|it| it.name == *piece_name) else {
-            return Err(format!("{source}: there is no {piece_name}"));
-        };
-        let others = model.pieces.iter().filter(|it| it.name == *piece_name);
-        let (low, high) = others.flat_map(|it| &it.places).fold(
-            (Vec3::MAX, Vec3::MIN),
-            |(low, high), at| (low.min(*at - piece.origin), high.max(*at - piece.origin)),
-        );
-        // In the studio a piece stands on its own origin, scaled.
-        let ground = heights.height(object.place.x, object.place.y);
-        let place = vec3(object.place.x, ground + object.above, object.place.y);
-        let turn = object_turn(object.turn);
-        let grown = object.scale * scale;
-        let corner = place - turn * (piece.origin * grown);
-        objects.push(json!({
-            "name": format!("{} {}", object.name, object.id.0),
-            "model": source,
-            "keep": piece_name,
-            "position": to_unity(corner).to_array(),
-            "rotation": turn_to_unity(turn).to_array(),
-            "scale": grown,
-            "collides": true,
-        }));
-        let corners = (0..8).map(|bits| {
-            let pick = |bit: u32, low: f32, high: f32| if bits >> bit & 1 == 0 { low } else { high };
-            let local = vec3(pick(0, low.x, high.x), pick(1, low.y, high.y), pick(2, low.z, high.z));
-            to_unity(place + turn * (local * grown))
-        });
-        let (min, max) = corners.fold((Vec3::MAX, Vec3::MIN), |(min, max), at| {
-            (min.min(at), max.max(at))
-        });
-        boxes.push(json!({
-            "name": format!("{} {}", object.name, object.id.0),
-            "min": min.to_array(),
-            "max": max.to_array(),
-        }));
+        for (part, piece_name) in pieces.iter().enumerate() {
+            let Some(piece) = model.pieces.iter().find(|it| it.name == *piece_name) else {
+                return Err(format!("{source}: there is no {piece_name}"));
+            };
+            let others = model.pieces.iter().filter(|it| it.name == *piece_name);
+            let (low, high) = others.flat_map(|it| &it.places).fold(
+                (Vec3::MAX, Vec3::MIN),
+                |(low, high), at| (low.min(*at - piece.origin), high.max(*at - piece.origin)),
+            );
+            // In the studio a piece stands on its own origin, scaled.
+            let ground = heights.height(object.place.x, object.place.y);
+            let place = vec3(object.place.x, ground + object.above, object.place.y);
+            let turn = object_turn(object.turn);
+            let grown = object.scale * scale;
+            let corner = place - turn * (piece.origin * grown);
+            let name = if pieces.len() == 1 { format!("{} {}", object.name, object.id.0) } else { format!("{} {} part {}", object.name, object.id.0, part + 1) };
+            objects.push(json!({
+                "name": name,
+                "model": source,
+                "keep": piece_name,
+                "position": to_unity(corner).to_array(),
+                "rotation": turn_to_unity(turn).to_array(),
+                "scale": grown,
+                "collides": true,
+            }));
+            let corners = (0..8).map(|bits| {
+                let pick = |bit: u32, low: f32, high: f32| if bits >> bit & 1 == 0 { low } else { high };
+                let local = vec3(pick(0, low.x, high.x), pick(1, low.y, high.y), pick(2, low.z, high.z));
+                to_unity(place + turn * (local * grown))
+            });
+            let (min, max) = corners.fold((Vec3::MAX, Vec3::MIN), |(min, max), at| {
+                (min.min(at), max.max(at))
+            });
+            boxes.push(json!({
+                "name": name,
+                "min": min.to_array(),
+                "max": max.to_array(),
+            }));
+        }
     }
-    let growing = scene.plantings.iter().filter(|it| it.visible);
-    left_out.extend(growing.map(|it| format!("{} (plants by rules)", it.name)));
+
     if !scene.roads.is_empty() {
-        left_out.push("roads".into());
+        left_out.push("some detailed road markings".into());
+    }
+    if !scene.lakes.is_empty() {
+        left_out.push("lake surfaces".into());
     }
     if !scene.rivers.is_empty() || !scene.waterfalls.is_empty() {
         left_out.push("rivers and waterfalls".into());
     }
     Ok((models, objects, boxes))
+}
+
+/// The same processor-built kerbs, pavements and bridge meshes as the viewport.
+fn write_structures(folder: &Path, network: &studio_core::Network, heights: &HeightField, sea: Option<f32>) -> Result<(), String> {
+    let mesh = studio_core::structures::Structures::new(network, heights, sea);
+    let mut bytes = Vec::with_capacity(8 + mesh.corners.len() * 16 + mesh.indices.len() * 4);
+    bytes.extend((mesh.corners.len() as u32).to_le_bytes());
+    bytes.extend((mesh.indices.len() as u32).to_le_bytes());
+    for corner in &mesh.corners {
+        for value in to_unity(Vec3::from(corner.position)).to_array() {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(corner.material.to_le_bytes());
+    }
+    for triangle in mesh.indices.chunks_exact(3) {
+        for index in [triangle[0], triangle[2], triangle[1]] {
+            bytes.extend(index.to_le_bytes());
+        }
+    }
+    let path = folder.join("structures.bytes");
+    fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Samples road centre lines and widths for the Unity importer. Roads in the
+/// viewport are shaded into the ground, so they need explicit geometry there.
+fn road_surfaces(network: &studio_core::Network, ground: &HeightField) -> Vec<Value> {
+    network.ways.iter().filter(|way| !way.river && way.course.length > 0.0).map(|way| {
+        let steps = way.course.length.ceil().max(1.0) as usize;
+        let points: Vec<Value> = (0..=steps).map(|i| {
+            let along = way.course.length * i as f32 / steps as f32;
+            let station = way.course.at(along);
+            let width = way.half_at(along);
+            let bridge = way.bridges.iter().any(|range| range.contains(&along));
+            let sides = [-1.0, 1.0].map(|side| {
+                let p = station.place + station.right() * (side * width);
+                let y = if bridge { station.height } else { ground.height(p.x, p.y).max(station.height - 0.05) } + 0.04;
+                to_unity(vec3(p.x, y, p.y)).to_array()
+            });
+            let marks = network.marks.get(way.marks.clone())
+                .and_then(|marks| marks.get((along as usize).min(marks.len().saturating_sub(1))))
+                .copied().unwrap_or(0);
+            json!({"left": sides[0], "right": sides[1], "marks": marks, "along": along})
+        }).collect();
+        json!({"points": points, "path": way.path})
+    }).collect()
 }
 
 fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
@@ -444,7 +542,7 @@ pub fn lopsided() -> Scene {
     document
         .apply(Command::AddObject(boulder))
         .expect("a valid object");
-    let point = |x: f32, z: f32| RoadPoint { place: vec2(x, z), height: 0.0, bridge: false };
+    let point = |x: f32, z: f32| RoadPoint { place: vec2(x, z), height: 0.0, bridge: false, tunnel: false };
     let street = Road::new(RoadKind::Street, vec![point(-420.0, 170.0), point(-300.0, 200.0), point(-190.0, 260.0)]);
     document.apply(Command::AddRoad(street)).expect("a valid road");
     let village = Town::new("Lopsided village", vec2(-300.0, 210.0), 110.0);
@@ -457,6 +555,37 @@ pub fn lopsided() -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roads_are_sampled_in_unity_coordinates() {
+        let scene = lopsided();
+        let network = studio_core::Network::of(&scene);
+        let heights = HeightField::new(1024.0, 1025, vec![0.0; 1025 * 1025]);
+        let roads = road_surfaces(&network, &heights);
+        assert_eq!(roads.len(), 1);
+        let points = roads[0]["points"].as_array().unwrap();
+        assert!(points.len() > 2);
+        let left = points[0]["left"].as_array().unwrap();
+        let right = points[0]["right"].as_array().unwrap();
+        let centre_z = (left[2].as_f64().unwrap() + right[2].as_f64().unwrap()) / 2.0;
+        assert!((centre_z + 170.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn road_structures_are_written_for_unity() {
+        let scene = lopsided();
+        let network = studio_core::Network::of(&scene);
+        let heights = HeightField::new(1024.0, 1025, vec![0.0; 1025 * 1025]);
+        let folder = std::env::temp_dir().join(format!("terrain-structures-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        write_structures(&folder, &network, &heights, scene.sea).unwrap();
+        let bytes = fs::read(folder.join("structures.bytes")).unwrap();
+        let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+        let indices = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        assert!(count > 0 && indices > 0);
+        assert_eq!(bytes.len(), 8 + count * 16 + indices * 4);
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     /// glTFast turns glTF's X round on its way in. A model turned in the
     /// studio has to cover the same ground in Unity, with Z turned round.
@@ -485,7 +614,7 @@ mod tests {
             side: 513,
             texels: &texels,
         };
-        write(&folder, &scene, &heights, &splat, &Settled::default(), (Vec3::ZERO, Vec3::X, 45.0)).unwrap();
+        write(&folder, &scene, &heights, &splat, &Settled::default(), (Vec3::ZERO, Vec3::X, 45.0), Default::default()).unwrap();
         let ours = folder.join(FOLDER);
         let manifest: Value =
             serde_json::from_str(&fs::read_to_string(ours.join("manifest.json")).unwrap()).unwrap();

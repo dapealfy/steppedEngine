@@ -6,6 +6,7 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use glam::{Vec2, Vec3, vec2, vec3};
+use studio_core::Lamp;
 
 use crate::carving::Masonry;
 use crate::dice::Dice;
@@ -851,7 +852,7 @@ impl Kit<'_> {
 
     /// The parapet beside stairs, from its upper to its lower end. It is the body
     /// of a serpent, which may raise its head at the bottom.
-    fn serpent(&mut self, [top, end]: [Vec3; 2], low: f32, radius: f32, head: bool, masonry: &Masonry) {
+    pub(crate) fn serpent(&mut self, [top, end]: [Vec3; 2], low: f32, radius: f32, head: bool, masonry: &Masonry) {
         if !self.sees(0.5) {
             return;
         }
@@ -950,6 +951,7 @@ impl Kit<'_> {
 
     /// A stone lantern on a post. It shines at dusk.
     pub fn stone_lantern(&mut self, trim: Paint) {
+        self.lamp(Vec3::Y * 1.44, Lamp::WARM * 2.2, 6.5);
         if !self.sees(0.8) {
             return;
         }

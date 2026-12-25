@@ -1,0 +1,23 @@
+{
+ "about": "A player for cassettes that stands on its narrow side.",
+ "from": "cassette_player",
+ "high": 0.237,
+ "triangles": 2500,
+ "side": 512,
+ "boxes": 0,
+ "wipe": [
+  [
+   "cassette_player_body_diff",
+   [
+    380,
+    792,
+    542,
+    822
+   ],
+   [
+    380,
+    850
+   ]
+  ]
+ ]
+}

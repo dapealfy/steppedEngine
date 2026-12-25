@@ -1,0 +1,42 @@
+{
+ "name": "togar",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Tutup. Belum buka. Kalau tidak ada nama di daftar, tidak bisa masuk. Jangan berdiri di situ. Mobil mau lewat.",
+   "say": "Tutup. Belum buka. Kalau tidak ada nama di daftar, tidak bisa masuk. Jangan berdiri di situ. Mobil mau lewat.",
+   "how": "A huge Indonesian man in his late thirties, extremely deep, heavy, slow bass voice, bored, hardly opens his mouth",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 42,
+   "seeds": [41, 42, 43, 44, 45, 46],
+   "played": 0.86,
+   "hertz": 89,
+   "tempo": 4.7,
+   "seconds": 11.5,
+   "sha256": "e355984e72b84ff131f509caea8ec20dfb1a63838cc6cb321220ba64a6049f91"
+  },
+  {
+   "mood": "calm",
+   "file": "calm.wav",
+   "language": "en",
+   "text": "No name on the list, no entry. I don't make the rules. I only stand here. You want to talk to somebody, talk to the wall. Move back, please.",
+   "say": "No name on de list, no entry. I don make de rules. I only stand here. You want to tok to somebody, tok to de wall. Move back, please.",
+   "how": "speaking English with an Indonesian accent, a huge doorman, very deep, slow, bored",
+   "of": "calm_id",
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 4044362048,
+   "seeds": [522088556, 1746485498, 4044362048, 2249662934],
+   "played": 1.0,
+   "hertz": 94,
+   "tempo": 4.6,
+   "seconds": 9.3,
+   "sha256": "e9a8d2c543836081ece11903312956a87f1a593bf4d032bbe1255c737fccaa09"
+  }
+ ]
+}

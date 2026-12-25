@@ -3,13 +3,17 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, vec2, vec3};
+use studio_core::Lamp;
+
+use crate::props::Placed;
 
 /// A corner of a triangle. Matches `Corner` in town.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Corner {
     pub position: [f32; 3],
-    /// Which way the surface faces, and how much of the sky it sees.
+    /// Which way the surface faces, and how much of the sky it sees. Below zero it stands
+    /// in a room instead, and says how much it gets of the light there.
     pub normal: [i8; 4],
     /// Metres on the surface, or the place in a picture.
     pub uv: [f32; 2],
@@ -43,7 +47,8 @@ pub mod look {
     pub const BAMBOO: u8 = 15;
     pub const PAVERS: u8 = 16;
     /// Windows and doors. The extra numbers are the width and the height of a
-    /// pane in units of 2 cm, and one of [`super::joinery`].
+    /// pane in units of 2 cm, and one of [`super::joinery`], which says what
+    /// glass with a room behind it needs instead.
     pub const JOINERY: u8 = 17;
     /// A sign. The first extra number is the page of the pictures.
     pub const SIGN: u8 = 18;
@@ -59,7 +64,22 @@ pub mod look {
     pub const LEAF: u8 = 26;
     /// The dark inside of a building.
     pub const INSIDE: u8 = 27;
-    pub const COUNT: usize = 28;
+    /// Copper gone green, in plates, as statues are made. The first extra number
+    /// is its gloss, the second what is sculpted into it: 0 nothing, 1 the barbs
+    /// of a feather, whose width in decimetres the third one gives.
+    pub const COPPER: u8 = 28;
+    /// A lamp of a traffic light, whose place in its picture is 0 in its middle and
+    /// 1 at its rim. Its age is an eighth of the number of the lamp. The extra
+    /// numbers say when it is green: see `Timing` of studio-core.
+    pub const SIGNAL: u8 = 29;
+    /// A tube of light, whose colour is that of its light. The first extra number is how much
+    /// of the tail above the doors of Merak is lit when it comes on, 250 for all of it, the
+    /// second how bright it is, and the third what kind it is: see `merak::tail`.
+    pub const NEON: u8 = 30;
+    /// Glazed tiles that overlap like the scales of a fish. The first extra number is how wide
+    /// they are, in centimetres. With 1 as the second one it is polished slabs of stone instead.
+    pub const GLAZED: u8 = 31;
+    pub const COUNT: usize = 32;
 }
 
 /// Kinds of windows and doors.
@@ -68,6 +88,23 @@ pub mod joinery {
     pub const PANELLED: u8 = 1;
     pub const LOUVRES: u8 = 2;
     pub const GLASS_DOOR: u8 = 3;
+    /// A wall of glass that shows a hall behind it, though nothing is built
+    /// there: seats, shops and screens, storey above storey. Its second extra
+    /// number is not the height of a pane but that of a storey, in decimetres.
+    pub const HALL: u8 = 4;
+    /// The same with one tall hall of counters behind it.
+    pub const CHECK_IN: u8 = 5;
+
+    /// How wide and how high one pane is, in metres, from the extra numbers of
+    /// a look. Matches town.wgsl.
+    pub fn pane([width, height, kind]: [u8; 3]) -> [f32; 2] {
+        let width = (f32::from(width) * 0.02).max(0.05);
+        if kind >= HALL {
+            let storey = (f32::from(height) * 0.1).max(2.5);
+            return [width.max(0.5), storey / (storey / 2.4).round().max(1.0)];
+        }
+        [width, (f32::from(height) * 0.02).max(0.05)]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,8 +191,17 @@ pub struct Facts {
     pub plants: Vec<Plant>,
     /// Where cables can be fixed, the best place first.
     pub hooks: Vec<Vec3>,
+    /// World position of the cash register on the shop counter, and what colour the shirt of
+    /// whoever stands behind it is.
+    pub register: Option<Vec3>,
+    pub shirt: [u8; 3],
+    /// Where scooters may stand in front of it, and customers in it, and which way they point.
+    pub bays: Vec<(Vec3, Vec2)>,
+    pub customers: Vec<(Vec3, Vec2)>,
     /// The ways in from the street, which nothing may block: two ends of each.
     pub ways_in: Vec<[Vec3; 2]>,
+    /// What shines on its surroundings at night.
+    pub lamps: Vec<Lamp>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -164,7 +210,23 @@ pub struct Mesh {
     pub indices: Vec<u32>,
     /// Triangles of things too small to throw a shadow worth drawing.
     pub small: Vec<u32>,
+    /// Triangles of glass that one looks through.
+    pub panes: Vec<u32>,
+    /// What nobody gets through though it is not drawn here, only at [`Detail::Far`].
+    pub firm: Vec<Firm>,
+    /// Things that the library holds, and where they are: see props.rs.
+    pub props: Vec<Placed>,
+    /// What shines on its surroundings from dusk on.
+    pub lamps: Vec<Lamp>,
     pub facts: Facts,
+}
+
+/// A body with flat sides: four corners around its upper side, and the four below them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Firm {
+    pub places: [Vec3; 8],
+    /// It is too small to be in the way of a camera.
+    pub soft: bool,
 }
 
 impl Mesh {
@@ -176,6 +238,7 @@ impl Mesh {
         })
     }
 
+    /// Whether it has no triangles of its own.
     pub fn is_empty(&self) -> bool {
         self.indices.is_empty() && self.small.is_empty()
     }
@@ -196,6 +259,11 @@ pub struct Kit<'a> {
     /// Everything is this much larger.
     scale: f32,
     small: bool,
+    indoors: bool,
+    /// Which share of the sky is left, see [`Kit::in_shade`].
+    pub(crate) shade: f32,
+    /// It takes down what stops people whatever its detail is, see [`Kit::furnished`].
+    solids: bool,
 }
 
 impl<'a> Kit<'a> {
@@ -209,6 +277,44 @@ impl<'a> Kit<'a> {
             into: vec3(into.x, 0.0, into.y),
             scale: 1.0,
             small: false,
+            indoors: false,
+            shade: 1.0,
+            solids: false,
+        }
+    }
+
+    /// The same kit once more, to change something about it.
+    fn same(&mut self) -> Kit<'_> {
+        Kit {
+            mesh: &mut *self.mesh,
+            detail: self.detail,
+            origin: self.origin,
+            right: self.right,
+            into: self.into,
+            scale: self.scale,
+            small: self.small,
+            indoors: self.indoors,
+            shade: self.shade,
+            solids: self.solids,
+        }
+    }
+
+    /// Whether what stops people is taken down, see [`Mesh::firm`].
+    pub(crate) fn takes_solids(&self) -> bool {
+        self.solids || self.detail == Detail::Far
+    }
+
+    /// Builds a place that is full of furniture. What stops people is known from [`Detail::Far`],
+    /// where most of it is too small to be made, and still nobody shall walk through a table. So all
+    /// of it is made once more there, as it looks from near, and what is solid of that is kept.
+    pub fn furnished(&mut self, place: impl Fn(&mut Kit<'_>)) {
+        let before = self.mesh.firm.len();
+        place(self);
+        if self.detail == Detail::Far {
+            let mut mesh = Mesh::default();
+            place(&mut Kit { mesh: &mut mesh, detail: Detail::Near, solids: true, ..self.same() });
+            self.mesh.firm.truncate(before);
+            self.mesh.firm.append(&mut mesh.firm);
         }
     }
 
@@ -217,53 +323,34 @@ impl<'a> Kit<'a> {
     pub fn at(&mut self, place: Vec3, turn: f32) -> Kit<'_> {
         let origin = self.world(place);
         let (sin, cos) = turn.sin_cos();
-        Kit {
-            origin,
-            right: self.right * cos - self.into * sin,
-            into: self.into * cos + self.right * sin,
-            scale: self.scale,
-            detail: self.detail,
-            small: self.small,
-            mesh: &mut *self.mesh,
-        }
+        let (right, into) = (self.right * cos - self.into * sin, self.into * cos + self.right * sin);
+        Kit { origin, right, into, ..self.same() }
     }
 
     /// The same kit, with left and right swapped if `side` is negative.
     pub fn facing(&mut self, side: f32) -> Kit<'_> {
-        Kit {
-            origin: self.origin,
-            right: self.right * side.signum(),
-            into: self.into,
-            scale: self.scale,
-            detail: self.detail,
-            small: self.small,
-            mesh: &mut *self.mesh,
-        }
+        Kit { right: self.right * side.signum(), ..self.same() }
     }
 
     pub fn sized(&mut self, scale: f32) -> Kit<'_> {
-        Kit {
-            origin: self.origin,
-            right: self.right,
-            into: self.into,
-            scale: self.scale * scale,
-            detail: self.detail,
-            small: self.small,
-            mesh: &mut *self.mesh,
-        }
+        Kit { scale: self.scale * scale, ..self.same() }
     }
 
     /// For what is too small to throw a shadow.
     pub fn little(&mut self) -> Kit<'_> {
-        Kit {
-            origin: self.origin,
-            right: self.right,
-            into: self.into,
-            scale: self.scale,
-            detail: self.detail,
-            small: true,
-            mesh: &mut *self.mesh,
-        }
+        Kit { small: true, ..self.same() }
+    }
+
+    /// For what stands in a room whose lamps are on by day as well. How much of the sky
+    /// it would see says how much it gets of their light.
+    pub fn indoors(&mut self) -> Kit<'_> {
+        Kit { indoors: true, ..self.same() }
+    }
+
+    /// For what stands in a room or below a roof: it sees only this share of the sky that it
+    /// would see in the open.
+    pub fn in_shade(&mut self, share: f32) -> Kit<'_> {
+        Kit { shade: self.shade * share, ..self.same() }
     }
 
     /// Puts a plant into the garden.
@@ -278,10 +365,53 @@ impl<'a> Kit<'a> {
         });
     }
 
+    /// Lets something shine on its surroundings from dusk on: see [`Lamp`] for `colour` and
+    /// `reach`. What one sees of it, such as a bulb in [`look::LAMP`], is built apart from
+    /// that. Every detail needs the same lamps, or they go out as one walks away, so never
+    /// make them depend on [`Kit::near`] or [`Kit::sees`].
+    pub fn lamp(&mut self, place: Vec3, colour: Vec3, reach: f32) {
+        self.glows(Lamp::new(place, colour, reach));
+    }
+
+    /// The same for one that burns by day as well, for rooms that daylight hardly reaches.
+    pub fn lamp_inside(&mut self, place: Vec3, colour: Vec3, reach: f32) {
+        self.glows(Lamp { starts: Lamp::ALWAYS, haze: 0.0, ..Lamp::new(place, colour, reach) });
+    }
+
+    /// The same for one that only shines towards `way`, and `wide` radians to every side of it.
+    pub fn shine(&mut self, place: Vec3, colour: Vec3, reach: f32, way: Vec3, wide: f32) {
+        self.glows(Lamp { cone: Some((way, wide)), ..Lamp::new(place, colour, reach) });
+    }
+
+    /// A lamp of any kind, in the coordinates of what is being built.
+    pub fn glows(&mut self, lamp: Lamp) {
+        let cone = lamp.cone.map(|(way, wide)| (self.turned(way).normalize_or(Vec3::NEG_Y), wide));
+        let (place, reach) = (self.world(lamp.place), lamp.reach * self.scale);
+        self.mesh.lamps.push(Lamp { place, reach, cone, ..lamp });
+    }
+
     /// Remembers a place where a cable can be fixed.
     pub fn hook(&mut self, place: Vec3) {
         let place = self.world(place);
         self.mesh.facts.hooks.push(place);
+    }
+
+    pub fn register(&mut self, place: Vec3, shirt: [u8; 3]) {
+        self.mesh.facts.register = Some(self.world(place));
+        self.mesh.facts.shirt = shirt;
+    }
+
+    /// Remembers a place for a scooter, which points into the lot.
+    pub fn bay(&mut self, place: Vec3) {
+        let bay = (self.world(place), vec2(self.into.x, self.into.z));
+        self.mesh.facts.bays.push(bay);
+    }
+
+    /// Remembers a place for a customer, who looks that way: to the right, and away from the street.
+    pub fn customer(&mut self, place: Vec3, way: Vec2) {
+        let way = self.turned(vec3(way.x, 0.0, way.y));
+        let place = self.world(place);
+        self.mesh.facts.customers.push((place, vec2(way.x, way.z)));
     }
 
     /// Remembers a way in from the street.
@@ -316,16 +446,17 @@ impl<'a> Kit<'a> {
         }
     }
 
-    fn corner(&mut self, at: Vec3, normal: Vec3, uv: Vec2, open: f32, paint: Paint) -> u32 {
+    pub(crate) fn corner(&mut self, at: Vec3, normal: Vec3, uv: Vec2, open: f32, paint: Paint) -> u32 {
         let index = self.mesh.corners.len() as u32;
         let way = self.turned(normal).normalize_or(Vec3::Y) * 127.0;
+        let open = open.clamp(0.0, 1.0) * if self.indoors { -1.0 } else { self.shade };
         self.mesh.corners.push(Corner {
             position: self.world(at).to_array(),
             normal: [
                 way.x.round() as i8,
                 way.y.round() as i8,
                 way.z.round() as i8,
-                (open.clamp(0.0, 1.0) * 127.0).round() as i8,
+                (open * 127.0).round() as i8,
             ],
             uv: uv.to_array(),
             tint: [
@@ -340,11 +471,12 @@ impl<'a> Kit<'a> {
     }
 
     /// Adds a triangle so that it is seen from the side that its corners face.
-    fn triangle(&mut self, [a, b, c]: [u32; 3]) {
+    pub(crate) fn triangle(&mut self, [a, b, c]: [u32; 3]) {
         let corners = &self.mesh.corners;
         let place = |index: u32| Vec3::from(corners[index as usize].position);
         let across = (place(b) - place(a)).cross(place(c) - place(a));
-        if across.length_squared() < 1e-12 {
+        // Small print is made of some that measure a hundredth of a square millimetre.
+        if across.length_squared() < 1e-17 {
             return;
         }
         let normal = corners[a as usize].normal;
@@ -503,6 +635,37 @@ impl<'a> Kit<'a> {
             vec2(left, top),
         ];
         self.quad(places, vec3(out.x, 0.0, out.y), uvs, [0.95; 4], paint);
+    }
+
+    /// A sheet of glass that one looks through. Whoever is further away than
+    /// [`Detail::Middle`] does not see it.
+    pub fn glass(&mut self, places: [Vec3; 4], out: Vec3, open: f32, paint: Paint) {
+        if self.detail > Detail::Middle {
+            return;
+        }
+        let [a, b, c, d] = places.map(|at| self.corner(at, out, flat(at, out), open, paint));
+        self.mesh.panes.extend([a, b, c, a, c, d]);
+    }
+
+    /// The same between two places on the plan, upright.
+    pub fn pane(&mut self, from: Vec2, to: Vec2, low: f32, high: f32, open: f32, paint: Paint) {
+        let out = out_of(from, to);
+        let places = [(from, low), (to, low), (to, high), (from, high)].map(|(it, y)| vec3(it.x, y, it.y));
+        self.glass(places, vec3(out.x, 0.0, out.y), open, paint);
+    }
+
+    /// A body with flat sides that stops people and cars. It is not drawn. See [`Firm`].
+    pub fn solid(&mut self, low: Vec3, high: Vec3, soft: bool) {
+        if !self.takes_solids() {
+            return;
+        }
+        let around = [(low.x, low.z), (high.x, low.z), (high.x, high.z), (low.x, high.z)];
+        let at = |corner: usize| {
+            let (x, z) = around[corner % 4];
+            self.world(vec3(x, if corner < 4 { high.y } else { low.y }, z))
+        };
+        let places = std::array::from_fn(at);
+        self.mesh.firm.push(Firm { places, soft });
     }
 
     /// A beam with a rectangular section from one place to another.
@@ -721,7 +884,7 @@ pub fn out_of(from: Vec2, to: Vec2) -> Vec2 {
 
 /// Where a place lies on a flat surface, in metres. On walls the second number
 /// falls with the height, like the rows of a picture.
-fn flat(at: Vec3, normal: Vec3) -> Vec2 {
+pub(crate) fn flat(at: Vec3, normal: Vec3) -> Vec2 {
     let n = normal.abs();
     if n.y > 0.75 {
         vec2(at.x, at.z)

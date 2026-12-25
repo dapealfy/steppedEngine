@@ -2,9 +2,9 @@
 
 use studio_core::Gpu;
 
-/// Matches `Light` in light.wgsl: the sun with the exposure, the ground, and
-/// nine colours for the sky.
-const LIGHT_BYTES: u64 = 11 * 16;
+/// Matches `Light` in light.wgsl: the sun with the exposure, the ground, nine colours for
+/// the sky, and what falls on clouds and on the ice above them.
+const LIGHT_BYTES: u64 = 13 * 16;
 /// Texels along each side of the map with the shadows of clouds. The smallest
 /// wisps are some 120 m wide.
 const CLOUD_MAP: u32 = 640;
@@ -28,6 +28,7 @@ pub struct Weather {
     pub time: f32,
     pub sun: glam::Vec3,
     pub clouds: f32,
+    pub sky_engine: bool,
     /// How large the world is, in metres.
     pub size: f32,
 }
@@ -65,6 +66,8 @@ impl Sky {
         };
         let transmittance = map("transmittance", 256, 64, 1);
         let bounced = map("bounced light", 32, 32, 1);
+        let dusky_transmittance = map("transmittance at dusk", 256, 64, 1);
+        let dusky_bounced = map("bounced light at dusk", 64, 32, 1);
         let sky = map("sky", 192, 108, 1);
         let air = map("air", 32, 32, 32);
         let clouds = map("shadows of clouds", CLOUD_MAP, CLOUD_MAP, 1);
@@ -77,11 +80,11 @@ impl Sky {
             mapped_at_creation: false,
         });
 
-        let source = concat!(
-            include_str!("shaders/frame.wgsl"),
-            include_str!("shaders/atmosphere.wgsl"),
-            include_str!("shaders/clouds.wgsl"),
-            include_str!("shaders/sky_maps.wgsl"),
+        let source = wgsl!(
+            "shaders/frame.wgsl",
+            "shaders/atmosphere.wgsl",
+            "shaders/clouds.wgsl",
+            "shaders/sky_maps.wgsl",
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sky maps"),
@@ -108,8 +111,20 @@ impl Sky {
                     sampled.clone(),
                     from_transmittance.clone(),
                     (5, TextureView(&bounced)),
+                    (8, TextureView(&dusky_transmittance)),
                 ],
                 [4, 4, 1],
+            ),
+            filling("fill_dusky_transmittance", &[(5, TextureView(&dusky_transmittance))], [32, 8, 1]),
+            filling(
+                "fill_dusky_bounced",
+                &[
+                    sampled.clone(),
+                    from_transmittance.clone(),
+                    (5, TextureView(&dusky_bounced)),
+                    (8, TextureView(&dusky_transmittance)),
+                ],
+                [8, 4, 1],
             ),
         ];
         let lit_air = [
@@ -117,6 +132,8 @@ impl Sky {
             sampled.clone(),
             from_transmittance,
             from_bounced,
+            (8, TextureView(&dusky_transmittance)),
+            (9, TextureView(&dusky_bounced)),
         ];
         let with = |binding| [&lit_air[..], &[binding]].concat();
         let fill_clouds = filling(
@@ -126,7 +143,11 @@ impl Sky {
         );
         let every_frame = [
             filling("fill_sky", &with((5, TextureView(&sky))), [24, 14, 1]),
-            filling("fill_air", &with((6, TextureView(&air))), [4, 4, 1]),
+            filling(
+                "fill_air",
+                &[&lit_air[..], &[(4, TextureView(&sky)), (6, TextureView(&air))]].concat(),
+                [4, 4, 1],
+            ),
             filling(
                 "fill_light",
                 &[
@@ -135,6 +156,7 @@ impl Sky {
                     (2, TextureView(&transmittance)),
                     (4, TextureView(&sky)),
                     (7, light.as_entire_binding()),
+                    (8, TextureView(&dusky_transmittance)),
                 ],
                 [1, 1, 1],
             ),
@@ -241,7 +263,8 @@ mod tests {
             right: camera.right(),
             up: camera.up(),
             sun,
-            cascades: frame::cascades(&camera, 1.0, sun, 1.0, 100.0),
+            day: sun.extend(0.0),
+            cascades: frame::cascades(&camera, 1.0, sun, (1.0, 100.0), None, 1.0),
             ..bytemuck::Zeroable::zeroed()
         };
         let buffer = |usage, size| {
@@ -261,7 +284,7 @@ mod tests {
             ..Default::default()
         });
         let mut sky = Sky::new(&gpu, &frame, &smooth);
-        let weather = Weather { time: 0.0, sun, clouds: 0.0, size: 0.0 };
+        let weather = Weather { time: 0.0, sun, clouds: 0.0, sky_engine: false, size: 0.0 };
         let copy = buffer(wgpu::BufferUsages::MAP_READ, LIGHT_BYTES);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         sky.update(&mut encoder.begin_compute_pass(&Default::default()), weather);

@@ -1,0 +1,16 @@
+{
+ "about": "An old wooden freighter, 22 m long.",
+ "turn": -90,
+ "long": 22,
+ "water": 1.2,
+ "triangles": 40000,
+ "side": 2048,
+ "boxes": 4,
+ "tripo": {
+  "task": "01a2a4c4-1dfc-75b2-bead-b9abd5fc6759",
+  "model": "01a2a4c6-0f83-7f01-8a20-014feaf4bf99",
+  "version": "v3.5-20261108",
+  "prompt": "One single old wooden cargo ship from Indonesia, a pinisi freighter, 22 metres long, shown complete with its whole hull, keel and rudder, without any water. A broad deep hull built of thick heavy planks with visible seams and nails, a high sharp raked bow with a long wooden bowsprit, a heavy rubbing strake. The hull is painted faded white above with a turquoise band below the rail and dark red below the waterline, the paint is chipped, grey bare wood and long rust stains show. On the deck at the stern a two storey white wooden deckhouse with small square windows and a flat roof, amidships a big open cargo hatch with stacked sacks and timber under a grey tarpaulin, forward one short thick mast with a wooden cargo boom, ropes and pulleys. Low wooden bulwark around the deck, old tyres hanging along the side as fenders. Sails taken down. Realistic, hard-working, weathered, photorealistic wood, crisp details.",
+  "negative": "water, waves, sea, people, text, letters, numbers, logo, flag, raised sails, stand, pedestal, toy, model kit, cartoon, low poly, blurry, pirate ship, cannons"
+ }
+}

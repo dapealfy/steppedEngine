@@ -1,0 +1,36 @@
+{
+ "about": "A radio with a player for cassettes and stickers on it.",
+ "from": "boombox",
+ "wide": 0.62,
+ "triangles": 3500,
+ "side": 1024,
+ "boxes": 1,
+ "wipe": [
+  [
+   "boombox_diff",
+   [
+    12,
+    115,
+    57,
+    136
+   ],
+   [
+    150,
+    150
+   ]
+  ],
+  [
+   "boombox_diff",
+   [
+    57,
+    115,
+    102,
+    136
+   ],
+   [
+    150,
+    175
+   ]
+  ]
+ ]
+}

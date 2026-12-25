@@ -17,6 +17,7 @@ pub struct Model {
 }
 
 /// Triangles that share a material.
+#[derive(Clone)]
 pub struct Piece {
     /// Name of the object they belong to.
     pub name: String,
@@ -37,6 +38,10 @@ pub struct Material {
     pub tint: Vec3,
     pub normals: Option<Image>,
     pub roughness: f32,
+    pub metal: f32,
+    /// How little light reaches each place in red, and what multiplies the roughness
+    /// and the metal in green and blue.
+    pub surface: Option<Image>,
     /// Whether the picture has holes.
     pub holes: bool,
 }
@@ -49,6 +54,8 @@ impl Default for Material {
             tint: Vec3::ONE,
             normals: None,
             roughness: 0.8,
+            metal: 0.0,
+            surface: None,
             holes: false,
         }
     }
@@ -149,15 +156,31 @@ fn from_gltf(path: &Path) -> Result<Model, String> {
     let mut model = Model::default();
     for material in document.materials() {
         let surface = material.pbr_metallic_roughness();
-        let [r, g, b, _] = surface.base_color_factor();
-        let colour = surface.base_color_texture().map(|it| image(it.texture()));
+        // Older files have another way to say what something is made of.
+        let older = material.pbr_specular_glossiness();
+        let [r, g, b, _] = older.as_ref().map_or_else(|| surface.base_color_factor(), |it| it.diffuse_factor());
+        let colour = match &older {
+            Some(it) => it.diffuse_texture(),
+            None => surface.base_color_texture(),
+        };
+        let colour = colour.map(|it| image(it.texture()));
         let normals = material.normal_texture().map(|it| image(it.texture()));
+        let rough = surface.metallic_roughness_texture().map(|it| it.texture());
+        let shade = material.occlusion_texture().map(|it| it.texture());
+        // Both often lie in the same picture. Without the second, its red means nothing.
+        let same = rough.as_ref().zip(shade.as_ref()).is_some_and(|(a, b)| a.source().index() == b.source().index());
+        let mut finish = rough.map(&image).transpose()?;
+        if !same && let Some(finish) = &mut finish {
+            finish.pixels.iter_mut().for_each(|it| it[0] = 255);
+        }
         model.materials.push(Material {
             name: material.name().unwrap_or_default().into(),
             colour: colour.transpose()?,
             tint: vec3(r, g, b),
             normals: normals.transpose()?,
-            roughness: surface.roughness_factor(),
+            roughness: older.as_ref().map_or_else(|| surface.roughness_factor(), |it| 1.0 - it.glossiness_factor()),
+            metal: if older.is_some() { 0.0 } else { surface.metallic_factor() },
+            surface: finish,
             holes: material.alpha_mode() != gltf::material::AlphaMode::Opaque,
         });
     }

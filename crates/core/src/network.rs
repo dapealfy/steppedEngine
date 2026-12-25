@@ -8,8 +8,10 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, vec2};
 
+use crate::signals::{self, Approach, Signal};
+use crate::structures::pool_level;
 use crate::{
-    Course, Id, Lines, Pavement, Piece, River, Road, RoadKind, Scene, Station, Surface, Trees, Waterfall,
+    BuildingKind, Course, Id, Lines, Pavement, Piece, River, Road, RoadKind, Scene, Station, Surface, Trees, Waterfall,
 };
 
 /// One piece of a road for the GPU. Matches `Piece` in pieces.wgsl.
@@ -59,6 +61,10 @@ impl PackedPiece {
     /// `BARE_EARTH` of nothing at all, and else of concrete.
     pub const PATH: u32 = 4096;
     pub const BARE_EARTH: u32 = 8192;
+    /// In a tunnel: it has no say about the ground, which lies above it.
+    pub const TUNNEL: u32 = 16384;
+    /// All of its lanes lead the same way, from its start to its end.
+    pub const ONE_WAY: u32 = 32768;
 
     /// Half its width, so many metres from its start.
     pub fn half_at(&self, along: f32) -> f32 {
@@ -99,6 +105,11 @@ impl PackedFall {
             reach: fall.reach(),
             seed: fall.id.0,
         }
+    }
+
+    /// Where the middle of its pool is.
+    pub fn pool_middle(&self) -> Vec2 {
+        Vec2::from(self.lip) + Vec2::from(self.ahead) * (self.reach + 0.45 * self.pool)
     }
 
     /// How far around its lip it changes the ground.
@@ -170,6 +181,8 @@ pub struct Way {
     pub marks: Range<usize>,
     /// The stretches on pillars, in metres from its beginning.
     pub bridges: Vec<Range<f32>>,
+    /// The stretches in tunnels, in metres from its beginning.
+    pub tunnels: Vec<Range<f32>>,
     /// Water, not a road.
     pub river: bool,
     /// A path between houses, see [`Network::with_paths`].
@@ -185,6 +198,8 @@ pub struct Way {
     /// How broken its pavement is, from 0 to 1. Main roads and the finest streets
     /// are looked after.
     pub damage: f32,
+    /// All of its lanes lead from its start to its end.
+    pub one_way: bool,
 }
 
 impl Way {
@@ -272,11 +287,18 @@ pub struct Network {
     /// One number for each metre of every road. See [`mark`].
     pub marks: Vec<u32>,
     pub falls: Vec<PackedFall>,
+    /// Where each road meets others, in order.
+    junctions: Vec<Vec<Junction>>,
+    /// The junctions with traffic lights.
+    pub signals: Vec<Signal>,
 }
 
 /// Where the edges of two roads meet, they are joined by a circle, whose radius is
 /// this at most. Narrow roads have smaller corners, see [`corner`].
 pub const CORNER: f32 = 6.0;
+
+/// Where people on foot cross a road, in metres before a junction.
+pub(crate) const CROSSING: Range<usize> = CORNER as usize - 1..CORNER as usize + 2;
 
 /// Roads whose heights differ by more than this pass above each other, in
 /// metres. Matches lookup.wgsl.
@@ -296,7 +318,34 @@ impl Network {
 
     /// Everything in a scene that shapes the ground besides its layers.
     pub fn of(scene: &Scene) -> Self {
-        Self::with_water(&scene.roads, &scene.rivers, &scene.waterfalls, scene.size)
+        let mut network = Self::with_water(&scene.roads, &scene.rivers, &scene.waterfalls, scene.size);
+        // Whoever arrives by air walks from the terminal over the boulevard in front of it.
+        for airport in scene.buildings.iter().filter(|it| it.kind == BuildingKind::Airport) {
+            network.let_cross(airport.place - airport.inward() * 0.5 * airport.depth);
+        }
+        network
+    }
+
+    /// Paints a wide crossing on the boulevard that passes a place, and opens its planted middle there.
+    fn let_cross(&mut self, place: Vec2) {
+        /// How far away it may be, and how much of the crossing lies before and behind its middle.
+        const REACH: f32 = 30.0;
+        const HALF: usize = 3;
+        let boulevards = self.ways.iter().enumerate().filter(|(_, way)| way.median > 0.0 && !way.river);
+        let near = boulevards.filter_map(|(index, way)| way.course.nearest(place).map(|(along, across)| (index, along, across.abs())));
+        let Some((index, along, _)) = near.filter(|it| it.2 < REACH).min_by(|a, b| a.2.total_cmp(&b.2)) else { return };
+        let (first, metres) = (self.ways[index].marks.start, self.ways[index].marks.len());
+        let middle = along.round() as usize;
+        if middle < 2 * HALF || middle + 2 * HALF > metres {
+            return;
+        }
+        for mark in &mut self.marks[first + middle - HALF - 1..first + middle + HALF + 1] {
+            *mark &= !(mark::DASHED | mark::SOLID);
+        }
+        for mark in &mut self.marks[first + middle - HALF..first + middle + HALF] {
+            *mark |= mark::ZEBRA;
+        }
+        self.edge_islands(index);
     }
 
     pub fn with_water(roads: &[Road], rivers: &[River], falls: &[Waterfall], size: f32) -> Self {
@@ -321,6 +370,8 @@ impl Network {
         let halves = |piece: &PackedPiece| piece.half.max(piece.half_at(piece.length));
         network.near = network.tiles(Self::NEAR_TILE, &Self::near_reach);
         network.wide = network.tiles(Self::WIDE_TILE, &|it| halves(it) + Self::WIDE_REACH);
+        network.junctions = (0..network.ways.len()).map(|index| network.meetings(index)).collect();
+        network.signals = signals::signals(&network);
         network.paint();
         network
     }
@@ -379,6 +430,7 @@ impl Network {
                 marks: marks..network.marks.len(),
                 course,
                 bridges: Vec::new(),
+                tunnels: Vec::new(),
                 river: false,
                 path: true,
                 lines: Lines::None,
@@ -387,6 +439,7 @@ impl Network {
                 median: 0.0,
                 trees: Trees::None,
                 damage: 0.0,
+                one_way: false,
             });
         }
         network.near = network.tiles(Self::NEAR_TILE, &Self::near_reach);
@@ -405,14 +458,20 @@ impl Network {
         course.cut(first.over);
         course.cut(course.length - last.over);
         let on_bridge = |piece: &Piece| road.points[piece.span].bridge;
-        let mut bridges: Vec<Range<f32>> = Vec::new();
-        for piece in course.pieces.iter().filter(|piece| on_bridge(piece)) {
-            let end = piece.from + piece.length;
-            match bridges.last_mut() {
-                Some(last) if piece.from - last.end < 0.01 => last.end = end,
-                _ => bridges.push(piece.from..end),
+        let in_tunnel = |piece: &Piece| road.points[piece.span].tunnel;
+        let stretches = |chosen: &dyn Fn(&Piece) -> bool| {
+            let mut found: Vec<Range<f32>> = Vec::new();
+            for piece in course.pieces.iter().filter(|piece| chosen(piece)) {
+                let end = piece.from + piece.length;
+                match found.last_mut() {
+                    Some(last) if piece.from - last.end < 0.01 => last.end = end,
+                    _ => found.push(piece.from..end),
+                }
             }
-        }
+            found
+        };
+        let bridges = stretches(&on_bridge);
+        let tunnels = stretches(&|piece: &Piece| in_tunnel(piece) && !on_bridge(piece));
         let first = self.pieces.len();
         let marks = self.marks.len();
         let last = course.pieces.len() - 1;
@@ -430,6 +489,7 @@ impl Network {
             marks: marks..marks + metres,
             course,
             bridges,
+            tunnels,
             river: false,
             path: false,
             lines: road.lines,
@@ -438,6 +498,7 @@ impl Network {
             median: 0.5 * road.middle(),
             trees: road.trees(),
             damage: if cared { 0.0 } else { (1.25 * road.wear).min(1.0) },
+            one_way: road.one_way,
         };
         for (index, piece) in way.course.pieces.iter().enumerate() {
             let course = &way.course;
@@ -448,6 +509,12 @@ impl Network {
             }
             if way.damage <= 0.0 {
                 flags |= PackedPiece::CARED;
+            }
+            if road.one_way {
+                flags |= PackedPiece::ONE_WAY;
+            }
+            if in_tunnel(piece) && !on_bridge(piece) {
+                flags |= PackedPiece::TUNNEL;
             }
             let bridge = on_bridge(piece);
             let beside = |other: usize| bridge != on_bridge(&course.pieces[other]);
@@ -523,6 +590,7 @@ impl Network {
             pieces: first..self.pieces.len(),
             marks: self.marks.len() - 1..self.marks.len(),
             bridges: Vec::new(),
+            tunnels: Vec::new(),
             river: true,
             path: false,
             lines: Lines::None,
@@ -531,13 +599,19 @@ impl Network {
             median: 0.0,
             trees: Trees::None,
             damage: 0.0,
+            one_way: false,
         });
     }
 
     /// The water of a river at a place: its height, and how far inside it the
     /// place lies.
     pub fn river_at(&self, place: Vec2) -> Option<(f32, f32)> {
-        let mut best: Option<(f32, f32)> = None;
+        self.stream_at(place).map(|(station, inside)| (station.height, inside))
+    }
+
+    /// The same, with the way it flows there.
+    pub fn stream_at(&self, place: Vec2) -> Option<(Station, f32)> {
+        let mut best: Option<(Station, f32)> = None;
         for &index in self.around(place) {
             let packed = &self.pieces[index as usize];
             if packed.flags & PackedPiece::RIVER == 0 {
@@ -549,10 +623,15 @@ impl Network {
                 continue;
             };
             if edge < best.map_or(0.5, |it| -it.1) {
-                best = Some((piece.at(along).height, -edge));
+                best = Some((piece.at(along), -edge));
             }
         }
         best
+    }
+
+    /// How high the water stands in the pool below a waterfall, at a place in it.
+    pub fn pool_at(&self, place: Vec2) -> Option<f32> {
+        self.falls.iter().find(|fall| place.distance(fall.pool_middle()) < fall.pool).map(pool_level)
     }
 
     /// How high the ground may be at a place because of the rivers around it:
@@ -640,6 +719,21 @@ impl Network {
         Tiles { across, words }
     }
 
+    /// Which squares of [`Self::NEAR_TILE`] come this close to the edge of a road or
+    /// a path that lies on the ground, row by row.
+    pub fn squares_beside_roads(&self, metres: f32) -> Vec<bool> {
+        const APART: u32 = PackedPiece::BRIDGE | PackedPiece::RIVER | PackedPiece::TUNNEL;
+        let reach = |piece: &PackedPiece| {
+            if piece.flags & APART != 0 {
+                return f32::NEG_INFINITY;
+            }
+            let half = piece.half.max(piece.half_at(piece.length));
+            half + metres.min(Self::near_reach(piece) - half)
+        };
+        let Tiles { across, words } = self.tiles(Self::NEAR_TILE, &reach);
+        words[..across * across].iter().map(|entry| entry >> 24 > 0).collect()
+    }
+
     /// The pieces near a place.
     fn around(&self, place: Vec2) -> &[u32] {
         self.near.at(place, self.size, Self::NEAR_TILE)
@@ -650,8 +744,8 @@ impl Network {
         let mut found: Vec<Close> = Vec::new();
         for &index in self.around(place) {
             let packed = &self.pieces[index as usize];
-            // Rivers are no roads.
-            if packed.flags & PackedPiece::RIVER != 0 {
+            // Rivers are no roads, and nothing on the ground knows of tunnels.
+            if packed.flags & (PackedPiece::RIVER | PackedPiece::TUNNEL) != 0 {
                 continue;
             }
             let way = packed.way as usize;
@@ -689,6 +783,16 @@ impl Network {
         let level = |it: &Close| {
             let there = self.ways[it.way].course.at(it.along).height;
             it.way != left_out && (there - height).abs() < STOREY
+        };
+        self.nearest(self.roads_at(place).filter(level))
+    }
+
+    /// The same, as if there were no paths between houses: what somebody on a pavement
+    /// goes by.
+    pub fn at_streets(&self, place: Vec2, height: f32) -> Option<Near> {
+        let level = |it: &Close| {
+            let way = &self.ways[it.way];
+            !way.path && (way.course.at(it.along).height - height).abs() < STOREY
         };
         self.nearest(self.roads_at(place).filter(level))
     }
@@ -764,11 +868,18 @@ impl Network {
             let marks = self.painted(index);
             let range = self.ways[index].marks.clone();
             self.marks[range].copy_from_slice(&marks);
-            let first = self.ways[index].marks.start;
-            for run in self.islands(index) {
-                for mark in &mut self.marks[first + run.start.ceil() as usize..first + run.end as usize] {
-                    *mark |= mark::ISLAND;
-                }
+            self.edge_islands(index);
+        }
+    }
+
+    /// Paints a line on both sides of its planted middle.
+    fn edge_islands(&mut self, index: usize) {
+        let range = self.ways[index].marks.clone();
+        let first = range.start;
+        self.marks[range].iter_mut().for_each(|mark| *mark &= !mark::ISLAND);
+        for run in self.islands(index) {
+            for mark in &mut self.marks[first + run.start.ceil() as usize..first + run.end as usize] {
+                *mark |= mark::ISLAND;
             }
         }
     }
@@ -787,9 +898,10 @@ impl Network {
         };
         let mut marks = vec![usual; metres];
         for junction in self.junctions(index) {
-            let Junction {
+            let &Junction {
                 from, to, yields, ..
             } = junction;
+            let lit = self.lit(index, from).is_some();
             for mark in &mut marks[from..=to.min(metres - 1)] {
                 *mark |= mark::JUNCTION;
                 if yields || junction.crossed {
@@ -809,13 +921,18 @@ impl Network {
                         from - 1 - step
                     }
                 };
-                if room < 12 {
+                // Where all lanes lead away from it, nobody waits.
+                if room < 12 || (way.one_way && forward) {
+                    continue;
+                }
+                // Nor between the halves of one junction with lights.
+                let lights = self.approaches(index).find(|it| it.forward != forward && it.last == at(0));
+                if lit && lights.is_none() {
                     continue;
                 }
                 let stop = if forward { mark::STOP_BACK } else { mark::STOP };
-                let corner = CORNER as usize - 1;
-                let solid = 22.min(room);
-                if yields || junction.crossed {
+                let solid = if lit { 30 } else { 22 }.min(room);
+                if yields || junction.crossed || lit {
                     for step in 0..solid {
                         marks[at(step)] &= !mark::DASHED;
                         marks[at(step)] |= mark::SOLID;
@@ -823,15 +940,24 @@ impl Network {
                 }
                 // Nobody paints one where only an alley joins.
                 let alley = self.ways[junction.with].kind == RoadKind::Lane;
-                let zebra = way.kind == RoadKind::Street && junction.zebra && !alley && room > 26;
-                if zebra {
-                    for step in 0..corner + 4 {
+                // Nor round a roundabout.
+                let zebra = way.kind == RoadKind::Street
+                    && junction.zebra
+                    && !alley
+                    && !way.one_way
+                    && room > 26;
+                // At lights everybody waits, and leaves room for them.
+                let zebra = lights.map_or(zebra, |it| it.crossing);
+                if zebra || lit {
+                    let line = lights.map_or(CROSSING.end + 1, Approach::line);
+                    // No line runs on beyond the one where traffic stops.
+                    for step in 0..=line {
                         marks[at(step)] &= !(mark::DASHED | mark::SOLID);
                     }
-                    for step in corner..corner + 3 {
+                    for step in CROSSING.filter(|_| zebra) {
                         marks[at(step)] |= mark::ZEBRA;
                     }
-                    marks[at(corner + 4)] |= stop;
+                    marks[at(line)] |= stop;
                 } else if yields {
                     for step in 0..2 {
                         marks[at(step)] &= !(mark::DASHED | mark::SOLID);
@@ -843,10 +969,28 @@ impl Network {
         marks
     }
 
-    /// Where a road meets others, in order.
-    pub fn junctions(&self, index: usize) -> Vec<Junction> {
+    /// Where roads end without touching another one: which of them, and the place.
+    pub fn dead_ends(&self) -> Vec<(usize, Vec2)> {
+        /// How far from the edge of another road one still ends on it, in metres.
+        const CLOSE: f32 = 1.0;
+        let roads = self.ways.iter().enumerate().filter(|(_, way)| !way.river && !way.path);
+        let ends = roads.flat_map(|(index, way)| [0.0, way.course.length].map(|along| (index, way.course.at(along))));
+        let alone = ends.filter(|(index, end)| {
+            let other = self.at_level(end.place, end.height, *index);
+            other.is_none_or(|it| it.edge > CLOSE)
+        });
+        alone.map(|(index, end)| (index, end.place)).collect()
+    }
+
+    /// Where a road meets others, in order. Paths between houses are no roads.
+    pub fn junctions(&self, index: usize) -> &[Junction] {
+        self.junctions.get(index).map_or(&[], Vec::as_slice)
+    }
+
+    /// Looks for them metre by metre.
+    fn meetings(&self, index: usize) -> Vec<Junction> {
         let way = &self.ways[index];
-        let metres = way.marks.len();
+        let metres = if way.river { 0 } else { way.marks.len() };
         let mut found: Vec<Junction> = Vec::new();
         for metre in 0..metres {
             let along = (metre as f32 + 0.5).min(way.course.length);
@@ -895,7 +1039,8 @@ impl Network {
 
     /// Where the planted middle of a road runs, in metres from its beginning. It
     /// is open where other streets join and where people cross. Alleys only lead
-    /// to the near side.
+    /// to the near side. Where a junction has traffic lights it reaches right up
+    /// to the crossing, since they stand on its end.
     pub fn islands(&self, index: usize) -> Vec<Range<f32>> {
         /// How far it ends before the edge of a road that joins, and the
         /// shortest piece that is worth planting, in metres.
@@ -920,14 +1065,19 @@ impl Network {
                 open[metre.saturating_sub(1)..=(metre + 1).min(metres - 1)].fill(true);
             }
         }
+        let tips: Vec<f32> = self.approaches(index).map(Approach::tip).collect();
+        let tip = |end: f32| tips.iter().copied().find(|it| (it - end).abs() < 1.0);
         let mut found = Vec::new();
         let mut from: Option<usize> = None;
         for (metre, open) in open.into_iter().chain([true]).enumerate() {
             match (!open, from) {
                 (true, None) => from = Some(metre),
                 (false, Some(start)) => {
-                    let run = start as f32 + 1.0..(metre as f32 - 1.0).min(way.course.length - 1.0);
-                    if run.end - run.start > SHORTEST {
+                    let (start, end) = (start as f32, metre as f32);
+                    let lit = tip(start).or(tip(end)).is_some();
+                    let last = (end - 1.0).min(way.course.length - 1.0);
+                    let run = tip(start).unwrap_or(start + 1.0)..tip(end).unwrap_or(last);
+                    if run.end - run.start > if lit { signals::SHORTEST } else { SHORTEST } {
                         found.push(run);
                     }
                     from = None;
@@ -936,6 +1086,53 @@ impl Network {
             }
         }
         found
+    }
+
+    /// The height of the road in the tunnel that a place lies in, between that
+    /// road and its ceiling, if it lies in one.
+    pub fn tunnel_at(&self, place: glam::Vec3) -> Option<f32> {
+        use crate::structures::{TUNNEL_CLEARANCE, TUNNEL_WALL};
+        let flat = vec2(place.x, place.z);
+        for way in self.ways.iter().filter(|way| !way.tunnels.is_empty()) {
+            let Some((along, across)) = way.course.nearest(flat) else {
+                continue;
+            };
+            let covered = way.tunnels.iter().any(|it| (it.start - 1.0..it.end + 1.0).contains(&along));
+            let road = way.course.at(along).height;
+            if covered && across.abs() < way.half + TUNNEL_WALL && (road - 1.0..road + TUNNEL_CLEARANCE).contains(&place.y) {
+                return Some(road);
+            }
+        }
+        None
+    }
+
+    /// Where the ground may have to open for tunnels, as boxes seen from above:
+    /// their lowest and highest corners, a few metres beyond each mouth.
+    pub fn tunnel_boxes(&self) -> Vec<(Vec2, Vec2)> {
+        /// How far beyond its ends and edges, and how long a box is at most.
+        const AROUND: f32 = 6.0;
+        const LONGEST: f32 = 32.0;
+        let mut boxes = Vec::new();
+        for way in &self.ways {
+            for tunnel in &way.tunnels {
+                let (from, to) = (tunnel.start - AROUND, tunnel.end + AROUND);
+                let parts = ((to - from) / LONGEST).ceil().max(1.0) as usize;
+                for part in 0..parts {
+                    let start = from + (to - from) * part as f32 / parts as f32;
+                    let end = from + (to - from) * (part + 1) as f32 / parts as f32;
+                    let steps = ((end - start) / 2.0).ceil().max(1.0) as usize;
+                    let places = (0..=steps).map(|step| {
+                        way.course.at(start + (end - start) * step as f32 / steps as f32).place
+                    });
+                    let (low, high) = places.fold((Vec2::MAX, Vec2::MIN), |(low, high), at| {
+                        (low.min(at), high.max(at))
+                    });
+                    let reach = way.half + AROUND;
+                    boxes.push((low - reach, high + reach));
+                }
+            }
+        }
+        boxes
     }
 
     /// Where two networks differ, as boxes that hold everything their roads
@@ -949,6 +1146,7 @@ impl Network {
                     && it.tapers == way.tapers
                     && it.course == way.course
                     && it.bridges == way.bridges
+                    && it.tunnels == way.tunnels
             })
         };
         let mine = self.ways.iter().filter(|way| !same(way, other));
@@ -1202,7 +1400,7 @@ pub fn rounded(a: f32, b: f32, angle: f32, radius: f32) -> f32 {
     radius.max(a.min(b)) - corner.length()
 }
 
-fn scramble(a: u32, b: u32) -> u32 {
+pub(crate) fn scramble(a: u32, b: u32) -> u32 {
     let mut value = a.wrapping_mul(0x9e37_79b9) ^ b.wrapping_mul(0x85eb_ca6b);
     value = (value ^ value >> 15).wrapping_mul(0x2c1b_3c6d);
     value ^ value >> 12
@@ -1218,6 +1416,7 @@ mod tests {
             place: place.into(),
             height: 5.0,
             bridge: false,
+            tunnel: false,
         });
         Road {
             id: Id(id),
@@ -1327,6 +1526,22 @@ mod tests {
     }
 
     #[test]
+    fn roads_that_end_in_nothing_are_found() {
+        let network = crossing();
+        // The lane begins on the first street. Every other end leads nowhere.
+        let ends = network.dead_ends();
+        let places = [(-200.0, 0.0), (200.0, 0.0), (0.0, -150.0), (0.0, 150.0), (100.0, 90.0)];
+        assert_eq!(ends, [0, 0, 1, 1, 2].into_iter().zip(places.map(Vec2::from)).collect::<Vec<_>>());
+        // One that passes far above it does not count.
+        let mut high = road(4, RoadKind::Street, &[(60.0, 90.0), (140.0, 90.0)]);
+        let low = road(3, RoadKind::Lane, &[(100.0, 0.0), (100.0, 90.0)]);
+        let lane = |high: &Road| Network::new(&[low.clone(), high.clone()], 1024.0).dead_ends();
+        assert!(!lane(&high).contains(&(0, vec2(100.0, 90.0))));
+        high.points.iter_mut().for_each(|it| it.height += 6.0);
+        assert!(lane(&high).contains(&(0, vec2(100.0, 90.0))));
+    }
+
+    #[test]
     fn junctions_are_found_and_painted() {
         let network = crossing();
         let junctions = network.junctions(0);
@@ -1356,6 +1571,23 @@ mod tests {
     }
 
     #[test]
+    fn a_crossing_opens_the_planted_middle() {
+        let mut boulevard = road(1, RoadKind::Street, &[(-200.0, 0.0), (200.0, 0.0)]);
+        (boulevard.width, boulevard.median) = (16.6, 2.4);
+        let mut network = Network::new(&[boulevard], 1024.0);
+        assert_eq!(network.islands(0).len(), 1);
+        network.let_cross(vec2(20.0, 400.0));
+        assert_eq!(network.islands(0).len(), 1, "it is too far away");
+        network.let_cross(vec2(20.0, 9.0));
+        let islands = network.islands(0);
+        assert!(islands.len() == 2 && islands[0].end < 217.0 && islands[1].start > 223.0, "{islands:?}");
+        let marked = |what: u32| network.marks.iter().filter(|it| *it & what != 0).count();
+        assert_eq!(marked(mark::ZEBRA), 6);
+        assert_eq!(network.marks[220] & (mark::ISLAND | mark::DASHED), 0);
+        assert_ne!(network.marks[100] & mark::ISLAND, 0);
+    }
+
+    #[test]
     fn only_what_changed_is_rebuilt() {
         let before = crossing();
         assert_eq!(before.changed(&before.clone()), None);
@@ -1365,5 +1597,42 @@ mod tests {
         let two = Network::new(&roads, 1024.0);
         let (low, high) = one.changed(&two).unwrap();
         assert!(low.x > 240.0 && high.y < 360.0, "{low} {high}");
+    }
+
+    #[test]
+    fn one_way_roads_wait_only_where_they_arrive() {
+        let ring = Road { width: 14.5, one_way: true, ..road(1, RoadKind::Street, &[(-200.0, 0.0), (200.0, 0.0)]) };
+        // One road leads onto the ring, the other one away from it.
+        let onto = Road { width: 8.0, one_way: true, ..road(2, RoadKind::Street, &[(-50.0, -150.0), (-50.0, 0.0)]) };
+        let away = Road { width: 8.0, one_way: true, ..road(3, RoadKind::Street, &[(50.0, 0.0), (50.0, -150.0)]) };
+        let network = Network::new(&[ring, onto, away], 1024.0);
+        let marks = |way: usize| &network.marks[network.ways[way].marks.clone()];
+        assert!(network.pieces.iter().all(|it| it.flags & PackedPiece::ONE_WAY != 0));
+        assert!(marks(1).iter().any(|it| it & mark::STOP != 0));
+        assert!(marks(2).iter().all(|it| it & (mark::STOP | mark::STOP_BACK) == 0));
+        // Nobody crosses a roundabout on foot.
+        assert!(network.marks.iter().all(|it| it & mark::ZEBRA == 0));
+        assert!(marks(0).iter().all(|it| it & (mark::STOP | mark::STOP_BACK) == 0));
+    }
+
+    #[test]
+    fn nothing_on_the_ground_knows_of_tunnels() {
+        let mut deep = road(1, RoadKind::Main, &[(-200.0, 0.0), (-40.0, 0.0), (40.0, 0.0), (200.0, 0.0)]);
+        deep.points[1].tunnel = true;
+        let network = Network::new(std::slice::from_ref(&deep), 1024.0);
+        assert_eq!(network.ways[0].tunnels, [160.0..240.0]);
+        let flagged = network.pieces.iter().filter(|it| it.flags & PackedPiece::TUNNEL != 0);
+        assert!(flagged.map(|it| it.length).sum::<f32>() > 79.0);
+        assert!(network.at(vec2(0.0, 1.0)).is_none() && network.at(vec2(-60.0, 1.0)).is_some());
+        assert_eq!(network.tunnel_at(glam::vec3(0.0, 7.0, 1.0)), Some(5.0));
+        assert_eq!(network.tunnel_at(glam::vec3(0.0, 12.0, 1.0)), None);
+        assert_eq!(network.tunnel_at(glam::vec3(-60.0, 7.0, 1.0)), None);
+        let boxes = network.tunnel_boxes();
+        assert!(boxes.iter().any(|(low, high)| low.x < -40.0 && high.x > -40.0));
+        assert!(boxes.iter().all(|(low, high)| low.x > -60.0 && high.x < 60.0));
+        // A street on the ground above it meets nothing there.
+        let above = road(2, RoadKind::Street, &[(0.0, -150.0), (0.0, 150.0)]);
+        let network = Network::new(&[deep, above], 1024.0);
+        assert!(network.junctions(1).is_empty());
     }
 }

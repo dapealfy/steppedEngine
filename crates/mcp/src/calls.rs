@@ -149,7 +149,7 @@ pub enum ExportKind {
     SplatMaps,
     /// The ground, kerbs, bridges and water as one binary glTF.
     Meshes,
-    /// Houses, monuments, poles and cables: a glTF with three levels of detail for every 256 m that have some, and a list of where each belongs.
+    /// Houses, monuments, poles and cables: a glTF with four levels of detail for every 256 m that have some, and a list of where each belongs.
     Buildings,
     /// A folder for a Unity project's Assets: terrain tiles, materials, models, buildings and the script that builds the scene with Terrain Studio > Build Scene.
     Unity,
@@ -601,8 +601,8 @@ pub struct SunPlace {
     /// Compass bearing in degrees: 0 is north, 90 is east.
     #[schemars(range(min = 0, max = 360))]
     pub azimuth: f32,
-    /// Degrees above the horizon.
-    #[schemars(range(min = 0, max = 90))]
+    /// Degrees above the horizon: 4 is golden, 0 sunset, -4 the blue hour and -12 night.
+    #[schemars(range(min = -90, max = 90))]
     pub elevation: f32,
 }
 
@@ -627,7 +627,7 @@ pub struct NewProject {
 pub enum WorldName {
     /// Level ground without a sea, to build on from nothing.
     Level,
-    /// An island like Bali in small, 8 km wide, with a volcano, a lake and lowland for towns.
+    /// Nirwana, a small island 8 km wide, with a volcano, a lake and lowland for towns.
     Island,
     /// An alpine valley, 2 km wide.
     Valley,

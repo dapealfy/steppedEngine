@@ -2,6 +2,7 @@
 //! and the gates of the toll road.
 
 use glam::{Vec2, Vec3, vec2, vec3};
+use studio_core::Lamp;
 
 use crate::carving::Masonry;
 use crate::dice::Dice;
@@ -549,6 +550,10 @@ pub fn toll_gate(kit: &mut Kit<'_>, lot: &Lot) {
         for z in [-3.2, 3.2] {
             let foot = road(middle + z) + 0.12;
             kit.pillar(vec3(x, foot, middle + z), Vec2::splat(0.32), clear - 0.1 - foot, &masonry, 0.0);
+        }
+        if island < lanes {
+            // Tubes below the roof, over the middle of each lane.
+            kit.glows(Lamp { haze: 0.0, ..Lamp::new(vec3(x + 0.5 * (lane + 1.3), clear - 0.2, middle), Lamp::WHITE * 9.0, 13.0) });
         }
         let outer = island == 0 || island == lanes;
         if !outer && kit.sees(0.5) {

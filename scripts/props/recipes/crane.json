@@ -1,0 +1,15 @@
+{
+ "about": "A small rusty harbour crane, 12 m high.",
+ "turn": 90,
+ "high": 12,
+ "triangles": 30000,
+ "side": 2048,
+ "boxes": 3,
+ "tripo": {
+  "task": "01a2a4c8-5dd6-7d54-aed1-bb1ffab195ef",
+  "model": "01a2a4ca-26ad-7634-aa75-3c896a55f313",
+  "version": "v3.5-20261108",
+  "prompt": "One single small old harbour crane as it stands on the quay of a fishing port, 9 metres high. A square riveted steel pedestal, bolted down, carries a turntable with a small steel driver's cabin with dirty windows, a machine house with a round winch drum full of steel cable behind it and a heavy counterweight at the back. From there a slender lattice boom of steel angles rises forward and up at 50 degrees, held by two steel cables from a short frame on the roof, a pulley at its tip from which a cable hangs straight down with a big rusty steel hook block. A narrow ladder leads up to the cabin. Faded yellow paint, peeling, covered with brown rust and long rust streaks, grease on the drum. Realistic industrial machine, weathered, photorealistic, crisp details.",
+  "negative": "text, letters, numbers, logo, people, ground, water, truck, wheels, tower crane, pedestal base, toy, cartoon, low poly, blurry"
+ }
+}

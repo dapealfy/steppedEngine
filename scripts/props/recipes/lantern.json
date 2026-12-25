@@ -1,0 +1,9 @@
+{
+ "about": "A storm lantern that burns kerosene, with chipped red paint and a sooty glass. Its flame is 0.095 to 0.128 m above its foot, on its middle, and needs a light of the game to shine. Its wire handle has fallen back.",
+ "made": "by hand",
+ "stays": true,
+ "beside": 0.0012,
+ "triangles": 9000,
+ "side": 1024,
+ "boxes": 0
+}

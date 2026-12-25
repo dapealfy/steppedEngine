@@ -1,0 +1,42 @@
+{
+ "name": "udin",
+ "model": "mlx-community/VoxCPM2-8bit with mlx-audio 0.6.13",
+ "samples": [
+  {
+   "mood": "calm_id",
+   "file": "calm_id.wav",
+   "language": "id",
+   "text": "Wah, hari ini ramai banget, Mas! Dari pagi belum berhenti. Tapi seru, sih, ketemu orang dari mana-mana. Pegangan, ya, kita lewat jalan kecil!",
+   "say": "Wah, hari ini ramai banget, Mas! Dari pagi belum berhenti. Tapi seru, sih, ketemu orang dari mana-mana. Pegangan, ya, kita lewat jalan kecil!",
+   "how": "A thin young Indonesian man, high, bright, cheerful voice, talks fast and a lot, grinning, lively",
+   "of": null,
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 3885914776,
+   "seeds": [2123828002, 160447412, 2425973262, 3885914776],
+   "played": 1.0,
+   "hertz": 155,
+   "tempo": 7.7,
+   "seconds": 6.4,
+   "sha256": "bdafa1051c6c89ce4aa52a3e8781bc6212b1c5c198e5bfa8f192612a74b513a7"
+  },
+  {
+   "mood": "calm",
+   "file": "calm.wav",
+   "language": "en",
+   "text": "Today is crazy, brother! Since morning I drive, no stop. But I like it, you know? Every day new people, new stories. Okay, hold on, I know a small road!",
+   "say": "Today is crazy, brader! Since morning I drive, no stop. But I like it, you know? Every day new people, new stories. Oke, hold on, I know a small road!",
+   "how": "speaking English with an Indonesian accent, cheerful, chatty, fast, grinning",
+   "of": "calm_id",
+   "closely": 2.0,
+   "steps": 9,
+   "seed": 1755655362,
+   "seeds": [530717780, 1755655362, 4054613368, 2259373550],
+   "played": 1.0,
+   "hertz": 161,
+   "tempo": 6.3,
+   "seconds": 6.7,
+   "sha256": "528cf00f9b3e2472322b69c97071ff3202b6d394b28b544b59191af7fbeb4b66"
+  }
+ ]
+}
