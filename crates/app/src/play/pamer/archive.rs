@@ -42,6 +42,17 @@ const SELVA: &str = "La Selva";
 const HIGHWAY: &str = "Jalan Tol Nirwana Mandara";
 const GARUDA: &str = "Garuda Agung";
 
+/// What people post about the first night in the old cinema of Macanraja, once it is over: the
+/// newest first. The pictures were taken in the game, during that night.
+pub const NIGHT: &[Story] = &[
+    photo!("utara-hall", "nadia.sol", "Bioskop Utara", Party, "Six hours ago you could not move in here. A dead cinema in Macanraja, lamps, a DJ, and a man who says he is nobody.",
+        ["sinta": "Wait, the old Utara? In Macanraja?", "nadia.sol": "That one. Hole in the roof and all.", "bagus.w": "Who was the DJ? My ears are still ringing.",
+         "rio.kutara": "DJ Lex. My father used to dance to him.", "dewi": "When is the next one?", "ayuning": "The rice at the door was the best part."]),
+    photo!("utara-front", "kadek.go", "Macanraja", Ride, "The road home at four in the morning. Twenty of us drove guests to the old cinema all night, five thousand a head. I even brought my grandmother.",
+        ["dimas.go": "So that is where every rider was last night.", "ibu.yanti": "The lights went out and everybody cheered. Why?", "kadek.go": "Ask the rice cooker.",
+         "raka.rolls": "Same again tomorrow?"]),
+];
+
 /// Whoever opens Pamer for the first time sees so many of them, and the others come one by one.
 pub const FIRST: usize = 21;
 

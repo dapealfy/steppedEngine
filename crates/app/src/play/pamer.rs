@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::Arc;
 
-use archive::{FIRST, STORIES, Story};
+use archive::{FIRST, NIGHT, STORIES, Story};
 use egui::{ColorImage, Context, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use glam::{UVec2, Vec2, uvec2, vec3};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,19 @@ pub enum Kind {
 enum Photo {
     Archive(usize),
     Camera(u64),
+    /// One of those about the first night in the old cinema.
+    Night(usize),
+}
+
+impl Photo {
+    /// What the game itself has of it.
+    fn story(self) -> Option<&'static Story> {
+        match self {
+            Self::Archive(index) => STORIES.get(index),
+            Self::Night(index) => NIGHT.get(index),
+            Self::Camera(_) => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -132,7 +145,7 @@ impl Post {
         if so_far >= self.wants || self.age < 9.0 * 1.9_f32.powi(so_far as i32) {
             return false;
         }
-        let own = if let Photo::Archive(index) = self.photo { STORIES[index].comments.get(so_far) } else { None };
+        let own = self.photo.story().and_then(|it| it.comments.get(so_far));
         let next = own.map(|(who, words)| (who.to_string(), words.to_string())).or_else(|| words::reply(self.kind, seed, &self.author, &self.comments));
         let Some(next) = next else {
             self.wants = so_far;
@@ -243,7 +256,7 @@ impl Pamer {
         let mut app = Self { feed: feed.unwrap_or_default(), folder, next: 6.0, calm: 1000.0, unseen: 1000.0, ..Self::default() };
         let folder = app.folder.as_ref();
         app.feed.posts.retain_mut(|post| match post.photo {
-            Photo::Archive(index) => index < STORIES.len(),
+            Photo::Archive(_) | Photo::Night(_) => post.photo.story().is_some(),
             Photo::Camera(id) => {
                 let file = folder.and_then(|it| std::fs::read(it.join(format!("post-{id}.jpg"))).ok());
                 post.file = file.unwrap_or_default().into();
@@ -324,6 +337,21 @@ impl Pamer {
         self.save();
     }
 
+    /// The first night in the old cinema is over: those who were there post about it, once.
+    pub fn after_the_night(&mut self, pocket: &mut Pocket) {
+        for index in (0..NIGHT.len()).rev() {
+            if self.posts().iter().any(|it| it.photo == Photo::Night(index)) {
+                continue;
+            }
+            let Story { moves, author, place, kind, caption, comments, .. } = NIGHT[index];
+            let post = Post {
+                photo: Photo::Night(index), moves, file: Arc::default(), image: None, author: author.into(), place: place.into(), kind,
+                caption: caption.into(), comments: Vec::new(), wants: comments.len(), age: 0.0, person: None,
+            };
+            self.publish(pocket, post);
+        }
+    }
+
     /// The next post of the archive, or once all of them have been there, an old promotion again.
     fn an_older_one(&mut self) -> Option<Post> {
         let is = |index: usize| move |it: &Post| it.photo == Photo::Archive(index);
@@ -348,6 +376,7 @@ impl Pamer {
             post.age += seconds;
             let seed = match post.photo {
                 Photo::Archive(index) => index,
+                Photo::Night(index) => 60 + index,
                 Photo::Camera(id) => 100 + id as usize,
             };
             talked |= post.talk(seed);
@@ -386,7 +415,7 @@ impl Pamer {
             let (send, comes) = channel();
             let (photo, file) = (post.photo, post.file.clone());
             std::thread::spawn(move || {
-                let bytes = if let Photo::Archive(index) = photo { STORIES[index].photo } else { &file[..] };
+                let bytes = photo.story().map_or(&file[..], |it| it.photo);
                 // Nobody waits for it who has put the phone away.
                 let _ = send.send(unpacked(bytes));
             });
@@ -491,7 +520,7 @@ mod tests {
 
     #[test]
     fn every_picture_of_the_archive_can_be_shown() {
-        for story in STORIES {
+        for story in STORIES.iter().chain(NIGHT) {
             let image = unpacked(story.photo).expect(story.caption);
             let [wide, high] = image.resolution().map(|it| it as u32);
             if story.moves {

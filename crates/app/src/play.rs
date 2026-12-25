@@ -266,6 +266,9 @@ impl Playing {
         self.advance_weather(seconds);
         self.play.time = time;
         self.follow_story(ctx);
+        if self.play.story().is_some_and(|it| it.part >= studio_play::story::Part::Yosep) {
+            self.display.handset.pamer.after_the_night(&mut self.play.pocket);
+        }
         self.display.handset.pamer.tick(&mut self.play.pocket, seconds);
         self.play.update(seconds, &controls);
         if let Some(savings) = &mut self.savings {
