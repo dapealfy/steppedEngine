@@ -559,6 +559,19 @@ The user played part A in the night and sent a list; their words are in [HANDOVE
 - **Lamps throw shadows:** the head lamps of what one drives and the nearest street lamps; the entry under the prologue above says how, and what it costs.
 - **Banknotes** look like real money now: seven notes of an invented bank, BANK NIRWANA, drawn by `scripts/make-notes.py` into `assets/town/notes-*.jpg`. In the films he holds and lays down the notes that make up the sum (`bill.1` to `bill.5`).
 
+### Chapter 1, part C: missions 6 to 9 (2026-12-25, in the cloud)
+
+The rest of the chapter can be played, from Lex's message to "End of Chapter 1": seventeen parts after `lex`, listed in [HANDOVER.md](HANDOVER.md). It was written without the people of the story, without voices and without a graphics card, so **no scene has been seen with anybody in it**, and missions 7 to 9 have subtitles only.
+
+- **Steps of an errand** can now end on the scooter (`rides`), count hard knocks that cost money (`fragile`), have him put something up at several places in any order (`posts`: the thing hangs on whatever stands firm ahead of where he is, found with a ray when he gets there), and have him pull at something several times with the key that gets him into a car (`pulls`). `holds` on a step puts things into his hands. A scene can pay him (`earns`).
+- **Extras** can dance (the grooves of the night club, to 138 beats a minute) and can come with a later shot (`from`).
+- **The scooter** from Ibu Komang's yard stands where the story has left it (`stands` in [garage.rs](crates/play/src/story/garage.rs)), is called `scooter` among the places, and carries what he had in his hands on its seat, one thing on the other. Six riders' scooters stand in front of the cinema on its night.
+- **Things** in [gig.rs](crates/town/src/gig.rs), all built in code: poster, bucket, brush, loudspeakers, Lex's desk, strings of lamps between the hooks of the hall, iced coffees, the cups of a night. `utara.lot` and `gadai.lot` are the middles of the fronts of the cinema and the pawnshop, so places in them can be written in their own measures.
+- **Pak Darma and Nadia** are played by somebody from the streets until they have looks of their own.
+- A piece of music that is not in the pack leaves the one before it playing: `bigroom` is named and has to be made (`scripts/story/score.py bigroom`).
+
+Tests: the film reads from each of its 43 parts (the app's `the_story_can_be_read_from_every_part_on`), the new steps are read ([script.rs](crates/play/src/story/script.rs)), the things have their sizes ([gig.rs](crates/town/src/gig.rs), [things.rs](crates/play/src/story/things.rs)). No test plays an errand: knocks, posters and pulls have only been read, not run.
+
 ## Measurements
 
 Release build, default window (2560×1600 pixels), camera moving throughout.

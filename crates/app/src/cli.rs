@@ -39,7 +39,9 @@ Terrain Studio
       --listen FILE.wav               also write what one hears until then
   terrain-studio --story PART         open the island and play the story from there: gold, arrivals, to_merak,
                                       rental, bike, car, door, field, after, road, call, north, harbour,
-                                      window, hungry, komang, earn, supper or free
+                                      window, hungry, komang, earn, supper, dark, sink, shelf, pier, rusli, crates,
+                                      paid, lex, coffee, utara, half, rent, speakers, gadai, gently, stage, poster,
+                                      walls, pot, nine, generator, nadia, dawn, yosep or roam
   terrain-studio --screenshot FILE --story PART   small pictures of a scene side by side, each WIDTHxHEIGHT (640x400)
       --every SECONDS                 between two of them, 1.5 if not given
       --during FROM,UNTIL             only from so many seconds after its beginning until then

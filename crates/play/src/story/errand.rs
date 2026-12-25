@@ -523,3 +523,212 @@ impl Story {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use studio_assets::acts::Acts;
+    use studio_core::{HeightField, Network, Swell};
+    use studio_town::Settled;
+
+    use super::*;
+    use crate::math::to_physics;
+    use crate::story::Book;
+    use crate::{Controls, Land, Make, STEP, Start};
+
+    /// The film as it is written, on level ground with every mark at its height, and Rafael at
+    /// the beginning of one of the times when the player has him. With the cars of the library,
+    /// if they are there.
+    fn at(part: Part) -> Play {
+        with(part, None)
+    }
+
+    /// The same with so many rusos in his pocket.
+    fn with(part: Part, rusos: Option<i64>) -> Play {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/story");
+        let read = |name: &str| std::fs::read_to_string(folder.join(name)).expect("the film lies there");
+        let marks: BTreeMap<String, [f32; 4]> = serde_json::from_str(&read("marks.json")).unwrap();
+        let level: BTreeMap<&String, [f32; 4]> = marks.iter().map(|(name, [x, _, z, heading])| (name, [*x, 0.0, *z, *heading])).collect();
+        let book = Book {
+            film: vec![read("prologue.json"), read("chapter-1.json")],
+            lines: vec![read("prologue-lines.json"), read("chapter-1-lines.json")],
+            marks: serde_json::to_string(&level).unwrap(),
+            sounds: Default::default(),
+            acts: Acts::default(),
+        };
+        let story = Story::new(book, part).unwrap();
+        let land = Land {
+            heights: Arc::new(HeightField::level(8192.0, 513)),
+            roads: Arc::new(Network::default()),
+            settled: Arc::new(Settled::default()),
+            sea: None,
+            pools: Vec::new(),
+            swell: Swell::default(),
+        };
+        let (place, _) = story.begins_at().unwrap();
+        let mut play = Play::new(land, Start::Looking { eye: place.with_y(1.7), forward: vec3(0.3, -0.6, -0.7).normalize() });
+        let library = studio_assets::library_folder();
+        if let Ok(cars) = studio_assets::garage::Garage::open(&library.join(studio_assets::garage::FILE)).and_then(|mut it| it.cars()) {
+            play.bring(Make::all(&cars));
+        }
+        if let Some(rusos) = rusos {
+            play.pocket.purse = crate::purse::Purse::with(rusos);
+        }
+        play.tell(story);
+        for _ in 0..4000 {
+            if !play.story().unwrap().leads() {
+                return play;
+            }
+            go_on(&mut play, 0.1, false);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("{} never began", part.id());
+    }
+
+    /// So many seconds go by, and the key that gets him into a car is pressed at first.
+    fn go_on(play: &mut Play, seconds: f32, enter: bool) {
+        for step in 0..(seconds / STEP).ceil() as usize {
+            play.time += STEP;
+            play.update(STEP, &Controls { enter: enter && step == 0, ..Controls::default() });
+        }
+    }
+
+    /// He stands at a place of the film at once.
+    fn stand_at(play: &mut Play, place: &str) {
+        let story = play.story().unwrap();
+        let frame = place.parse::<Place>().unwrap().now(&Marks(&story.marks)).unwrap_or_else(|| panic!("nobody knows {place}"));
+        play.put_down(frame.place.xz(), frame.heading());
+        go_on(play, 0.6, false);
+    }
+
+    fn part(play: &Play) -> Part {
+        play.story().unwrap().part
+    }
+
+    /// Until the next part has begun, or for so many seconds.
+    fn until_over(play: &mut Play, seconds: f32) -> Part {
+        let before = part(play);
+        for _ in 0..(seconds / 0.1) as usize {
+            go_on(play, 0.1, false);
+            if part(play) != before {
+                break;
+            }
+        }
+        part(play)
+    }
+
+    #[test]
+    fn he_fetches_coffee_and_brings_what_the_hall_costs() {
+        let mut play = at(Part::Coffee);
+        assert!(play.story().unwrap().goal().unwrap().contains("iced coffees"));
+        stand_at(&mut play, "komang.front");
+        assert!(play.story().unwrap().goal().unwrap().starts_with("Bring the coffees"));
+        assert_eq!(play.story().unwrap().set.lead.told.holds_now(), [Some("coffees"), None]);
+        stand_at(&mut play, "utara.front");
+        assert_eq!(until_over(&mut play, 3.0), Part::Utara);
+
+        // Whoever has too little is told so, and whoever has it gives it to him at once.
+        let mut play = with(Part::Half, Some(40_000));
+        assert_eq!(until_over(&mut play, 3.0), Part::Half);
+        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.contains("You have 40")), "{:?}", play.story().unwrap().screen.goal);
+        play.pocket.purse.earn("Test", 300_000);
+        assert_eq!(until_over(&mut play, 3.0), Part::Rent);
+    }
+
+    #[test]
+    fn hard_knocks_on_the_way_cost_him_money() {
+        let mut play = at(Part::Gently);
+        // Without the cars of the library there is no scooter.
+        let Some(key) = play.story().unwrap().garage.scooter() else {
+            assert!(play.makes.len() < 2, "the scooter from the yard is missing");
+            return;
+        };
+        // On foot he does not get there.
+        stand_at(&mut play, "utara.stop");
+        assert_eq!(until_over(&mut play, 1.0), Part::Gently);
+        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.contains("on the scooter")));
+        stand_at(&mut play, "gadai.scooter -1.1 0 0.2");
+        play.sit_in(key);
+        go_on(&mut play, 3.0, false);
+        let before = play.pocket.purse.rusos();
+        // Something throws him forward all at once, as a kerb does.
+        let body = play.cars.iter().find(|it| it.key == key).unwrap().body;
+        let fast = to_physics(way_of(play.cars[play.driving.unwrap()].heading()) * 7.0);
+        play.around.world.bodies.get_mut(body).unwrap().set_linvel(fast, true);
+        go_on(&mut play, 0.3, false);
+        assert_eq!(play.pocket.purse.rusos(), before - 50_000);
+        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.contains("knock")));
+        let stop = play.story().unwrap().marks["utara.stop"];
+        play.park(key, stop);
+        assert_eq!(until_over(&mut play, 6.0), Part::Stage);
+    }
+
+    #[test]
+    fn he_carries_loudspeakers_and_puts_up_posters() {
+        let mut play = at(Part::Stage);
+        // The second one goes first, to the left end of the stage as one looks at it.
+        for (speaker, right) in [("speaker.2", 4.3), ("speaker.1", -4.3)] {
+            stand_at(&mut play, "utara.lot 3.9 0 0.7");
+            assert!(play.carrying);
+            let story = play.story().unwrap();
+            let held = story.set.thing(speaker).unwrap().place - play.person.feet;
+            assert!(held.y > 0.4 && held.y < 0.6 && held.xz().length() < 0.6, "he holds it {held} from his feet");
+            stand_at(&mut play, "utara.lot -0.3 0 32.5");
+            assert!(!play.carrying);
+            if part(&play) == Part::Stage {
+                let story = play.story().unwrap();
+                let stands = story.set.thing(speaker).unwrap().place.distance(story.marks["utara.stage"].at(vec3(right, 0.0, 0.3)));
+                assert!(stands < 0.05, "{stands} m from where it belongs");
+            }
+        }
+        assert!(matches!(until_over(&mut play, 3.0), Part::Poster | Part::Walls));
+
+        // In any order.
+        let mut play = at(Part::Walls);
+        assert_eq!(play.story().unwrap().screen.pins.len(), 6);
+        for (count, wall) in [4, 1, 6, 2, 5, 3].into_iter().enumerate() {
+            assert!(play.story().unwrap().goal().unwrap().starts_with("Put up six posters"));
+            stand_at(&mut play, &format!("poster.{wall}"));
+            let story = play.story().unwrap();
+            let hangs = story.set.thing(&format!("poster.{wall}")).unwrap().place;
+            assert!((hangs.y - HANGS).abs() < 0.3 && hangs.xz().distance(story.marks[&format!("poster.{wall}")].place.xz()) < NO_WALL + 0.1, "{hangs}");
+            assert_eq!(story.screen.pins.len(), (5 - count).max(1), "what is left is on the map");
+        }
+        assert!(play.story().unwrap().goal().unwrap().starts_with("Go back"));
+        stand_at(&mut play, "utara.front");
+        assert_eq!(until_over(&mut play, 3.0), Part::Pot);
+    }
+
+    #[test]
+    fn three_pulls_start_the_generator_and_not_faster() {
+        let mut play = at(Part::Generator);
+        // Far from it the key does nothing.
+        go_on(&mut play, 0.3, true);
+        stand_at(&mut play, "utara.generator 0 0 0.95");
+        assert!(play.story().unwrap().screen.acts);
+        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.starts_with("Pull its cord")));
+        let pulled = |play: &Play| match &play.story().unwrap().now {
+            Now::Plays(roaming) => roaming.pulled,
+            _ => usize::MAX,
+        };
+        go_on(&mut play, 0.4, true);
+        assert_eq!(pulled(&play), 1);
+        // At once again: that one does not count.
+        go_on(&mut play, 0.4, true);
+        assert_eq!(pulled(&play), 1);
+        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.starts_with("Not so fast")));
+        go_on(&mut play, 1.5, false);
+        go_on(&mut play, 1.5, true);
+        assert_eq!(pulled(&play), 2);
+        assert_eq!(play.story().unwrap().share("garland"), Some(0.0));
+        go_on(&mut play, 0.5, true);
+        assert_eq!(pulled(&play), 3);
+        go_on(&mut play, 1.0, false);
+        assert!(play.story().unwrap().share("garland").is_some_and(|it| it > 0.2), "the lamps come back");
+        assert_eq!(until_over(&mut play, 5.0), Part::Nadia);
+    }
+}

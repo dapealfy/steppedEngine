@@ -256,7 +256,7 @@ impl Actor {
     /// says how, and who begins with the other foot, a little later or with more of it.
     pub fn dance(&mut self, which: usize, time: f32, seconds: f32) {
         let late = 2.0 * (which / 8 % 4) as f32;
-        let (gusto, left) = (0.8 + 0.1 * (which / 4 % 5) as f32, if which / 2 % 2 == 0 { 1.0 } else { -1.0 });
+        let (gusto, left) = (0.8 + 0.1 * (which / 4 % 5) as f32, if (which / 2).is_multiple_of(2) { 1.0 } else { -1.0 });
         let moved = super::party::grooving(&self.bones, which, time * BEATS - late, gusto, left);
         self.go_on(Some(moved), |_| 0.0, seconds);
     }

@@ -134,6 +134,12 @@ impl Told {
         own.chain(given).collect()
     }
 
+    /// What the script has put into their left hand and into their right one.
+    #[cfg(test)]
+    pub fn holds_now(&self) -> [Option<&str>; 2] {
+        [self.holds[0].as_deref(), self.holds[1].as_deref()]
+    }
+
     pub fn face(&self, mien: &mut Mien, voice: f32) {
         let Mood { brows, lids, smile, gape, stare, .. } = self.mood;
         mien.stares = stare;

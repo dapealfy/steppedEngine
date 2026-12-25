@@ -1220,7 +1220,7 @@
       ],
       "cast": [
         { "who": "rafael", "stand": "utara.stage -1.5 0 -2.6", "face": "utara.stage -6 0 -3", "holds": ["torch left"], "mood": "still" },
-        { "who": "glow.torch", "with": "rafael.lefthand 0 0 0.12", "face": "rafael.head 0 -0.5 9", "lit": 1 },
+        { "who": "glow.torch", "with": "rafael -0.22 1.0 0.32", "face": "rafael -0.2 0.3 9", "lit": 1 },
         { "who": "door.utara", "stand": "utara.lot", "open": 1 },
         { "who": "door.utara.back", "stand": "utara.back", "open": 1 },
         { "who": "garland", "stand": "utara.lot", "lit": 0 },

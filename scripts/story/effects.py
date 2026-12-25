@@ -809,9 +809,58 @@ def cups(_):
     return edges(as_loud(warm(out.in_room(room(0.6, 107, 2600), 0.07).sound, 130, 12_000, 1), -25, 0.7), 0.002, 0.25)
 
 
+# The first night.
+
+
+def brush(_):
+    """A wide brush full of paste goes over paper on a wall, down and across, and a flat hand
+    presses the paper on."""
+    seconds, dice = 1.5, np.random.default_rng(110)
+    out = Track(seconds)
+    for at, long, strong, side in ((0.02, 0.42, 1.0, -0.2), (0.50, 0.36, 0.8, 0.2)):
+        stroke = np.interp(time(long), [0, 0.06, 0.6 * long, long], [0, 1, 0.6, 0]) ** 1.3
+        out.put(hiss(47 + at, long, 500, 4200) * stroke * np.clip(1 + 0.5 * slowly(long, 0.025, dice), 0.2, 2), at, 0.5 * strong, side)
+    out.put(turned(piece(*BOOM, 0.12, 90, 700, 0.002, 0.07), 2.2), 1.02, 0.22)
+    out.put(hiss(51, 0.28, 400, 3000) * np.interp(time(0.28), [0, 0.05, 0.28], [0, 1, 0]), 1.03, 0.25)
+    return edges(as_loud(warm(out.in_room(room(0.5, 111, 2400), 0.06).sound, 120, 9000, 1), -27, 0.7), 0.003, 0.15)
+
+
+def cord(catches):
+    """Somebody pulls the cord of a small generator: the pawls of its starter rattle, the rope runs
+    out, and the engine turns over and coughs. The first time it dies again. The second time it
+    catches, and runs as long as the sound does."""
+
+    def made(_):
+        seconds = 7.0 if catches else 2.2
+        dice, out = np.random.default_rng(112 + catches), Track(seconds)
+        at = 0.03
+        while at < 0.50:
+            out.put(snap(0.012, 1500, 9000, 0.006, dice.uniform(1.3, 1.7)), at, 0.22 * dice.uniform(0.6, 1.0))
+            at += 0.028 - 0.03 * at
+        pull = np.interp(time(0.55), [0, 0.08, 0.4, 0.55], [0, 1, 0.8, 0]) ** 1.2
+        out.put(hiss(49, 0.55, 300, 3200) * pull, 0.0, 0.35)
+        # Every time the engine fires, something heavy is knocked.
+        knock = np.tanh(2.0 * turned(piece(*BOOM, 0.09, 50, 1400, 0.0008, 0.05), 2.2))
+        # Its valves and its thin tin cover rattle along with each of them.
+        tin = snap(0.03, 700, 6500, 0.012, 1.1)
+        knock[:, : len(tin)] += 0.55 * (tin + 0.6 * rings(tin, [(640, 0.03, 0.2), (1450, 0.02, 0.15), (2900, 0.012, 0.1)]))
+        at, gap, strong = 0.42, 0.11, 0.75
+        while at < seconds - 0.2 and strong > 0.05:
+            out.put(knock, at, strong * dice.uniform(0.8, 1.0), dice.uniform(-0.05, 0.05))
+            if catches:
+                gap, strong = max(0.04, gap * 0.93) * dice.uniform(0.97, 1.03), min(1.0, strong + 0.02)
+            else:
+                gap, strong = gap * 1.28, strong * 0.62
+            at += gap
+        sound = warm(out.in_room(room(0.5, 113, 1800), 0.06).sound, 45, 9000, 1)
+        return edges(as_loud(sound, -19 if catches else -22, 0.9), 0.002, 1.8 if catches else 0.3)
+
+    return made
+
+
 SOUNDS = {"dial": dial, "ringtone": ringtone, "buzz": buzz, "ping": ping, "click": click, "pick": pick, "hang": hang, "plane": plane, "touch": touch, "lamps": lamps,
           "blow_1": blow(0), "blow_2": blow(1), "blow_3": blow(2), "blow_4": blow(3), "rustle": rustle, "lighter": lighter, "boot": boot,
           "shutter": shutter, "dawn": dawn, "dig": dig, "hoe": hoe, "horn": horn, "zipper": zipper, "key": key,
           "bill_1": bill(0), "bill_2": bill(2), "bill_3": bill(4), "slide": slide, "tear": tear, "cloth": cloth, "rummage": rummage, "spoon": spoon, "pen": pen,
           "splash": splash, "gurgle": gurgle, "frogs": frogs, "rolls": rolls, "brake": brake, "crate_1": crate(0), "crate_2": crate(1), "cassette": cassette,
-          "clap": clap, "wings": wings, "hall": hall, "cups": cups}  # fmt: skip
+          "clap": clap, "wings": wings, "hall": hall, "cups": cups, "brush": brush, "cord_1": cord(0), "cord_2": cord(1)}  # fmt: skip
