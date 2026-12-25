@@ -52,7 +52,11 @@ const WALL: f32 = 9.0;
 const LOOKS_FOR: f32 = 30.0;
 const NO_WALL: f32 = 1.2;
 const HANGS: f32 = 1.45;
-const POSTS: f32 = 1.9;
+const POSTS: f32 = 1.4;
+/// So far from a wall he stands while he puts something up on it, and so close he has to be to
+/// what he pulls at.
+const BRUSHES: f32 = 0.62;
+const PULLS: f32 = 1.0;
 /// Seconds after the last pull until that has done what it does.
 const RUNS: f32 = 2.2;
 
@@ -301,6 +305,12 @@ impl Story {
             let Some(at) = roaming.walls[index].filter(|it| on_foot && it.xz().distance(feet.xz()) < POSTS) else { continue };
             let there = |at: Vec3| Some(Place { of: Base::World(at.with_y(feet.y + HANGS)), by: Vec3::ZERO });
             self.hear(&Deed { who: format!("{}.{}", posts.thing, index + 1), stand: there(at), face: there(at - way), ..Deed::default() }, play);
+            if posts.act.is_some() {
+                // He does it right in front of it.
+                let stand = Some(Place { of: Base::World((at - way * BRUSHES).with_y(feet.y)), by: Vec3::ZERO });
+                let does = Deed { who: "rafael".into(), stand, face: there(at), act: posts.act.clone(), then: Some("none".into()), ..Deed::default() };
+                self.hear(&does, play);
+            }
             self.band.sound(&Cue::simple(&posts.heard, 0.0), Some(at));
             roaming.posted.push(index);
         }
@@ -313,7 +323,7 @@ impl Story {
         roaming.rested += seconds;
         roaming.early = (roaming.early - seconds).max(0.0);
         let at = pulls.at.now(&self.world(play))?.place;
-        let near = play.driving.is_none() && !play.is_down() && at.distance(play.person.feet) < TAKES;
+        let near = play.driving.is_none() && !play.is_down() && at.distance(play.person.feet) < PULLS;
         self.screen.acts = near && roaming.pulled < pulls.times;
         if asks && self.screen.acts {
             if roaming.pulled > 0 && roaming.rested < pulls.apart {
@@ -322,6 +332,10 @@ impl Story {
                 (roaming.pulled, roaming.rested, roaming.early) = (roaming.pulled + 1, 0.0, 0.0);
                 let last = roaming.pulled == pulls.times;
                 self.band.sound(&Cue::simple(&format!("{}_{}", pulls.heard, if last { 2 } else { 1 }), 0.0), Some(at));
+                if pulls.act.is_some() {
+                    let does = Deed { who: "rafael".into(), stand: Some(pulls.at.clone()), face: pulls.faces.clone(), act: pulls.act.clone(), then: Some("none".into()), ..Deed::default() };
+                    self.hear(&does, play);
+                }
                 for deed in pulls.then.iter().filter(|_| last) {
                     self.hear(deed, play);
                 }
@@ -725,6 +739,7 @@ mod tests {
         go_on(&mut play, 1.5, true);
         assert_eq!(pulled(&play), 2);
         assert_eq!(play.story().unwrap().share("garland"), Some(0.0));
+        go_on(&mut play, 1.0, false);
         go_on(&mut play, 0.5, true);
         assert_eq!(pulled(&play), 3);
         go_on(&mut play, 1.0, false);

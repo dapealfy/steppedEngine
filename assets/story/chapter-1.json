@@ -1197,7 +1197,7 @@
     {
       "id": "walls", "day": {"from": 14.6, "pace": 0.45, "until": 17.8}, "weather": true,
       "steps": [
-        { "goal": "Put up six posters in the town.", "posts": {"thing": "poster", "walls": ["poster.1", "poster.2", "poster.3", "poster.4", "poster.5", "poster.6"], "name": "A wall for a poster", "counts": "Posters on walls: {} of 6", "heard": "brush"} },
+        { "goal": "Put up six posters in the town.", "posts": {"thing": "poster", "walls": ["poster.1", "poster.2", "poster.3", "poster.4", "poster.5", "poster.6"], "name": "A wall for a poster", "counts": "Posters on walls: {} of 6", "heard": "brush", "act": "pastes"} },
         { "goal": "Go back to the Bioskop Utara.", "to": "utara.front", "name": "Bioskop Utara", "within": 6, "holds": [] }
       ],
       "cast": [
@@ -1216,7 +1216,7 @@
     {
       "id": "generator", "sun": [300, -30],
       "steps": [
-        { "goal": "Start the generator behind the house.", "to": "utara.generator", "name": "Generator", "within": 3, "pulls": {"at": "utara.generator 0 0 0.95", "times": 3, "apart": 1.3, "how": "Pull its cord three times: press F.", "counts": "Pulls at the cord: {} of 3", "early": "Not so fast. Let the cord run back first.", "heard": "cord", "then": [{"who": "garland", "lit": 1, "seconds": 2.5}, {"who": "letters.utara", "lit": 1, "seconds": 2}, {"who": "desk", "lit": 1}]} }
+        { "goal": "Start the generator behind the house.", "to": "utara.generator", "name": "Generator", "within": 3, "pulls": {"at": "utara.generator 0 0 0.95", "times": 3, "apart": 2.1, "how": "Pull its cord three times: press F.", "counts": "Pulls at the cord: {} of 3", "early": "Not so fast. Let the cord run back first.", "heard": "cord", "act": "yanks", "faces": "utara.generator", "then": [{"who": "garland", "lit": 1, "seconds": 2.5}, {"who": "letters.utara", "lit": 1, "seconds": 2}, {"who": "desk", "lit": 1}]} }
       ],
       "cast": [
         { "who": "rafael", "stand": "utara.stage -1.5 0 -2.6", "face": "utara.stage -6 0 -3", "holds": ["torch left"], "mood": "still" },

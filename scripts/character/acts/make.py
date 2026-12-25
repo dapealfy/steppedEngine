@@ -16,6 +16,7 @@ import crowd_pier  # noqa: F401
 import crowd_utara  # noqa: F401
 import rafael_acts
 import rafael_chapter  # noqa: F401
+import rafael_gig  # noqa: F401
 import rafael_night  # noqa: F401
 import rafael_utara  # noqa: F401
 import rigs

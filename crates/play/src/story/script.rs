@@ -255,6 +255,8 @@ pub struct Posts {
     /// What one hears when one is put up.
     #[serde(default)]
     pub heard: String,
+    /// The motion with which he does it, so far in front of the wall as that needs it.
+    pub act: Option<String>,
 }
 
 /// Something that he has to pull at several times, such as the cord of a generator. He does it
@@ -277,6 +279,9 @@ pub struct Pulls {
     /// What happens at the last one.
     #[serde(default)]
     pub then: Vec<Deed>,
+    /// The motion of one pull, and what he faces for it: he does it right where `at` is.
+    pub act: Option<String>,
+    pub faces: Option<Place>,
 }
 
 /// How the day goes by, by the clock.

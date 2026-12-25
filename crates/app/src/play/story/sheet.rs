@@ -14,6 +14,9 @@
 //! While the player has him, `STORY_KEYS="W 2, f 3"` presses these keys, and with
 //! `STORY_AT=-880,1717,0` he stands there first and looks that way. Between two scenes that
 //! lasts five seconds, or `STORY_ROAMS`. `STORY_HANDS` presses them in the window: see hands.rs.
+//!
+//! On a computer without a graphics card the surroundings take much longer than a minute:
+//! `STORY_PATIENCE=1800` waits for them for so many seconds.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -49,7 +52,8 @@ const ACROSS: u32 = 4;
 const FRAMES: u32 = 5;
 /// So many seconds before one of them, the renderer gets to know where everything is.
 const BEFORE: f32 = 0.15;
-/// So many seconds the surroundings of a scene may take until they are there.
+/// So many seconds the surroundings of a scene may take until they are there, if nobody says
+/// otherwise.
 const PATIENCE: f32 = 60.0;
 /// Nothing in the prologue takes longer, in seconds.
 const LONGEST: f32 = 900.0;
@@ -65,6 +69,7 @@ pub fn make(gpu: &Gpu, studio: &mut Studio, sheet: &Sheet, file: &Path, size: UV
     let live: Option<u32> = std::env::var("STORY_LIVE").ok().and_then(|it| it.parse().ok()).filter(|it| *it > 0);
     let small = size / live.unwrap_or(1);
     let roams = std::env::var("STORY_ROAMS").ok().and_then(|it| it.parse().ok()).unwrap_or(ROAMS);
+    let patience: f32 = std::env::var("STORY_PATIENCE").ok().and_then(|it| it.parse().ok()).unwrap_or(PATIENCE);
     let mut pressed = match std::env::var("STORY_KEYS") {
         Ok(it) => keys(&it).ok_or("STORY_KEYS are keys and seconds, such as \"W 2, . 1\"")?,
         Err(_) => Vec::new(),
@@ -115,8 +120,8 @@ pub fn make(gpu: &Gpu, studio: &mut Studio, sheet: &Sheet, file: &Path, size: UV
         let Some((shot, time)) = story.moment() else {
             // The surroundings are made in other threads, and the finest of them only once
             // somebody looks at them. In the game that happens in the dark.
-            if asked.get_or_insert_with(Instant::now).elapsed().as_secs_f32() > PATIENCE {
-                return Err(format!("the surroundings were not made in {PATIENCE} s"));
+            if asked.get_or_insert_with(Instant::now).elapsed().as_secs_f32() > patience {
+                return Err(format!("the surroundings were not made in {patience} s"));
             }
             std::thread::sleep(Duration::from_millis(5));
             go_on(gpu, studio, &mut None, true, &Controls::default())?;
