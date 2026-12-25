@@ -59,7 +59,7 @@ Gede bends down below the sill. Rafael's hand closes round the strap: he is abou
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
-| window_9 | Pak Gede | Punya anak saya. Sudah nggak muat. | My son's. He has grown out of it. |
+| window_9 | Pak Gede | Pakai baju begitu, polisi pelabuhan di seberang nggak kasih kamu turun. Ini ketinggalan di kapal. Nggak ada yang cari. | In that, the harbour police over there won't let you off my boat. Somebody left this on board. Nobody ever asked for it. |
 | window_10 | Rafael | Berapa, Pak? | How much? |
 | window_11 | Pak Gede | Kapalnya jam tujuh. Cuci muka dulu. | The boat leaves at seven. Wash your face first. |
 
@@ -122,13 +122,13 @@ He goes on eating. It is the first time in the game that he nearly laughs.
 | table_10 | Rafael | Saya belum punya segitu, Bu. | I don't have that much yet. |
 | table_11 | Ibu Komang | Saya nggak tanya kamu punya apa. Saya tanya kamu mau apa nggak. | I didn't ask what you have. I asked if you want it. |
 | table_12 | Rafael | Mau, Bu. | I want it. |
-| table_13 | Ibu Komang | Itu motor anak saya. Masih jalan, kalau dipukul. Di sini semua orang narik RydeGo. Kamu punya HP, kan? | That's my son's scooter. It still runs, if you hit it. Here everybody drives for RydeGo. You have a phone, don't you? |
+| table_13 | Ibu Komang | Itu motor anak saya. Dia kerja di Canggala, sudah dua tahun nggak pulang. Kamarnya kosong, motornya karatan, dan kamar kosong nggak bayar apa-apa. Di sini semua narik RydeGo. Kamu punya HP, kan? | That's my son's scooter. He works in Canggala and has not come home for two years. His room is empty, his scooter rusts, and an empty room pays nothing. Everybody here drives for RydeGo. You have a phone, don't you? |
 
 She throws him a key and is gone. *From here on:* the room is his, he can sleep there, and that is where the game is saved. The scooter in the yard is his to use.
 
 ### 3. Rides for money (play, 10 to 15 minutes, then a scene at supper)
 
-*Goal:* "Take the scooter in the yard and earn 100K with RydeGo Driver on your phone." The jobs are the side jobs that stay in the game for good; five to seven of them are enough. The day goes by meanwhile, but it does not get dark before he has the money.
+*Goal:* "Take the scooter in the yard and earn 50K with RydeGo Driver on your phone." (It was 100K, which took the user six to ten orders: too many for a first evening.) The jobs are the side jobs that stay in the game for good; five to seven of them are enough. The day goes by meanwhile, but it does not get dark before he has the money.
 
 - **At the first shop** another rider leans on his scooter, while Rafael waits for the food.
 
@@ -214,7 +214,7 @@ He pushes the money below the mattress. **It is not in his purse and he does not
 
 ### 5. Crates on the pier (play, 5 minutes, then a scene)
 
-A message from Ibu Komang in the morning: "Gede says they need people on the pier. Breakfast first." *Goal:* "Ask for Rusli on the pier."
+A message from Ibu Komang in the morning: "Rent is due on Wednesday. Rusli on the pier pays by the crate, and he takes anybody with two arms. Breakfast first." *Goal:* "Ask for Rusli on the pier."
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
@@ -250,7 +250,7 @@ He presses a key. Thin music comes out of it, a big sound from a small box: a cr
 | lex_9 | Rafael | Rafael. |  |
 | lex_10 | Lex | Just Rafael? |  |
 | lex_11 | Rafael | Just Rafael. |  |
-| lex_12 | Lex | Well, Just Rafael. If you ever find a room with a roof, I've got the noise. |  |
+| lex_12 | Lex | Well, Just Rafael. I've got the noise. All I need is a roof, and somebody who doesn't drop things. |  |
 
 He leaves the cassette player running and looks at the sea. We stay on Rafael, who looks at the view now.
 
@@ -258,7 +258,7 @@ He leaves the cassette player running and looks at the sea. We stay on Rafael, w
 
 ### 6. The old DJ (errand, then a scene)
 
-A message from a number he does not know: "Two iced coffees, Bioskop Utara. One is for you. L." *Goals:* "Fetch two iced coffees at Warung Komang.", then "Bring the coffees to the Bioskop Utara."
+A message from a number he does not know: "Rusli gave me your number. I found a room with a roof, and I need somebody who carries and does not drop. Bring two iced coffees to the Bioskop Utara. One is for you. L." *Goals:* "Fetch two iced coffees at Warung Komang.", then "Bring the coffees to the Bioskop Utara."
 
 - **The hall.** Dust, a shaft of sun through a hole in the roof, birds. Rows of folded seats. Lex stands on the stage and claps his hands once.
 
@@ -279,7 +279,7 @@ Rafael walks down the aisle and counts the seats that are whole. We walk backwar
 | utara_8 | Rafael | Where else? |  |
 | utara_9 | Lex | The owner wants five hundred thousand for one night. I've got two hundred and fifty, and a broken heart. |  |
 | utara_10 | Rafael | And me? |  |
-| utara_11 | Lex | You carry things. |  |
+| utara_11 | Lex | I have a bad back and no friends under fifty. You carry, you count, and you bring the other two hundred and fifty. |  |
 | utara_12 | Rafael | Half. |  |
 | utara_13 | Lex | Half of what? |  |
 | utara_14 | Rafael | Of everything. |  |
@@ -323,7 +323,7 @@ He has not got it. He puts his hand in his pocket and lays Bobby's watch on the 
 | gadai_11 | Rafael | Very good. |  |
 | gadai_12 | Pak Darma | Isn't he looking for it? |  |
 | gadai_13 | Rafael | He is in no hurry any more. |  |
-| gadai_14 | Pak Darma | Bring them back tomorrow afternoon. If not, the watch is mine. |  |
+| gadai_14 | Pak Darma | Take my pickup, they are on it. Bring it all back tomorrow afternoon. If not, the watch is mine. |  |
 
 The bell over the door rings behind him. Darma turns the watch over once more, and picks up the telephone.
 
@@ -331,11 +331,11 @@ The bell over the door rings behind him. Darma turns the watch over once more, a
 | --- | --- | --- | --- |
 | gadai_15 | Pak Darma | Hello, Ibu. The watch that you are looking for... Yes. The one with the words on it. |  |
 
-*Goal:* "Drive the loudspeakers to the Bioskop Utara, and gently." Hard knocks cost him 50K each.
+*Goal:* "Drive Pak Darma's pickup with the loudspeakers to the Bioskop Utara, and gently." Pak Darma lends his pickup with both loudspeakers on its bed. Hard knocks cost him 50K each.
 
 ### 8. The old cinema (play, 10 minutes)
 
-- *Goal:* "Carry the loudspeakers onto the stage." Two of them, as with the crates.
+- *Goal:* "Carry the loudspeakers from the pickup onto the stage, one after the other." Two of them, as with the crates.
 - **Lex paints a poster** on the floor of the foyer.
 
 | | Who | What is said | Subtitle |
@@ -346,7 +346,7 @@ The bell over the door rings behind him. Darma turns the watch over once more, a
 | poster_4 | Rafael | No. No tomorrow. |  |
 
   The poster says: MALAM INI · BIOSKOP UTARA · DJ LEX · 10K. *(malam ini: tonight)*
-- *Goal:* "Put up six posters in the town." Six walls, all on the map; he sticks each one up with a brush.
+- *Goal:* "Put up six posters in the town." Six walls, all on the map; he sticks each one up with a brush. Where one belongs is outlined on its wall once he is within 45 m, and the goal says how far the nearest wall is.
 - **Ibu Komang** arrives with a pot as big as herself.
 
 | | Who | What is said | Subtitle |
@@ -384,7 +384,18 @@ Rafael looks at the door. Then he takes out his phone.
 | night_8 | Lex | That wasn't me! |  |
 | night_9 | Rafael | Wait! One minute! |  |
 
-  *Goal:* "Start the generator behind the house." He has a torch in his left hand. Three pulls at the cord, and each one has to be long enough. At the third it runs: the lamps come on one after the other, the bass comes back all at once, and four seconds of echo answer it.
+  *Goal:* "Find out why the lights went out. The fuse box is to the right of the stage." He has a torch in his left hand. Beside the fuse box stands Ibu Komang, and below it her rice cooker, plugged in, with its red lamp on.
+
+| | Who | What is said | Subtitle |
+| --- | --- | --- | --- |
+| rice_1 | Rafael | Ibu. Is that your rice cooker? |  |
+| rice_2 | Ibu Komang | People who dance get hungry. Hungry people want rice. |  |
+| rice_3 | Rafael | It took the whole house down. |  |
+| rice_4 | Ibu Komang | Then your house is weak. My rice is fine. |  |
+| rice_5 | Rafael | Cook outside. On the fire. Please. |  |
+| rice_6 | Ibu Komang | Thirty thousand a plate now. For the trouble. |  |
+
+  He pulls the plug and pushes the lever up: the lamps come on one after the other, and the bass comes back all at once. (There was a generator here, with three pulls at its cord. The user found it awkward and not funny, so it is gone.)
 - **Nadia.** At the edge of the crowd somebody films with a light on her phone.
 
 | | Who | What is said | Subtitle |

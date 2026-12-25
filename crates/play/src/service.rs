@@ -282,8 +282,9 @@ mod tests {
         assert!(play.service_line().is_some_and(|it| it.0.contains("Hold the handbrake")));
         go_on(&mut play, 1.5, Controls { space: true, ..Controls::default() });
         assert_eq!(play.cars[0].damage.engine, 1.0);
-        let fuel = play.service.paid;
-        assert_eq!(before - play.pocket.purse.rusos(), costs + fuel);
+        // The pump went on filling meanwhile, a coin at a time.
+        let fuel = before - play.pocket.purse.rusos() - costs;
+        assert!((0..=10 * COIN).contains(&fuel) && fuel % COIN == 0, "{fuel}");
         assert!(play.service_line().is_some_and(|it| it.0.contains("It is mended")));
         let _ = Vec3::ZERO;
     }

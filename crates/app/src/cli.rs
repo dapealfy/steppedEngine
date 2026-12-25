@@ -41,7 +41,7 @@ Terrain Studio
                                       rental, bike, car, door, field, after, road, call, north, harbour,
                                       window, hungry, komang, earn, supper, dark, sink, shelf, pier, rusli, crates,
                                       paid, lex, coffee, utara, half, rent, speakers, gadai, gently, stage, poster,
-                                      walls, pot, nine, generator, nadia, dawn, yosep or roam
+                                      walls, pot, nine, fuse, rice, nadia, dawn, yosep or roam
   terrain-studio --screenshot FILE --story PART   small pictures of a scene side by side, each WIDTHxHEIGHT (640x400)
       --every SECONDS                 between two of them, 1.5 if not given
       --during FROM,UNTIL             only from so many seconds after its beginning until then

@@ -158,12 +158,12 @@ The parts, in their order after `lex` (`terrain-studio --story NAME` begins at o
 | `utara` | Scene, lines `utara_1` to `15` (recorded): the clap, the hole in the roof, the seats, half of everything, a handshake |
 | `half`, `rent` | Bring 250K to Lex (over at once for whoever has it); scene with `utara_16`, `17`, he pays 250K |
 | `speakers`, `gadai` | Go to the pawnshop; scene with `gadai_1` to `15`: the gold under glass, Bobby's watch, the telephone |
-| `gently` | Drive the loudspeakers to the cinema on the scooter; every hard knock costs 50K |
-| `stage` | Carry both loudspeakers onto the stage, as the crates |
+| `gently` | Drive Pak Darma's pickup with the loudspeakers to the cinema; every hard knock costs 50K |
+| `stage` | Carry both loudspeakers from the pickup onto the stage, as the crates |
 | `poster`, `walls` | Scene with `poster_1` to `4`; put up six posters on six walls in any order, all on the map, and come back |
 | `pot` | Scene with `poster_5` to `7`: Ibu Komang and her pot; the strings of lamps come on |
 | `nine` | Scene with `night_1` to `9`: three guests, the call to Kadek, a headlight, the hall full, the lights go out |
-| `generator` | With a torch through the back door: three pulls at the cord (F), with a moment between them |
+| `fuse`, `rice` | With a torch to the fuse box beside the stage; scene with `rice_1` to `6`: Ibu Komang's rice cooker took the house down |
 | `nadia`, `dawn` | Scenes with `nadia_1` to `7` and `dawn_1` to `7`; he gets 1,175K |
 | `yosep` | Scene with `yosep_1` to `6`, then black with `last_1`, `2`, the gong, and "End of Chapter 1" |
 | `roam` | He wakes in his room, and Macanraja is his |
@@ -181,6 +181,29 @@ The parts, in their order after `lex` (`terrain-studio --story NAME` begins at o
 5. **The six walls** (`poster.1` to `poster.6` in marks.json) are places on the pavement in front of four shophouses, a villa, a house and a cottage. The poster hangs on whatever stands firm within 9 m ahead, found when he gets there. Nobody has seen where that is at each of them: if one hangs oddly, move its mark.
 6. **Money:** he needs 250K for the hall and has about 120K after the crates, so he has to drive for RydeGo before `rent`. The riders' 5K a head are not counted anywhere: his half is a fixed 1,175K.
 7. The riders do not ride into the yard: one headlight comes along the street, and then the hall is full.
+
+## What the user said after playing chapter 1, and what was made of it (25 December, evening)
+
+The user played all of chapter 1 and found that it made no sense in places. This is on the branch `claude/chapter-1-sense-and-garage`, with a pull request against `main`.
+
+| What the user said | What is there now |
+| --- | --- |
+| The man at the boat gives him a shirt out of nowhere | Somebody left it on the boat, and in a bloody one the harbour police would not let him off (`window_9`) |
+| Ibu Komang is kind without a reason; why does she have a scooter? | Her son works in Canggala and has not come home for two years: his room is empty, his scooter rusts, and an empty room pays nothing (`table_13`) |
+| The first 100K take too long | The first evening needs 50K from RydeGo; the room still costs 100K, which he has with what is left of the prologue |
+| Why would the pier trust him? | Ibu Komang writes that Rusli takes anybody with two arms, and that rent is due |
+| Who is Lex, and why half? | Lex writes that Rusli gave him the number and that he needs somebody who carries. In the hall: he has a bad back, no friends under fifty, and needs the other 250K (`lex_12`, `utara_11`) |
+| The walls for the posters are hard to find | A pale outline shows where each belongs once he is within 45 m, and the goal says how far the nearest wall is |
+| Two loudspeakers at once at the pawnshop, one by one in the cinema | Pak Darma lends his pickup with both on its bed (`gadai_14`); he carries them in one after the other |
+| The generator is awkward and not funny | It is gone. The lights go out because Ibu Komang has plugged in her rice cooker (`rice_1` to `6`) |
+| Nothing on Pamer about the night | Two posts appear once the night is over (`NIGHT` in `pamer/archive.rs`). Their pictures are from the game but small and without people: take them again on the Mac |
+| Fuel, gas stations that work, repairs there | What he drives burns fuel; a pump fills the tank while he stands there and can pay; holding the handbrake there has the car mended ([service.rs](crates/play/src/service.rs)) |
+| Own vehicles, at most three cars and one bike, a Bengkel app | Bengkel on the phone sells used ones, brings, mends, fills and buys back; they stand where he left them ([owned.rs](crates/play/src/owned.rs), [bengkel.rs](crates/app/src/play/phone/bengkel.rs)) |
+| A clothing store | **Not made.** Rafael has two outfits in the library, and nothing can dye them. It needs either new outfits as models (ask the user, and say what Meshy costs) or a colour for his clothes in `people.wgsl` |
+
+**Lines that changed and have to be spoken again on the Mac:** `window_9`, `table_13`, `lex_12`, `utara_11`. New and unspoken: `rice_1` to `6`, and all of missions 7 to 9.
+
+**Not seen at all:** the Bengkel pages on the phone (they compile, and tests press through them), the line about fuel at the lower edge of the screen, the pickup with the loudspeakers on it (the library in the cloud has no Suryaka Semut, so those two tests end early there), the outlines of the posters, the scene `rice`.
 
 ## Open after the morning of 25 December
 
