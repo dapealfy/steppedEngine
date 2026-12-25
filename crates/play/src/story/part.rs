@@ -60,8 +60,9 @@ pub enum Part {
     Walls,
     Pot,
     Nine,
-    /// The lights have gone out, and the player starts the generator.
-    Generator,
+    /// The lights have gone out, and the player finds out why.
+    Fuse,
+    Rice,
     Nadia,
     Dawn,
     /// The first chapter ends here.
@@ -72,7 +73,7 @@ pub enum Part {
 
 /// Every one of them with its name in the script, what it is called where one can choose it, and
 /// what comes when a scene is over, or when the player has done what there was to do.
-const ALL: [(Part, &str, &str, Part); 43] = {
+const ALL: [(Part, &str, &str, Part); 44] = {
     use Part::*;
     [
         (Gold, "gold", "Gold", Arrivals),
@@ -112,8 +113,9 @@ const ALL: [(Part, &str, &str, Part); 43] = {
         (Poster, "poster", "Tonight", Walls),
         (Walls, "walls", "Six walls", Pot),
         (Pot, "pot", "A hungry man", Nine),
-        (Nine, "nine", "Three guests", Generator),
-        (Generator, "generator", "One minute", Nadia),
+        (Nine, "nine", "Three guests", Fuse),
+        (Fuse, "fuse", "One minute", Rice),
+        (Rice, "rice", "Hungry people", Nadia),
         (Nadia, "nadia", "You're live", Dawn),
         (Dawn, "dawn", "Half", Yosep),
         (Yosep, "yosep", "Tomorrow", Free),

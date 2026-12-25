@@ -250,8 +250,10 @@ pub struct Posts {
     /// by this name.
     pub walls: Vec<Place>,
     pub name: String,
-    /// The line for it: a `{}` stands for how many hang.
+    /// The line for it: a `{}` stands for how many hang. The other one comes after it as long as
+    /// some are left: there the `{}` stands for the metres to the closest of them.
     pub counts: String,
+    pub near: Option<String>,
     /// What one hears when one is put up.
     #[serde(default)]
     pub heard: String,

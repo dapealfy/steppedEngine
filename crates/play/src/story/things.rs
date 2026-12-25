@@ -9,7 +9,7 @@ use studio_core::Lamp;
 use studio_town::mesh::{Kit, Paint, look};
 use studio_town::{
     Detail, HANDLE, Mesh, Prop, bright_word, brush, bucket, certificate, coffees, desk, form, garland, litter, loudspeaker, name_card, name_tag, notebook, pad, poster,
-    ticket, watch,
+    poster_outline, ticket, watch,
 };
 
 use super::belongings::{bill, bills, bundles, glass, hoard, key, large, note, notes, plate, shirt, small, spoon, wad};
@@ -253,8 +253,9 @@ pub fn model(name: &str, share: f32) -> Option<Model> {
         // What the first night in the old cinema needs. `poster.flat` lies on the floor, a
         // `speaker` hangs from a hand by its handle, the lamps of the `desk` and of the `garland`
         // are on as far as they are lit, and `litter` are the cups of a night, all over a floor.
+        // `poster.ghost.3` is only where the third one belongs.
         "poster" => {
-            mesh = poster();
+            mesh = if is("ghost") { poster_outline() } else { poster() };
             Hold::Palm
         }
         "speaker" => {

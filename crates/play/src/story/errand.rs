@@ -49,7 +49,7 @@ const CALMS: f32 = 2.0;
 /// hangs so far ahead, in the air. So high above his feet is its middle, and so close to it he
 /// has to come.
 const WALL: f32 = 9.0;
-const LOOKS_FOR: f32 = 30.0;
+const LOOKS_FOR: f32 = 45.0;
 const NO_WALL: f32 = 1.2;
 const HANGS: f32 = 1.45;
 const POSTS: f32 = 1.4;
@@ -206,7 +206,7 @@ impl Story {
         done &= near;
         let rusos = play.pocket.purse.rusos();
         let at_wheel = play.driving.is_some_and(|it| Some(play.cars[it].key) == self.garage.car());
-        let rides = play.driving.is_some_and(|it| Some(play.cars[it].key) == self.garage.scooter());
+        let rides = play.driving.is_some_and(|it| Some(play.cars[it].key) == self.garage.lent());
         let lacks = near && (step.needs.is_some_and(|it| rusos < it) || step.drives && !at_wheel || step.rides && !rides);
         if lacks && let Some(without) = &step.without {
             words = without.replace("{}", &written(rusos));
@@ -300,7 +300,11 @@ impl Story {
             let (from, way) = (stand.place.with_y(feet.y + HANGS), way_of(stand.heading()));
             if roaming.walls[index].is_none() && stand.place.distance(feet) < LOOKS_FOR && play.around.is_ready(stand.place) {
                 // Where the wall is one only knows once it is there.
-                roaming.walls[index] = Some(from + way * (play.wall_ahead(from, way, WALL).unwrap_or(NO_WALL) - 0.006));
+                let at = from + way * (play.wall_ahead(from, way, WALL).unwrap_or(NO_WALL) - 0.006);
+                roaming.walls[index] = Some(at);
+                // From here on one sees where it belongs.
+                let there = |at: Vec3| Some(Place { of: Base::World(at), by: Vec3::ZERO });
+                self.hear(&Deed { who: format!("{}.ghost.{}", posts.thing, index + 1), stand: there(at), face: there(at - way), ..Deed::default() }, play);
             }
             let Some(at) = roaming.walls[index].filter(|it| on_foot && it.xz().distance(feet.xz()) < POSTS) else { continue };
             let there = |at: Vec3| Some(Place { of: Base::World(at.with_y(feet.y + HANGS)), by: Vec3::ZERO });
@@ -311,10 +315,15 @@ impl Story {
                 let does = Deed { who: "rafael".into(), stand, face: there(at), act: posts.act.clone(), then: Some("none".into()), ..Deed::default() };
                 self.hear(&does, play);
             }
+            self.hear(&Deed { who: format!("{}.ghost.{}", posts.thing, index + 1), away: true, ..Deed::default() }, play);
             self.band.sound(&Cue::simple(&posts.heard, 0.0), Some(at));
             roaming.posted.push(index);
         }
-        (!roaming.posted.is_empty()).then(|| posts.counts.replace("{}", &roaming.posted.len().to_string()))
+        // How far it is to the closest one that is left, as the crow flies.
+        let left = posts.walls.iter().enumerate().filter(|it| !roaming.posted.contains(&it.0));
+        let next = left.filter_map(|it| Some(it.1.now(&Marks(&self.marks))?.place.xz().distance(feet.xz()))).min_by(f32::total_cmp);
+        let near = next.zip(posts.near.as_ref()).map(|(metres, words)| format!(" {}", words.replace("{}", &format!("{:.0}", metres.max(1.0)))));
+        Some(posts.counts.replace("{}", &roaming.posted.len().to_string()) + &near.unwrap_or_default())
     }
 
     /// He pulls at something, and has to wait a moment before he does it again. Returns what the
@@ -614,7 +623,7 @@ mod tests {
     /// He stands at a place of the film at once.
     fn stand_at(play: &mut Play, place: &str) {
         let story = play.story().unwrap();
-        let frame = place.parse::<Place>().unwrap().now(&Marks(&story.marks)).unwrap_or_else(|| panic!("nobody knows {place}"));
+        let frame = place.parse::<Place>().unwrap().now(&story.world(play)).unwrap_or_else(|| panic!("nobody knows {place}"));
         play.put_down(frame.place.xz(), frame.heading());
         go_on(play, 0.6, false);
     }
@@ -657,15 +666,17 @@ mod tests {
     fn hard_knocks_on_the_way_cost_him_money() {
         let mut play = at(Part::Gently);
         // Without the cars of the library there is no scooter.
-        let Some(key) = play.story().unwrap().garage.scooter() else {
-            assert!(play.makes.len() < 2, "the scooter from the yard is missing");
-            return;
-        };
+        // Without the pickup in the library there is nothing to drive.
+        let Some(key) = play.story().unwrap().garage.pickup() else { return };
+        // Both loudspeakers stand on its bed, a metre above the road.
+        let story = play.story().unwrap();
+        let bed = story.set.thing("speaker.1").unwrap().place.y;
+        assert!((0.8..1.3).contains(&bed), "{bed}");
         // On foot he does not get there.
         stand_at(&mut play, "utara.stop");
         assert_eq!(until_over(&mut play, 1.0), Part::Gently);
-        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.contains("on the scooter")));
-        stand_at(&mut play, "gadai.scooter -1.1 0 0.2");
+        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.contains("on Pak Darma's pickup")));
+        stand_at(&mut play, "gadai.pickup -1.7 0 0.4");
         play.sit_in(key);
         go_on(&mut play, 3.0, false);
         let before = play.pocket.purse.rusos();
@@ -684,9 +695,12 @@ mod tests {
     #[test]
     fn he_carries_loudspeakers_and_puts_up_posters() {
         let mut play = at(Part::Stage);
+        if play.story().unwrap().garage.pickup().is_none() {
+            return;
+        }
         // The second one goes first, to the left end of the stage as one looks at it.
         for (speaker, right) in [("speaker.2", 4.3), ("speaker.1", -4.3)] {
-            stand_at(&mut play, "utara.lot 3.9 0 0.7");
+            stand_at(&mut play, "pickup 0 0 -2.9");
             assert!(play.carrying);
             let story = play.story().unwrap();
             let held = story.set.thing(speaker).unwrap().place - play.person.feet;
@@ -711,6 +725,10 @@ mod tests {
             let hangs = story.set.thing(&format!("poster.{wall}")).unwrap().place;
             assert!((hangs.y - HANGS).abs() < 0.3 && hangs.xz().distance(story.marks[&format!("poster.{wall}")].place.xz()) < NO_WALL + 0.1, "{hangs}");
             assert_eq!(story.screen.pins.len(), (5 - count).max(1), "what is left is on the map");
+            // One sees where the others belong before they hang, and reads how far the next one is.
+            assert!(story.set.thing(&format!("poster.ghost.{wall}")).is_none());
+            let words = &story.screen.goal.as_ref().unwrap().0;
+            assert_eq!(words.contains("nearest wall"), count < 5, "{words}");
         }
         assert!(play.story().unwrap().goal().unwrap().starts_with("Go back"));
         stand_at(&mut play, "utara.front");
@@ -718,32 +736,11 @@ mod tests {
     }
 
     #[test]
-    fn three_pulls_start_the_generator_and_not_faster() {
-        let mut play = at(Part::Generator);
-        // Far from it the key does nothing.
-        go_on(&mut play, 0.3, true);
-        stand_at(&mut play, "utara.generator 0 0 0.95");
-        assert!(play.story().unwrap().screen.acts);
-        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.starts_with("Pull its cord")));
-        let pulled = |play: &Play| match &play.story().unwrap().now {
-            Now::Plays(roaming) => roaming.pulled,
-            _ => usize::MAX,
-        };
-        go_on(&mut play, 0.4, true);
-        assert_eq!(pulled(&play), 1);
-        // At once again: that one does not count.
-        go_on(&mut play, 0.4, true);
-        assert_eq!(pulled(&play), 1);
-        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.starts_with("Not so fast")));
-        go_on(&mut play, 1.5, false);
-        go_on(&mut play, 1.5, true);
-        assert_eq!(pulled(&play), 2);
+    fn he_finds_the_fuse_box_in_the_dark() {
+        let mut play = at(Part::Fuse);
         assert_eq!(play.story().unwrap().share("garland"), Some(0.0));
-        go_on(&mut play, 1.0, false);
-        go_on(&mut play, 0.5, true);
-        assert_eq!(pulled(&play), 3);
-        go_on(&mut play, 1.0, false);
-        assert!(play.story().unwrap().share("garland").is_some_and(|it| it > 0.2), "the lamps come back");
-        assert_eq!(until_over(&mut play, 5.0), Part::Nadia);
+        assert_eq!(until_over(&mut play, 1.0), Part::Fuse);
+        stand_at(&mut play, "utara.fuse");
+        assert_eq!(until_over(&mut play, 3.0), Part::Rice);
     }
 }

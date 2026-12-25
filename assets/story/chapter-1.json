@@ -911,6 +911,81 @@
       ]
     },
     {
+      "id": "rice", "about": "It was a rice cooker.", "sun": [300, -30], "quiet": true,
+      "cast": [
+        { "who": "door.utara", "stand": "utara.lot", "open": 1 },
+        { "who": "garland", "stand": "utara.lot", "lit": 0 },
+        { "who": "letters.utara", "stand": "utara.lot", "lit": 0 },
+        { "who": "desk", "stand": "utara.stage 0 0 -2.1", "lit": 0 },
+        { "who": "speaker.1", "stand": "utara.stage 4.3 0 0.3" },
+        { "who": "speaker.2", "stand": "utara.stage -4.3 0 0.3" },
+        { "who": "ricecooker", "stand": "utara.lot 8.95 0.15 36.3" },
+        { "who": "glow.ember", "stand": "utara.lot 8.95 0.42 36.3", "lit": 1 },
+        { "who": "komang", "stand": "utara.lot 8.5 0.15 37.0", "face": "utara.lot 8.45 0.15 35.5", "act": "crossed", "mood": "strict" },
+        { "who": "lex", "stand": "utara.stage 0 0 -2.75", "face": "utara.stage 0 0 6", "floor": true, "act": "none", "mood": "worry" },
+        { "who": "rafael", "stand": "utara.lot 8.45 0.15 35.5", "face": "utara.lot 8.5 0.15 37.0", "act": "none", "holds": ["torch left"], "gaze": "utara.lot 8.95 0.15 36.3", "mood": "still" },
+        { "who": "glow.torch", "with": "rafael -0.22 1.0 0.32", "face": "rafael -0.2 0.3 9", "lit": 1 }
+      ],
+      "extras": [
+        { "at": "utara.lot 5.84 0.15 30.81", "face": "utara.lot 2.34 0.15 36", "does": ["around"], "luck": 80, "until": 5 },
+        { "at": "utara.lot -5.23 0.15 21.95", "face": "utara.lot -2.09 0.15 36", "does": ["phone"], "luck": 81, "until": 5 },
+        { "at": "utara.lot -2.46 0.15 25.65", "face": "utara.lot -0.98 0.15 36", "does": ["around"], "luck": 82, "until": 5 },
+        { "at": "utara.lot 1.04 0.15 18.89", "face": "utara.lot 0.42 0.15 36", "does": ["watch", "around"], "luck": 83, "until": 5 },
+        { "at": "utara.lot 1.77 0.15 28.64", "face": "utara.lot 0.71 0.15 36", "does": ["listen"], "luck": 84, "until": 5 },
+        { "at": "utara.lot 0.57 0.15 23.22", "face": "utara.lot 0.23 0.15 36", "does": ["listen"], "luck": 85, "until": 5 },
+        { "at": "utara.lot 5.14 0.15 29.65", "face": "utara.lot 2.06 0.15 36", "does": ["listen"], "luck": 86, "until": 5 },
+        { "at": "utara.lot -0.45 0.15 21.31", "face": "utara.lot -0.18 0.15 36", "does": ["watch", "around"], "luck": 87, "until": 5 },
+        { "at": "utara.lot -0.98 0.15 29.85", "face": "utara.lot -0.39 0.15 36", "does": ["phone"], "luck": 88, "until": 5 },
+        { "at": "utara.lot 0.77 0.15 20.07", "face": "utara.lot 0.31 0.15 36", "does": ["around"], "luck": 89, "until": 5 },
+        { "at": "utara.lot -4.14 0.15 19.12", "face": "utara.lot -1.66 0.15 36", "does": ["listen"], "luck": 90, "until": 5 },
+        { "at": "utara.lot 6.38 0.15 26.68", "face": "utara.lot 2.55 0.15 36", "does": ["phone"], "luck": 91, "until": 5 },
+        { "at": "utara.lot 6.34 0.15 23.23", "face": "utara.lot 2.54 0.15 36", "does": ["watch", "around"], "luck": 92, "until": 5 },
+        { "at": "utara.lot 3.0 0.15 30.19", "face": "utara.lot 1.2 0.15 36", "does": ["listen"], "luck": 93, "until": 5 },
+        { "at": "utara.lot 3.71 0.15 21.84", "face": "utara.lot 1.48 0.15 36", "does": ["watch", "around"], "luck": 94, "until": 5 },
+        { "at": "utara.lot -4.34 0.15 27.89", "face": "utara.lot -1.74 0.15 36", "does": ["watch", "around"], "luck": 95, "until": 5 },
+        { "at": "utara.lot 1.98 0.15 20.27", "face": "utara.lot 0.79 0.15 36", "does": ["listen"], "luck": 96, "until": 5 },
+        { "at": "utara.lot 5.44 0.15 24.06", "face": "utara.lot 2.18 0.15 36", "does": ["listen"], "luck": 97, "until": 5 },
+        { "at": "utara.lot 2.07 0.15 23.37", "face": "utara.lot 0.83 0.15 36", "does": ["watch", "around"], "luck": 98, "until": 5 },
+        { "at": "utara.lot -1.91 0.15 27.46", "face": "utara.lot -0.76 0.15 36", "does": ["watch", "around"], "luck": 99, "until": 5 },
+        { "at": "utara.lot -4.27 0.15 30.21", "face": "utara.lot -1.71 0.15 36", "does": ["listen"], "luck": 100, "until": 5 },
+        { "at": "utara.lot -2.52 0.15 28.57", "face": "utara.lot -1.01 0.15 36", "does": ["watch", "around"], "luck": 101, "until": 5 },
+        { "at": "utara.lot 5.84 0.15 30.81", "face": "utara.lot 2.34 0.15 36", "does": ["dance"], "luck": 80, "from": 5 },
+        { "at": "utara.lot -5.23 0.15 21.95", "face": "utara.lot -2.09 0.15 36", "does": ["dance"], "luck": 81, "from": 5 },
+        { "at": "utara.lot -2.46 0.15 25.65", "face": "utara.lot -0.98 0.15 36", "does": ["dance"], "luck": 82, "from": 5 },
+        { "at": "utara.lot 1.04 0.15 18.89", "face": "utara.lot 0.42 0.15 36", "does": ["dance"], "luck": 83, "from": 5 },
+        { "at": "utara.lot 1.77 0.15 28.64", "face": "utara.lot 0.71 0.15 36", "does": ["dance"], "luck": 84, "from": 5 },
+        { "at": "utara.lot 0.57 0.15 23.22", "face": "utara.lot 0.23 0.15 36", "does": ["dance"], "luck": 85, "from": 5 },
+        { "at": "utara.lot 5.14 0.15 29.65", "face": "utara.lot 2.06 0.15 36", "does": ["dance"], "luck": 86, "from": 5 },
+        { "at": "utara.lot -0.45 0.15 21.31", "face": "utara.lot -0.18 0.15 36", "does": ["dance"], "luck": 87, "from": 5 },
+        { "at": "utara.lot -0.98 0.15 29.85", "face": "utara.lot -0.39 0.15 36", "does": ["dance"], "luck": 88, "from": 5 },
+        { "at": "utara.lot 0.77 0.15 20.07", "face": "utara.lot 0.31 0.15 36", "does": ["dance"], "luck": 89, "from": 5 },
+        { "at": "utara.lot -4.14 0.15 19.12", "face": "utara.lot -1.66 0.15 36", "does": ["dance"], "luck": 90, "from": 5 },
+        { "at": "utara.lot 6.38 0.15 26.68", "face": "utara.lot 2.55 0.15 36", "does": ["dance"], "luck": 91, "from": 5 },
+        { "at": "utara.lot 6.34 0.15 23.23", "face": "utara.lot 2.54 0.15 36", "does": ["dance"], "luck": 92, "from": 5 },
+        { "at": "utara.lot 3.0 0.15 30.19", "face": "utara.lot 1.2 0.15 36", "does": ["dance"], "luck": 93, "from": 5 },
+        { "at": "utara.lot 3.71 0.15 21.84", "face": "utara.lot 1.48 0.15 36", "does": ["dance"], "luck": 94, "from": 5 },
+        { "at": "utara.lot -4.34 0.15 27.89", "face": "utara.lot -1.74 0.15 36", "does": ["dance"], "luck": 95, "from": 5 },
+        { "at": "utara.lot 1.98 0.15 20.27", "face": "utara.lot 0.79 0.15 36", "does": ["dance"], "luck": 96, "from": 5 },
+        { "at": "utara.lot 5.44 0.15 24.06", "face": "utara.lot 2.18 0.15 36", "does": ["dance"], "luck": 97, "from": 5 },
+        { "at": "utara.lot 2.07 0.15 23.37", "face": "utara.lot 0.83 0.15 36", "does": ["dance"], "luck": 98, "from": 5 },
+        { "at": "utara.lot -1.91 0.15 27.46", "face": "utara.lot -0.76 0.15 36", "does": ["dance"], "luck": 99, "from": 5 },
+        { "at": "utara.lot -4.27 0.15 30.21", "face": "utara.lot -1.71 0.15 36", "does": ["dance"], "luck": 100, "from": 5 },
+        { "at": "utara.lot -2.52 0.15 28.57", "face": "utara.lot -1.01 0.15 36", "does": ["dance"], "luck": 101, "from": 5 },
+        { "at": "utara.lot -2.41 0.15 19.64", "face": "utara.lot -0.96 0.15 36", "does": ["dance"], "luck": 102, "from": 5 },
+        { "at": "utara.lot -5.44 0.15 28.89", "face": "utara.lot -2.18 0.15 36", "does": ["dance"], "luck": 103, "from": 5 },
+        { "at": "utara.lot 5.22 0.15 19.39", "face": "utara.lot 2.09 0.15 36", "does": ["dance"], "luck": 104, "from": 5 },
+        { "at": "utara.lot -5.65 0.15 26.36", "face": "utara.lot -2.26 0.15 36", "does": ["dance"], "luck": 105, "from": 5 }
+      ],
+      "shots": [
+        { "about": "In the light of his torch: a rice cooker, plugged in below the fuse box, with its red lamp on.", "seconds": 4.5, "join": {"black": 0.4}, "eye": "utara.lot 7.7 1.25 35.1", "eye_to": "utara.lot 7.8 1.15 35.3", "look": "utara.lot 8.95 0.3 36.3", "lens": 40, "blur": 0.6, "hush": -14, "say": [{"line": "rice_1", "after": 1.6}], "rest": 0.4 },
+        { "about": "She has her reasons.", "seconds": 3.4, "eye": "rafael.head 0.42 0.06 -0.75", "look": "komang.head", "lens": 45, "blur": 0.9, "stops": 0.5, "does": [{"who": "rafael", "gaze": "komang.head"}, {"who": "komang", "gaze": "rafael.head"}], "say": [{"line": "rice_2", "after": 0.5}], "rest": 0.4 },
+        { "about": "The whole house.", "seconds": 2.6, "eye": "komang.head -0.42 0.06 -0.75", "look": "rafael.head", "lens": 50, "blur": 0.9, "stops": 0.5, "say": [{"line": "rice_3", "after": 0.5}], "rest": 0.4 },
+        { "about": "Her rice is fine.", "seconds": 3, "eye": "rafael.head 0.42 0.06 -0.75", "look": "komang.head", "lens": 55, "blur": 1, "stops": 0.5, "does": [{"who": "komang", "mood": "dry"}], "say": [{"line": "rice_4", "after": 0.5}], "rest": 0.7 },
+        { "about": "He pulls the plug.", "seconds": 3.2, "eye": "komang.head -0.42 0.06 -0.75", "look": "rafael.head", "lens": 50, "blur": 0.9, "stops": 0.5, "does": [{"who": "rafael", "mood": "tired"}, {"who": "glow.ember", "at": 1.2, "lit": 0}], "say": [{"line": "rice_5", "after": 0.6}], "rest": 0.5 },
+        { "about": "The lever goes up. The lamps come on one after the other, and the bass comes back all at once.", "seconds": 7, "out": 0.7, "eye": "utara.lot -5.0 2.75 34.8", "eye_to": "utara.lot -4.4 2.75 34.2", "look": "utara.lot 1.0 1.2 22", "lens": 24, "blur": 0.2, "does": [{"who": "garland", "at": 0.8, "lit": 1, "seconds": 2.2}, {"who": "letters.utara", "at": 1.2, "lit": 1, "seconds": 2}, {"who": "desk", "at": 0.8, "lit": 1}, {"who": "glow.torch", "at": 1.5, "lit": 0}], "sounds": [{"play": "lamps", "at": 0.8, "level": -2}], "music": {"play": "bigroom", "at": 1.6, "level": 1, "fade": 0.1}, "say": [{"line": "rice_6", "after": 3.6}], "rest": 1.2 }
+      ]
+    },
+    {
       "id": "nadia", "about": "The lamps come back, the bass comes back, and somebody films him who must not be seen.", "sun": [300, -30], "quiet": true,
       "cast": [
         { "who": "door.utara", "stand": "utara.lot", "open": 1 },
@@ -949,7 +1024,7 @@
         { "at": "utara.lot -5.65 0.15 26.36", "face": "utara.lot -2.26 0.15 36", "does": ["dance"], "luck": 105 }
       ],
       "shots": [
-        { "about": "The lamps come on, the bass comes back all at once, and the hall answers.", "seconds": 5.5, "join": {"black": 0.5}, "eye": "utara.lot -5.0 2.75 34.8", "eye_to": "utara.lot -4.4 2.75 34.2", "look": "utara.lot 1.0 1.2 22", "lens": 24, "blur": 0.2, "hush": -14, "music": {"play": "bigroom", "level": 1, "fade": 0.1, "meets": [0, 21.5]} },
+        { "about": "The hall is full again, and loud.", "seconds": 4.5, "join": {"black": 0.5}, "eye": "utara.lot -5.0 2.75 34.8", "eye_to": "utara.lot -4.4 2.75 34.2", "look": "utara.lot 1.0 1.2 22", "lens": 24, "blur": 0.2, "hush": -14, "music": {"play": "bigroom", "level": 1, "fade": 0.5} },
         { "about": "At the edge of the crowd somebody films with a light on her phone.", "seconds": 3.6, "eye": "rafael.head 0.5 0.0 -0.9", "look": "nadia.head", "lens": 45, "blur": 0.9, "say": [{"line": "nadia_1", "after": 1.0}], "rest": 0.3 },
         { "about": "Him.", "seconds": 2.4, "eye": "utara.lot 5.2 1.75 19.6", "look": "lex.head", "lens": 50, "blur": 0.9, "does": [{"who": "lex", "at": 0.1, "act": "round", "then": "none", "gaze": "nadia.head"}], "say": [{"line": "nadia_2", "after": 0.8}], "rest": 0.5 },
         { "about": "And you are?", "seconds": 2.2, "eye": "rafael.head 0.42 0.04 -0.75", "look": "nadia.head", "lens": 50, "blur": 0.9, "say": [{"line": "nadia_3", "after": 0.4}], "rest": 0.3 },
@@ -1022,7 +1097,7 @@
     {
       "id": "earn", "day": { "from": 8.5, "pace": 0.6, "until": 16.5 }, "weather": true,
       "steps": [
-        { "goal": "Take the scooter in the yard and earn 100K with RydeGo Driver on your phone.", "earns": 100000 },
+        { "goal": "Take the scooter in the yard and earn 50K with RydeGo Driver on your phone.", "earns": 50000 },
         {
           "goal": "Go back to Warung Komang.", "to": "komang.front", "name": "Warung Komang", "within": 9, "needs": 100000,
           "without": "Ibu Komang wants 100K for the room. You have {}.",
@@ -1077,7 +1152,7 @@
       "steps": [
         {
           "goal": "Ask for Rusli on the pier.", "to": "harbour.rusli", "name": "Rusli, on the pier", "within": 5,
-          "writes": [{ "from": "Ibu Komang", "text": "Gede says they need people on the pier. Breakfast first." }]
+          "writes": [{ "from": "Ibu Komang", "text": "Rent is due on Wednesday. Rusli on the pier pays by the crate, and he takes anybody with two arms. Breakfast first." }]
         }
       ],
       "cast": [
@@ -1113,7 +1188,7 @@
     {
       "id": "coffee", "day": {"from": 10.0, "pace": 0.3, "until": 12.5}, "weather": true, "bed": "komang.room.bed", "title": {"small": "Chapter 1", "large": "The old DJ", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62},
       "steps": [
-        { "goal": "Fetch two iced coffees at Warung Komang.", "to": "komang.front", "name": "Warung Komang", "within": 5, "writes": [{"from": "Unknown number", "text": "Two iced coffees, Bioskop Utara. One is for you. L."}] },
+        { "goal": "Fetch two iced coffees at Warung Komang.", "to": "komang.front", "name": "Warung Komang", "within": 5, "writes": [{"from": "Unknown number", "text": "Rusli gave me your number. I found a room with a roof, and I need somebody who carries and does not drop. Bring two iced coffees to the Bioskop Utara. One is for you. L."}] },
         { "goal": "Bring the coffees to the Bioskop Utara.", "to": "utara.front", "name": "Bioskop Utara", "within": 5, "holds": ["coffees left"] }
       ],
       "cast": [
@@ -1163,26 +1238,28 @@
     {
       "id": "gently", "day": {"from": 12.4, "pace": 0.3, "until": 15}, "weather": true,
       "steps": [
-        { "goal": "Drive the loudspeakers to the Bioskop Utara, and gently.", "to": "utara.stop", "name": "Bioskop Utara", "within": 7, "rides": true, "without": "The loudspeakers are on the scooter.", "fragile": {"what": "A knock, loudspeakers", "costs": 50000, "knocked": "That was a hard knock. It costs you 50K.", "heard": "crate_2"} }
+        { "goal": "Drive Pak Darma's pickup with the loudspeakers to the Bioskop Utara, and gently.", "to": "utara.stop", "name": "Bioskop Utara", "within": 8, "rides": true, "without": "The loudspeakers are on Pak Darma's pickup.", "fragile": {"what": "A knock, loudspeakers", "costs": 50000, "knocked": "That was a hard knock. It costs you 50K.", "heard": "crate_2"} }
       ],
       "cast": [
-        { "who": "rafael", "stand": "gadai.scooter -1.1 0 0.2", "face": "gadai.scooter", "holds": ["speaker.1 left", "speaker.2"], "mood": "still" },
+        { "who": "rafael", "stand": "gadai.pickup -1.7 0 0.4", "face": "gadai.pickup", "holds": [], "mood": "still" },
         { "who": "komang", "stand": "komang.counter", "mood": "mild" },
         { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "mood": "mild" },
         { "who": "rusli", "stand": "harbour.rusli", "face": "harbour.rusli 1.0 0 2.8", "act": "bawls", "mood": "loud" },
         { "who": "berth", "stand": "harbour.ferry", "open": 1 },
         { "who": "door.utara", "stand": "utara.lot", "open": 1 },
         { "who": "darma", "stand": "gadai.counter", "act": "none", "mood": "mild" },
-        { "who": "lex", "stand": "utara.stage 0 0 -2.75", "face": "utara.stage 0 0 6", "floor": true, "act": "none", "mood": "dry" }
+        { "who": "lex", "stand": "utara.stage 0 0 -2.75", "face": "utara.stage 0 0 6", "floor": true, "act": "none", "mood": "dry" },
+        { "who": "speaker.1", "with": "pickup -0.31 1.01 -1.3" },
+        { "who": "speaker.2", "with": "pickup 0.31 1.01 -1.3" }
       ]
     },
     {
       "id": "stage", "day": {"from": 13.0, "pace": 0.3, "until": 15.5}, "weather": true, "title": {"small": "Chapter 1", "large": "The old cinema", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62},
       "steps": [
-        { "goal": "Carry the loudspeakers onto the stage.", "carries": {"thing": "speaker", "from": "utara.lot 3.9 0.01 0.7", "to": "utara.lot -0.3 0.15 32.5", "stacks": ["utara.stage 4.3 0 0.3", "utara.stage -4.3 0 0.3"], "what": "Loudspeaker, Pak Darma", "pays": 0, "costs": 50000, "counts": "Loudspeakers on the stage: {} of 2", "fallen": "It fell. That costs you 50K.", "heard": "crate", "held": "rafael 0 0.52 0.42"} }
+        { "goal": "Carry the loudspeakers from the pickup onto the stage, one after the other.", "carries": {"thing": "speaker", "from": "pickup 0 0 -2.9", "to": "utara.lot -0.3 0.15 32.5", "stacks": ["utara.stage 4.3 0 0.3", "utara.stage -4.3 0 0.3"], "what": "Loudspeaker, Pak Darma", "pays": 0, "costs": 50000, "counts": "Loudspeakers on the stage: {} of 2", "fallen": "It fell. That costs you 50K.", "heard": "crate", "held": "rafael 0 0.52 0.42"} }
       ],
       "cast": [
-        { "who": "rafael", "stand": "utara.scooter -1.1 0 0.2", "face": "utara.lot 3.9 0.01 0.7", "holds": [], "mood": "rested" },
+        { "who": "rafael", "stand": "utara.pickup -1.7 0 0.4", "face": "utara.pickup", "holds": [], "mood": "rested" },
         { "who": "komang", "stand": "komang.counter", "mood": "mild" },
         { "who": "gede", "stand": "harbour.clerk 0 0 0.2", "mood": "mild" },
         { "who": "rusli", "stand": "harbour.rusli", "face": "harbour.rusli 1.0 0 2.8", "act": "bawls", "mood": "loud" },
@@ -1190,14 +1267,14 @@
         { "who": "door.utara", "stand": "utara.lot", "open": 1 },
         { "who": "desk", "stand": "utara.stage 0 0 -2.1" },
         { "who": "lex", "stand": "utara.stage 0 0 -2.75", "face": "utara.stage 0 0 6", "floor": true, "act": "none", "mood": "dry" },
-        { "who": "speaker.1", "stand": "utara.lot 4.25 0.01 0.7" },
-        { "who": "speaker.2", "stand": "utara.lot 3.55 0.01 0.7" }
+        { "who": "speaker.1", "stand": "pickup -0.31 1.01 -1.3" },
+        { "who": "speaker.2", "stand": "pickup 0.31 1.01 -1.3" }
       ]
     },
     {
       "id": "walls", "day": {"from": 14.6, "pace": 0.45, "until": 17.8}, "weather": true,
       "steps": [
-        { "goal": "Put up six posters in the town.", "posts": {"thing": "poster", "walls": ["poster.1", "poster.2", "poster.3", "poster.4", "poster.5", "poster.6"], "name": "A wall for a poster", "counts": "Posters on walls: {} of 6", "heard": "brush", "act": "pastes"} },
+        { "goal": "Put up six posters in the town.", "posts": {"thing": "poster", "walls": ["poster.1", "poster.2", "poster.3", "poster.4", "poster.5", "poster.6"], "name": "A wall for a poster", "counts": "Posters on walls: {} of 6.", "near": "The nearest wall is {} m away.", "heard": "brush", "act": "pastes"} },
         { "goal": "Go back to the Bioskop Utara.", "to": "utara.front", "name": "Bioskop Utara", "within": 6, "holds": [] }
       ],
       "cast": [
@@ -1214,21 +1291,22 @@
       ]
     },
     {
-      "id": "generator", "sun": [300, -30],
+      "id": "fuse", "sun": [300, -30],
       "steps": [
-        { "goal": "Start the generator behind the house.", "to": "utara.generator", "name": "Generator", "within": 3, "pulls": {"at": "utara.generator 0 0 0.95", "times": 3, "apart": 2.1, "how": "Pull its cord three times: press F.", "counts": "Pulls at the cord: {} of 3", "early": "Not so fast. Let the cord run back first.", "heard": "cord", "act": "yanks", "faces": "utara.generator", "then": [{"who": "garland", "lit": 1, "seconds": 2.5}, {"who": "letters.utara", "lit": 1, "seconds": 2}, {"who": "desk", "lit": 1}]} }
+        { "goal": "Find out why the lights went out. The fuse box is to the right of the stage.", "to": "utara.lot 8.45 0.15 35.5", "name": "Fuse box", "within": 2.4 }
       ],
       "cast": [
         { "who": "rafael", "stand": "utara.stage -1.5 0 -2.6", "face": "utara.stage -6 0 -3", "holds": ["torch left"], "mood": "still" },
         { "who": "glow.torch", "with": "rafael -0.22 1.0 0.32", "face": "rafael -0.2 0.3 9", "lit": 1 },
         { "who": "door.utara", "stand": "utara.lot", "open": 1 },
-        { "who": "door.utara.back", "stand": "utara.back", "open": 1 },
         { "who": "garland", "stand": "utara.lot", "lit": 0 },
         { "who": "letters.utara", "stand": "utara.lot", "lit": 0 },
         { "who": "desk", "stand": "utara.stage 0 0 -2.1", "lit": 0 },
         { "who": "speaker.1", "stand": "utara.stage 4.3 0 0.3" },
         { "who": "speaker.2", "stand": "utara.stage -4.3 0 0.3" },
-        { "who": "generator", "stand": "utara.generator" },
+        { "who": "ricecooker", "stand": "utara.lot 8.95 0.15 36.3" },
+        { "who": "glow.ember", "stand": "utara.lot 8.95 0.42 36.3", "lit": 1 },
+        { "who": "komang", "stand": "utara.lot 8.5 0.15 37.0", "face": "utara.lot 8.45 0.15 35.5", "act": "crossed", "mood": "strict" },
         { "who": "lex", "stand": "utara.stage 0 0 -2.75", "face": "utara.stage 0 0 6", "floor": true, "act": "none", "mood": "worry" }
       ],
       "extras": [

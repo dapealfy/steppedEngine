@@ -29,6 +29,8 @@ const APART: f32 = 1.45;
 const BOBBY: (&str, [u8; 3]) = ("Harrow", [206, 196, 168]);
 /// A small pickup that waits on the pier for fish.
 const TRUCK: (&str, [u8; 3]) = ("Semut", [58, 92, 126]);
+/// Pak Darma's is the same make, in the colour of his shop. He lends it with his loudspeakers.
+const PICKUP: (&str, [u8; 3]) = ("Semut", [204, 176, 96]);
 /// How far the lid of a boot opens, in radians.
 const LID: f32 = 1.15;
 /// Whatever the player has come with is put aside if it stands closer than this, in metres,
@@ -72,6 +74,7 @@ pub struct Garage {
     komang: Option<u32>,
     lent: Option<u32>,
     truck: Option<u32>,
+    pickup: Option<u32>,
     /// Those of the riders who bring guests to the old cinema.
     riders: Vec<u32>,
     boot: Turning,
@@ -83,7 +86,7 @@ impl Garage {
     /// Puts everything where this part of the story needs it, once the ground is there.
     pub fn arrange(&mut self, part: Part, rented: bool, marks: &HashMap<String, Frame>, play: &mut Play) {
         self.scooters.retain(|it| play.has(*it));
-        for it in [&mut self.bobby, &mut self.komang, &mut self.truck] {
+        for it in [&mut self.bobby, &mut self.komang, &mut self.truck, &mut self.pickup] {
             it.take_if(|it| !play.has(*it));
         }
         match marks.get("harbour.truck").filter(|_| matches!(part, Part::Pier | Part::Rusli | Part::Crates | Part::Paid | Part::Lex)) {
@@ -93,9 +96,21 @@ impl Garage {
             }
             None => self.truck.take().into_iter().for_each(|it| play.take_away(it)),
         }
+        let lent = match part {
+            Part::Gadai | Part::Gently => marks.get("gadai.pickup"),
+            it if it > Part::Gently && it < Part::Yosep => marks.get("utara.pickup"),
+            _ => None,
+        };
+        match lent {
+            Some(place) => {
+                self.pickup = play.brings(self.pickup, PICKUP, *place);
+                self.pickup.into_iter().for_each(|it| play.lock(it, part != Part::Gently));
+            }
+            None => self.pickup.take().into_iter().for_each(|it| play.take_away(it)),
+        }
         self.take_back(play);
         self.riders.retain(|it| play.has(*it));
-        let crowded = matches!(part, Part::Generator | Part::Nadia);
+        let crowded = matches!(part, Part::Fuse | Part::Rice | Part::Nadia);
         if !crowded {
             self.riders.drain(..).for_each(|it| play.take_away(it));
         } else if let Some(first) = marks.get("utara.scooter").filter(|_| self.riders.is_empty()) {
@@ -187,6 +202,16 @@ impl Garage {
     /// The scooter that Ibu Komang has given him.
     pub fn scooter(&self) -> Option<u32> {
         self.komang
+    }
+
+    /// The pickup that Pak Darma has lent him.
+    pub fn pickup(&self) -> Option<u32> {
+        self.pickup
+    }
+
+    /// What the story wants him to come with: that pickup while he has it, or else the scooter.
+    pub fn lent(&self) -> Option<u32> {
+        self.pickup.or(self.komang)
     }
 
     /// Its boot opens so far, or its lamps go on, in so many seconds.

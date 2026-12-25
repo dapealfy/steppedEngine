@@ -290,6 +290,12 @@ impl Known for World<'_> {
         if who == "scooter" {
             return self.garage.scooter().and_then(|it| self.play.vehicle(it));
         }
+        if who == "pickup" {
+            // The ground below its middle: what lies on its bed is told from there.
+            let car = self.play.cars.iter().find(|it| Some(it.key) == self.garage.pickup())?;
+            let frame = self.play.vehicle(car.key)?;
+            return Some(Frame { place: frame.place - frame.turn * Vec3::Y * (car.kind.ride() + 0.04), ..frame });
+        }
         if who == "rafael"
             && let Some(key) = self.play.driving.map(|it| self.play.cars[it].key)
         {

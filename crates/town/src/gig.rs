@@ -63,6 +63,19 @@ pub fn poster() -> Mesh {
     mesh
 }
 
+/// Where a poster belongs on a wall, before it hangs there: four pale strips around its edge
+/// that one sees in the dusk.
+pub fn poster_outline() -> Mesh {
+    let mut mesh = Mesh::default();
+    let mut kit = kit(&mut mesh);
+    let (half, wide) = (0.5 * POSTER, 0.018);
+    let pale = Paint::new(look::LAMP, [255, 232, 130]).aged(0.0).with([1, 0, 0]).shaded(0.75);
+    for [x0, y0, x1, y1] in [[-half.x, -half.y, half.x, -half.y + wide], [-half.x, half.y - wide, half.x, half.y], [-half.x, -half.y, -half.x + wide, half.y], [half.x - wide, -half.y, half.x, half.y]] {
+        kit.face([vec3(x1, y0, 0.0), vec3(x0, y0, 0.0), vec3(x0, y1, 0.0), vec3(x1, y1, 0.0)], Vec3::Z, 1.0, pale);
+    }
+    mesh
+}
+
 /// How wide, high and deep a loudspeaker is, and how high the handle on its top.
 pub const LOUDSPEAKER: Vec3 = vec3(0.42, 0.70, 0.36);
 pub const HANDLE: f32 = 0.74;
