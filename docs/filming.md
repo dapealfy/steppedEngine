@@ -191,7 +191,7 @@ Whoever has no recording for something does what people in the streets do instea
 | `seats` | walks slowly down an aisle, straight ahead for 7.9 m, and counts the rows on both sides with a finger; his head goes before it | 6.1 s; counts at 0.95, 1.75, 2.6, 3.4, 4.3 and 5.1, first to his left |
 | `deals` | shakes hands with somebody 0.94 m ahead, face to face, who does `deals` as well. Both have to begin at once | 3.3 s; hands meet at 0.86, let go at 2.36 |
 | `pastes` | brushes paste over a poster on a wall 0.62 m ahead, once down its middle and once across, with a wide brush in his right hand; he has the `brush` himself. The player does it at each wall | 2.4 s; down from 0.58, across from 1.22, done at 1.74 |
-| `yanks` | goes down in his knees in front of a generator whose side is 0.67 m ahead, takes the handle of its cord (0.12 m to his right, 0.50 m high, 0.60 m ahead), pulls it up and back along his side and lets it run back in, his left hand on his knee. The player does it at each pull | 2.0 s; grips at 0.46, pulls from 0.60, the cord is out at 0.92 and back in at 1.46 |
+| `yanks` | goes down in his knees in front of a generator whose side is 0.67 m ahead, takes the handle of its cord (0.12 m to his right, 0.60 m high, 0.56 m ahead, just above the edge of its top), pulls it up and back along his side and lets it run back in, his left hand on his knee. The player does it at each pull | 2.0 s; grips at 0.46, pulls from 0.60, the cord is out at 0.92 and back in at 1.46 |
 | `gives` | takes large notes out of the right pocket of his trousers and holds them out to somebody 0.94 m ahead, who does `pockets`. Both have to begin at once, and the notes come with it | 3.2 s; has them at 0.5, they change hands at 1.62 |
 
 **Everybody else**

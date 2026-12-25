@@ -18,7 +18,7 @@ from turns import mixed
 WALL, POSTER, BRISTLES = 0.62, 1.45, 0.20
 # The handle of the cord: to his left, how high, and ahead of him. He has it from one second to
 # another, and it is as far out as it goes at the third.
-HANDLE = np.array([-0.12, 0.50, 0.60])
+HANDLE = np.array([-0.12, 0.60, 0.56])
 GRIPS, PULLS, OUT, BACK = 0.46, 0.60, 0.92, 1.46
 
 
@@ -83,7 +83,7 @@ def yanks(rig):
     curve = lambda *corners: flowing(count, *corners, (99, corners[-1][1]))
     down = curve((0, 0), (0.05, 0), (GRIPS, 1), (PULLS, 1.0), (OUT, 0.42), (1.12, 0.5), (BACK, 0.9), (1.60, 0.85), (seconds - 0.04, 0), (seconds, 0))
     turn = curve((0, 0), (GRIPS, 10), (PULLS, 12), (OUT, -18), (1.12, -14), (BACK, 9), (seconds, 0))
-    bent(body, down, 50.0 * down, turn)
+    bent(body, down, 45.0 * down, turn)
     hands(body, "loose")
     calm = body.copy()
     grips, palm = unit(np.array([0.0, -0.75, 0.66])), unit(np.array([0.0, -0.66, -0.75]))
