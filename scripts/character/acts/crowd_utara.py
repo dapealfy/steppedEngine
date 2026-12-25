@@ -212,11 +212,12 @@ def pockets(_):
     leans = ramp(count, (0, 0), (0.75, 0), (deal.OFFERS, 1), (deal.ALONE, 1), (2.7, 0), (99, 0))
     leaning(body, 9.0 * leans, -4.5 * leans)
     calm = body.copy()
-    # Seen from him the money is on the other side. He takes it by its other end.
-    spot = deal.GIVEN * [-1, 1, -1] + [0, 0, deal.APART]
-    way, face = unit(np.array([0.16, -0.05, 1.0])), unit(np.array([0.42, 0.90, 0.05]))
+    # Seen from him the money is on the other side, and comes to him by its other end. His palm is
+    # below it and looks up.
+    spot, face = deal.GIVEN * [-1, 1, -1] + [0, 0, deal.APART], deal.FACE * [-1, 1, -1]
+    way = deal.WAY
     face = unit(face - way * (face @ way))
-    end = spot - way * (0.110 + 0.055)
+    end = spot - way * (deal.ALONG + 0.035) - face * deal.ABOVE
     weighs = end + [-0.03, 0.055, -0.115]
     beat = lambda at: [(at, weighs + [0, 0.022, 0], way, face), (at + 0.15, weighs + [0, -0.006, 0], way, face)]
     wrist, points, palm = along(
@@ -231,4 +232,4 @@ def pockets(_):
     hands(body, "pinch", "Right", 0.9 * has)
     # Only for a moment does he look at it. Then he believes it.
     looks(body, curve((0, 0), (3.5, 0), (4.0, -5), (seconds, 0)), curve((0, 0), (0.8, -4), (1.35, -20), (2.0, -21), (2.5, -23), (2.95, -20), (3.35, 1), (seconds, 0)))
-    return Act(body, marks=[("takes", deal.TAKES), ("has", deal.ALONE), ("weighs", 2.75), ("stows", 4.25)])
+    return Act(body, marks=[("takes", deal.TAKES), ("has", deal.ALONE), ("weighs", 2.75), ("stows", 4.25)], holds=[deal.money(body.rig, body, (deal.TAKES, 4.25), other=True)])

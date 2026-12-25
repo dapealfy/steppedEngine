@@ -107,9 +107,8 @@ def gives(rig):
     pocket = hips + [-0.178, -0.085, 0.075], unit(np.array([0.28, -0.94, 0.12])), unit(np.array([0.80, 0.25, -0.50]))
     drawn = hips + [-0.215, 0.075, 0.120], unit(np.array([0.25, -0.75, 0.60])), unit(np.array([0.85, 0.05, -0.35]))
     # The money lies between his fingers and his thumb, and sticks out ahead of them.
-    way, face = unit(np.array([0.16, 0.03, 1.0])), unit(np.array([0.45, 0.88, 0.0]))
-    face = unit(face - way * (face @ way))
-    there = deal.GIVEN - way * (0.110 + 0.055)
+    way, face = deal.WAY, deal.FACE
+    there = deal.GIVEN - way * (deal.ALONG - 0.010) - face * deal.ABOVE
     wrist, points, palm = along(
         calm, "Right", count, (0,), (0.42, *pocket), (0.52, *pocket), (OUT_, *drawn), (deal.OFFERS, there, way, face), (deal.TAKES, there, way, face),
         (deal.ALONE, there + [0, -0.008, -0.010], way, face), (seconds - 0.25,), (99,),
@@ -121,7 +120,7 @@ def gives(rig):
     head = facing(curve((0, 0), (0.45, -7), (0.8, -4), (1.4, 0), (seconds, 0)), curve((0, 2), (0.40, 16), (0.75, 14), (1.40, 9), (1.75, 1), (seconds, 1)))
     body.put("Neck", mixed(body["Spine2"], head, 0.5), 0.9)
     body.put("Head", head, 0.9)
-    return Act(body, marks=[("draws", OUT_), ("offers", deal.OFFERS), ("gives", deal.TAKES)])
+    return Act(body, marks=[("draws", OUT_), ("offers", deal.OFFERS), ("gives", deal.TAKES)], holds=[deal.money(rig, body, (0.50, deal.TAKES))])
 
 
 OUT_ = deal.OUT

@@ -4,7 +4,11 @@ of the two takes the times and the places from here, and both have to begin at o
 
 import numpy as np
 
+from act import attached
+from body import RATE
 from craft import flowing, ramp
+from rigs import Y, about, mul
+from turns import of_axes, unit
 
 APART = 0.94
 
@@ -33,3 +37,20 @@ def holds(count):
 OUT, OFFERS, TAKES, ALONE = 0.72, 1.40, 1.62, 1.86
 # Where its middle is then: ahead of whoever gives it, as high as this, and to his right.
 GIVEN = np.array([-0.035, 1.085, 0.475])
+# How it lies there: where its other end points, and where its front looks. It is so wide, long and
+# thick.
+WAY = unit(np.array([0.16, 0.0, 1.0]))
+FACE = unit(np.cross(WAY, unit(np.cross([0.45, 0.88, 0.0], WAY))))
+SIZE = (0.065, 0.145, 0.009)
+# From the wrist to the middle of the money, along the fingers and out of the palm: it lies on the
+# first two joints of the fingers, below the thumb.
+ALONG, ABOVE = 0.150, 0.026
+
+
+def money(rig, body, seconds, other=False):
+    """The notes in the hand of whoever gives them, or of the `other` one, from one second to another.
+    Both have them at the same place when they change hands."""
+    turn, place = of_axes(np.cross(WAY, FACE), WAY, FACE), GIVEN
+    if other:
+        turn, place = mul(about(Y, np.array(np.pi)), turn), GIVEN * [-1, 1, -1] + [0, 0, APART]
+    return attached(rig, "money.large", "RightHand", body, round(TAKES * RATE), turn, place, SIZE, seconds)

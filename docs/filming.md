@@ -172,6 +172,9 @@ Whoever has no recording for something does what people in the streets do instea
 | `turns` | has a watch in both hands in front of his chest, reads its face, turns it over with his fingers and reads what is engraved on its back. He has the `watch` himself, and his hands are up from the first moment on, so he needs a `stand` in the same deed. What is on it can only be read from where he looks: seen from him, `eye` 0 1.44 0.24 and `look` 0 1.21 0.345 | 5.4 s; turns it at 1.55, reads the back from 2.45 |
 | `heaps` | sits on the edge of a bed and counts five notes onto five heaps beside him, one onto each, with his hands on his knees he looks at them, and then he sweeps all of them into one with the side of his hand and leaves it there. He has all the money himself, and sits there from the first moment on, so he needs a `stand` in the same deed. It is made for his own bed: `komang.room.bed -0.25 0 0.465`, his back to it. Film it from his front right | 12 s; lays at 0.83, 1.89, 2.97, 4.22 and 5.66, sweeps from 9.1 to 10.05 (the marks `sweeps` and `swept`), his hand lies on them from 10.66 |
 | `floored` | lies on his face, his head 1.6 m ahead of his place and turned to his left | goes round, 9 s; his left hand closes in the earth from 5.0 to 6.1 |
+| `seats` | walks slowly down an aisle, straight ahead for 7.9 m, and counts the rows on both sides with a finger; his head goes before it | 6.1 s; counts at 0.95, 1.75, 2.6, 3.4, 4.3 and 5.1, first to his left |
+| `deals` | shakes hands with somebody 0.94 m ahead, face to face, who does `deals` as well. Both have to begin at once | 3.3 s; hands meet at 0.86, let go at 2.36 |
+| `gives` | takes large notes out of the right pocket of his trousers and holds them out to somebody 0.94 m ahead, who does `pockets`. Both have to begin at once, and the notes come with it | 3.2 s; has them at 0.5, they change hands at 1.62 |
 
 **Everybody else**
 
@@ -206,5 +209,11 @@ Whoever has no recording for something does what people in the streets do instea
 | `perches` | sits on a bollard 0.49 m high, whose middle is 0.35 m behind him, with a cassette player across his lap and both hands on it, and looks out to sea; made for Lex, who has the player himself | goes round, 8 s |
 | `presses` | out of `perches` and back into it: looks down, presses a key with one finger and looks up again | 4 s, presses at 1.1, looks up from 1.6 to 2.4 |
 | `bawls` | stands with his legs apart and a hand on his hip, shouts at somebody ahead of him to his left and points at them twice, waves them along to his right three times and lets his arm fall; made for Rusli. Whoever he means stands 20 degrees to the left of where he faces | goes round, 6.7 s; points at 0.66 and 1.08, waves at 1.98, 2.7 and 3.42, his arm hangs from 4.1 on |
+| `claps` | claps once, leaves his hands in the air and listens to the hall with his face up, first to his left and then to his right; made for Lex, as the next five | 6.6 s; claps at 1.02, listens until 5.1 |
+| `airs` | glances up at the roof, and an open hand says that this belongs there | 2.6 s, points at 0.96 |
+| `presents` | his arm goes slowly over the hall, from his left to his right | 4.6 s, from 0.95 to 2.75 |
+| `heart` | lays a hand on his heart, looks down at it and lifts his shoulders | 4.2 s, lies at 0.8, shrugs at 2.35 |
+| `deals` | the handshake with Rafael, who stands 0.94 m ahead and does `deals` too | 3.3 s, as Rafael's |
+| `pockets` | takes the notes that Rafael `gives` him, weighs them in his hand without counting and puts them into his pocket | 5.2 s; has them at 1.62, weighs at 2.75, puts them away at 4.25 |
 
 `board` is not a recording: with it Rafael gets into the car that he can drive, as the player does with F.
