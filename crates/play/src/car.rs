@@ -100,6 +100,8 @@ pub struct Car {
     /// Which model it is, in the order in which the renderer has them.
     pub model: usize,
     pub damage: Damage,
+    /// Litres in its tank.
+    pub fuel: f32,
     /// How far its shape is pushed in at the front and at the back.
     crushed: [f32; 2],
     vehicle: DynamicRayCastVehicleController,
@@ -220,6 +222,7 @@ impl Car {
             collider,
             model: make.model,
             damage: Damage::none(kind, make.parts.clone()),
+            fuel: crate::service::found(kind),
             crushed: [0.0; 2],
             vehicle,
             paint,

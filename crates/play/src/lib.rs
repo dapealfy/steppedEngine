@@ -32,6 +32,7 @@ pub mod purse;
 mod ride;
 mod rolling;
 mod rydego;
+pub mod service;
 mod speech;
 mod stand_in;
 pub mod story;
@@ -243,6 +244,8 @@ pub struct Play {
     asks: bool,
     /// He has something heavy in both hands, and walks slowly with it.
     pub(crate) carrying: bool,
+    /// What goes on at the pump of a gas station.
+    service: service::Service,
     /// The car that he drives waits where it is until there is a road below it.
     hangs: bool,
     wheel: story::AtWheel,
@@ -355,6 +358,7 @@ impl Play {
             fare: None,
             asks: false,
             carrying: false,
+            service: service::Service::default(),
             hangs: false,
             wheel: story::AtWheel::default(),
             thrown: crowd::Thrown::default(),
@@ -656,6 +660,8 @@ impl Play {
             } else if Some(index) == self.driving {
                 match &mut self.autopilot {
                     Some(pilot) => pilot.pedals(&self.around.land.roads, &self.cars[index], clock, room),
+                    // Without fuel the engine does nothing.
+                    None if self.cars[index].fuel <= 0.0 && service::tank(self.cars[index].kind).is_some() => Pedals { throttle: 0.0, ..pedals_of(controls) },
                     None => pedals_of(controls),
                 }
             } else {
@@ -670,6 +676,7 @@ impl Play {
             self.cars[index].drive(&mut self.around, pedals, STEP);
             self.cars[index].swim(&mut self.around, pedals, &mut self.splasher, clock);
         }
+        self.tend_tank(controls.space);
         self.thinks_better(controls.go);
         if up && self.driving.is_none() && !self.is_aboard() && !self.boarding.as_ref().is_some_and(|it| it.active()) {
             // Whoever comes along faster than the ground is made waits for it, and doesn't fall.
