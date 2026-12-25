@@ -21,6 +21,10 @@ const COLOURS: [[u8; 3]; SCOOTERS] = [[214, 214, 208], [176, 34, 38], [30, 32, 3
 /// has his own.
 const FADED: [u8; 3] = [126, 148, 138];
 const KADEKS: [u8; 3] = [38, 40, 44];
+/// So many riders stand in front of the old cinema on its first night, one behind the other
+/// and so far apart, in metres.
+const RIDERS: usize = 6;
+const APART: f32 = 1.45;
 /// A long cream-coloured car from across the sea: one is supposed to look at it.
 const BOBBY: (&str, [u8; 3]) = ("Harrow", [206, 196, 168]);
 /// A small pickup that waits on the pier for fish.
@@ -68,6 +72,8 @@ pub struct Garage {
     komang: Option<u32>,
     lent: Option<u32>,
     truck: Option<u32>,
+    /// Those of the riders who bring guests to the old cinema.
+    riders: Vec<u32>,
     boot: Turning,
     lamps: Turning,
     rolling: Option<Rolling>,
@@ -88,6 +94,15 @@ impl Garage {
             None => self.truck.take().into_iter().for_each(|it| play.take_away(it)),
         }
         self.take_back(play);
+        self.riders.retain(|it| play.has(*it));
+        let crowded = matches!(part, Part::Generator | Part::Nadia);
+        if !crowded {
+            self.riders.drain(..).for_each(|it| play.take_away(it));
+        } else if let Some(first) = marks.get("utara.scooter").filter(|_| self.riders.is_empty()) {
+            let places = (1..=RIDERS).map(|it| Frame { place: first.at(vec3(0.0, 0.0, APART * it as f32)), ..*first });
+            self.riders = places.zip(COLOURS.into_iter().cycle()).filter_map(|(at, paint)| play.place(SCOOTER, at, paint)).collect();
+            self.riders.clone().into_iter().for_each(|it| play.lock(it, true));
+        }
         self.rolling = None;
         if part > Part::Sink {
             // It lies on the bottom of the sea.
@@ -119,7 +134,14 @@ impl Garage {
             self.bobby = play.brings(self.bobby, BOBBY, *home);
             (self.boot, self.lamps) = (Turning::default(), Turning::default());
         }
-        if let Some(yard) = marks.get("komang.scooter").filter(|_| part >= Part::Window) {
+        // It stands where he has left it for the scene before.
+        let stands = match part {
+            Part::Coffee => "harbour.park",
+            Part::Gadai | Part::Gently => "gadai.scooter",
+            it if it > Part::Coffee && it < Part::Yosep => "utara.scooter",
+            _ => "komang.scooter",
+        };
+        if let Some(yard) = marks.get(stands).filter(|_| part >= Part::Window) {
             self.komang = play.brings(self.komang, (SCOOTER, FADED), *yard);
             // It is his as soon as he has the key.
             self.komang.into_iter().for_each(|it| play.lock(it, part < Part::Earn));
@@ -160,6 +182,11 @@ impl Garage {
     /// Bobby's car.
     pub fn car(&self) -> Option<u32> {
         self.bobby
+    }
+
+    /// The scooter that Ibu Komang has given him.
+    pub fn scooter(&self) -> Option<u32> {
+        self.komang
     }
 
     /// Its boot opens so far, or its lamps go on, in so many seconds.

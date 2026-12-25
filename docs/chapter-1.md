@@ -8,7 +8,7 @@ The script of the second part of the game, mission by mission, and what each one
 
 **What the player does.** Lives in Macanraja. Earns rusos with RydeGo jobs and on the pier, sleeps at Ibu Komang's, gets rid of Bobby's car, meets Lex and puts on a first night in an old cinema. About an hour of story in the first version; the jobs between can go on for as long as one likes.
 
-**What they speak.** In missions 1 to 3, which are recorded, Indonesian with Pak Gede, Ibu Komang, Kadek and Mama, with English subtitles. From mission 4 on everybody speaks English, Rusli too, and Rafael when he is alone: since 2026-12-25 the user wants all of the story after part A in English, and only names stay as they are. Missions 4 to 6 are written like that. The Indonesian lines of missions 7 to 9 below are still to be turned into English.
+**What they speak.** In missions 1 to 3, which are recorded, Indonesian with Pak Gede, Ibu Komang, Kadek and Mama, with English subtitles. From mission 4 on everybody speaks English, Rusli too, and Rafael when he is alone: since 2026-12-25 the user wants all of the story after part A in English, and only names stay as they are. Missions 4 to 9 are written like that.
 
 **Rules that hold here as everywhere.** What to do is one small line at the lower edge of the picture (*Goal*), without a second one and without keys. Nothing marks the way in the world, only the map. A mission begins when one arrives, or finds the person indoors. Every scene can be skipped by holding a key. Subtitles always. At least 25 frames a second.
 
@@ -258,7 +258,7 @@ He leaves the cassette player running and looks at the sea. We stay on Rafael, w
 
 ### 6. The old DJ (errand, then a scene)
 
-A message from a number he does not know: "Two iced coffees, Bioskop Utara. One is for you. L." *Goal:* "Fetch two iced coffees, then bring them to the Bioskop Utara."
+A message from a number he does not know: "Two iced coffees, Bioskop Utara. One is for you. L." *Goals:* "Fetch two iced coffees at Warung Komang.", then "Bring the coffees to the Bioskop Utara."
 
 - **The hall.** Dust, a shaft of sun through a hole in the roof, birds. Rows of folded seats. Lex stands on the stage and claps his hands once.
 
@@ -300,36 +300,36 @@ They shake hands on it. *Goal:* "Bring 250K to Lex." Whoever has it already can 
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
-| gadai_1 | Pak Darma | Bagus, ya? Dua puluh dua karat. Lima belas juta. | Beautiful, aren't they? Twenty-two carat. Fifteen million. |
-| gadai_2 | Rafael | Itu punya siapa? | Whose were they? |
-| gadai_3 | Pak Darma | Punya seorang ibu. Anaknya mau kerja di luar negeri. | A mother's. Her son wanted to work abroad. |
-| gadai_4 | Rafael | Dia kembali? | Did she come back? |
-| gadai_5 | Pak Darma | Belum. | Not yet. |
+| gadai_1 | Pak Darma | Beautiful, aren't they? Twenty-two carat. Fifteen million. |  |
+| gadai_2 | Rafael | Whose were they? |  |
+| gadai_3 | Pak Darma | A mother's. Her son wanted to work abroad. |  |
+| gadai_4 | Rafael | Did she come back? |  |
+| gadai_5 | Pak Darma | Not yet. |  |
 
 Fifteen million is what he paid Bobby. He looks for his mother's among them, and does not find them.
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
-| gadai_6 | Rafael | Saya cari pengeras suara, Pak. Untuk satu malam. | I am looking for loudspeakers. For one night. |
-| gadai_7 | Pak Darma | Enam ratus ribu. Atau jaminan. | Six hundred thousand. Or a security. |
+| gadai_6 | Rafael | I am looking for loudspeakers. For one night. |  |
+| gadai_7 | Pak Darma | Six hundred thousand. Or a security. |  |
 
 He has not got it. He puts his hand in his pocket and lays Bobby's watch on the glass. Darma takes a magnifying glass.
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
-| gadai_8 | Pak Darma | 'Always on time.' Dari siapa? | "Always on time." From whom? |
-| gadai_9 | Rafael | Dari bos lama saya. | From my old boss. |
-| gadai_10 | Pak Darma | Bosnya baik. | A good boss. |
-| gadai_11 | Rafael | Baik sekali. | Very good. |
-| gadai_12 | Pak Darma | Dia nggak cari jamnya? | Isn't he looking for it? |
-| gadai_13 | Rafael | Dia sudah nggak buru-buru, Pak. | He is in no hurry any more. |
-| gadai_14 | Pak Darma | Besok sore kembalikan. Kalau nggak, jamnya punya saya. | Bring them back tomorrow afternoon. If not, the watch is mine. |
+| gadai_8 | Pak Darma | "Always on time." From whom? |  |
+| gadai_9 | Rafael | From my old boss. |  |
+| gadai_10 | Pak Darma | A good boss. |  |
+| gadai_11 | Rafael | Very good. |  |
+| gadai_12 | Pak Darma | Isn't he looking for it? |  |
+| gadai_13 | Rafael | He is in no hurry any more. |  |
+| gadai_14 | Pak Darma | Bring them back tomorrow afternoon. If not, the watch is mine. |  |
 
 The bell over the door rings behind him. Darma turns the watch over once more, and picks up the telephone.
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
-| gadai_15 | Pak Darma | Halo, Bu. Jam tangan yang Ibu cari... Ya. Yang ada tulisannya. | Hello, Ibu. The watch that you are looking for... Yes. The one with the words on it. |
+| gadai_15 | Pak Darma | Hello, Ibu. The watch that you are looking for... Yes. The one with the words on it. |  |
 
 *Goal:* "Drive the loudspeakers to the Bioskop Utara, and gently." Hard knocks cost him 50K each.
 
@@ -351,9 +351,9 @@ The bell over the door rings behind him. Darma turns the watch over once more, a
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
-| poster_5 | Ibu Komang | Orang mabuk itu orang lapar. | A drunk man is a hungry man. |
-| poster_6 | Rafael | Berapa satu piring, Bu? | How much is a plate? |
-| poster_7 | Ibu Komang | Lima belas ribu. Buat kamu, dua puluh. | Fifteen thousand. For you, twenty. |
+| poster_5 | Ibu Komang | A drunk man is a hungry man. |  |
+| poster_6 | Rafael | How much is a plate? |  |
+| poster_7 | Ibu Komang | Fifteen thousand. For you, twenty. |  |
 
 - He hangs up the strings of lamps, and it gets dark behind the hole in the roof.
 
@@ -371,10 +371,10 @@ Rafael looks at the door. Then he takes out his phone.
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
-| night_4 | Rafael | Kadek. Kamu bilang dua puluh orang. | Kadek. You said twenty people. |
-| night_5 | Kadek | Dua puluh, dan semuanya bosan! | Twenty, and all of us bored! |
-| night_6 | Rafael | Siapa pun yang naik malam ini, antar ke sini. Satu orang, lima ribu. | Whoever rides with you tonight, bring them here. Five thousand a head. |
-| night_7 | Kadek | Lima ribu? Bang, saya antar nenek saya! | Five thousand? Brother, I'll bring my grandmother! |
+| night_4 | Rafael | Kadek. You said twenty people. |  |
+| night_5 | Kadek | Twenty, and all of us bored! |  |
+| night_6 | Rafael | Whoever rides with you tonight, bring them here. Five thousand a head. |  |
+| night_7 | Kadek | Five thousand? Brother, I'll bring my grandmother! |  |
 
 - **The yard.** Black. One headlight turns in from the street, then two, then ten: orange jackets, people behind them with their hair in the wind, an old lady among them. The hall fills. The melody from the cassette player is there again, and now it is as big as the room.
 - **The lights go out.** The music dies in the middle of a bar.
@@ -382,7 +382,7 @@ Rafael looks at the door. Then he takes out his phone.
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
 | night_8 | Lex | That wasn't me! |  |
-| night_9 | Rafael | Tunggu! Satu menit! | Wait! One minute! |
+| night_9 | Rafael | Wait! One minute! |  |
 
   *Goal:* "Start the generator behind the house." He has a torch in his left hand. Three pulls at the cord, and each one has to be long enough. At the third it runs: the lamps come on one after the other, the bass comes back all at once, and four seconds of echo answer it.
 - **Nadia.** At the edge of the crowd somebody films with a light on her phone.
@@ -413,12 +413,12 @@ Rafael looks at the door. Then he takes out his phone.
 
 | | Who | What is said | Subtitle |
 | --- | --- | --- | --- |
-| yosep_1 | Yosep's mother | Yosep? Ini Mama. Kenapa nggak pernah angkat? | Yosep? It's Mama. Why do you never pick up? |
-| yosep_2 | Rafael | Ini temannya, Bu. | This is his friend. |
-| yosep_3 | Yosep's mother | Dia baik-baik saja? | Is he all right? |
-| yosep_4 | Rafael | Baik, Bu. Kerjanya rajin. | He is fine. He works hard. |
-| yosep_5 | Yosep's mother | Syukurlah. Suruh dia telepon saya, ya. | Thank God. Tell him to call me. |
-| yosep_6 | Rafael | Besok, Bu. | Tomorrow, Ibu. |
+| yosep_1 | Yosep's mother | Yosep? It's Mama. Why do you never pick up? |  |
+| yosep_2 | Rafael | This is his friend. |  |
+| yosep_3 | Yosep's mother | Is he all right? |  |
+| yosep_4 | Rafael | He is fine. He works hard. |  |
+| yosep_5 | Yosep's mother | Thank God. Tell him to call me. |  |
+| yosep_6 | Rafael | Tomorrow, Ibu. |  |
 
   It is what Bobby said to her. He puts the phone back as if it were hot. Black.
 - **His own phone** buzzes, on black. Then her voice.
@@ -461,7 +461,7 @@ Bobby's cash, 9,400K, lies below the mattress and is not counted. It buys a part
 | A slipway east of the town, where the car sinks | 4 | `sinks.stop edge water` |
 | Bioskop Utara | 6, 8, 9 | `utara.stop front booth foyer hall stage desk bar fuse back` |
 | Gadai Jaya | 7 | `gadai.stop front counter speakers` |
-| Six walls for posters | 8 | to be chosen, on walls that stand already |
+| Six walls for posters | 8 | `poster.1` to `poster.6`: he stands there, and the poster hangs on whatever wall is ahead of him |
 
 ### Things
 
@@ -514,7 +514,7 @@ Music: *Nobody* (the title; the notes of "Tomorrow", played on one string), *Ric
 ## In which order
 
 - **Part A:** money, phone and jobs, missions 1 to 3. One can live in Macanraja then. **Made**, see [HANDOVER.md](../HANDOVER.md).
-- **Part B:** missions 4 to 6.
-- **Part C:** missions 7 to 9.
+- **Part B:** missions 4 to 6. **Made.**
+- **Part C:** missions 7 to 9. **Made, simple first:** it can be played from the first message to the end of the chapter, with subtitles. What is still missing is listed in [HANDOVER.md](../HANDOVER.md).
 
 Each part goes into the game as soon as it can be played, simple first, and gets better afterwards.

@@ -80,6 +80,9 @@ pub struct Scene {
     /// What he pays for in it. The player sees that once he has him again.
     #[serde(default)]
     pub pays: Vec<Bill>,
+    /// What he gets in it. The player sees that at the same time.
+    #[serde(default)]
+    pub earns: Vec<Bill>,
 }
 
 /// Something that he pays for, in rusos.
@@ -178,10 +181,21 @@ pub struct Step {
     pub without: Option<String>,
     /// It is only done at the wheel of Bobby's car. Whoever comes without it reads the same line.
     pub drives: bool,
+    /// It is only done on the scooter from Ibu Komang's yard. Whoever comes without it reads the
+    /// same line.
+    pub rides: bool,
     /// It is done once he has carried some things from one place to another.
     pub carries: Option<Load>,
+    /// What he has with him breaks easily: every hard knock on the way costs him something.
+    pub fragile: Option<Fragile>,
+    /// It is done once he has put something up at every one of some places, in any order.
+    pub posts: Option<Posts>,
+    /// It is done once he has pulled at something often enough.
+    pub pulls: Option<Pulls>,
     /// What comes up on his phone as it begins.
     pub writes: Vec<Letter>,
+    /// What he has in his hands from then on, as in a `Deed`.
+    pub holds: Option<Vec<String>>,
 }
 
 /// Things that he carries somewhere with both hands, one at a time. He takes one by walking up to
@@ -209,6 +223,60 @@ pub struct Load {
     /// What one hears when one is put down, with `_1` behind it, and with `_2` when one falls.
     #[serde(default)]
     pub heard: String,
+    /// Where he holds one, if not in front of his chest: what is tall would hide his face there.
+    pub held: Option<Place>,
+}
+
+/// Something that he drives somewhere and that must not be shaken.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fragile {
+    /// What a knock costs him, by which name, and the line for a moment after one.
+    pub what: String,
+    pub costs: i64,
+    pub knocked: String,
+    /// What one hears then.
+    #[serde(default)]
+    pub heard: String,
+}
+
+/// Things that he puts up on walls: he walks up to a place in front of one, and it hangs there.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Posts {
+    /// What they are called among the things: `poster.3` is the one at the third place.
+    pub thing: String,
+    /// Where he stands for each of them, facing the wall. The map shows those that are left,
+    /// by this name.
+    pub walls: Vec<Place>,
+    pub name: String,
+    /// The line for it: a `{}` stands for how many hang.
+    pub counts: String,
+    /// What one hears when one is put up.
+    #[serde(default)]
+    pub heard: String,
+}
+
+/// Something that he has to pull at several times, such as the cord of a generator. He does it
+/// with the key that gets him into a car, and has to wait a moment between two pulls.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pulls {
+    /// Where he stands for it, how often he has to pull, and seconds from one pull to the next.
+    pub at: Place,
+    pub times: usize,
+    pub apart: f32,
+    /// The lines for it: what he reads as he stands there, how many pulls there were, with a `{}`
+    /// for that, and the one for a pull that came too early.
+    pub how: String,
+    pub counts: String,
+    pub early: String,
+    /// What one hears at each pull, with `_1` behind it, and with `_2` at the last one.
+    #[serde(default)]
+    pub heard: String,
+    /// What happens at the last one.
+    #[serde(default)]
+    pub then: Vec<Deed>,
 }
 
 /// How the day goes by, by the clock.
@@ -291,6 +359,9 @@ pub struct Extra {
     pub luck: u64,
     /// They are gone by this shot.
     pub until: Option<usize>,
+    /// They only come with this shot.
+    #[serde(default)]
+    pub from: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -666,7 +737,8 @@ impl Film {
         let rings = rings.chain(self.errands.iter_mut().flat_map(|it| &mut it.talks).flat_map(|it| &mut it.phone));
         rings.for_each(|it| it.text = signed(&it.text));
         for step in self.errands.iter_mut().flat_map(|it| &mut it.steps) {
-            let words = [&mut step.goal].into_iter().chain(&mut step.without);
+            let lines = [step.carries.as_mut().map(|it| &mut it.fallen), step.fragile.as_mut().map(|it| &mut it.knocked)];
+            let words = [&mut step.goal].into_iter().chain(&mut step.without).chain(lines.into_iter().flatten());
             words.chain(step.writes.iter_mut().map(|it| &mut it.text)).for_each(|it| *it = signed(it));
         }
     }
@@ -714,6 +786,27 @@ mod tests {
         ] {
             assert!(film(&odd).is_err(), "{odd}");
         }
+    }
+
+    #[test]
+    fn a_step_can_be_a_careful_drive_or_posters_or_pulls_at_a_cord() {
+        let errand = |step: &str| format!(r#"{{"about":"","scenes":[],"errands":[{{"id":"a","sun":[300,-30],"steps":[{step}]}}]}}"#);
+        let step = |text: &str| Film::read(&[errand(text)], |_| true).map(|it| it.errands[0].steps[0].clone());
+        let drive = step(r#"{"goal":"Gently.","to":"0 +0 0","rides":true,"fragile":{"what":"A knock","costs":50000,"knocked":"That costs you 50K."}}"#).unwrap();
+        let fragile = drive.fragile.unwrap();
+        assert!(drive.rides && fragile.costs == 50_000 && fragile.knocked.ends_with("\u{20ad}.") && fragile.heard.is_empty());
+        let posts = step(r#"{"goal":"Six.","posts":{"thing":"poster","walls":["a","b 0 0 1"],"name":"A wall","counts":"{} of 2"}}"#).unwrap().posts.unwrap();
+        assert_eq!((posts.walls.len(), posts.thing.as_str()), (2, "poster"));
+        let pulls = r#"{"goal":"Start it.","holds":["torch left"],"pulls":{"at":"a","times":3,"apart":1.2,"how":"Pull.","counts":"{} of 3","early":"Wait.","then":[{"who":"lamps","lit":1}]}}"#;
+        let pulls = step(pulls).unwrap();
+        assert_eq!(pulls.holds.as_deref(), Some(&["torch left".to_string()][..]));
+        assert!(pulls.pulls.is_some_and(|it| it.times == 3 && it.then.len() == 1));
+        // A scene may pay him, and somebody may only come with a later shot.
+        let scene = r#"{"about":"","scenes":[{"id":"a","sun":[86,5],"earns":[{"what":"His half","rusos":1175000}],"extras":[{"at":"0 +0 0","does":["dance"],"from":4}],
+            "shots":[{"seconds":2,"eye":"0 +2 0","look":"0 +1 5"}]}]}"#;
+        let film = Film::read(&[scene], |_| true).unwrap();
+        assert_eq!((film.scenes[0].earns[0].rusos, film.scenes[0].extras[0].from), (1_175_000, 4));
+        assert!(step(r#"{"goal":"Six.","posts":{"thing":"poster","walls":["a"],"name":"A wall"}}"#).is_err());
     }
 
     #[test]

@@ -403,10 +403,16 @@ struct Walkon {
     ends: Option<[Vec3; 2]>,
     card: Option<Model>,
     until: Option<usize>,
+    from: usize,
+    /// They dance, each a little differently by this number.
+    dances: Option<usize>,
 }
 
 impl Walkon {
     fn go_on(&mut self, play: &Play, seconds: f32) {
+        if let Some(which) = self.dances {
+            return self.actor.dance(which, play.time, seconds);
+        }
         self.left -= seconds;
         if self.left <= 0.0 && !self.does.is_empty() {
             let doing = self.does[self.next % self.does.len()];
@@ -430,6 +436,8 @@ pub struct Set {
     parts: Vec<Part>,
     walkons: Vec<Walkon>,
     things: Vec<Thing>,
+    /// Which shot of a scene is filmed.
+    shot: usize,
     /// What their motions have put into somebody's hands.
     taken: Vec<String>,
     /// How each thing was drawn in the frame before.
@@ -459,6 +467,7 @@ impl Set {
             parts: Vec::new(),
             walkons: Vec::new(),
             things: Vec::new(),
+            shot: 0,
             taken: Vec::new(),
             drawn: BTreeMap::new(),
             wash: Wash::default(),
@@ -481,11 +490,13 @@ impl Set {
             self.walkons.push(Walkon {
                 actor,
                 does: extra.does.iter().map(|it| instead(it)).collect(),
+                dances: extra.does.iter().any(|it| it == "dance").then_some(index + 3 * extra.luck as usize),
                 next: index,
                 left: luck.between(0.0, 2.5),
                 ends,
                 card: extra.card.and_then(|it| things::model(&format!("card.{it}"), 0.0)),
                 until: extra.until,
+                from: extra.from,
             });
         }
     }
@@ -617,13 +628,14 @@ impl Set {
 
     /// Those are gone who were only there until this shot.
     pub fn thin_out(&mut self, shot: usize) {
+        self.shot = shot;
         self.walkons.retain(|it| it.until.is_none_or(|until| shot < until));
     }
 
     /// Adds everybody but Rafael to those who are drawn.
     pub fn show(&self, passers: &mut Passers) {
         self.parts.iter().filter(|it| !it.told.away).for_each(|it| it.actor.show(passers));
-        self.walkons.iter().for_each(|it| it.actor.show(passers));
+        self.walkons.iter().filter(|it| it.from <= self.shot).for_each(|it| it.actor.show(passers));
     }
 
     /// Adds all things to what moves.
@@ -666,10 +678,15 @@ impl Set {
         let heading = lead.frame(play).heading();
         let hands = lead.told.hands(Rig::Rafael, motions, heading, |it| lead.joints.get(it).copied(), |it| body.grip(&lead.joints, it));
         let rides = play.driving.map(|it| &play.cars[it]);
+        // What he had in both hands lies on top of each other.
+        let mut high = 0.0;
         hands.into_iter().filter_map(move |(thing, model, now)| {
             let now = match rides {
                 None => now,
-                Some(it) if it.kind.class == Class::Scooter => behind(it, play, &model),
+                Some(it) if it.kind.class == Class::Scooter => {
+                    high += model.high();
+                    behind(it, play, &model, high - model.high())
+                }
                 // In a car nobody sees it.
                 Some(_) => return None,
             };
@@ -715,9 +732,9 @@ fn pointing(way: Vec3) -> Quat {
 }
 
 /// What he had in his hands lies behind him on the seat of a scooter, across it.
-fn behind(scooter: &Car, play: &Play, model: &Model) -> Mat4 {
+fn behind(scooter: &Car, play: &Play, model: &Model, lift: f32) -> Mat4 {
     let (place, turn) = scooter.drawn((play.behind / STEP).clamp(0.0, 1.0));
-    let seat = scooter.kind.seat[0] + SADDLE;
+    let seat = scooter.kind.seat[0] + SADDLE + Vec3::Y * lift;
     let own = model.prop.map_or(Mat4::IDENTITY, |it| it.1);
     Mat4::from_rotation_translation(turn, place) * Mat4::from_translation(seat) * own
 }

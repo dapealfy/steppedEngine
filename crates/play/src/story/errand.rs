@@ -4,10 +4,11 @@
 use glam::{Vec2, Vec3, Vec3Swizzles, vec3};
 
 use super::course::{Beat, Course};
-use super::place::Place;
-use super::script::{Cue, Day, Deed, Errand, Load, Meeting, Number, Step};
+use super::place::{Base, Place};
+use super::script::{Cue, Day, Deed, Errand, Fragile, Load, Meeting, Number, Posts, Pulls, Step};
 use super::{BARS, Marks, Now, Part, Pin, Story, What, approach, day, garage};
 use crate::Play;
+use crate::math::way_of;
 use crate::person::{RUN, WALK};
 use crate::phone::App;
 use crate::purse::written;
@@ -38,6 +39,22 @@ const UNSEEN: f32 = 75.0;
 const GREETS: (f32, f32) = (11.5, 2.0);
 const HEARS: f32 = 30.0;
 const GONE: f32 = 90.0;
+/// What he drives breaks if the speed of what he sits on changes by more than so many metres a
+/// second at once, and faster than by so many in a second: no brake does that, only a kerb, a
+/// wall or another car. Seconds until the next knock counts.
+const KNOCK: (f32, f32) = (1.8, 30.0);
+const CALMS: f32 = 2.0;
+/// A wall that he can put something up on is no further than this ahead of where the script
+/// has him stand for it, in metres, and he sees where it is from so far away. Without a wall it
+/// hangs so far ahead, in the air. So high above his feet is its middle, and so close to it he
+/// has to come.
+const WALL: f32 = 9.0;
+const LOOKS_FOR: f32 = 30.0;
+const NO_WALL: f32 = 1.2;
+const HANGS: f32 = 1.45;
+const POSTS: f32 = 1.9;
+/// Seconds after the last pull until that has done what it does.
+const RUNS: f32 = 2.2;
 
 #[derive(Default)]
 pub struct Roaming {
@@ -64,6 +81,20 @@ pub struct Roaming {
     fallen: usize,
     holds: bool,
     sorry: f32,
+    /// How fast he drove a moment ago, how many knocks there were, seconds since the last one,
+    /// and whether he lay on the ground then.
+    rode: Option<Vec3>,
+    knocks: usize,
+    calm: f32,
+    down: bool,
+    /// Where the walls are that he has seen so far, and at which of them something hangs.
+    walls: Vec<Option<Vec3>>,
+    posted: Vec<usize>,
+    /// How often he has pulled, seconds since then, and seconds for which the screen still says
+    /// that he pulled too early.
+    pulled: usize,
+    rested: f32,
+    early: f32,
 }
 
 impl Roaming {
@@ -78,6 +109,7 @@ impl Story {
     pub(super) fn roam(&mut self, mut roaming: Roaming, skips: bool, play: &mut Play, seconds: f32) {
         let Some(errand) = self.film.errand(self.part.id()).cloned() else { return };
         roaming.since += seconds;
+        let asks = std::mem::take(&mut play.asks);
         self.screen.dark = approach(self.screen.dark, 0.0, seconds / 0.8);
         self.screen.bars = approach(self.screen.bars, 0.0, seconds / BARS);
         (self.screen.dissolve, self.screen.sharp, self.screen.framed) = (0.0, None, false);
@@ -95,10 +127,10 @@ impl Story {
         // A talk counts its own beats from nothing.
         let number = roaming.next.saturating_sub(1);
         self.run(due.map(|it| it.into_iter().map(|it| (number + it.0, it.1)).collect()), &beats, play);
-        let over = self.takes_steps(&errand, &mut roaming, left, play, seconds);
+        let over = self.takes_steps(&errand, &mut roaming, (left, asks), play, seconds);
         self.now = Now::Plays(roaming);
         self.move_set(play, seconds);
-        self.offer(&errand, play);
+        self.offer(&errand, asks, play);
         if over && matches!(self.now, Now::Plays(_)) {
             play.pocket.counts = None;
             self.end(self.part.next());
@@ -119,12 +151,15 @@ impl Story {
 
     /// What he has to do is on the screen for a while, and once it is done comes the next step.
     /// Returns whether that was the last one.
-    fn takes_steps(&mut self, errand: &Errand, roaming: &mut Roaming, left: Option<f32>, play: &mut Play, seconds: f32) -> bool {
-        self.screen.goal = None;
+    fn takes_steps(&mut self, errand: &Errand, roaming: &mut Roaming, (left, asks): (Option<f32>, bool), play: &mut Play, seconds: f32) -> bool {
+        (self.screen.goal, self.screen.acts) = (None, false);
         let Some(step) = errand.steps.get(roaming.step) else { return false };
         if roaming.stands == 0.0 {
             for it in &step.writes {
                 play.pocket.write(&it.from, None, &it.text);
+            }
+            if step.holds.is_some() {
+                self.hear(&Deed { who: "rafael".into(), holds: step.holds.clone(), ..Deed::default() }, play);
             }
         }
         (roaming.stands, roaming.told) = (roaming.stands + seconds, roaming.told + seconds);
@@ -147,11 +182,28 @@ impl Story {
             }
             done = roaming.carried + roaming.fallen >= load.stacks.len() && !roaming.holds;
         }
+        let mut says = |said: Option<String>, roaming: &mut Roaming| {
+            if let Some(said) = said {
+                (words, roaming.told) = (said, roaming.told.clamp(1.2, READS - 1.2));
+            }
+        };
+        if let Some(posts) = &step.posts {
+            says(self.post(posts, roaming, play), roaming);
+            done = roaming.posted.len() >= posts.walls.len();
+        }
+        if let Some(pulls) = &step.pulls {
+            says(self.pull(pulls, roaming, asks, play, seconds), roaming);
+            done = roaming.pulled >= pulls.times && roaming.rested > RUNS;
+        }
+        if let Some(fragile) = &step.fragile {
+            says(self.shake(fragile, roaming, play, seconds), roaming);
+        }
         let near = left.is_none_or(|it| it < step.within.unwrap_or(ARRIVES));
         done &= near;
         let rusos = play.pocket.purse.rusos();
         let at_wheel = play.driving.is_some_and(|it| Some(play.cars[it].key) == self.garage.car());
-        let lacks = near && (step.needs.is_some_and(|it| rusos < it) || step.drives && !at_wheel);
+        let rides = play.driving.is_some_and(|it| Some(play.cars[it].key) == self.garage.scooter());
+        let lacks = near && (step.needs.is_some_and(|it| rusos < it) || step.drives && !at_wheel || step.rides && !rides);
         if lacks && let Some(without) = &step.without {
             words = without.replace("{}", &written(rusos));
             roaming.told = roaming.told.clamp(1.2, READS - 1.2);
@@ -202,13 +254,86 @@ impl Story {
             }
         } else if on_foot && handled < all && feet.distance(from) < TAKES {
             roaming.holds = true;
-            self.hear(&Deed { who, with: place(HELD), ..Deed::default() }, play);
+            self.hear(&Deed { who, with: load.held.clone().or_else(|| place(HELD)), ..Deed::default() }, play);
         }
         play.carrying = roaming.holds;
         if roaming.sorry > 0.0 {
             return Some(load.fallen.clone());
         }
         (roaming.carried + roaming.fallen > 0).then(|| load.counts.replace("{}", &roaming.carried.to_string()))
+    }
+
+    /// What he drives must not be shaken. Returns what the screen says for a moment after a knock.
+    fn shake(&mut self, fragile: &Fragile, roaming: &mut Roaming, play: &mut Play, seconds: f32) -> Option<String> {
+        let (place, velocity) = play.focus();
+        let drives = play.driving.is_some();
+        roaming.calm += seconds;
+        let jolt = roaming.rode.filter(|_| drives).map_or(0.0, |before| (velocity - before).length());
+        roaming.rode = drives.then_some(velocity);
+        let fell = play.is_down() && !roaming.down;
+        roaming.down = play.is_down();
+        let hard = jolt > KNOCK.0 && jolt > KNOCK.1 * seconds;
+        if (hard || fell) && roaming.calm > CALMS {
+            (roaming.calm, roaming.knocks) = (0.0, roaming.knocks + 1);
+            play.pocket.purse.pay(&fragile.what, fragile.costs.min(play.pocket.purse.rusos()));
+            self.band.sound(&Cue::simple(&fragile.heard, 0.0), Some(place));
+        }
+        (roaming.knocks > 0 && roaming.calm < SORRY).then(|| fragile.knocked.clone())
+    }
+
+    /// He walks up to walls, and at each of them something hangs from then on. Returns what the
+    /// screen says then.
+    fn post(&mut self, posts: &Posts, roaming: &mut Roaming, play: &mut Play) -> Option<String> {
+        let stands: Vec<_> = {
+            let world = self.world(play);
+            posts.walls.iter().map(|it| it.now(&world)).collect()
+        };
+        let feet = play.person.feet;
+        let on_foot = play.driving.is_none() && !play.is_aboard() && !play.is_down();
+        roaming.walls.resize(stands.len(), None);
+        for (index, stand) in stands.into_iter().enumerate() {
+            let Some(stand) = stand.filter(|_| !roaming.posted.contains(&index)) else { continue };
+            let (from, way) = (stand.place.with_y(feet.y + HANGS), way_of(stand.heading()));
+            if roaming.walls[index].is_none() && stand.place.distance(feet) < LOOKS_FOR && play.around.is_ready(stand.place) {
+                // Where the wall is one only knows once it is there.
+                roaming.walls[index] = Some(from + way * (play.wall_ahead(from, way, WALL).unwrap_or(NO_WALL) - 0.006));
+            }
+            let Some(at) = roaming.walls[index].filter(|it| on_foot && it.xz().distance(feet.xz()) < POSTS) else { continue };
+            let there = |at: Vec3| Some(Place { of: Base::World(at.with_y(feet.y + HANGS)), by: Vec3::ZERO });
+            self.hear(&Deed { who: format!("{}.{}", posts.thing, index + 1), stand: there(at), face: there(at - way), ..Deed::default() }, play);
+            self.band.sound(&Cue::simple(&posts.heard, 0.0), Some(at));
+            roaming.posted.push(index);
+        }
+        (!roaming.posted.is_empty()).then(|| posts.counts.replace("{}", &roaming.posted.len().to_string()))
+    }
+
+    /// He pulls at something, and has to wait a moment before he does it again. Returns what the
+    /// screen says then.
+    fn pull(&mut self, pulls: &Pulls, roaming: &mut Roaming, asks: bool, play: &mut Play, seconds: f32) -> Option<String> {
+        roaming.rested += seconds;
+        roaming.early = (roaming.early - seconds).max(0.0);
+        let at = pulls.at.now(&self.world(play))?.place;
+        let near = play.driving.is_none() && !play.is_down() && at.distance(play.person.feet) < TAKES;
+        self.screen.acts = near && roaming.pulled < pulls.times;
+        if asks && self.screen.acts {
+            if roaming.pulled > 0 && roaming.rested < pulls.apart {
+                roaming.early = SORRY;
+            } else {
+                (roaming.pulled, roaming.rested, roaming.early) = (roaming.pulled + 1, 0.0, 0.0);
+                let last = roaming.pulled == pulls.times;
+                self.band.sound(&Cue::simple(&format!("{}_{}", pulls.heard, if last { 2 } else { 1 }), 0.0), Some(at));
+                for deed in pulls.then.iter().filter(|_| last) {
+                    self.hear(deed, play);
+                }
+            }
+        }
+        if roaming.early > 0.0 {
+            return Some(pulls.early.clone());
+        }
+        if roaming.pulled == 0 {
+            return self.screen.acts.then(|| pulls.how.clone());
+        }
+        Some(pulls.counts.replace("{}", &roaming.pulled.to_string()))
     }
 
     /// Somebody comes to where he has to go, before he can see that.
@@ -290,6 +415,12 @@ impl Story {
         Some(step.to.as_ref()?.now(&Marks(&self.marks))?.place.xz())
     }
 
+    /// At which walls something hangs already.
+    fn posted(&self) -> Option<&[usize]> {
+        let Now::Plays(roaming) = &self.now else { return None };
+        Some(&roaming.posted)
+    }
+
     /// What he has to do right now.
     fn step(&self) -> Option<&Step> {
         let Now::Plays(roaming) = &self.now else { return None };
@@ -297,16 +428,20 @@ impl Story {
     }
 
     /// What one can do where he is, and what the map shows.
-    fn offer(&mut self, errand: &Errand, play: &mut Play) {
+    fn offer(&mut self, errand: &Errand, asks: bool, play: &mut Play) {
         let near = |name: &str, reach: f32| {
             let mark = self.marks.get(name)?.place;
             (mark.distance(play.person.feet) < reach && play.driving.is_none()).then_some(())
         };
         let pin = |mark: &str, what: What, name: &str| self.marks.get(mark).map(|it| Pin { place: it.place.xz(), what, name: name.into() });
         let goal = self.step().and_then(|it| Some(Pin { place: self.place_of(it)?, what: What::Goal, name: it.name.clone() }));
-        self.screen.pins = goal.into_iter().collect();
+        // Every wall that still waits for him is on the map as well.
+        let walls = self.step().and_then(|it| it.posts.as_ref()).zip(self.posted()).map(|(posts, posted)| {
+            let left = posts.walls.iter().enumerate().filter(|it| !posted.contains(&it.0)).filter_map(|it| it.1.now(&Marks(&self.marks)));
+            left.map(|it| Pin { place: it.place.xz(), what: What::Goal, name: posts.name.clone() }).collect::<Vec<_>>()
+        });
+        self.screen.pins = goal.into_iter().chain(walls.into_iter().flatten()).collect();
         (self.screen.rides, self.screen.sleeps) = (false, false);
-        let asks = std::mem::take(&mut play.asks);
         if self.part == Part::ToMerak && !self.rented {
             self.screen.pins.extend(pin("airport.rental", What::Scooters, "Nyoman Rental"));
             self.screen.pins.extend(pin("airport.pickup", What::RydeGo, "RydeGo pick-up"));

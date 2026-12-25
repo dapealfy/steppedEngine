@@ -723,7 +723,7 @@ impl Play {
         self.board();
         self.let_out();
         self.tend_ride();
-        let lies_down = self.story.as_ref().is_some_and(|it| it.screen.sleeps);
+        let lies_down = self.story.as_ref().is_some_and(|it| it.screen.sleeps || it.screen.acts);
         if enter && !busy && (self.is_at_locked_scooter() || lies_down) {
             self.asks = true;
         } else if enter && !busy && self.autopilot.is_none() && !self.asks_for_ride() {
@@ -784,6 +784,14 @@ impl Play {
         let filter = QueryFilter::only_fixed().exclude_sensors();
         let (_, distance) = self.around.world.cast_ray(&ray, 60.0, true, filter)?;
         Some(place - Vec3::Y * distance)
+    }
+
+    /// How far it is from a place to the next wall, or to anything else that stands firm, that
+    /// way and no further than `most`.
+    pub(crate) fn wall_ahead(&self, from: Vec3, way: Vec3, most: f32) -> Option<f32> {
+        let ray = Ray::new(to_physics(from), to_physics(way.normalize_or(Vec3::Z)));
+        let filter = QueryFilter::only_fixed().exclude_sensors();
+        self.around.world.cast_ray(&ray, most, true, filter).map(|it| it.1)
     }
 
     /// Where somebody can stand beside a car, if anywhere.

@@ -42,13 +42,37 @@ pub enum Part {
     Crates,
     Paid,
     Lex,
+    /// A message from a number that he does not know: the player fetches two iced coffees.
+    Coffee,
+    Utara,
+    /// The player brings what the hall costs for one night.
+    Half,
+    Rent,
+    /// The player looks for loudspeakers.
+    Speakers,
+    Gadai,
+    /// The player drives them to the cinema, and gently.
+    Gently,
+    /// The player carries them onto the stage.
+    Stage,
+    Poster,
+    /// The player puts up posters all over the town.
+    Walls,
+    Pot,
+    Nine,
+    /// The lights have gone out, and the player starts the generator.
+    Generator,
+    Nadia,
+    Dawn,
+    /// The first chapter ends here.
+    Yosep,
     /// As far as the story goes for now.
     Free,
 }
 
 /// Every one of them with its name in the script, what it is called where one can choose it, and
 /// what comes when a scene is over, or when the player has done what there was to do.
-const ALL: [(Part, &str, &str, Part); 27] = {
+const ALL: [(Part, &str, &str, Part); 43] = {
     use Part::*;
     [
         (Gold, "gold", "Gold", Arrivals),
@@ -76,7 +100,23 @@ const ALL: [(Part, &str, &str, Part); 27] = {
         (Rusli, "rusli", "The thin one", Crates),
         (Crates, "crates", "Six crates", Paid),
         (Paid, "paid", "A worker", Lex),
-        (Lex, "lex", "The man on the bollard", Free),
+        (Lex, "lex", "The man on the bollard", Coffee),
+        (Coffee, "coffee", "Two iced coffees", Utara),
+        (Utara, "utara", "Four seconds", Half),
+        (Half, "half", "Half of everything", Rent),
+        (Rent, "rent", "Count it", Speakers),
+        (Speakers, "speakers", "Find loudspeakers", Gadai),
+        (Gadai, "gadai", "Always on time", Gently),
+        (Gently, "gently", "Gently", Stage),
+        (Stage, "stage", "Onto the stage", Poster),
+        (Poster, "poster", "Tonight", Walls),
+        (Walls, "walls", "Six walls", Pot),
+        (Pot, "pot", "A hungry man", Nine),
+        (Nine, "nine", "Three guests", Generator),
+        (Generator, "generator", "One minute", Nadia),
+        (Nadia, "nadia", "You're live", Dawn),
+        (Dawn, "dawn", "Half", Yosep),
+        (Yosep, "yosep", "Tomorrow", Free),
         (Free, "roam", "Macanraja", Free),
     ]
 };

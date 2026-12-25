@@ -134,9 +134,10 @@ pub struct Screen {
     pub phone: Option<Phone>,
     /// What to do, and how much of that is seen.
     pub goal: Option<(String, f32)>,
-    /// The player can order a ride, or go to bed.
+    /// The player can order a ride, or go to bed, or do something with what he stands at.
     pub rides: bool,
     pub sleeps: bool,
+    pub acts: bool,
     pub pins: Vec<Pin>,
     /// How far something is skipped, from 0 to 1.
     pub skips: f32,
@@ -217,8 +218,9 @@ pub struct Story {
     hour: Option<f32>,
     /// When he wakes up, after he has gone to bed.
     wakes: Option<f32>,
-    /// What he has paid for in a scene.
+    /// What he has paid for in a scene, and what he has got in one.
     owes: Vec<Bill>,
+    gains: Vec<Bill>,
     /// Seconds since the key was pressed that skips something.
     held: f32,
     /// He has paid for a scooter.
@@ -285,6 +287,9 @@ impl Known for World<'_> {
         if who == "car" {
             return self.garage.car().and_then(|it| self.play.vehicle(it));
         }
+        if who == "scooter" {
+            return self.garage.scooter().and_then(|it| self.play.vehicle(it));
+        }
         if who == "rafael"
             && let Some(key) = self.play.driving.map(|it| self.play.cars[it].key)
         {
@@ -335,6 +340,7 @@ impl Story {
             hour: None,
             wakes: None,
             owes: Vec::new(),
+            gains: Vec::new(),
             held: 0.0,
             rented: part == Part::Rental,
             join: (Join::Cut, 0.0),
@@ -523,6 +529,9 @@ impl Story {
             for it in std::mem::take(&mut self.owes) {
                 // Whoever has less than that gives what he has.
                 play.pocket.purse.pay(&it.what, it.rusos.min(play.pocket.purse.rusos()));
+            }
+            for it in std::mem::take(&mut self.gains) {
+                play.pocket.purse.earn(&it.what, it.rusos);
             }
             Now::Plays(Roaming::begin(self.wakes.take()))
         };
@@ -775,6 +784,7 @@ impl Story {
         self.now = Now::Shows(filming);
         if over || skips {
             self.owes.extend(scene.pays.iter().cloned());
+            self.gains.extend(scene.earns.iter().cloned());
             self.end(self.part.next());
         }
     }

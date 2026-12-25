@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec3Swizzles, vec2, vec3};
-use studio_assets::crowd::{CAST, InHand, Look, Passers, phone_in_hand};
+use studio_assets::crowd::{CAST, InHand, Look, Passers, Sex, phone_in_hand};
 use studio_assets::people::{Joint, Posture as Moved};
 
 use super::bones::*;
@@ -252,6 +252,15 @@ impl Actor {
         steering.drift = Vec2::ZERO;
     }
 
+    /// Dances where they stand for `seconds`, at a time that is the same for everybody: `which`
+    /// says how, and who begins with the other foot, a little later or with more of it.
+    pub fn dance(&mut self, which: usize, time: f32, seconds: f32) {
+        let late = 2.0 * (which / 8 % 4) as f32;
+        let (gusto, left) = (0.8 + 0.1 * (which / 4 % 5) as f32, if which / 2 % 2 == 0 { 1.0 } else { -1.0 });
+        let moved = super::party::grooving(&self.bones, which, time * BEATS - late, gusto, left);
+        self.go_on(Some(moved), |_| 0.0, seconds);
+    }
+
     /// Adds them to those who are drawn.
     pub fn show(&self, passers: &mut Passers) {
         self.figure.show(passers);
@@ -292,15 +301,26 @@ pub(crate) fn look_at(
 
 /// Who plays somebody of the story who isn't in the pack that lies here: whoever is most like them.
 const STAND_INS: [(&str, &str); 4] = [("komang", "tini"), ("kadek", "udin"), ("rusli", "togar"), ("lex", "nyoman")];
+/// Who else the story names, though nobody has made them yet: somebody from the streets plays
+/// them, always the same one, a man or a woman.
+const GUESTS: [(&str, Sex); 2] = [("darma", Sex::Male), ("nadia", Sex::Female)];
+/// Beats in a second of the music that people dance to in the story.
+const BEATS: f32 = 138.0 / 60.0;
 
 impl Streets {
     /// Somebody of the cast, by their name.
     pub(crate) fn plays(&self, name: &str, place: Vec3, heading: f32) -> Option<Actor> {
-        let number = CAST.iter().position(|it| *it == name)?;
+        let guest = GUESTS.iter().position(|it| it.0 == name);
+        let number = CAST.iter().position(|it| *it == name).or(guest.map(|it| CAST.len() + it))?;
         // As long as they have no looks of their own, somebody else stands in for them.
         let own = |name: &str| self.looks.iter().position(|it| it.cast.as_deref() == Some(name));
         let other = || STAND_INS.iter().find(|it| it.0 == name).and_then(|it| own(it.1));
-        let look = own(name).or_else(other).or_else(|| self.street.get(number * 7 % self.street.len().max(1)).copied())?;
+        let anybody = || {
+            let fits = |it: &&usize| guest.is_none_or(|guest| self.looks[**it].sex == GUESTS[guest].1);
+            let all: Vec<usize> = self.street.iter().filter(fits).copied().collect();
+            all.get(number * 7 % all.len().max(1)).copied()
+        };
+        let look = own(name).or_else(other).or_else(anybody)?;
         Some(self.actor(look, place, heading, &mut Luck::new(7)))
     }
 
