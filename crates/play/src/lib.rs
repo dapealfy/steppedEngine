@@ -23,6 +23,7 @@ mod land;
 mod loose;
 mod math;
 mod moving;
+pub mod owned;
 mod parked;
 mod person;
 pub mod notice;
@@ -32,6 +33,7 @@ pub mod purse;
 mod ride;
 mod rolling;
 mod rydego;
+pub mod service;
 mod speech;
 mod stand_in;
 pub mod story;
@@ -243,6 +245,10 @@ pub struct Play {
     asks: bool,
     /// He has something heavy in both hands, and walks slowly with it.
     pub(crate) carrying: bool,
+    /// What goes on at the pump of a gas station.
+    service: service::Service,
+    /// Seconds until somebody looks again where his own cars are.
+    fleet_rest: f32,
     /// The car that he drives waits where it is until there is a road below it.
     hangs: bool,
     wheel: story::AtWheel,
@@ -250,6 +256,8 @@ pub struct Play {
     thrown: crowd::Thrown,
     /// How many cars there have been so far.
     keys: u32,
+    /// The last crash that people take pictures of.
+    wreck: Option<crowd::Wreck>,
     /// Only away while it moves on.
     story: Option<story::Story>,
     /// How far the shutter of the ticket window in the harbour of Macanraja is open, from 0 to
@@ -353,10 +361,13 @@ impl Play {
             fare: None,
             asks: false,
             carrying: false,
+            service: service::Service::default(),
+            fleet_rest: 0.0,
             hangs: false,
             wheel: story::AtWheel::default(),
             thrown: crowd::Thrown::default(),
             keys: 0,
+            wreck: None,
             story: None,
             ticket_window: 1.0,
             yard: yard::Yard::default(),
@@ -653,6 +664,8 @@ impl Play {
             } else if Some(index) == self.driving {
                 match &mut self.autopilot {
                     Some(pilot) => pilot.pedals(&self.around.land.roads, &self.cars[index], clock, room),
+                    // Without fuel the engine does nothing.
+                    None if self.cars[index].fuel <= 0.0 && service::tank(self.cars[index].kind).is_some() => Pedals { throttle: 0.0, ..pedals_of(controls) },
                     None => pedals_of(controls),
                 }
             } else {
@@ -667,6 +680,8 @@ impl Play {
             self.cars[index].drive(&mut self.around, pedals, STEP);
             self.cars[index].swim(&mut self.around, pedals, &mut self.splasher, clock);
         }
+        self.tend_tank(controls.space);
+        self.tend_fleet();
         self.thinks_better(controls.go);
         if up && self.driving.is_none() && !self.is_aboard() && !self.boarding.as_ref().is_some_and(|it| it.active()) {
             // Whoever comes along faster than the ground is made waits for it, and doesn't fall.
@@ -720,7 +735,7 @@ impl Play {
         self.board();
         self.let_out();
         self.tend_ride();
-        let lies_down = self.story.as_ref().is_some_and(|it| it.screen.sleeps);
+        let lies_down = self.story.as_ref().is_some_and(|it| it.screen.sleeps || it.screen.acts);
         if enter && !busy && (self.is_at_locked_scooter() || lies_down) {
             self.asks = true;
         } else if enter && !busy && self.autopilot.is_none() && !self.asks_for_ride() {
@@ -754,6 +769,9 @@ impl Play {
             if let Some(hearing) = &mut self.hearing {
                 hearing.crash(car, &news);
             }
+            if let Some(wreck) = crowd::Wreck::of(car, &news, self.time) && !self.wreck.is_some_and(|it| wreck.is_less_than(&it)) {
+                self.wreck = Some(wreck);
+            }
             crash::smoke(&mut self.splasher, car, moves, STEP);
         }
     }
@@ -778,6 +796,14 @@ impl Play {
         let filter = QueryFilter::only_fixed().exclude_sensors();
         let (_, distance) = self.around.world.cast_ray(&ray, 60.0, true, filter)?;
         Some(place - Vec3::Y * distance)
+    }
+
+    /// How far it is from a place to the next wall, or to anything else that stands firm, that
+    /// way and no further than `most`.
+    pub(crate) fn wall_ahead(&self, from: Vec3, way: Vec3, most: f32) -> Option<f32> {
+        let ray = Ray::new(to_physics(from), to_physics(way.normalize_or(Vec3::Z)));
+        let filter = QueryFilter::only_fixed().exclude_sensors();
+        self.around.world.cast_ray(&ray, most, true, filter).map(|it| it.1)
     }
 
     /// Where somebody can stand beside a car, if anywhere.

@@ -54,6 +54,13 @@ pub struct View<'a> {
     /// What is chosen on this page, unless it only slides away, and what a list has moved up for.
     pub cursor: Option<usize>,
     pub at: usize,
+    /// How far such a list has really moved by now, where it moves smoothly: see [`moves_to`].
+    pub moved: f32,
+}
+
+/// Where a list that moves smoothly is once it rests: at one of its rows.
+pub fn moves_to(page: Page, at: usize) -> f32 {
+    if page == Page::Feed { (at / PHOTOS) as f32 } else { at as f32 }
 }
 
 /// Whether the clock and the battery are light on this page.
@@ -108,8 +115,11 @@ impl View<'_> {
             }
             Page::Settings => self.settings(),
             Page::Wallpapers => self.wallpapers(),
-            Page::Pamer | Page::Explore | Page::Post(_) | Page::Comments(_) | Page::Reply(_) | Page::Share | Page::Publish(_) | Page::Write(_) => self.pamer(page),
+            Page::Pamer | Page::Feed | Page::Post(_) => self.pamer(page),
             Page::Clubs => self.clubs(),
+            Page::Bengkel => self.bengkel(),
+            Page::Vehicle(which) => self.vehicle(which),
+            Page::Offer(which) => self.offer(which),
             Page::Album => self.album(),
             Page::Photo(which) => self.photo(which),
             Page::Camera => {}

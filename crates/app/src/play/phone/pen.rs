@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use egui::epaint::{CornerRadius, StrokeKind};
 use egui::emath::Rot2;
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 use crate::ui::bold;
@@ -46,6 +47,9 @@ pub enum Sign {
     Glass,
     Tick,
     Bell,
+    /// Many small pictures, and one that moves.
+    Grid,
+    Play,
 }
 
 #[derive(Clone, Copy)]
@@ -126,6 +130,14 @@ impl Pen<'_> {
             y += row.height();
         }
         rect
+    }
+
+    /// Somebody's name, and what they say behind it.
+    pub fn said(&self, who: &str, words: &str, size: f32, wide: f32) -> Arc<Galley> {
+        let mut job = LayoutJob { wrap: TextWrapping { max_width: wide * self.unit, ..TextWrapping::default() }, ..LayoutJob::default() };
+        job.append(who, 0.0, TextFormat::simple(self.heavy(size), INK));
+        job.append(words, 0.38 * size * self.unit, TextFormat::simple(self.plain(size), INK));
+        self.painter.layout_job(job)
     }
 
     pub fn galley(&self, words: &str, font: FontId, colour: Color32, wide: f32) -> Arc<Galley> {
@@ -307,6 +319,12 @@ impl Pen<'_> {
                 self.painter.circle_stroke(p(-0.08, -0.08), 0.28 * size, stroke);
                 line(vec![p(0.14, 0.14), p(0.38, 0.38)]);
             }
+            Sign::Grid => {
+                for (x, y) in [(-0.21, -0.21), (0.21, -0.21), (-0.21, 0.21), (0.21, 0.21)] {
+                    self.painter.rect_filled(Rect::from_center_size(p(x, y), Vec2::splat(0.34 * size)), 0.07 * size, colour);
+                }
+            }
+            Sign::Play => self.shape(p(-0.04, 0.0), &[p(-0.26, -0.36), p(0.38, 0.0), p(-0.26, 0.36)], colour),
             Sign::Bell => {
                 self.shape(p(0.0, 0.0), &[bow(0.0, -0.06, [0.27, 0.32], 180.0, 360.0), vec![p(0.38, 0.26), p(-0.38, 0.26)]].concat(), colour);
                 self.painter.circle_filled(p(0.0, 0.36), 0.10 * size, colour);

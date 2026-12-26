@@ -7,7 +7,10 @@ use std::sync::Arc;
 use glam::{Mat4, Quat, Vec2, Vec3, vec2, vec3};
 use studio_core::Lamp;
 use studio_town::mesh::{Kit, Paint, look};
-use studio_town::{Detail, Mesh, Prop, bright_word, certificate, form, name_card, name_tag, notebook, pad, ticket, watch};
+use studio_town::{
+    Detail, HANDLE, Mesh, Prop, bright_word, brush, bucket, certificate, coffees, desk, form, garland, litter, loudspeaker, name_card, name_tag, notebook, pad, poster,
+    poster_outline, ticket, watch,
+};
 
 use super::belongings::{bill, bills, bundles, glass, hoard, key, large, note, notes, plate, shirt, small, spoon, wad};
 use super::place::{Frame, Place};
@@ -35,19 +38,26 @@ pub struct Model {
     /// The colour of all that isn't dark on that prop, if it isn't its own.
     pub dye: Option<[u8; 3]>,
     pub hold: Hold,
+    /// It stands on its foot and has a handle so high above that, by which it hangs from a hand.
+    pub handle: Option<f32>,
 }
 
 impl Model {
     /// Where it is if a hand at `hand` has it that way ahead: what hangs does so by its
     /// handles, with its long side along the way.
     pub fn held(&self, grip: Mat4, heading: f32) -> Mat4 {
-        match (self.hold, self.prop) {
-            (Hold::Hangs, Some((prop, _))) => {
-                let below = Mat4::from_translation(vec3(0.0, -HANDLES - prop.shape().high.y, 0.0));
-                Mat4::from_rotation_translation(Quat::from_rotation_y(FRAC_PI_2 - heading), grip.w_axis.truncate()) * below
-            }
-            _ => grip,
-        }
+        let high = match (self.hold, self.prop, self.handle) {
+            (Hold::Hangs, Some((prop, _)), _) => prop.shape().high.y,
+            (Hold::Hangs, None, Some(high)) => high,
+            _ => return grip,
+        };
+        let below = Mat4::from_translation(vec3(0.0, -HANDLES - high, 0.0));
+        Mat4::from_rotation_translation(Quat::from_rotation_y(FRAC_PI_2 - heading), grip.w_axis.truncate()) * below
+    }
+
+    /// How high it is, for what is laid on top of it.
+    pub fn high(&self) -> f32 {
+        self.prop.map_or_else(|| self.mesh.bounds().1.y, |it| it.0.shape().high.y)
     }
 
     /// Adds it to all that is drawn, where it is now, and where it was a frame ago.
@@ -103,7 +113,7 @@ pub fn settle(things: &mut Vec<Thing>, taken: &[String]) {
 impl Thing {
     pub fn new(name: &str, frame: Frame) -> Option<Self> {
         // It burns until somebody puts it out, and is full until somebody eats or drinks.
-        let whole = matches!(name.split('.').next(), Some("cigarette" | "lantern" | "plate" | "glass" | "notes"));
+        let whole = matches!(name.split('.').next(), Some("cigarette" | "lantern" | "plate" | "glass" | "notes" | "desk"));
         let share = f32::from(u8::from(whole));
         let model = model(name, share)?;
         let (page, name) = (String::new(), name.into());
@@ -119,6 +129,10 @@ impl Thing {
             // Its flame stands a hand above its foot, and is never quite still.
             place += self.frame.turn * (FLAME * Vec3::Y);
             bright *= 1.0 + 0.05 * (self.age * 7.3).sin() + 0.04 * (self.age * 17.9 + 1.0).sin();
+        }
+        if self.name == "garland" {
+            // Its light comes from the middle of the hall, below the strings.
+            place += self.frame.turn * GARLAND;
         }
         let lamp = Lamp { cone, haze, starts: Lamp::ALWAYS, ..Lamp::new(place, bright * colour, reach) };
         (self.share > 0.0 && !self.waits).then_some(lamp)
@@ -170,6 +184,8 @@ impl Thing {
 
 /// How high the flame of a lantern is above its foot.
 const FLAME: f32 = 0.112;
+/// Where the strings of lamps in the old cinema shine from, seen from the middle of its front.
+const GARLAND: Vec3 = vec3(0.0, 3.1, 24.0);
 
 /// What light something sheds: its colour and strength, how far it reaches, how far it
 /// spreads to every side, or 0 for all around, and how much haze shines around it.
@@ -189,6 +205,13 @@ fn shine(name: &str) -> Option<Shine> {
         "lantern" => (vec3(1.0, 0.56, 0.24) * 3.6, 9.0, 0.0, 0.15),
         "ember" => (vec3(1.0, 0.32, 0.07) * 0.5, 0.8, 0.0, 0.0),
         "boot" => (Lamp::WARM * 0.8, 2.5, 0.0, 0.0),
+        "garland" => (vec3(1.0, 0.78, 0.52) * 30.0, 26.0, 0.0, 0.25),
+        // A torch in somebody's hand, which shines to where it faces. The others belong to a
+        // night in the old cinema: lamps on stands that light a hall, warm, red and blue.
+        "torch" if bare.is_some() => (vec3(1.0, 0.95, 0.84) * 9.0, 18.0, 0.42, 0.5),
+        "hall" if bare.is_some() => (vec3(1.0, 0.80, 0.56) * 14.0, 20.0, 0.0, 0.2),
+        "red" if bare.is_some() => (vec3(1.0, 0.16, 0.22) * 16.0, 18.0, 0.0, 0.4),
+        "blue" if bare.is_some() => (vec3(0.20, 0.38, 1.0) * 16.0, 18.0, 0.0, 0.4),
         // Lamps that a film crew brings along: a warm one from the side, and the cold rest of
         // the day on the other half of a face. There is a key for a lock as well.
         "key" if bare.is_some() => (vec3(1.0, 0.70, 0.42) * 4.5, 9.0, 0.0, 0.0),
@@ -223,9 +246,46 @@ pub fn model(name: &str, share: f32) -> Option<Model> {
         }
         // Nothing can be read on the old thermos flask any more.
         let dye = dyed(name).or((kind == "thermos").then_some([62, 92, 58]));
-        return Some(Model { mesh: Arc::new(mesh), prop: Some((prop, laid(name))), dye, hold: Hold::Hangs });
+        return Some(Model { mesh: Arc::new(mesh), prop: Some((prop, laid(name))), dye, hold: Hold::Hangs, handle: None });
     }
+    let mut handle = None;
     let hold = match kind {
+        // What the first night in the old cinema needs. `poster.flat` lies on the floor, a
+        // `speaker` hangs from a hand by its handle, the lamps of the `desk` and of the `garland`
+        // are on as far as they are lit, and `litter` are the cups of a night, all over a floor.
+        // `poster.ghost.3` is only where the third one belongs.
+        "poster" => {
+            mesh = if is("ghost") { poster_outline() } else { poster() };
+            Hold::Palm
+        }
+        "speaker" => {
+            (mesh, handle) = (loudspeaker(), Some(HANDLE));
+            Hold::Hangs
+        }
+        "desk" => {
+            mesh = desk(share);
+            Hold::Hangs
+        }
+        "garland" => {
+            mesh = garland(share);
+            Hold::Hangs
+        }
+        "bucket" => {
+            (mesh, handle) = (bucket(), Some(0.27));
+            Hold::Hangs
+        }
+        "brush" => {
+            mesh = brush();
+            Hold::Palm
+        }
+        "coffees" => {
+            mesh = coffees();
+            Hold::Hangs
+        }
+        "litter" => {
+            mesh = litter([7.0, 9.0]);
+            Hold::Hangs
+        }
         // The second one is somebody else's: it stays where it is when somebody telephones.
         "phone" | "mobile" => {
             phone(&mut mesh, parts.next().unwrap_or("chat"), parts.next(), parts.next(), share);
@@ -362,7 +422,7 @@ pub fn model(name: &str, share: f32) -> Option<Model> {
         lies.put(&mesh, Mat4::from_translation(up) * Mat4::from_rotation_x(-FRAC_PI_2));
         mesh = lies;
     }
-    Some(Model { mesh: Arc::new(mesh), prop: None, dye: None, hold })
+    Some(Model { mesh: Arc::new(mesh), prop: None, dye: None, hold, handle })
 }
 
 /// How a prop lies there, which the other parts of its name tell.
@@ -802,6 +862,29 @@ mod tests {
         }
         assert_eq!(model("notes", 0.0).unwrap().mesh.triangles(), 0);
         assert!(model("notes.1", 1.0).unwrap().mesh.triangles() < model("notes", 1.0).unwrap().mesh.triangles() / 2);
+    }
+
+    #[test]
+    fn a_loudspeaker_hangs_from_a_hand_by_its_handle() {
+        let speaker = model("speaker.1", 0.0).unwrap();
+        let hand = Mat4::from_translation(vec3(2.0, 0.9, 3.0));
+        let foot = speaker.held(hand, 0.0).transform_point3(Vec3::ZERO);
+        assert!((foot.y - (0.9 - HANDLES - HANDLE)).abs() < 1e-4 && foot.x == 2.0, "{foot}");
+        assert!((speaker.high() - HANDLE).abs() < 0.02);
+        // The poster lies on the floor with its front up, and the lamps are dark without current.
+        let (low, high) = model("poster.flat", 0.0).unwrap().mesh.bounds();
+        assert!(low.y.abs() < 1e-3 && high.y < 0.01 && high.z - low.z > 0.5, "{low} to {high}");
+        let lit = |name: &str| {
+            let mut thing = Thing::new(name, Frame::ORIGIN).unwrap();
+            let dark = thing.lamp().is_none();
+            thing.change(1.0, 0.0);
+            thing.go_on(1.0);
+            dark && thing.lamp().is_some_and(|it| it.place.z > 20.0)
+        };
+        assert!(lit("garland"));
+        for name in ["bucket", "brush", "coffees", "litter", "glow.torch", "glow.hall"] {
+            assert!(model(name, 1.0).is_some(), "{name}");
+        }
     }
 
     #[test]

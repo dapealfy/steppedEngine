@@ -93,7 +93,7 @@ impl Savings {
     /// pay what he `owes`.
     pub fn open(pocket: &mut Pocket, part: Option<Part>, reached: Option<Part>, owes: i64) -> Self {
         let kept = file().and_then(|it| serde_json::from_str::<Kept>(&std::fs::read_to_string(it).ok()?).ok());
-        let mut own = kept.unwrap_or(pocket.kept());
+        let mut own = kept.clone().unwrap_or(pocket.kept());
         if let Some(rusos) = part.and_then(|it| spent(it, own.rusos, owes)) {
             own.rusos = rusos;
         }
@@ -115,10 +115,10 @@ impl Savings {
     pub fn go_on(&mut self, pocket: &Pocket, seconds: f32) {
         self.waits -= seconds;
         let now = pocket.kept();
-        if self.kept == Some(now) || self.waits > 0.0 {
+        if self.kept.as_ref() == Some(&now) || self.waits > 0.0 {
             return;
         }
-        (self.kept, self.waits) = (Some(now), 2.0);
+        (self.kept, self.waits) = (Some(now.clone()), 2.0);
         if let (Some(file), Ok(words)) = (file(), serde_json::to_string(&now)) {
             // If that fails, he only has what he had before the next time.
             let _ = std::fs::write(file, words);
@@ -141,8 +141,6 @@ fn spent(part: Part, now: i64, owes: i64) -> Option<i64> {
 
 /// The pictures that he has taken.
 pub struct Album {
-    /// The same small pictures as on the handset, for sharing with Pamer.
-    pub images: Vec<ColorImage>,
     /// Where they are, unless nobody wants to keep them.
     folder: Option<PathBuf>,
 }
@@ -155,9 +153,8 @@ impl Album {
         files.retain(|it| it.extension().is_some_and(|it| it == "png"));
         files.sort();
         let newest = files.iter().rev().take(MOST).filter_map(|it| read(it));
-        let images: Vec<_> = newest.collect();
-        handset.photos = images.iter().cloned().map(|it| texture(ctx, it)).collect();
-        Self { folder, images }
+        handset.photos = newest.map(|it| texture(ctx, it)).collect();
+        Self { folder }
     }
 
     /// Takes the picture that is on the screen, and the middle of it as the phone has it.
@@ -169,9 +166,7 @@ impl Album {
         let whole = middle(&pixels, size, own);
         let less = uvec2(own.x * SMALL / HIGH, SMALL);
         let small = smaller(&whole, own, less);
-        self.images.insert(0, picture(&small, less));
-        self.images.truncate(MOST);
-        handset.clicks(texture(ctx, self.images[0].clone()));
+        handset.clicks(texture(ctx, picture(&small, less)));
         handset.photos.truncate(MOST);
         let Some(folder) = self.folder.clone() else { return };
         // The file takes longer than a frame.

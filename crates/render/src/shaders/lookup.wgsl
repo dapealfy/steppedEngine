@@ -261,6 +261,10 @@ fn beside_road(p: vec2f) -> Beside {
 const TUNNEL_TOP = 6.0;
 const TUNNEL_WALL = 0.6;
 const TUNNEL_MOUTH = 4.0;
+// How far below the crown of the road the ground is still cut away. The road
+// falls towards its edges, by some fifteen centimetres, and earth that lay
+// between there and the crown used to come through it. The deck is thicker.
+const TUNNEL_FLOOR = 0.4;
 
 // Whether a place lies inside a tunnel, from its road up to the top of its roof.
 // The ground has a hole there, which only matters at its mouths: there it steps
@@ -286,7 +290,7 @@ fn in_tunnel(p: vec3f) -> bool {
         }
         let along = clamp(at.x, 0.0, piece.length);
         let road = crown(piece, along);
-        if abs(at.y) < half_at(piece, along) + TUNNEL_WALL && p.y > road - 0.02 && p.y < road + TUNNEL_TOP {
+        if abs(at.y) < half_at(piece, along) + TUNNEL_WALL && p.y > road - TUNNEL_FLOOR && p.y < road + TUNNEL_TOP {
             return true;
         }
     }

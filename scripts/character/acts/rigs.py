@@ -141,8 +141,17 @@ def crowd(who=None):
     """The body that all men share. The game makes it larger or smaller for each of them, and
     only turns the bones as an act says. So an act in which hands meet a table, or each other on
     a broad body, is made for the body of whoever does it, which is `who`."""
-    bodies = index_of(ROOT / "assets" / "library" / "npcs.pack")["about"]["wardrobe"]["bodies"]
-    bones = bodies[1 if who and who.sex == "female" else 0]["bones"]
+    pack = ROOT / "assets" / "library" / "npcs.pack"
+    if pack.is_file():
+        bodies = index_of(pack)["about"]["wardrobe"]["bodies"]
+        bones = bodies[1 if who and who.sex == "female" else 0]["bones"]
+    elif who and who.sex == "female":
+        raise FileNotFoundError(f"{pack}, which knows the bodies of women")
+    else:
+        # The acts that are there already hang on the bones of the men.
+        men = Skeleton(ROOT / "assets" / "people" / "acts" / "crowd.glb")
+        above = [None if it < 0 else it for it in men.parents]
+        bones = [dict(name=it, at=at, parent=on) for it, at, on in zip(men.names, men.place, above)]
     still = np.tile([0.0, 0, 0, 1], (len(bones), 1))
     place = np.array([it["at"] for it in bones], float)
     if who:

@@ -1,138 +1,248 @@
-//! Pamer runs locally. The island's photo archive fills the first feed. After that
-//! passers-by, riders and guests take their own pictures between frames of Play.
+//! Pamer, on which the island shows itself: what is on it, and how something new gets there. It
+//! begins with an archive of pictures and promotions. After that whoever is around the player
+//! posts pictures and short clips of themselves, of the sights, and of crashes, all taken by a
+//! second camera between two frames of Play, and others write something below them.
+
+mod archive;
+mod words;
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::Arc;
 
-use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use glam::Vec2;
+use archive::{FIRST, NIGHT, STORIES, Story};
+use egui::{ColorImage, Context, Rect, TextureHandle, TextureOptions, pos2, vec2};
+use glam::{UVec2, Vec2, uvec2, vec3};
 use serde::{Deserialize, Serialize};
 use studio_core::{Gpu, Scene};
-use studio_play::crowd::Outing;
-use studio_play::phone::{CAPTIONS, Draft, Wish};
+use studio_play::crowd::{Outing, Shot, Subject};
 use studio_play::{Play, pocket::Pocket};
-use studio_render::{Camera, Renderer, World};
+use studio_render::{Camera, PHOTOGRAPH, Renderer, World};
 
-use super::pocket::{Album, town};
+use super::pocket::town;
 
-const MOST: usize = 36;
-const SELVA: &str = "La Selva";
-const MERAK: &str = "Merak";
-const HIGHWAY: &str = "Jalan Tol Nirwana Mandara";
-const GARUDA: &str = "Garuda Agung";
-const GENTA: &str = "Monumen Genta Agung";
+/// So many pictures that somebody has taken around the player it keeps, besides the archive.
+const MOST: usize = 16;
+/// How many pictures a clip has, how many of them lie beside each other in its file, and how many
+/// a second are shown.
+const FRAMES: u32 = 12;
+const ACROSS: u32 = 4;
+const RATE: f32 = 8.0;
+/// How many pictures are unpacked at once.
+const LOADS: usize = 3;
+/// Seconds after which nobody looks at them any more, once the phone is in his pocket.
+const FORGETS: f32 = 6.0;
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Kind {
     Party,
+    /// Some business pays for it.
     Promo,
+    /// A sight or a view.
     Trip,
     Ride,
-    Personal,
+    Street,
+    Crash,
 }
 
-struct Story {
-    photo: &'static [u8],
-    author: &'static str,
-    place: &'static str,
-    caption: &'static str,
-    kind: Kind,
-    likes: usize,
-    reply: &'static str,
-}
-
-macro_rules! story {
-    ($image:literal, $author:expr, $place:expr, $kind:ident, $likes:literal, $caption:literal, $reply:literal) => {
-        Story {
-            photo: include_bytes!(concat!("../../../../assets/pamer/", $image, ".jpg")),
-            author: $author, place: $place, kind: Kind::$kind, likes: $likes, caption: $caption, reply: $reply,
-        }
-    };
-}
-
-// In feed order. These are photographs from the game's own island, taken at
-// street and dance-floor height with terrain-studio --play --also.
-const STORIES: &[Story] = &[
-    story!("friends", "ayuning", SELVA, Party, 86, "We said one dance. That was an hour ago.", "Still here by the speakers!"),
-    story!("lotus", "nadia.sol", GARUDA, Trip, 438, "Look up. Then look up a little higher.", "You got both in one shot!"),
-    story!("merak", "merak.club", MERAK, Promo, 295, "Follow the peacock. Guest list opens at sunset.", "Save a spot for two."),
-    story!("drive", "dimas.go", HIGHWAY, Ride, 141, "Passenger seat today. Finally got the mountain in frame.", "Best stretch of the highway."),
-    story!("crowd", "laselva", SELVA, Promo, 367, "Salsa tonight. Come solo, leave with a dance partner.", "Who wants the first dance?"),
-    story!("monument", "putri.lens", GENTA, Trip, 214, "Found a gap in the trees on my morning walk.", "The mountain peeking out!"),
-    story!("bridge", "made.after", SELVA, Party, 72, "Just got in. Meet me on the red bridge.", "Coming through the gate now."),
-    story!("cocktails", "sari.nights", SELVA, Party, 98, "He remembered my order from last week.", "Mine too. How does he do it?"),
-    story!("front", "laselva", SELVA, Promo, 119, "Through the arch and over the pond. See you tonight.", "I know that door."),
-    story!("curve", "raka.rolls", HIGHWAY, Ride, 51, "One more bend and we're at the coast.", "Windows down all the way."),
-    story!("lounge", "lia.late", SELVA, Party, 82, "Found the quiet room under the umbrellas.", "I'll bring the drinks."),
-    story!("dancing", "nia.sun", SELVA, Party, 128, "The shoes lasted about ten minutes.", "Worth every blister."),
-    story!("garuda", "bima.walks", GARUDA, Trip, 94, "First glimpse from the steps. Worth the climb.", "Wait until you get closer."),
-    story!("disco", "laselva", SELVA, Promo, 232, "Tonight's set is all requests. Leave yours below.", "Something we can dance to!"),
-];
-
-#[derive(Serialize, Deserialize)]
+/// Where its picture is: in the archive, or in a file with that number.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum Photo {
     Archive(usize),
     Camera(u64),
+    /// One of those about the first night in the old cinema.
+    Night(usize),
+}
+
+impl Photo {
+    /// What the game itself has of it.
+    fn story(self) -> Option<&'static Story> {
+        match self {
+            Self::Archive(index) => STORIES.get(index),
+            Self::Night(index) => NIGHT.get(index),
+            Self::Camera(_) => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct Post {
     photo: Photo,
+    /// It is a clip.
+    pub moves: bool,
+    /// The file, if it is not from the archive, and what the phone shows of it.
+    #[serde(skip)]
+    file: Arc<[u8]>,
     #[serde(skip)]
     pub image: Option<TextureHandle>,
     pub author: String,
     pub place: String,
     pub kind: Kind,
     pub caption: String,
-    pub likes: usize,
-    pub liked: bool,
+    /// Who has written what below it, the oldest first, and how many will do so.
     pub comments: Vec<(String, String)>,
+    wants: usize,
+    /// How many seconds it has been there.
     pub age: f32,
+    /// Whoever is on it, among the people in the streets.
     person: Option<usize>,
 }
 
 impl Post {
-    pub fn replies(&self) -> [&'static str; 3] {
-        match self.kind {
-            Kind::Party => ["On my way!", "Save me a dance.", "How late are you staying?"],
-            Kind::Promo => ["Count me in.", "Who's playing tonight?", "See you at the door!"],
-            Kind::Ride => ["Ride safe!", "I know that road.", "Take me along next time."],
-            _ => ["Love this shot.", "Take me there!", "What a view."],
-        }
-    }
-
     fn archive(index: usize, age: f32) -> Self {
-        let story = &STORIES[index];
-        let who = ["dewi", "agung.k", "aldi", "eka", "lila"][index % 5];
+        let Story { moves, author, place, kind, caption, comments, .. } = STORIES[index];
+        let comments: Vec<_> = comments.iter().map(|(who, words)| (who.to_string(), words.to_string())).collect();
         Self {
-            photo: Photo::Archive(index), image: None, author: story.author.into(), place: story.place.into(),
-            kind: story.kind, caption: story.caption.into(), likes: story.likes, liked: false,
-            comments: vec![(who.into(), story.reply.into())], age, person: None,
+            photo: Photo::Archive(index), moves, file: Arc::default(), image: None, author: author.into(), place: place.into(), kind,
+            caption: caption.into(), wants: comments.len(), comments, age, person: None,
         }
     }
 
-    fn load(&mut self, ctx: &Context, bytes: &[u8]) -> Option<()> {
-        let image = studio_assets::Image::decode(bytes).ok()?;
-        let pixels = ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], bytemuck::cast_slice(&image.pixels));
-        self.image = Some(ctx.load_texture("Pamer", pixels, TextureOptions::LINEAR));
-        Some(())
+    /// The same, with nothing below it yet.
+    fn anew(index: usize) -> Self {
+        Self { comments: Vec::new(), ..Self::archive(index, 0.0) }
+    }
+
+    fn of(shot: &Shot, moves: bool, scene: &Scene, turn: usize) -> Self {
+        let name = |id| scene.buildings.iter().find(|it| it.id == id).map(|it| it.name.clone());
+        let near = || town(scene, Vec2::new(shot.eye.x, shot.eye.z));
+        let (kind, place, caption) = match shot.subject {
+            Subject::Selfie(outing) => {
+                let (kind, place) = match outing {
+                    Outing::Door(id) | Outing::Party(id) => (Kind::Party, name(id).unwrap_or_else(near)),
+                    Outing::Ride => (Kind::Ride, near()),
+                    Outing::Street => (Kind::Street, near()),
+                };
+                (kind, place, words::selfie(outing, turn))
+            }
+            Subject::Sight(id) => (Kind::Trip, name(id).unwrap_or_else(near), words::sight(turn)),
+            Subject::Crash => (Kind::Crash, near(), words::crash(turn)),
+        };
+        Self {
+            photo: Photo::Camera(0), moves, file: Arc::default(), image: None, author: words::handle(shot.woman, shot.person), place, kind,
+            caption: caption.into(), comments: Vec::new(), wants: words::crowd(kind, turn), age: 0.0, person: Some(shot.person),
+        }
+    }
+
+    /// Which part of its picture to show at that time. A clip goes forwards and backwards.
+    pub fn part(&self, clock: f32) -> Rect {
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        if !self.moves {
+            return whole;
+        }
+        let round = 2 * (FRAMES - 1);
+        let step = (clock * RATE) as u32 % round;
+        let frame = step.min(round - step);
+        let one = vec2(1.0 / ACROSS as f32, ACROSS as f32 / FRAMES as f32);
+        let corner = pos2((frame % ACROSS) as f32 * one.x, (frame / ACROSS) as f32 * one.y);
+        // Not up to its edge: there the next one begins.
+        Rect::from_min_size(corner, one).shrink2(one / PHOTOGRAPH as f32)
+    }
+
+    /// Whoever wants to writes something below it, one after the other. Returns whether somebody did.
+    fn talk(&mut self, seed: usize) -> bool {
+        let so_far = self.comments.len();
+        if so_far >= self.wants || self.age < 9.0 * 1.9_f32.powi(so_far as i32) {
+            return false;
+        }
+        let own = self.photo.story().and_then(|it| it.comments.get(so_far));
+        let next = own.map(|(who, words)| (who.to_string(), words.to_string())).or_else(|| words::reply(self.kind, seed, &self.author, &self.comments));
+        let Some(next) = next else {
+            self.wants = so_far;
+            return false;
+        };
+        self.comments.push(next);
+        true
     }
 }
 
+/// How long ago that was.
+pub fn ago(seconds: f32) -> String {
+    match (seconds / 60.0) as u32 {
+        0 => "just now".into(),
+        it @ 1..60 => format!("{it} min"),
+        it @ 60..1440 => format!("{} h", it / 60),
+        it => format!("{} d", it / 1440),
+    }
+}
+
+/// All that is kept of it, the newest post first.
 #[derive(Default, Serialize, Deserialize)]
 struct Timeline {
     posts: Vec<Post>,
+    /// The number of the last file, and how often somebody has wanted to post something.
     serial: u64,
     turn: usize,
+}
+
+/// Somebody who holds up a phone right now.
+struct Filming {
+    post: Post,
+    shot: Shot,
+    /// The pictures that are done, and those that the graphics card still works on.
+    done: Vec<Vec<u8>>,
+    comes: Vec<Receiver<Vec<u8>>>,
+    since: f32,
+}
+
+impl Filming {
+    fn wants(&self) -> usize {
+        if self.post.moves { FRAMES as usize } else { 1 }
+    }
+
+    fn taken(&self) -> usize {
+        self.done.len() + self.comes.len()
+    }
+
+    /// Nobody holds a phone quite still.
+    fn camera(&self) -> Camera {
+        let (t, shot) = (self.since, &self.shot);
+        let sway = 0.012 * shot.eye.distance(shot.target) * vec3((2.3 * t).sin(), 0.7 * (3.1 * t + 1.0).sin(), (1.9 * t + 2.0).sin());
+        Camera { fov: shot.fov, ..Camera::looking_at(shot.eye, shot.target + if self.post.moves { sway } else { glam::Vec3::ZERO }) }
+    }
 }
 
 #[derive(Default)]
 pub struct Pamer {
     feed: Timeline,
+    /// Where it is kept, if somebody really plays.
     folder: Option<PathBuf>,
+    /// Seconds until somebody posts something again, and since the last crash was filmed.
     next: f32,
-    pending: Option<(Post, Receiver<Vec<u8>>)>,
+    calm: f32,
+    filming: Option<Filming>,
+    /// A post whose file is being written, and pictures that are being unpacked.
+    prints: Option<(Post, Receiver<Vec<u8>>)>,
+    loads: Vec<(Photo, Receiver<Option<ColorImage>>)>,
+    /// Seconds since anybody has looked at it.
+    unseen: f32,
     was_at_club: bool,
+}
+
+/// Puts the pictures of a clip beside each other, or leaves a single one as it is, and packs that.
+fn packed(frames: &[Vec<u8>]) -> Vec<u8> {
+    let (side, across) = (PHOTOGRAPH, if frames.len() > 1 { ACROSS } else { 1 });
+    let size = uvec2(side * across, side * (frames.len() as u32).div_ceil(across));
+    let mut whole = vec![0; 4 * size.element_product() as usize];
+    let row = 4 * side as usize;
+    for (index, frame) in frames.iter().enumerate() {
+        let corner = side * UVec2::new(index as u32 % across, index as u32 / across);
+        for (y, line) in frame.chunks_exact(row).enumerate() {
+            let at = 4 * ((corner.y + y as u32) * size.x + corner.x) as usize;
+            whole[at..at + row].copy_from_slice(line);
+        }
+    }
+    let mut bytes = Vec::new();
+    let encoder = jpeg_encoder::Encoder::new(&mut bytes, 86);
+    match encoder.encode(&whole, size.x as u16, size.y as u16, jpeg_encoder::ColorType::Rgba) {
+        Ok(()) => bytes,
+        Err(_) => Vec::new(),
+    }
+}
+
+fn unpacked(bytes: &[u8]) -> Option<ColorImage> {
+    let image = studio_assets::Image::decode(bytes).ok()?;
+    Some(ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], bytemuck::cast_slice(&image.pixels)))
 }
 
 impl Pamer {
@@ -140,155 +250,238 @@ impl Pamer {
         &self.feed.posts
     }
 
-    pub fn open(ctx: &Context, pocket: &mut Pocket, keeps: bool) -> Self {
+    pub fn open(pocket: &mut Pocket, keeps: bool) -> Self {
         let folder = studio_mcp::support_folder().filter(|_| keeps).map(|it| it.join("pamer"));
-        let feed = folder.as_ref().and_then(|it| std::fs::read(it.join("feed.json")).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-        let mut app = Self { feed, folder, next: 6.0, ..Self::default() };
-        app.feed.posts.truncate(MOST);
-        app.feed.posts.retain_mut(|post| {
-            match post.photo {
-                Photo::Archive(i) => STORIES.get(i).and_then(|it| post.load(ctx, it.photo)),
-                Photo::Camera(id) => app.folder.as_ref().and_then(|dir| std::fs::read(dir.join(format!("{id}.jpg"))).ok())
-                    .and_then(|bytes| post.load(ctx, &bytes)),
-            }.is_some()
-        });
-        for (i, story) in STORIES.iter().enumerate() {
-            if !app.feed.posts.iter().any(|it| matches!(it.photo, Photo::Archive(id) if id == i)) {
-                let mut post = Post::archive(i, (i * 210 + 70) as f32);
-                if post.load(ctx, story.photo).is_some() {
-                    app.feed.posts.push(post);
-                }
+        let feed = folder.as_ref().and_then(|it| std::fs::read(it.join("posts.json")).ok()).and_then(|it| serde_json::from_slice(&it).ok());
+        let mut app = Self { feed: feed.unwrap_or_default(), folder, next: 6.0, calm: 1000.0, unseen: 1000.0, ..Self::default() };
+        let folder = app.folder.as_ref();
+        app.feed.posts.retain_mut(|post| match post.photo {
+            Photo::Archive(_) | Photo::Night(_) => post.photo.story().is_some(),
+            Photo::Camera(id) => {
+                let file = folder.and_then(|it| std::fs::read(it.join(format!("post-{id}.jpg"))).ok());
+                post.file = file.unwrap_or_default().into();
+                !post.file.is_empty()
             }
+        });
+        if app.feed.posts.is_empty() {
+            app.feed.posts = (0..FIRST).map(|it| Post::archive(it, 60.0 * (12 + 47 * it) as f32)).collect();
         }
-        app.index(pocket);
+        app.tell(pocket, true);
         app
     }
 
-    fn index(&self, pocket: &mut Pocket) {
+    /// Lets the phone know what there is. The order of the second tab only changes with a new post.
+    fn tell(&self, pocket: &mut Pocket, anew: bool) {
+        pocket.set_pamer(self.counts(), anew.then(|| self.order()));
+    }
+
+    fn counts(&self) -> Vec<usize> {
+        self.posts().iter().map(|it| it.comments.len()).collect()
+    }
+
+    /// What people talk about most comes first, as long as it is new.
+    fn order(&self) -> Vec<usize> {
         let mut order: Vec<_> = (0..self.posts().len()).collect();
-        order.sort_by_key(|&i| {
-            let post = &self.posts()[i];
-            std::cmp::Reverse(post.likes + post.comments.len() * 8 + 160usize.saturating_sub(post.age as usize / 3))
-        });
-        pocket.set_pamer(order, self.posts().iter().map(|it| it.comments.len()).collect());
+        let score = |it: &Post| 80.0 * it.comments.len().max(it.wants) as f32 - it.age / 60.0;
+        order.sort_by(|a, b| score(&self.posts()[*b]).total_cmp(&score(&self.posts()[*a])));
+        order
+    }
+
+    /// As it is for somebody who opens it for the first time, with all of its pictures, how many have
+    /// written something below each, and the order of the second tab.
+    #[cfg(test)]
+    pub fn first_seen(ctx: &Context) -> (Self, Vec<usize>, Vec<usize>) {
+        let mut app = Self::open(&mut Pocket::new(), false);
+        for post in &mut app.feed.posts {
+            let Photo::Archive(index) = post.photo else { continue };
+            post.image = unpacked(STORIES[index].photo).map(|it| ctx.load_texture("Pamer", it, TextureOptions::LINEAR));
+        }
+        let (counts, order) = (app.counts(), app.order());
+        (app, counts, order)
     }
 
     fn save(&self) {
-        let Some(dir) = &self.folder else { return };
+        let Some(folder) = &self.folder else { return };
         let write = || -> std::io::Result<()> {
-            std::fs::create_dir_all(dir)?;
-            let file = dir.join("feed.tmp");
-            std::fs::write(&file, serde_json::to_vec(&self.feed)?)?;
-            std::fs::rename(file, dir.join("feed.json"))
+            std::fs::create_dir_all(folder)?;
+            let draft = folder.join("posts.tmp");
+            std::fs::write(&draft, serde_json::to_vec(&self.feed)?)?;
+            std::fs::rename(draft, folder.join("posts.json"))
         };
-        if let Err(error) = write() {
-            eprintln!("Pamer could not save the feed: {error}");
+        if let Err(problem) = write() {
+            eprintln!("Pamer is not kept: {problem}");
         }
     }
 
-    fn publish(&mut self, ctx: &Context, pocket: &mut Pocket, mut post: Post, pixels: &ColorImage) {
-        self.feed.serial += 1;
-        let id = self.feed.serial;
-        post.photo = Photo::Camera(id);
-        post.image = Some(ctx.load_texture("Pamer", pixels.clone(), TextureOptions::LINEAR));
-        if let Some(dir) = &self.folder {
-            let path = dir.join(format!("{id}.jpg"));
-            let mut bytes = Vec::new();
-            let encoded = jpeg_encoder::Encoder::new(&mut bytes, 88).encode(bytemuck::cast_slice(&pixels.pixels),
-                pixels.size[0] as u16, pixels.size[1] as u16, jpeg_encoder::ColorType::Rgba);
-            if encoded.is_err() || std::fs::create_dir_all(dir).and_then(|_| std::fs::write(path, bytes)).is_err() {
-                eprintln!("Pamer could not save photo {id}");
+    fn publish(&mut self, pocket: &mut Pocket, mut post: Post) {
+        if let Photo::Camera(id) = &mut post.photo {
+            self.feed.serial += 1;
+            *id = self.feed.serial;
+            if let Some(folder) = &self.folder {
+                let file = folder.join(format!("post-{id}.jpg"));
+                if let Err(problem) = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(file, &post.file)) {
+                    eprintln!("a picture on Pamer is not kept: {problem}");
+                }
             }
         }
         self.feed.posts.insert(0, post);
-        // Keep the island archive and prefer retiring old NPC selfies to Rafael's posts.
-        let old = if self.posts().len() > MOST {
-            let last = self.posts().iter().rposition(|it| it.person.is_some())
-                .or_else(|| self.posts().iter().rposition(|it| matches!(it.photo, Photo::Camera(_))));
-            last.map(|i| self.feed.posts.remove(i))
-        } else { None };
-        self.index(pocket);
-        self.save();
-        if let Some(Post { photo: Photo::Camera(id), .. }) = old && let Some(dir) = &self.folder {
-            let _ = std::fs::remove_file(dir.join(format!("{id}.jpg")));
+        let own = |it: &Post| matches!(it.photo, Photo::Camera(_));
+        if self.posts().iter().filter(|it| own(it)).count() > MOST && let Some(last) = self.posts().iter().rposition(own) {
+            let old = self.feed.posts.remove(last);
+            if let (Photo::Camera(id), Some(folder)) = (old.photo, &self.folder) {
+                // Whatever stays behind is only never shown.
+                let _ = std::fs::remove_file(folder.join(format!("post-{id}.jpg")));
+            }
         }
-    }
-
-    pub fn act(&mut self, ctx: &Context, pocket: &mut Pocket, album: &Album, wish: Wish) {
-        let draft = pocket.phone.draft.trim();
-        match wish {
-            Wish::Like(i) => {
-                let Some(post) = self.feed.posts.get_mut(i) else { return };
-                post.liked = !post.liked;
-            }
-            Wish::Send(Draft::Comment(i), quick) => {
-                let Some(post) = self.feed.posts.get_mut(i) else { return };
-                let words = quick.map_or(draft, |it| post.replies()[it]);
-                if post.comments.last().is_some_and(|(who, text)| who == "rafael.p" && text == words) {
-                    return;
-                }
-                post.comments.push(("rafael.p".into(), words.into()));
-                if post.comments.len() > 32 { post.comments.remove(0); }
-                // Keep Explore in place while returning to the tile he opened.
-                pocket.set_pamer(pocket.facts().explore.clone(), self.posts().iter().map(|it| it.comments.len()).collect());
-            }
-            Wish::Send(Draft::Caption(i), quick) => {
-                let Some(image) = album.images.get(i) else { return };
-                let caption = quick.map_or(draft, |it| CAPTIONS[it]).to_owned();
-                let post = Post { author: "rafael.p".into(), place: "Nirwana".into(), kind: Kind::Personal, caption,
-                    photo: Photo::Camera(0), image: None, likes: 0, liked: false, comments: vec![], age: 0.0, person: None };
-                return self.publish(ctx, pocket, post, image);
-            }
-            _ => return,
-        }
+        self.tell(pocket, true);
         self.save();
     }
 
+    /// The first night in the old cinema is over: those who were there post about it, once.
+    pub fn after_the_night(&mut self, pocket: &mut Pocket) {
+        for index in (0..NIGHT.len()).rev() {
+            if self.posts().iter().any(|it| it.photo == Photo::Night(index)) {
+                continue;
+            }
+            let Story { moves, author, place, kind, caption, comments, .. } = NIGHT[index];
+            let post = Post {
+                photo: Photo::Night(index), moves, file: Arc::default(), image: None, author: author.into(), place: place.into(), kind,
+                caption: caption.into(), comments: Vec::new(), wants: comments.len(), age: 0.0, person: None,
+            };
+            self.publish(pocket, post);
+        }
+    }
+
+    /// The next post of the archive, or once all of them have been there, an old promotion again.
+    fn an_older_one(&mut self) -> Option<Post> {
+        let is = |index: usize| move |it: &Post| it.photo == Photo::Archive(index);
+        if let Some(index) = (0..STORIES.len()).find(|&it| !self.posts().iter().any(is(it))) {
+            return Some(Post::anew(index));
+        }
+        let old = self.posts().iter().rposition(|it| it.kind == Kind::Promo)?;
+        let Photo::Archive(index) = self.feed.posts.remove(old).photo else { return None };
+        Some(Post::anew(index))
+    }
+
+    /// Time goes by: others write something below the posts.
     pub fn tick(&mut self, pocket: &mut Pocket, seconds: f32) {
-        self.next -= seconds;
-        let mut changed = false;
-        for post in &mut self.feed.posts {
-            let before = post.age;
-            post.age += seconds;
-            for (i, delay) in [8.0, 24.0, 55.0, 120.0, 300.0].into_iter().enumerate() {
-                if before < delay && post.age >= delay {
-                    post.likes += 1 + (self.feed.turn + i * 3) % 7;
-                    if i == 1 || i == 3 {
-                        let words = post.replies()[(self.feed.turn + i) % 3];
-                        post.comments.push((if i == 1 { "lina.k" } else { "gilang" }.into(), words.into()));
-                    }
-                    changed = true;
-                }
-            }
+        (self.next, self.calm) = (self.next - seconds, self.calm + seconds);
+        let is_seen = pocket.phone.is_out() && pocket.phone.page().is_pamer();
+        self.unseen = if is_seen { 0.0 } else { self.unseen + seconds };
+        if let Some(filming) = &mut self.filming {
+            filming.since += seconds;
         }
-        if changed {
-            pocket.set_pamer(pocket.facts().explore.clone(), self.posts().iter().map(|it| it.comments.len()).collect());
+        let mut talked = false;
+        for post in &mut self.feed.posts {
+            post.age += seconds;
+            let seed = match post.photo {
+                Photo::Archive(index) => index,
+                Photo::Night(index) => 60 + index,
+                Photo::Camera(id) => 100 + id as usize,
+            };
+            talked |= post.talk(seed);
+        }
+        if talked {
+            self.tell(pocket, false);
             self.save();
         }
     }
 
-    /// Called after the main frame is submitted. No second render unless a
-    /// particular NPC has a picture to take, no waiting for GPU readback.
-    pub fn after_frame(&mut self, ctx: &Context, gpu: &Gpu, renderer: &mut Renderer, world: World<'_>, play: &mut Play) {
-        let phone = &play.pocket.phone;
-        if phone.is_out() && phone.page().is_pamer() {
-            // Do not move a post under the cursor, even if a photo just arrived.
+    /// Unpacks the pictures while somebody looks at them, and forgets them afterwards.
+    fn furnish(&mut self, ctx: &Context) {
+        if self.unseen > FORGETS {
+            self.loads.clear();
+            self.feed.posts.iter_mut().for_each(|it| it.image = None);
             return;
         }
-        if let Some((post, pixels)) = self.pending.take() {
-            let _ = gpu.device.poll(wgpu::PollType::Poll);
-            match pixels.try_recv() {
-                Ok(bytes) => {
-                    let image = ColorImage::from_rgba_unmultiplied([384, 384], &bytes);
-                    self.publish(ctx, &mut play.pocket, post, &image);
+        let posts = &mut self.feed.posts;
+        self.loads.retain(|(photo, comes)| match comes.try_recv() {
+            Err(TryRecvError::Empty) => true,
+            Ok(Some(image)) => {
+                if let Some(post) = posts.iter_mut().find(|it| it.photo == *photo) {
+                    post.image = Some(ctx.load_texture("Pamer", image, TextureOptions::LINEAR));
                 }
-                Err(TryRecvError::Empty) => self.pending = Some((post, pixels)),
-                Err(TryRecvError::Disconnected) => self.next = 5.0,
+                false
+            }
+            _ => false,
+        });
+        for post in posts.iter().filter(|it| it.image.is_none()) {
+            if self.loads.len() >= LOADS {
+                break;
+            }
+            if self.loads.iter().any(|it| it.0 == post.photo) {
+                continue;
+            }
+            let (send, comes) = channel();
+            let (photo, file) = (post.photo, post.file.clone());
+            std::thread::spawn(move || {
+                let bytes = photo.story().map_or(&file[..], |it| it.photo);
+                // Nobody waits for it who has put the phone away.
+                let _ = send.send(unpacked(bytes));
+            });
+            self.loads.push((photo, comes));
+        }
+    }
+
+    /// After a frame has gone to the screen: takes the next picture, if there is one to take. Nobody
+    /// waits for the graphics card here.
+    pub fn after_frame(&mut self, ctx: &Context, gpu: &Gpu, renderer: &mut Renderer, world: World<'_>, play: &mut Play) {
+        let phone = &play.pocket.phone;
+        let is_read = phone.is_out() && phone.page().is_pamer();
+        if self.unseen < FORGETS + 1.0 {
+            self.furnish(ctx);
+        }
+        if play.status().loading || play.story().is_some_and(|it| it.leads()) || phone.films() {
+            self.filming = None;
+            return;
+        }
+        if let Some(filming) = &mut self.filming {
+            if filming.taken() < filming.wants() && filming.since * RATE >= filming.taken() as f32 {
+                filming.comes.push(renderer.photograph(gpu, world, filming.camera(), play.time));
+            }
+            let _ = gpu.device.poll(wgpu::PollType::Poll);
+            while let Some(first) = filming.comes.first() {
+                match first.try_recv() {
+                    Ok(pixels) => {
+                        filming.done.push(pixels);
+                        filming.comes.remove(0);
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.filming = None;
+                        return;
+                    }
+                }
+            }
+            if filming.done.len() == filming.wants() && let Some(Filming { post, done, .. }) = self.filming.take() {
+                let (send, comes) = channel();
+                std::thread::spawn(move || send.send(packed(&done)));
+                self.prints = Some((post, comes));
             }
             return;
         }
-        if play.status().loading || play.story().is_some_and(|it| it.leads()) || phone.films() {
+        if is_read {
+            // Nothing may move while he looks at it, though something new has come.
+            return;
+        }
+        if let Some((mut post, comes)) = self.prints.take() {
+            match comes.try_recv() {
+                Ok(file) if !file.is_empty() => {
+                    post.file = file.into();
+                    self.publish(&mut play.pocket, post);
+                }
+                Err(TryRecvError::Empty) => self.prints = Some((post, comes)),
+                _ => {}
+            }
+            return;
+        }
+        let turn = self.feed.turn;
+        // A crash is news, but not every scratch of somebody who drives like that all day.
+        let crash = if self.calm > 45.0 { play.onlooker(turn) } else { None };
+        if let Some(shot) = crash {
+            self.calm = 0.0;
+            self.feed.turn += 1;
+            self.film(shot, true, world.scene, turn);
             return;
         }
         let inside = play.at_party();
@@ -296,48 +489,89 @@ impl Pamer {
             self.next = self.next.min(2.5);
         }
         self.was_at_club = inside;
-        if self.next > 0.0 { return; }
-        let turn = self.feed.turn;
+        if self.next > 0.0 {
+            return;
+        }
         self.feed.turn += 1;
         self.next = 35.0 + (turn * 13 % 24) as f32;
         let recent: Vec<_> = self.posts().iter().filter_map(|it| it.person).take(5).collect();
-        if (inside || turn % 3 != 2) && let Some(shot) = play.selfie(turn, &recent) {
-            let post = from_guest(&shot, world.scene, turn);
-            let camera = Camera { fov: 1.28, ..Camera::looking_at(shot.eye, shot.target) };
-            self.pending = Some((post, renderer.photograph(gpu, world, camera, play.time)));
-        } else {
-            // Rotate venue campaigns and the island's travel features between
-            // live shots. Keep each photo and its conversation together.
-            let promo = (turn / 3).is_multiple_of(2);
-            let next = self.posts().iter().rposition(|it| matches!(it.photo, Photo::Archive(_)) && (it.kind == Kind::Promo) == promo);
-            if let Some(index) = next {
-                let post = self.feed.posts.remove(index);
-                self.feed.posts.insert(0, post);
-                self.index(&mut play.pocket);
-                self.save();
-            }
+        let shot = match turn % 4 {
+            0 | 2 => play.selfie(turn, &recent).or_else(|| play.sight(turn, &recent)),
+            1 => play.sight(turn, &recent),
+            _ => None,
+        };
+        if let Some(shot) = shot {
+            let moves = matches!(shot.subject, Subject::Selfie(Outing::Party(_))) && turn.is_multiple_of(4);
+            self.film(shot, moves, world.scene, turn);
+        } else if turn % 2 == 1 && let Some(post) = self.an_older_one() {
+            self.publish(&mut play.pocket, post);
         }
+    }
+
+    fn film(&mut self, shot: Shot, moves: bool, scene: &Scene, turn: usize) {
+        let post = Post::of(&shot, moves, scene, turn);
+        self.filming = Some(Filming { post, shot, done: Vec::new(), comes: Vec::new(), since: 0.0 });
     }
 }
 
-fn from_guest(shot: &studio_play::crowd::Selfie, scene: &Scene, turn: usize) -> Post {
-    let (kind, place, words) = match shot.outing {
-        Outing::Door(id) | Outing::Party(id) => {
-            let place = scene.buildings.iter().find(|it| it.id == id).map_or_else(|| "Night club".into(), |it| it.name.clone());
-            let words = if matches!(shot.outing, Outing::Door(_)) {
-                ["Made it to the door!", "I'm outside. Where are you?", "Look who finally showed up.", "Meet me out front."]
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_picture_of_the_archive_can_be_shown() {
+        for story in STORIES.iter().chain(NIGHT) {
+            let image = unpacked(story.photo).expect(story.caption);
+            let [wide, high] = image.resolution().map(|it| it as u32);
+            if story.moves {
+                assert_eq!([wide, high], [ACROSS * PHOTOGRAPH, FRAMES / ACROSS * PHOTOGRAPH], "{}", story.caption);
             } else {
-                ["Just got here and I've already lost my friends.", "I can feel the bass in my shoes.", "One more song. I mean it this time.", "Everyone made it out tonight!"]
-            };
-            (Kind::Party, place, words)
+                assert_eq!(wide, high, "{}", story.caption);
+            }
         }
-        Outing::Ride => (Kind::Ride, town(scene, Vec2::new(shot.eye.x, shot.eye.z)),
-            ["Two wheels and a full tank.", "Taking the long way home.", "Love this little bike.", "Just me and the road today."]),
-        Outing::Street => (Kind::Trip, town(scene, Vec2::new(shot.eye.x, shot.eye.z)),
-            ["Took a wrong turn. Keeping it.", "Anyone nearby for coffee?", "Taking the scenic route.", "Walked all the way here."]),
-    };
-    let names = if shot.woman { ["putu", "sinta", "ayu", "lila", "inta", "dewi"] } else { ["adi", "ari", "eka", "bayu", "rio", "rama"] };
-    let author = format!("{}.{}", names[shot.person % names.len()], shot.person + 11);
-    Post { photo: Photo::Camera(0), image: None, author, place, kind, caption: words[turn % words.len()].into(),
-        likes: 0, liked: false, age: 0.0, comments: Vec::new(), person: Some(shot.person) }
+        assert!(STORIES[..FIRST].iter().any(|it| it.moves) && STORIES.len() > FIRST);
+    }
+
+    #[test]
+    fn a_clip_goes_there_and_back() {
+        let mut post = Post::archive(0, 0.0);
+        assert_eq!(post.part(3.0).size(), vec2(1.0, 1.0));
+        post.moves = true;
+        let at = |frame: u32| post.part((frame as f32 + 0.5) / RATE);
+        assert_eq!(at(0), at(2 * (FRAMES - 1)));
+        assert_eq!(at(3), at(2 * (FRAMES - 1) - 3));
+        assert!((0..40).all(|it| Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)).contains_rect(at(it))));
+        assert_ne!(at(0), at(1));
+    }
+
+    #[test]
+    fn pictures_are_packed_beside_each_other() {
+        let frame = |it: u8| [20 * it, 0, 200 - 10 * it, 255].repeat((PHOTOGRAPH * PHOTOGRAPH) as usize);
+        let frames: Vec<_> = (0..FRAMES as u8).map(frame).collect();
+        let image = unpacked(&packed(&frames)).unwrap();
+        let mut post = Post::archive(0, 0.0);
+        post.moves = true;
+        for index in 0..FRAMES {
+            let middle = post.part((index as f32 + 0.5) / RATE).center();
+            let at = (middle.y * image.resolution()[1] as f32) as usize * image.resolution()[0] + (middle.x * image.resolution()[0] as f32) as usize;
+            assert!(image.pixels()[at].r().abs_diff(20 * index as u8) < 8, "{index}");
+        }
+    }
+
+    #[test]
+    fn others_write_something_below_a_new_post() {
+        let mut post = Post::anew(0);
+        for _ in 0..3000 {
+            post.age += 0.5;
+            post.talk(1);
+        }
+        let own: Vec<_> = STORIES[0].comments.iter().map(|it| (it.0.to_string(), it.1.to_string())).collect();
+        assert_eq!(post.comments, own);
+        post = Post { photo: Photo::Camera(4), comments: Vec::new(), wants: 6, age: 0.0, ..post };
+        for _ in 0..3000 {
+            post.age += 0.5;
+            post.talk(104);
+        }
+        assert_eq!(post.comments.len(), 6);
+    }
 }

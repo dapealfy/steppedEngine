@@ -1,6 +1,6 @@
 # Handover: chapter 1
 
-For a new conversation with Claude. Written on 2026-12-24, brought up to date on the morning of 2026-12-25.
+For a new conversation with Claude. Written on 2026-12-24, brought up to date on the morning of 2026-12-25 and, by a session in the cloud, later that day.
 
 **To start, the user only has to say:** "Read HANDOVER.md and go on with chapter 1."
 
@@ -133,13 +133,85 @@ Meshy is there as a plugin (the skill `meshy-3d-generation`) and, since 25 Decem
 - People move like real people: no crouching, no fidgeting, no weightless walking.
 - Answer the user in short, simple English.
 
+## Made in the cloud on 25 December
+
+A session without the Mac did this. It had no `npcs.pack`, no club, no voices and no graphics card, so **what is marked with a star still has to be looked at or heard on the Mac.**
+
+| What | State |
+| --- | --- |
+| Pamer | **in the game**, with a Home and a Feed tab, photos and short clips, and comments that the player only reads. People around him upload selfies, sights and crashes with pictures taken in the running game \*; an archive and the promotions of the island's businesses lie in `assets/pamer`, all made from pictures of the game. See the entry in [PROGRESS.md](PROGRESS.md) and [pamer.rs](crates/app/src/play/pamer.rs) |
+| Underpass at the airport | The physics cut the ground elsewhere than the picture did: a ledge across the lanes stopped cars, and behind it one fell through. Both follow the same rule now, and a test moves boxes as large as a car and a truck along every lane (`land/tunnel_tests.rs`) |
+| Flicker and wrong shadows on the prologue's car | Two causes found and repaired, see "Shadows on a car" in [PROGRESS.md](PROGRESS.md). \* Tests prove that the shadow maps keep still; nobody has seen the ride. In films all four maps are drawn in every frame now, so measure one with `STORY_PACE` |
+| Movements of mission 6 | Nine acts: Lex `claps`, `airs`, `presents`, `heart`, `deals`, `pockets`, Rafael `seats`, `deals`, `gives`. Where the two stand is in `scripts/character/acts/deal.py`; [docs/filming.md](docs/filming.md) lists them. \* Only seen on simple figures. After fetching these files run `prepare-assets acts` |
+| Sounds of mission 6 | `clap`, `wings`, `hall`, `cups` in `scripts/story/effects.py`. \* Checked by their numbers only. Make them with `scripts/story/score.py clap wings hall cups`, then `prepare-assets story` |
+| Kadek's armpits, Udin's collar and cuffs, Ibu Komang's clothes, Rusli's stubble | **not begun**: their models are only on the Mac |
+
+## The rest of chapter 1, made in the cloud on 25 December
+
+The user asked: "Film mission 6 and go on with chapter 1, without new voice lines … we need all things finish in chapter 1." So missions 6 to 9 can be played from Lex's message to the end of the chapter, **with subtitles only where nothing is recorded**. The session had no `npcs.pack`, no voices and no graphics card: it could look at empty rooms and things, **not at a single scene with its people, and it heard nothing.** Everything below has to be looked at on the Mac.
+
+The parts, in their order after `lex` (`terrain-studio --story NAME` begins at one):
+
+| Part | What it is |
+| --- | --- |
+| `coffee` | A message from an unknown number. Fetch two iced coffees at Warung Komang, bring them to the cinema |
+| `utara` | Scene, lines `utara_1` to `15` (recorded): the clap, the hole in the roof, the seats, half of everything, a handshake |
+| `half`, `rent` | Bring 250K to Lex (over at once for whoever has it); scene with `utara_16`, `17`, he pays 250K |
+| `speakers`, `gadai` | Go to the pawnshop; scene with `gadai_1` to `15`: the gold under glass, Bobby's watch, the telephone |
+| `gently` | Drive Pak Darma's pickup with the loudspeakers to the cinema; every hard knock costs 50K |
+| `stage` | Carry both loudspeakers from the pickup onto the stage, as the crates |
+| `poster`, `walls` | Scene with `poster_1` to `4`; put up six posters on six walls in any order, all on the map, and come back |
+| `pot` | Scene with `poster_5` to `7`: Ibu Komang and her pot; the strings of lamps come on |
+| `nine` | Scene with `night_1` to `9`: three guests, the call to Kadek, a headlight, the hall full, the lights go out |
+| `fuse`, `rice` | With a torch to the fuse box beside the stage; scene with `rice_1` to `6`: Ibu Komang's rice cooker took the house down |
+| `nadia`, `dawn` | Scenes with `nadia_1` to `7` and `dawn_1` to `7`; he gets 1,175K |
+| `yosep` | Scene with `yosep_1` to `6`, then black with `last_1`, `2`, the gong, and "End of Chapter 1" |
+| `roam` | He wakes in his room, and Macanraja is his |
+
+**What the engine has learned** ([docs/filming.md](docs/filming.md) explains the words): steps that end on the scooter (`rides`), with knocks that cost money (`fragile`), with things put up at several places in any order (`posts`), with pulls at something (`pulls`), and things in his hands from a step on (`holds`); scenes that pay him (`earns`); extras who dance and who only come with a later shot; the scooter from the yard stands where the story needs it and carries what he had in his hands; six riders' scooters in front of the cinema on its night. New things are a poster, a bucket and a brush, two loudspeakers, Lex's desk, strings of lamps, two iced coffees and the cups of a night ([gig.rs](crates/town/src/gig.rs)), all built in code: no model was bought.
+
+**All lines of missions 7 to 9 are English now** (`gadai_*`, `poster_5` to `7`, `night_4` to `9`, `yosep_*`), as the user wants it from mission 4 on. None of missions 7 to 9 is recorded: their length is guessed from their text.
+
+**What is missing, in the order in which it matters:**
+
+1. **Nobody has seen it.** Every camera was placed by the measures of the buildings and never looked through with people in the picture. Look at each scene with `--screenshot sheet.png --story utara --every 1.5` and so on, and expect to move cameras. In the cloud every scene was looked at once, in small pictures every five seconds, with Rafael alone in them. Seen and good: the hall with its screen, stage and puddle; Rafael walking, counting the seats and looking up at the roof; the gold and the watch through the bars of the pawnshop; the desk on the stage, the strings of lamps lit and dark, the headlight in the street; the cups at dawn; the generator, where he bends down in the light of his torch and pulls three times, and the count goes up. Cameras that cut off heads in `utara`, `rent`, `gadai` and `poster` were moved, and those new places have not been looked at again. The foyer has pillars: the camera of `poster` may need another place. Every shot that looks at somebody who was not there (Lex, Darma, Komang, Nadia) could not be judged at all. The poster walls were not looked at: that run was lost when the machine restarted.
+2. **People without looks or movements of their own.** Pak Darma and Nadia are played by somebody from the streets (`GUESTS` in [actor.rs](crates/play/src/crowd/actor.rs)); Yosep's mother and Ratna are only heard. There is no dog. Rafael brushes a poster onto a wall (`pastes`) and pulls the cord (`yanks`) with movements of his own, made in the cloud and seen there only from behind: run `prepare-assets acts` to have them. Nobody has a movement for: painting a poster on the floor, playing records at the desk, looking through a magnifying glass, lying on the stage with a hand held out (Lex lies as somebody who was knocked down), laying the watch on the counter. They stand and speak instead.
+3. **Sounds that are written and not made:** `brush` for a poster, `cord_1` and `cord_2` for the generator, and `bigroom`, the big version of Lex's piece from the same record as `bigroom_tape`. Make them with `scripts/story/score.py brush cord_1 cord_2 bigroom`, then `prepare-assets story`; until then the first three are silent and the cassette version plays on. In the cloud the three sounds ran with another recording in place of the waterfall, which was not there, so only their lengths and levels are known: **nobody has heard them.** There is no sound of a crowd in the dark, of the bell over the pawnshop's door, or of the generator running on.
+4. **Voices** for missions 7 to 9, and for Pak Darma, Nadia, Yosep's mother.
+5. **The six walls** (`poster.1` to `poster.6` in marks.json) are places on the pavement in front of four shophouses, a villa, a house and a cottage. The poster hangs on whatever stands firm within 9 m ahead, found when he gets there. Nobody has seen where that is at each of them: if one hangs oddly, move its mark.
+6. **Money:** he needs 250K for the hall and has about 120K after the crates, so he has to drive for RydeGo before `rent`. The riders' 5K a head are not counted anywhere: his half is a fixed 1,175K.
+7. The riders do not ride into the yard: one headlight comes along the street, and then the hall is full.
+
+## What the user said after playing chapter 1, and what was made of it (25 December, evening)
+
+The user played all of chapter 1 and found that it made no sense in places. This is on the branch `claude/chapter-1-sense-and-garage`, with a pull request against `main`.
+
+| What the user said | What is there now |
+| --- | --- |
+| The man at the boat gives him a shirt out of nowhere | Somebody left it on the boat, and in a bloody one the harbour police would not let him off (`window_9`) |
+| Ibu Komang is kind without a reason; why does she have a scooter? | Her son works in Canggala and has not come home for two years: his room is empty, his scooter rusts, and an empty room pays nothing (`table_13`) |
+| The first 100K take too long | The first evening needs 50K from RydeGo; the room still costs 100K, which he has with what is left of the prologue |
+| Why would the pier trust him? | Ibu Komang writes that Rusli takes anybody with two arms, and that rent is due |
+| Who is Lex, and why half? | Lex writes that Rusli gave him the number and that he needs somebody who carries. In the hall: he has a bad back, no friends under fifty, and needs the other 250K (`lex_12`, `utara_11`) |
+| The walls for the posters are hard to find | A pale outline shows where each belongs once he is within 45 m, and the goal says how far the nearest wall is |
+| Two loudspeakers at once at the pawnshop, one by one in the cinema | Pak Darma lends his pickup with both on its bed (`gadai_14`); he carries them in one after the other |
+| The generator is awkward and not funny | It is gone. The lights go out because Ibu Komang has plugged in her rice cooker (`rice_1` to `6`) |
+| Nothing on Pamer about the night | Two posts appear once the night is over (`NIGHT` in `pamer/archive.rs`). Their pictures are from the game but small and without people: take them again on the Mac |
+| Fuel, gas stations that work, repairs there | What he drives burns fuel; a pump fills the tank while he stands there and can pay; holding the handbrake there has the car mended ([service.rs](crates/play/src/service.rs)) |
+| Own vehicles, at most three cars and one bike, a Bengkel app | Bengkel on the phone sells used ones, brings, mends, fills and buys back; they stand where he left them ([owned.rs](crates/play/src/owned.rs), [bengkel.rs](crates/app/src/play/phone/bengkel.rs)) |
+| A clothing store | **Not made.** Rafael has two outfits in the library, and nothing can dye them. It needs either new outfits as models (ask the user, and say what Meshy costs) or a colour for his clothes in `people.wgsl` |
+
+**Lines that changed and have to be spoken again on the Mac:** `window_9`, `table_13`, `lex_12`, `utara_11`. New and unspoken: `rice_1` to `6`, and all of missions 7 to 9.
+
+**Not seen at all:** the Bengkel pages on the phone (they compile, and tests press through them), the line about fuel at the lower edge of the screen, the pickup with the loudspeakers on it (the library in the cloud has no Suryaka Semut, so those two tests end early there), the outlines of the posters, the scene `rice`.
+
 ## Open after the morning of 25 December
 
 - **Nobody has listened** to the English voices of Rafael, Rusli and Lex, to the ten new sounds of missions 4 and 5 (frogs, hand brake, rolling, splash, gurgle, crates, cassette player and others) or to the music `under`. Only the user can judge them.
 - **Lamp shadows** were only looked at in still pictures; edges may shimmer when head lamps move. They cost 2.5 to 4 ms a frame at night (measured: lane 24.7 to 27.9 ms, harbour gate 26.4 to 29.0 ms, night drive on Jalan Raya Kemenangan 30.3 to 34.3 ms). Cheaper: `SHADES = 2` in [lamps.rs](crates/render/src/lamps.rs), a shorter `TURNS`, and the two array sizes in `light.wgsl`.
 - **People:** Rusli and Lex are made from people of the streets, no model was bought. `npcs.pack` grew from 250 to 341 MB. Kadek has ragged holes at the back of his armpits when he reaches for the handlebar; Udin's collar and cuffs have holes (a mended jacket lies in `assets/downloads/handover/udin-jacket`, not in the pack); Ibu Komang has no kebaya and no apron; Rusli's stubble looks like white dashes closer than a metre.
 - **Small flaws seen in the films:** in `window` the third note shows its front in his hand and its back on the counter (a patch that nobody has seen in the game lies in `assets/downloads/handover/bill-by-itself.patch`). In `sink` a few fingertips are inside the parcel for a moment. In `lex` his hands hide much of the cassette player from the front. Dark rocks awash in the sea north of the pier look like stepped blocks through a long lens; they are rocks, not a fault of the water.
-- **Mission 6 (`utara`)** has its lines recorded and is not filmed. Part C is not begun.
+- **Missions 6 to 9 are in the game** since the cloud session of 25 December, simple first: see "The rest of chapter 1" below. None of it has been seen with its people, and missions 7 to 9 have no voices yet.
 - **The big test run** of the libraries `core`, `town` and `play`, which the user stopped on 24 December, has still not been run whole. Run on 25 December: the app's tests, `render`, `assets`, `sound`, `mcp`, the story, phone, RydeGo, pocket, body, camera and ride tests of `play`, the harbour tests of `town`, and clippy.
 - **Meshy** is connected and unused.
 - **Disk:** old copies of an earlier conversation lie in `/private/tmp/claude-501/s/331023426196/scratchpad` (about 127 GB). Ask the user before deleting them.

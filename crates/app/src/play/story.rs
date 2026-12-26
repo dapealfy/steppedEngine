@@ -150,6 +150,7 @@ impl Display {
         let shows = phone::Shows { phone: &pocket.phone, facts: pocket.facts(), play: Some(play), atlas, notices: &notices };
         self.handset.draw(painter, whole, shows, moment, seconds);
         let mut bottom = if screen.bars > 0.5 { whole.bottom() - bar + 10.0 } else { whole.bottom() - 0.15 * whole.height() };
+        let (service, low) = (play.service_line(), play.low_fuel_line());
         if let Some((name, text)) = &screen.subtitle {
             let galley = subtitle(painter, free, name, text);
             // Inside the bar if there is room for it.
@@ -158,7 +159,7 @@ impl Display {
                 bottom = if high + 16.0 < bar { bottom + 0.4 * (bar - high - 10.0) } else { whole.bottom() - high - 14.0 };
             }
             write(painter, pos2(free.center().x, bottom), galley, 1.0);
-        } else if let Some((words, share)) = pocket.task().filter(|it| it.1 > 0.0).or(screen.goal.as_ref().map(|it| (it.0.as_str(), it.1))) {
+        } else if let Some((words, share)) = service.as_ref().map(|it| (it.0.as_str(), it.1)).or(pocket.task().filter(|it| it.1 > 0.0)).or(screen.goal.as_ref().map(|it| (it.0.as_str(), it.1))).or(low.as_ref().map(|it| (it.0.as_str(), it.1))) {
             // One small line at the lower edge, which grows upwards.
             let galley = lines(painter, words, (0.019 * whole.height()).clamp(13.0, 28.0), free.width());
             write(painter, pos2(free.center().x, whole.bottom() - 0.035 * whole.height() - galley.size().y), galley, share);

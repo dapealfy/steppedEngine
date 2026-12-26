@@ -432,6 +432,15 @@ impl Party {
     }
 }
 
+/// How somebody holds themselves at a beat who dances without having learned it, and is no guest
+/// of a club: one of four dances, with so much `gusto`, and `left` as for [`dance::groove`].
+pub(super) fn grooving(bones: &super::Bones, which: usize, beat: f32, gusto: f32, left: f32) -> studio_assets::people::Posture {
+    let which = [Groove::Steps, Groove::Sways, Groove::Bounces, Groove::Reaches][which % 4];
+    let mut placed = Vec::new();
+    let posture = dance::groove(which, bones, beat, gusto, left, &mut placed).posture(bones, 0.0, &mut placed);
+    studio_assets::people::Posture { turns: posture.turns, hips: posture.hips }
+}
+
 /// How high the floor is below a place, in the club's own axes. Whoever stands is on it.
 fn floor(place: &Place) -> f32 {
     if !matches!(place.what.as_str(), "sit" | "dine" | "stool") {

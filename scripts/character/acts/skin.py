@@ -75,6 +75,33 @@ class Skin:
         return out
 
 
+def coarse(rig):
+    """A body for a computer without the pack of the crowd: the soles as they stand on the ground,
+    and points around arms, legs and trunk. It does for whoever stands on their feet and
+    touches nothing but others; seats and tables need the real one."""
+    places, bones = [], []
+
+    def put(name, *spots):
+        places.extend(np.asarray(it, float) for it in spots)
+        bones.extend([rig.index[name]] * len(spots))
+
+    for side in ("Left", "Right"):
+        foot = rig.at(side + "Foot")
+        for name, ahead in (("Foot", -0.055), ("Foot", 0.03), ("ToeBase", 0.12), ("ToeBase", 0.17)):
+            put(side + name, *(foot * [1, 0, 1] + [x, 0, ahead] for x in (-0.035, 0.035)))
+        for name, end, wide in (("UpLeg", "Leg", 0.075), ("Leg", "Foot", 0.05), ("Arm", "ForeArm", 0.045), ("ForeArm", "Hand", 0.035), ("Hand", "Fingers", 0.02)):
+            a, b = rig.at(side + name), rig.at(side + end)
+            put(side + name, *(a + (b - a) * k + [x, 0, z] for k in (0.1, 0.5, 0.9) for x, z in ((wide, 0), (-wide, 0), (0, wide), (0, -wide))))
+    for name, wide, deep in (("Hips", 0.16, 0.11), ("Spine1", 0.15, 0.11), ("Spine2", 0.17, 0.12), ("Head", 0.08, 0.10)):
+        put(name, *(rig.at(name) + [wide * np.sin(a), 0.06, deep * np.cos(a)] for a in np.linspace(0, 2 * np.pi, 12, endpoint=False)))
+    corners = np.zeros(len(places), PASSER)
+    corners["place"], corners["bones"][:, 0], corners["weights"][:, 0] = np.array(places), bones, 255
+    # They are measured on somebody's own bones already.
+    skin = Skin(rig, corners)
+    skin.places = np.array(places)
+    return skin
+
+
 @lru_cache(None)
 def skin_of(rig):
     if rig.name == "rafael":
@@ -85,6 +112,8 @@ def skin_of(rig):
         used = np.unique(pack.read(entry["indices"], "<u4", level["start"], level["end"] - level["start"]))
         used = used[(corners["look"][used, 0] < 10) | (corners["look"][used, 0] == 14)]
         return Skin(rig, corners[used])
+    if not (ROOT / "assets" / "library" / "npcs.pack").is_file():
+        return coarse(rig)
     pack = Pack("npcs.pack")
     wardrobe = pack.about["wardrobe"]
     names = [it["name"] for it in wardrobe["garments"]]

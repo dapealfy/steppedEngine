@@ -184,9 +184,10 @@ struct Drawn {
     lids: Vec<usize>,
     /// Its metal is bent, which takes more triangles to show.
     bent: bool,
-    /// Which version of it is shown, and which one casts its shadow.
+    /// Which version of it is shown.
     version: usize,
-    shade: usize,
+    /// And which one casts its shadow, in the two finest maps of the sun and in all others.
+    shade: [usize; 2],
     /// It stands on the ground, and shades it.
     stands: bool,
     /// A box around it in the world.
@@ -620,7 +621,7 @@ impl Cars {
             });
             let (low, high) = around(&pose.now, own.0, own.1);
             let bent = grid.is_some();
-            self.drawn.push(Drawn { model: pose.model, solid, panes, lids, bent, version: 0, shade: 0, stands: shades > 0.0, low, high });
+            self.drawn.push(Drawn { model: pose.model, solid, panes, lids, bent, version: 0, shade: [0; 2], stands: shades > 0.0, low, high });
             // A little higher than the road, which does not move along.
             let (low, high) = (own.0 - 0.06 + Vec3::Y * 0.08, own.1 + 0.06);
             self.movers.push(Mover { now: pose.now, before: pose.before, low, high });
@@ -655,8 +656,8 @@ impl Cars {
             let off = &self.models[it.model].off;
             let fits = off.iter().rposition(|off| off * pixels / away < UNSEEN).unwrap_or(0);
             it.version = fits.saturating_sub(usize::from(it.bent));
-            // Its shadow falls on itself as well, so it must not be much simpler.
-            it.shade = it.version.max(1);
+            // From close by that has to be the same: a simpler one stands out here and there.
+            it.shade = [it.version, it.version.max(1)];
         }
         self.lamps.clear();
         for own in &self.burning {
@@ -739,7 +740,7 @@ impl Cars {
             pass.set_vertex_buffer(0, model.corners.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
             let instance = (index as u32) << 3 | cascade.unwrap_or(0);
-            let version = if cascade.is_some() { it.shade } else { it.version };
+            let version = cascade.map_or(it.version, |map| it.shade[usize::from(map > 1)]);
             for range in joined(it.solid.iter().map(|&part| &model.parts[part].ranges[version])) {
                 pass.draw_indexed(range, 0, instance..instance + 1);
             }

@@ -14,7 +14,7 @@ use glam::{Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::parry::shape::{HeightField as Field, HeightFieldCellStatus, HeightFieldFlags};
 use rapier3d::parry::utils::Array2;
 use rapier3d::prelude::*;
-use studio_core::structures::{Structures, TUNNEL_TOP, TUNNEL_WALL, TUNNEL_MOUTH, pool_level, river_speed};
+use studio_core::structures::{Structures, TUNNEL_CLEARANCE, TUNNEL_WALL, TUNNEL_MOUTH, pool_level, river_speed};
 use studio_core::{HeightField, Network, Pool, Swell};
 use studio_town::{Detail, Mesh, Settled};
 
@@ -484,8 +484,11 @@ fn ground_tile(land: &Land, key: (i32, i32)) -> Vec<Collider> {
         for column in 0..samples - 1 {
             for row in 0..samples - 1 {
                 let middle = place(row, column) + 0.5 * SPACING;
-                let ground = land.heights.height(middle.x, middle.y);
-                match tunnels.cut(middle, ground) {
+                // Before a mouth the ground steps up by the height of the tunnel, so its lowest
+                // corner may lie far below the others.
+                let corners = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(r, c)| heights[row + r + (column + c) * samples]);
+                let lowest = corners.into_iter().fold(f32::MAX, f32::min);
+                match tunnels.cut(middle, lowest) {
                     Cut::Keep => {}
                     Cut::Open => field.set_cell_status(row, column, HeightFieldCellStatus::CELL_REMOVED),
                     Cut::Roof => {
@@ -575,23 +578,29 @@ impl Tunnels {
         self.lines.is_empty()
     }
 
-    fn cut(&self, place: Vec2, ground: f32) -> Cut {
+    /// `lowest` is how low the ground gets around a place. The deck of a tunnel carries the
+    /// road from wall to wall and as far before its mouths as the ground opens, so nothing of
+    /// the ground is needed there. What is left of it would be a step across the lanes.
+    fn cut(&self, place: Vec2, lowest: f32) -> Cut {
         for line in &self.lines {
-            for pair in line.points.windows(2) {
+            // Where the middle of the road is closest: how far that is, along which of its
+            // pieces, and how high the road is there.
+            let mut closest = (f32::MAX, false, 0.0);
+            let last = line.points.len().saturating_sub(2);
+            for (index, pair) in line.points.windows(2).enumerate() {
                 let ((a, ha), (b, hb)) = (pair[0], pair[1]);
                 let along = b - a;
-                let share = ((place - a).dot(along) / along.length_squared().max(1e-6)).clamp(0.0, 1.0);
-                let closest = a + along * share;
-                if place.distance(closest) > line.wide {
-                    continue;
+                let share = (place - a).dot(along) / along.length_squared().max(1e-6);
+                let held = share.clamp(0.0, 1.0);
+                let far = place.distance(a + along * held);
+                if far < closest.0 {
+                    closest = (far, index == 0 && share < 0.0 || index == last && share > 1.0, ha + (hb - ha) * held);
                 }
-                let road = ha + (hb - ha) * share;
-                // As the renderer opens it: everything from the road up to the
-                // roof, where the tunnel's slab carries the road instead.
-                if ground < road - 0.02 {
-                    continue;
-                }
-                return if ground > road + TUNNEL_TOP - 0.5 { Cut::Roof } else { Cut::Open };
+            }
+            // Beyond both ends there is no deck, only the ground.
+            let (far, beyond, road) = closest;
+            if far < line.wide && !beyond {
+                return if lowest > road + TUNNEL_CLEARANCE { Cut::Roof } else { Cut::Open };
             }
         }
         Cut::Keep
@@ -715,6 +724,9 @@ fn part(structures: &Structures, index: usize) -> Vec<Collider> {
     }
     solid(corners, triangles, kind::KERBS).into_iter().collect()
 }
+
+#[cfg(test)]
+mod tunnel_tests;
 
 #[cfg(test)]
 mod store_tests {

@@ -396,6 +396,13 @@ impl Play {
         self.fare.as_ref().is_some_and(|it| it.seated || it.crossing.as_ref().is_some_and(|it| it.elapsed.is_some()))
     }
 
+    /// Where the car or the scooter is on which he sits, in this frame, whoever drives it.
+    pub fn company(&self) -> Option<Vec3> {
+        let car = self.driving.and_then(|it| self.cars.get(it));
+        let car = car.or_else(|| self.fare.as_ref().filter(|it| it.seated).and_then(|fare| self.cars.iter().find(|it| it.key == fare.key)));
+        car.map(|it| it.shown(self.behind / STEP).0)
+    }
+
     /// He sits behind or beside somebody who drives him.
     pub(crate) fn is_carried(&self) -> bool {
         self.fare.as_ref().is_some_and(|it| it.seated && it.crossing.is_none())

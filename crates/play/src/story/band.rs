@@ -100,8 +100,12 @@ impl Band {
 
     /// Another music begins, so many seconds after its own beginning.
     pub fn play(&mut self, music: &Music, since: f32) {
-        self.music.iter_mut().for_each(|it| (it.goal, it.fade) = (0.0, music.fade));
-        let Some(track) = self.library.find(&music.play) else { return };
+        // A piece that nobody has made yet leaves the one before it playing.
+        let track = self.library.find(&music.play);
+        if track.is_some() || music.play == "none" {
+            self.music.iter_mut().for_each(|it| (it.goal, it.fade) = (0.0, music.fade));
+        }
+        let Some(track) = track else { return };
         // Only the first music of all begins at once.
         let share = if self.music.is_empty() && since <= 0.0 { 1.0 } else { 0.0 };
         let playing = self.begin(track, music.level + MUSIC, None);

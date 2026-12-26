@@ -3,6 +3,7 @@
 //! window.
 
 pub mod held;
+mod bengkel;
 mod icons;
 pub mod pages;
 mod pen;
@@ -20,7 +21,7 @@ use studio_play::phone::{App, Facts, Page, Phone, Work, ZOOMS};
 use super::banner::{self, Banners, Side, Way};
 use super::minimap::mobile::{Atlas, Look, Ways};
 use held::{Held, Shot};
-use pages::{Moment, View, icon_at, is_dark, paper};
+use pages::{Moment, View, icon_at, is_dark, moves_to, paper};
 pub use icons::{draw as icon, vehicle};
 pub use pen::{Pen, RED, RYDE, Sign};
 use pen::{GLASS, ROUND, YELLOW};
@@ -38,6 +39,8 @@ const CORNER: f32 = 24.0;
 const WINDOW: f32 = 1240.0;
 /// Seconds that it takes to go from one page to the next.
 const TURNS: f32 = 0.34;
+/// In so many seconds a list has come most of the way to what is chosen.
+const GLIDES: f32 = 0.075;
 /// Seconds that the picture is dark after the shutter.
 const BLINKS: f32 = 0.16;
 /// How many metres one sees across the map of somebody who waits for something to do, goes
@@ -69,7 +72,9 @@ pub struct Handset {
     pub shot: Option<Shot>,
     /// The pictures that he has taken, the newest first.
     pub photos: Vec<TextureHandle>,
-    pub(super) pamer: super::pamer::Pamer,
+    pub pamer: super::pamer::Pamer,
+    /// Where the page that is open has moved to.
+    moved: (Page, f32),
 }
 
 /// What there is to see on it: his phone, what it knows, and the streets around him.
@@ -194,7 +199,10 @@ impl Handset {
         let Shows { phone, facts, atlas, notices, .. } = shows;
         let pen = Pen { painter, page: glass, unit: glass.width() / GLASS.x, clock: self.clock };
         let photos = std::mem::take(&mut self.photos);
-        let view = View { pen, facts, phone, moment, posts: self.pamer.posts(), photos: &photos, land: None, cursor: Some(phone.cursor), at: phone.cursor };
+        let goal = moves_to(phone.page(), phone.cursor);
+        let from = if self.moved.0 == phone.page() { self.moved.1 } else { goal };
+        self.moved = (phone.page(), from + (goal - from) * (1.0 - (-seconds / GLIDES).exp()));
+        let view = View { pen, facts, phone, moment, posts: self.pamer.posts(), photos: &photos, land: None, cursor: Some(phone.cursor), at: phone.cursor, moved: self.moved.1 };
         if let Some(atlas) = atlas.as_ref().filter(|_| is_map(phone.page())) {
             let (look, ways, fits) = wants(phone, facts, atlas);
             self.ways.follow(atlas.play, ways);
@@ -256,7 +264,8 @@ impl Handset {
         }
         // The page before this one stays where it was.
         let place = |it: Page| if it == page { phone.cursor } else { phone.left };
-        let quiet = View { cursor: None, at: phone.left, ..*view };
+        let moved = |it: Page| if it == page { view.moved } else { moves_to(it, phone.left) };
+        let quiet = View { cursor: None, at: phone.left, moved: moved(before), ..*view };
         if is_map(page) && is_map(before) {
             // The same map: only what lies on it changes.
             view.streets(page);
@@ -269,12 +278,21 @@ impl Handset {
         }
         let wide = GLASS.x * pen.unit;
         let beside = |by: f32| Pen { page: pen.page.translate(vec2(by * wide, 0.0)), ..*pen };
+        if matches!((page, before), (Page::Pamer, Page::Feed) | (Page::Feed, Page::Pamer)) {
+            // Two tabs beside each other. What is above and below them stays.
+            let along = if page == Page::Feed { share } else { 1.0 - share };
+            for (tab, by) in [(Page::Pamer, -along), (Page::Feed, 1.0 - along)] {
+                View { pen: beside(by), cursor: None, at: place(tab), moved: moved(tab), ..*view }.draw(tab);
+            }
+            view.frame(page);
+            return false;
+        }
         if page != Page::Home && before != Page::Home {
             // From the right over the page before it, and back again.
             let (low, high, share) = if phone.deeper { (before, page, share) } else { (page, before, 1.0 - share) };
-            View { pen: beside(-0.3 * share), at: place(low), ..quiet }.draw(low);
+            View { pen: beside(-0.3 * share), at: place(low), moved: moved(low), ..quiet }.draw(low);
             pen.fill(pen.page, 0.0, Color32::from_black_alpha((70.0 * share) as u8));
-            View { pen: beside(1.0 - share), cursor: view.cursor.filter(|_| phone.deeper), at: place(high), ..*view }.draw(high);
+            View { pen: beside(1.0 - share), cursor: view.cursor.filter(|_| phone.deeper), at: place(high), moved: moved(high), ..*view }.draw(high);
             return is_dark(if share > 0.5 { high } else { low });
         }
         // An app grows out of its icon, and shrinks into it.
@@ -288,7 +306,7 @@ impl Handset {
         if open > 0.62 {
             let mut fades = pen.painter.with_clip_rect(card.intersect(pen.painter.clip_rect()));
             fades.multiply_opacity((open - 0.62) / 0.38);
-            View { pen: Pen { painter: &fades, ..*pen }, at: place(app), ..*view }.draw(app);
+            View { pen: Pen { painter: &fades, ..*pen }, at: place(app), moved: moved(app), ..*view }.draw(app);
         } else {
             let side = own.width() * (1.0 + 0.5 * open);
             icons::draw(pen, app_of(app), Rect::from_center_size(card.center(), vec2(side, side)));
@@ -386,6 +404,7 @@ fn app_of(page: Page) -> App {
         it if it.is_pamer() => App::Pamer,
         Page::Settings | Page::Wallpapers => App::Settings,
         Page::Clubs => App::Clubs,
+        Page::Bengkel | Page::Vehicle(_) | Page::Offer(_) => App::Bengkel,
         Page::Driver => App::Driver,
         _ => App::RydeGo,
     }
@@ -452,6 +471,8 @@ mod tests {
         let udin = Driver { name: "Udin".into(), bike: true, aboard: false, metres: 80.0, goal: "Merak, Canggala".into(), rusos: 35_000 };
         let stops = [Vec2::ZERO; 2];
         let job = Job { what: "Nasi goreng for Ibu Wati".into(), from: "Warung Sari".into(), to: "Jalan Melati 12".into(), away: 300.0, metres: 1_840.0, rusos: 24_000, next: "Fetch it at Warung Sari.".into(), stops, leg: 0 };
+        let (mut pamer, comments, feed) = crate::play::pamer::Pamer::first_seen(&ctx);
+        let facts = || Facts { comments: comments.clone(), feed: feed.clone(), ..facts() };
         let mut views: Vec<(Page, usize, f32, Facts)> = vec![
             (Page::Home, 2, 9.0, facts()),
             (Page::Contacts, 1, 9.0, facts()),
@@ -470,6 +491,11 @@ mod tests {
             (Page::Settings, 0, 9.0, facts()),
             (Page::Wallpapers, 4, 9.0, facts()),
             (Page::Pamer, 0, 9.0, facts()),
+            (Page::Pamer, 3, 9.0, facts()),
+            (Page::Feed, 4, 9.0, facts()),
+            (Page::Feed, 19, 9.0, facts()),
+            (Page::Post(1), 0, 9.0, facts()),
+            (Page::Post(1), 5, 9.0, facts()),
             (Page::Clubs, 0, 9.0, Facts { clubs: true, ..facts() }),
             (Page::Album, 0, 9.0, facts()),
             (Page::RydeGo, 0, 0.10, facts()),
@@ -512,9 +538,10 @@ mod tests {
                     phone.since = *since;
                     phone.left = 0;
                     let moment = Moment { clock: "18:13".into(), night: index % 2 == 1, degrees: 28, place: "Macanraja".into(), ..Moment::default() };
-                    let mut handset = Handset { clock: 0.6, ..Handset::default() };
+                    let mut handset = Handset { clock: 0.6, pamer: std::mem::take(&mut pamer), ..Handset::default() };
                     let shows = Shows { phone: &phone, facts, play: None, atlas: None, notices: &[] };
                     handset.draw(&ui.painter().with_clip_rect(cell), cell, shows, &moment, 0.0);
+                    pamer = handset.pamer;
                 }
             });
             for (id, changes) in &output.textures_delta.set {

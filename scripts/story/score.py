@@ -678,12 +678,19 @@ def bigroom_tape(bamboo):
     return as_loud(sound + hiss / np.sqrt((hiss**2).mean()) * 0.035, -22, 0.8)
 
 
-MUSIC = {"gold": gold, "waiting": waiting, "wall": wall, "today": today, "road": road, "tomorrow": tomorrow, "gong": gong, "nobody": nobody, "rice": rice, "under": under, "bigroom_tape": bigroom_tape}
-LOOPS = {"waiting", "wall", "road", "rice", "bigroom_tape", "dial", "ringtone", "dawn", "dig", "frogs"}
+def bigroom(bamboo):
+    """The big room as it is on the record, out of two loudspeakers in a hall that is full: the same tune as from
+    the cassette, and now it is as large as the room. It goes round, and opens after 20.9 seconds."""
+    return as_loud(record(), -20)
+
+
+MUSIC = {"gold": gold, "waiting": waiting, "wall": wall, "today": today, "road": road, "tomorrow": tomorrow, "gong": gong, "nobody": nobody, "rice": rice, "under": under, "bigroom_tape": bigroom_tape,
+         "bigroom": bigroom}
+LOOPS = {"waiting", "wall", "road", "rice", "bigroom_tape", "bigroom", "dial", "ringtone", "dawn", "dig", "frogs", "hall"}
 # What a film has to know: at which second something happens.
 MOMENTS = {"gold": {"opens": 12.0, "tune with everybody": 44.0}, "tomorrow": {"gong": 48.0}, "nobody": {"home": 46.9}, "plane": {"overhead": 6.0},
-           "bigroom_tape": {"opens": round(OPENS * 4 * BEAT, 2)},
-           "rolls": {"in the water": effects.ROLLS}, "splash": {"hits": 0.04}}
+           "bigroom_tape": {"opens": round(OPENS * 4 * BEAT, 2)}, "bigroom": {"opens": round(OPENS * 4 * BEAT, 2)},
+           "rolls": {"in the water": effects.ROLLS}, "splash": {"hits": 0.04}, "clap": {"claps": 0.03}}
 
 
 def index():

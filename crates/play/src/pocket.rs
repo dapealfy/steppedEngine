@@ -72,7 +72,7 @@ pub struct Address {
 }
 
 /// What is still there when he comes back another day.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
     pub rusos: i64,
     pub wallpaper: usize,
@@ -86,6 +86,9 @@ pub struct Kept {
     /// Whether a bike of RydeGo took him to Merak, or a car, if any did.
     #[serde(default = "Kept::took_before")]
     pub took: Option<bool>,
+    /// His own cars and his bike, with where they stand.
+    #[serde(default)]
+    pub vehicles: Vec<crate::owned::Vehicle>,
 }
 
 impl Kept {
@@ -160,6 +163,8 @@ enum Skip {
 pub struct Pocket {
     pub phone: Phone,
     pub purse: Purse,
+    /// His own cars and his bike.
+    pub fleet: Vec<crate::owned::Vehicle>,
     facts: Facts,
     /// All that RydeGo knows, and what it offers him where he is, in the order of its page.
     addresses: Vec<Address>,
@@ -238,9 +243,16 @@ impl Pocket {
         &self.facts
     }
 
-    pub fn set_pamer(&mut self, explore: Vec<usize>, comments: Vec<usize>) {
-        self.facts.explore = explore;
+    /// What the workshop knows about his cars and about those that are for sale.
+    pub(crate) fn set_garage(&mut self, vehicles: Vec<crate::phone::Owned>, offers: Vec<crate::phone::Offer>, garage: [usize; 2]) {
+        (self.facts.vehicles, self.facts.offers, self.facts.garage) = (vehicles, offers, garage);
+    }
+
+    /// How many have written something below each post of Pamer, and in which order its second tab
+    /// shows them. Without an order that stays as it is.
+    pub fn set_pamer(&mut self, comments: Vec<usize>, feed: Option<Vec<usize>>) {
         self.facts.comments = comments;
+        self.facts.feed = feed.unwrap_or_else(|| std::mem::take(&mut self.facts.feed));
     }
 
     pub fn set_photos(&mut self, photos: usize) {
@@ -319,7 +331,8 @@ impl Pocket {
     }
 
     pub fn kept(&self) -> Kept {
-        Kept { rusos: self.purse.rusos(), wallpaper: self.phone.wallpaper, silent: self.phone.silent, earned: self.shift.earned, counts: self.counts, took: self.took }
+        let vehicles = self.fleet.clone();
+        Kept { rusos: self.purse.rusos(), wallpaper: self.phone.wallpaper, silent: self.phone.silent, earned: self.shift.earned, counts: self.counts, took: self.took, vehicles }
     }
 
     pub fn restore(&mut self, kept: Kept) {
@@ -328,6 +341,7 @@ impl Pocket {
         self.phone.silent = kept.silent;
         self.shift.earned = kept.earned;
         self.counts = kept.counts;
+        self.fleet = kept.vehicles;
         if let Some(bike) = kept.took {
             self.rode_with(bike);
         }
@@ -799,7 +813,12 @@ impl Play {
                 self.pocket.sound("click", -8.0);
                 return Some(Wish::Photo);
             }
-            it @ (Wish::Wallpaper(_) | Wish::Like(_) | Wish::Send(..)) => return Some(it),
+            it @ Wish::Wallpaper(_) => return Some(it),
+            Wish::Deal(deal) => {
+                let answer = self.deal(deal);
+                self.pocket.sound("ping", -10.0);
+                self.pocket.facts.answer = answer;
+            }
         }
         None
     }

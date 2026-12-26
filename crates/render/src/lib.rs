@@ -87,6 +87,8 @@ pub use town::SKINS;
 pub use studio_town::{Detail, Lot, Manner, Service, Settled};
 
 /// Light is added up in linear HDR and turned into display colours at the very end.
+/// How wide and high the pictures of [`Renderer::photograph`] are: a whole number of aligned rows.
+pub const PHOTOGRAPH: u32 = 384;
 const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Samples per pixel along edges. Apple's GPUs resolve these on the chip,
@@ -211,6 +213,9 @@ pub struct Renderer {
     /// In place of the scene's sun, while somebody plays.
     sun: Option<Sun>,
     lens: Option<Lens>,
+    /// Where the car is that the camera may go along with.
+    company: Option<Vec3>,
+    films: bool,
     stops: f32,
     /// How much of what the glass of cars mirrors is taken away.
     filter: f32,
@@ -508,6 +513,8 @@ impl Renderer {
             kitchen: std::env::var("PLAY_KITCHEN").ok().and_then(|it| it.parse().ok()).unwrap_or(0.0),
             sun: None,
             lens: None,
+            company: None,
+            films: false,
             stops: 0.0,
             filter: 0.0,
             cut: cut::Cut::new(gpu, output_format),
@@ -619,6 +626,12 @@ impl Renderer {
     /// Makes what is closer or further away than something unsharp, until it is `None` again.
     pub fn set_lens(&mut self, lens: Option<Lens>) {
         self.lens = lens;
+    }
+
+    /// The car that somebody sits in: shadows keep still on it while the camera goes along. And
+    /// whether this is a `film`, in which something fast may be anywhere in the picture.
+    pub fn set_company(&mut self, place: Option<Vec3>, film: bool) {
+        (self.company, self.films) = (place, film);
     }
 
     /// By how many stops pictures are brighter than the eye wants them, or darker below 0.
@@ -818,9 +831,10 @@ impl Renderer {
         let mut seen = Selection::new(heights, camera.eye, reach, &visible);
         seen.open(&world.roads.tunnel_boxes());
         let range = seen.depths(camera.eye, camera.forward());
-        let patient = view.sky_engine && view.blended && !view.settled;
+        // The shadow of something fast has to keep up, seen from far away through a long lens.
+        let patient = view.sky_engine && view.blended && !view.settled && !self.films;
         let focus = self.lens.map(|it| it.focus);
-        let (cascades, casts) = self.turns.next((camera, aspect), sun, range, focus, patient);
+        let (cascades, casts) = self.turns.next((camera, aspect), sun, range, focus, patient, self.company);
         let casting = cascades.map(|cascade| {
             Selection::new(heights, camera.eye, reach, &Volume::new(cascade.matrix))
         });
@@ -1037,7 +1051,7 @@ impl Renderer {
             self.built.draw_shadow(&mut pass, camera.eye, shade.volume(), 0);
             self.towns.draw_lamp_shadow(&mut pass, shade);
             self.actors.draw(&mut pass, self.towns.pipeline(false), Some(0));
-            let cars = self.cars.draw(&mut pass, shade.volume(), Some(0));
+            let cars = self.cars.draw(&mut pass, shade.volume(), Some(CASCADES as u32 - 1));
             let crowd = self.crowd.draw_lamp_shadow(&mut pass, index);
             let club = self.club.draw_shadow(&mut pass, &shade.cascade, 0);
             let props = self.props.draw_lamp_shadow(&mut pass, index);
@@ -1497,9 +1511,10 @@ impl Renderer {
     /// One small secondary camera, after submitting the main view. Keep the player's
     /// render targets and temporal history intact. The pixels arrive on a later frame.
     pub fn photograph(&mut self, gpu: &Gpu, world: World<'_>, camera: Camera, time: f32) -> std::sync::mpsc::Receiver<Vec<u8>> {
-        let size = UVec2::splat(384); // a whole number of aligned rows
+        let size = UVec2::splat(PHOTOGRAPH);
         let view = View { camera, sky_engine: true, time, shown: size, ..View::default() };
         let main = (self.image.take(), self.history.take(), self.lens.take());
+        let (turns, company) = (std::mem::take(&mut self.turns), self.company.take());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         self.draw(gpu, &mut encoder, world, &view, size, None);
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
@@ -1536,6 +1551,8 @@ impl Renderer {
         });
         gpu.queue.submit([encoder.finish()]);
         (self.image, self.history, self.lens) = main;
+        // The shadow maps hold those of this picture now.
+        (self.turns, self.company) = (turns.anew(), company);
         receive
     }
 

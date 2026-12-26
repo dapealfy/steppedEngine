@@ -96,7 +96,7 @@ impl Playing {
         let keeps = keeps || std::env::var_os("PLAY_KEEPS").is_some();
         pocket::prepare(&mut self.play, scene);
         self.album = Some(pocket::Album::open(ctx, &mut self.display.handset, keeps));
-        self.display.handset.pamer = pamer::Pamer::open(ctx, &mut self.play.pocket, keeps);
+        self.display.handset.pamer = pamer::Pamer::open(&mut self.play.pocket, keeps);
         let owes = self.play.story().map_or(0, |it| it.owes());
         self.savings = keeps.then(|| pocket::Savings::open(&mut self.play.pocket, part, story::reached(), owes));
         self.play.pocket.set_photos(self.display.handset.photos.len());
@@ -177,26 +177,10 @@ impl Playing {
     /// sea. Returns true when the player wants to go back to editing.
     pub fn update(&mut self, ctx: &egui::Context, seconds: f32, time: f32, sun: Sun) -> bool {
         let out = self.play.pocket.phone.is_out();
-        let writing = out && matches!(self.play.pocket.phone.page(), Page::Write(_));
-        if writing {
-            ctx.input(|input| {
-                let draft = &mut self.play.pocket.phone.draft;
-                for event in &input.events {
-                    match event {
-                        egui::Event::Text(words) | egui::Event::Paste(words) => {
-                            let room = 48usize.saturating_sub(draft.chars().count());
-                            draft.extend(words.chars().filter(|c| !c.is_control()).take(room));
-                        }
-                        egui::Event::Key { key: Key::Backspace, pressed: true, .. } => { draft.pop(); }
-                        _ => {}
-                    }
-                }
-            });
-        }
         // RydeGo has opened the large map, for him to put his mark on it.
         let picks = out && self.play.pocket.phone.page() == Page::Mark;
         let (mut controls, mut leave, mut presses, mut pulls, mut steers) = ctx.input(|input| {
-            let looks = !writing && begins(input, Key::M);
+            let looks = begins(input, Key::M);
             if looks && !picks {
                 self.map.toggle();
                 self.mouse = Vec2::ZERO;
@@ -213,13 +197,10 @@ impl Playing {
             };
             // He walks on and drives on while the phone is out: it has keys of its own.
             let mut presses = if out { on_phone(input) } else { Vec::new() };
-            if writing {
-                presses.retain(|it| *it == Press::Choose || *it == Press::Back && begins(input, Key::Escape));
-            }
             presses.extend((looks && picks).then_some(Press::Back));
             let pulls = begins(input, Key::ArrowDown) || input.key_down(Key::ArrowDown);
             let steers = vec2(axis(Key::ArrowRight, Key::ArrowLeft), axis(Key::ArrowDown, Key::ArrowUp));
-            (if writing { Controls::default() } else { controls }, !out && input.key_pressed(Key::Escape), presses, pulls, steers)
+            (controls, !out && input.key_pressed(Key::Escape), presses, pulls, steers)
         });
         let mut takes = !out && ctx.input(|input| begins(input, Key::ArrowUp));
         // Without his phone in his hand he looks into his purse with it.
@@ -269,14 +250,8 @@ impl Playing {
         } else {
             for press in presses {
                 self.display.handset.tap(press);
-                match self.play.press_phone(press) {
-                    Some(Wish::Photo) => self.shoots = true,
-                    Some(wish @ (Wish::Like(_) | Wish::Send(..))) => {
-                        if let Some(album) = &self.album {
-                            self.display.handset.pamer.act(ctx, &mut self.play.pocket, album, wish);
-                        }
-                    }
-                    _ => {}
+                if self.play.press_phone(press) == Some(Wish::Photo) {
+                    self.shoots = true;
                 }
             }
         }
@@ -285,12 +260,15 @@ impl Playing {
         if self.map.expanded {
             controls.look = Vec2::ZERO;
         }
-        if !writing && ctx.input(|i| i.key_pressed(Key::B)) {
+        if ctx.input(|i| i.key_pressed(Key::B)) {
             self.note = (self.weather.cycle(), 2.5);
         }
         self.advance_weather(seconds);
         self.play.time = time;
-        if !writing { self.follow_story(ctx); }
+        self.follow_story(ctx);
+        if self.play.story().is_some_and(|it| it.part >= studio_play::story::Part::Yosep) {
+            self.display.handset.pamer.after_the_night(&mut self.play.pocket);
+        }
         self.display.handset.pamer.tick(&mut self.play.pocket, seconds);
         self.play.update(seconds, &controls);
         if let Some(savings) = &mut self.savings {
@@ -298,7 +276,7 @@ impl Playing {
         }
         self.note.1 -= seconds;
         if let Some(sound) = &mut self.sound {
-            let pressed = |key| !writing && ctx.input(|input| input.key_pressed(key));
+            let pressed = |key| ctx.input(|input| input.key_pressed(key));
             let louder = f32::from(pressed(Key::Equals) || pressed(Key::Plus)) - f32::from(pressed(Key::Minus));
             if !self.map.expanded && louder != 0.0 {
                 self.note = (sound.louder(0.1 * louder), 2.0);
@@ -339,6 +317,8 @@ impl Playing {
     /// that a cut can keep the picture before it.
     fn show_story(&mut self, gpu: &Gpu, renderer: &mut Renderer) {
         renderer.set_lamps(&self.play.lamps());
+        let company = self.play.company();
+        renderer.set_company(company, false);
         if std::mem::take(&mut self.play.cuts) {
             // Through the camera of his phone, or no longer.
             renderer.cut(gpu, false);
@@ -352,6 +332,7 @@ impl Playing {
         renderer.set_merak(story.share("tail"));
         renderer.set_merak_kitchen(story.share("kitchen").unwrap_or(0.0));
         let screen = &mut story.screen;
+        renderer.set_company(screen.company.or(company), screen.bars > 0.0);
         renderer.set_sun(screen.sun);
         renderer.set_lens(lens(portrait.or(screen.sharp.map(|it| (it.metres, it.blur)))));
         renderer.set_exposure(screen.stops);
