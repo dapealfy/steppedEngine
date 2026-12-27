@@ -422,7 +422,7 @@ pub fn temple(kit: &mut Kit<'_>, lot: &Lot) {
     for (x, z, asset, scale) in [
         (0.72, 0.13, "slim_tree", 0.7),
         (-0.7, 0.30, "coconut_palm", 0.95),
-        (0.62, 0.30, "round_tree", 0.55),
+        (0.62, 0.30, "banyan", 0.48),
         (0.30, 0.50, "slim_tree", 0.5),
         (-0.36, 0.55, "slim_tree", 0.5),
         (0.4, 0.22, "calathea", 1.2),

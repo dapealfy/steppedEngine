@@ -31,13 +31,24 @@ use tree::{Habit, tree};
 pub const BLADE: u8 = 0;
 pub const PALM_BARK: u8 = 1;
 pub const TREE_BARK: u8 = 2;
-/// Four bunches of large leaves, one in each quarter.
+/// Four sprays of wide leaves, one in each quarter. See sprays.rs.
 pub const LEAVES: u8 = 3;
-/// The same with small leaves.
+/// The same with small, glossy leaves.
 pub const SMALL_LEAVES: u8 = 4;
 /// Half a leaf like a heart, from its middle rib on the left to its edge, and
 /// from its lobes at the top to its point.
 pub const HEART: u8 = 5;
+/// Sprays of fronds with hundreds of leaflets.
+pub const FEATHERS: u8 = 6;
+/// Sprays of the thick leaves of garden shrubs.
+pub const GLOSSY: u8 = 7;
+/// Curtains of long leaves.
+pub const LONG_LEAVES: u8 = 8;
+/// Sprays of fresh leaves with teeth.
+pub const TOOTHED: u8 = 9;
+/// Bunches of flowers: those of the frangipani, of the bougainvillea, of the
+/// flame tree, and yellow ones.
+pub const BLOOMS: u8 = 10;
 
 /// Turning by this much never puts two leaves on top of each other.
 const GOLDEN_ANGLE: f32 = 2.399_963;
@@ -50,20 +61,30 @@ fn leaf_skin(layer: u8) -> Skin {
     }
 }
 
-/// A giant of the rainforest: a bare trunk on roots like walls, and an
-/// umbrella of leaves high above the others.
+/// The part of a texture with four sprays that shows one of them, as its left
+/// and top edge.
+fn quarter(index: u32) -> (f32, f32) {
+    (0.5 * (index % 2) as f32, 0.5 * (index / 2 % 2) as f32)
+}
+
+/// A giant like the rain tree, trembesi in Indonesia: a bare trunk on roots
+/// like walls, and an umbrella of feathers high above the others.
 pub fn canopy_tree(seed: u32, detail: Detail) -> Mesh {
     let habit = Habit {
         height: (23.0, 29.0),
         clear: 0.56,
         spread: 0.62,
         domes: 9,
+        flat: 0.42,
         trunk: 0.0175,
         buttress: 2.0,
-        bunch: 1.5,
-        leaves: LEAVES,
-        dark: vec3(0.026, 0.058, 0.013),
-        bright: vec3(0.098, 0.172, 0.030),
+        roots: 0,
+        spray: 1.75,
+        sprays: 3,
+        leaves: FEATHERS,
+        dark: vec3(0.30, 0.34, 0.30),
+        bright: vec3(0.60, 0.62, 0.48),
+        blooms: 0.0,
     };
     tree(seed, &habit, detail)
 }
@@ -75,29 +96,82 @@ pub fn round_tree(seed: u32, detail: Detail) -> Mesh {
         clear: 0.24,
         spread: 0.82,
         domes: 8,
+        flat: 0.42,
         trunk: 0.024,
         buttress: 0.7,
-        bunch: 1.3,
+        roots: 0,
+        spray: 1.5,
+        sprays: 4,
         leaves: SMALL_LEAVES,
-        dark: vec3(0.024, 0.050, 0.012),
-        bright: vec3(0.080, 0.142, 0.026),
+        dark: vec3(0.30, 0.34, 0.32),
+        bright: vec3(0.66, 0.70, 0.56),
+        blooms: 0.0,
     };
     tree(seed, &habit, detail)
 }
 
-/// A slim, young tree that fills the space below the others.
+/// A slim, young tree that fills the space below the others: waru, or a teak.
 pub fn slim_tree(seed: u32, detail: Detail) -> Mesh {
     let habit = Habit {
         height: (7.0, 11.0),
         clear: 0.34,
         spread: 0.5,
         domes: 5,
+        flat: 0.42,
         trunk: 0.013,
         buttress: 0.15,
-        bunch: 1.05,
+        roots: 0,
+        spray: 1.25,
+        sprays: 5,
         leaves: LEAVES,
-        dark: vec3(0.034, 0.074, 0.016),
-        bright: vec3(0.120, 0.205, 0.038),
+        dark: vec3(0.32, 0.36, 0.34),
+        bright: vec3(0.64, 0.68, 0.54),
+        blooms: 0.0,
+    };
+    tree(seed, &habit, detail)
+}
+
+/// The banyan, beringin in Indonesia, which is holy and stands at the temples:
+/// a broad, dark dome on a trunk of many strands, with roots that hang down
+/// from its branches like ropes.
+pub fn banyan(seed: u32, detail: Detail) -> Mesh {
+    let habit = Habit {
+        height: (15.0, 18.0),
+        clear: 0.22,
+        spread: 1.18,
+        domes: 10,
+        flat: 0.40,
+        trunk: 0.050,
+        buttress: 1.3,
+        roots: 74,
+        spray: 1.9,
+        sprays: 4,
+        leaves: SMALL_LEAVES,
+        dark: vec3(0.24, 0.29, 0.28),
+        bright: vec3(0.54, 0.62, 0.50),
+        blooms: 0.0,
+    };
+    tree(seed, &habit, detail)
+}
+
+/// The flame tree, flamboyan in Indonesia: a flat umbrella of feathers that is
+/// red with flowers when the rains begin.
+pub fn flame_tree(seed: u32, detail: Detail) -> Mesh {
+    let habit = Habit {
+        height: (8.0, 10.5),
+        clear: 0.36,
+        spread: 1.30,
+        domes: 8,
+        flat: 0.30,
+        trunk: 0.026,
+        buttress: 0.35,
+        roots: 0,
+        spray: 1.45,
+        sprays: 4,
+        leaves: FEATHERS,
+        dark: vec3(0.34, 0.38, 0.32),
+        bright: vec3(0.68, 0.72, 0.54),
+        blooms: 0.72,
     };
     tree(seed, &habit, detail)
 }

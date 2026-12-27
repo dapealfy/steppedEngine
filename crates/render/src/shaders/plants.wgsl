@@ -53,6 +53,14 @@ const TREE_BARK = 2u;
 const LEAVES = 3u;
 const SMALL_LEAVES = 4u;
 const HEART = 5u;
+const FEATHERS = 6u;
+const TOOTHED = 9u;
+const BLOOMS = 10u;
+
+// Whether a layer shows four sprays of leaves, made of photos.
+fn is_spray(layer: u32) -> bool {
+    return layer == LEAVES || layer == SMALL_LEAVES || (layer >= FEATHERS && layer <= TOOTHED);
+}
 
 struct Varyings {
     // Two passes have to agree on it exactly.
@@ -164,6 +172,9 @@ fn lit(it: Lit, world: vec3f) -> vec3f {
             let thin = 1.0 - clamp(abs(dot(it.normal, view)), 0.0, 1.0);
             let scatter = 0.11 + 0.72 * pow(max(dot(-view, frame.sun), 0.0), 8.0);
             seen += light.sun * through * it.glow * sunny * scatter * (0.26 + 0.74 * thin);
+            // What stands in front of the sun glows from leaf to leaf, also where
+            // others are in between: each lets some light through to the next.
+            seen += light.sun * through * it.glow * against * (0.45 * sunny + 0.16 * it.open * (1.0 - sunny));
             // Light transmitted from the sky still reaches the shadowed
             // undersides of leaves when another branch blocks direct sun.
             seen *= 0.78 + 0.22 * smoothstep(0.21, 0.90, it.open);
@@ -191,7 +202,7 @@ fn detailed(normal: vec3f, world: vec3f, uv: vec2f, relief: vec2f) -> vec3f {
     return normalize(normal + (right * relief.x - down * relief.y) * scale);
 }
 
-fn shaded(in: Varyings, colour: vec3f, flip: f32) -> vec3f {
+fn shaded(in: Varyings, colour: vec3f) -> vec3f {
     let glow = in.surface.x;
     var normal = normalize(in.normal);
     // Leaves have two sides, and both of them face whoever looks at them.
@@ -202,10 +213,8 @@ fn shaded(in: Varyings, colour: vec3f, flip: f32) -> vec3f {
     var roughness = in.surface.y;
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
-    let axis = vec2f(flip, 1.0);
-    let uv = vec2f(0.5) + (in.uv - 0.5) * axis;
-    let scan = textureSampleGrad(normals, plant_sampler, uv, in.layer, dx * axis, dy * axis);
-    var relief = (scan.xy * 2.0 - 1.0) * axis;
+    let scan = textureSample(normals, plant_sampler, in.uv, in.layer);
+    var relief = scan.xy * 2.0 - 1.0;
     if sky_engine() {
         let near = 1.0 - smoothstep(18.0, 53.0, distance(frame.eye, in.world));
         if near > 0.0 && (in.layer == TREE_BARK || in.layer == PALM_BARK) {
@@ -224,7 +233,8 @@ fn shaded(in: Varyings, colour: vec3f, flip: f32) -> vec3f {
             let broad = in.layer == HEART || in.layer == 0u;
             let size = select(25.0, 8.0, broad);
             let fine = near * (1.0 - smoothstep(0.3, 1.0, max(length(dx), length(dy)) * size));
-            if fine > 0.0 {
+            // Photos of leaves have flecks of their own.
+            if fine > 0.0 && !is_spray(in.layer) && in.layer != BLOOMS {
                 let q = in.uv * size;
                 let fleck = cloud_noise(q) * 0.64 + cloud_noise(q * 3.7) * 0.36;
                 pigment *= mix(vec3f(1.0), vec3f(0.65, 0.76, 0.81) + fleck * vec3f(0.73, 0.44, 0.39), fine);
@@ -240,7 +250,7 @@ fn shaded(in: Varyings, colour: vec3f, flip: f32) -> vec3f {
 @fragment
 fn shade_solid(in: Varyings) -> @location(0) vec4f {
     let colour = textureSample(colours, plant_sampler, in.uv, in.layer).rgb;
-    return vec4f(shaded(in, colour, 1.0), 1.0);
+    return vec4f(shaded(in, colour), 1.0);
 }
 
 // Alpha decides how many of a pixel's samples are covered, which gives leaves smooth edges.
@@ -250,39 +260,20 @@ fn sharpened(alpha: f32) -> f32 {
 
 // Leaves overlap many times over. So a first pass only finds out which of them is
 // in front, and only that one is lit in a second.
-// The four quarters of each leaf atlas contain different twigs. Place a
-// second, slightly darker twig behind the first. Sample the same pair in
-// the depth, lighting and shadow passes so gaps line up as branches move.
-struct Twig {
-    colour: vec3f,
-    alpha: f32,
-    flip: f32,
-}
-
-fn foliage(uv: vec2f, layer: u32) -> Twig {
-    let front = textureSample(colours, plant_sampler, uv, layer);
-    let mirror = vec2f(-1.0, 1.0);
-    let dx = dpdx(uv) * mirror;
-    let dy = dpdy(uv) * mirror;
-    if sky_engine() && (layer == LEAVES || layer == SMALL_LEAVES) {
-        let other = vec2f(1.0 - uv.x, uv.y);
-        let back = textureSampleGrad(colours, plant_sampler, other, layer, dx, dy);
-        let behind = front.a < 0.40 && back.a > front.a;
-        let alpha = front.a + (1.0 - front.a) * back.a * 0.91;
-        return Twig(select(front.rgb, back.rgb * 0.80, behind), alpha, select(1.0, -1.0, behind));
-    }
-    return Twig(front.rgb, front.a, 1.0);
+// A little sharper than usual, so that the gaps between leaves stay open from afar.
+// The depth, lighting and shadow passes all use this, so gaps line up.
+fn foliage(uv: vec2f, layer: u32) -> vec4f {
+    return textureSampleBias(colours, plant_sampler, uv, layer, -0.7);
 }
 
 @fragment
 fn cover_cutout(in: Varyings) -> @location(0) vec4f {
-    return vec4f(0.0, 0.0, 0.0, sharpened(foliage(in.uv, in.layer).alpha));
+    return vec4f(0.0, 0.0, 0.0, sharpened(foliage(in.uv, in.layer).a));
 }
 
 @fragment
 fn shade_cutout(in: Varyings) -> @location(0) vec4f {
-    let twig = foliage(in.uv, in.layer);
-    return vec4f(shaded(in, twig.colour, twig.flip), 1.0);
+    return vec4f(shaded(in, foliage(in.uv, in.layer).rgb), 1.0);
 }
 
 // Pictures from all sides
@@ -385,7 +376,7 @@ fn cutout_shadow(@builtin(instance_index) index: u32, corner: Corner) -> Holes {
 
 @fragment
 fn keep_solid(in: Holes) {
-    if foliage(in.uv, in.layer).alpha < 0.5 {
+    if foliage(in.uv, in.layer).a < 0.5 {
         discard;
     }
 }

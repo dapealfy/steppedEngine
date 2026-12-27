@@ -641,7 +641,7 @@ mod tests {
                 assert!(built.lots.iter().all(|lot| lot.distance(place) > 0.0), "{place}");
             }
             assert!(built.poles.iter().all(|it| flat(it.foot).distance(place) > 1.5));
-            let trees = built.green.iter().filter(|it| ["slim_tree", "round_tree"].contains(&it.asset));
+            let trees = built.green.iter().filter(|it| ["slim_tree", "round_tree", "flame_tree"].contains(&it.asset));
             assert!(trees.filter(|it| flat(it.place).distance(place) < 5.0).count() == 0);
         }
     }

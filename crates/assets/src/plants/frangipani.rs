@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 
 use glam::{Quat, Vec3, vec2, vec3};
 
-use super::{BLADE, GOLDEN_ANGLE, SMALL_LEAVES, TREE_BARK, leaf_skin};
+use super::{BLADE, BLOOMS, GOLDEN_ANGLE, TREE_BARK, leaf_skin, quarter};
 use crate::mesh::{Corner, Detail, Dice, Mesh, Ring, Skin, mix, smoothstep};
 
 struct Twig {
@@ -54,16 +54,13 @@ pub fn frangipani(seed: u32, detail: Detail) -> Mesh {
                 let end_way = (way + Vec3::Y * 0.35).normalize();
                 let middle = twig.at + way * long * 0.55;
                 let end = middle + end_way * long * 0.5;
-                if level < 3 || detail != Detail::Low {
-                    let sides = if level < 2 { sides } else { detail.pick(6, 4, 3) };
-                    let start = twig.at - twig.way * twig.radius * 0.3;
-                    let rings = [ring(start, radius * 1.12), ring(middle, radius), ring(end, radius * 0.92)];
-                    let rings: &[Ring] = &rings;
-                    if detail == Detail::Low {
-                        mesh.tube(&[ring(start, radius * 1.1), ring(end, radius)], sides, vec2(0.9, 0.9), bark);
-                    } else {
-                        mesh.tube(rings, sides, vec2(0.9, 0.9), bark);
-                    }
+                let sides = if level < 2 { sides } else { detail.pick(6, 4, 3) };
+                let start = twig.at - twig.way * twig.radius * 0.3;
+                let rings = [ring(start, radius * 1.12), ring(middle, radius), ring(end, radius * 0.92)];
+                if detail == Detail::Low {
+                    mesh.tube(&[rings[0], rings[2]], sides, vec2(0.9, 0.9), bark);
+                } else {
+                    mesh.tube(&rings, sides, vec2(0.9, 0.9), bark);
                 }
                 next.push(Twig { at: end, way: end_way, radius });
             }
@@ -90,32 +87,7 @@ fn star(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Dice)
     let sway = vec3(0.35 * high * high, 0.25, 0.4);
     let phase = dice.unit();
     let (dark, bright) = (vec3(0.028, 0.062, 0.014), vec3(0.108, 0.190, 0.036));
-    if detail == Detail::Low {
-        // A few cards with many leaves on each.
-        for card in 0..2 {
-            let turn = dice.range(0.0, TAU);
-            let face = (Vec3::Y + vec3(turn.cos(), 0.0, turn.sin()) * 0.7 * card as f32).normalize();
-            let right = face.any_orthonormal_vector();
-            let up = face.cross(right);
-            let tint = dark.lerp(bright, dice.unit());
-            let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
-                mesh.add(Corner {
-                    position: tip.at + (right * x + up * y) * 0.36,
-                    normal: (Vec3::Y * 0.7 + face * 0.4).normalize(),
-                    uv: vec2(0.5 + 0.5 * x, 0.5 - 0.5 * y),
-                    colour: tint,
-                    open: mix(0.5, 1.0, high),
-                    sway,
-                    phase,
-                    skin: Skin { layer: SMALL_LEAVES, glow: 0.55, roughness: 0.5 },
-                })
-            });
-            let [a, b, c, d] = edge;
-            mesh.cutout.extend([a, b, c, a, c, d]);
-        }
-        return;
-    }
-    let count = detail.pick(14, 8, 0);
+    let count = detail.pick(14, 8, 7);
     let around = tip.way.any_orthonormal_vector();
     for leaf in 0..count {
         let turn = Quat::from_axis_angle(tip.way, leaf as f32 * GOLDEN_ANGLE + dice.around(0.0, 0.25));
@@ -125,7 +97,7 @@ fn star(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Dice)
         let rise = mix(-0.15, 0.95, t) + dice.around(0.0, 0.2);
         let way = (out + tip.way * rise).normalize();
         let long = dice.range(0.26, 0.38) * mix(1.0, 0.7, t);
-        let wide = long * detail.pick(0.27, 0.36, 0.0);
+        let wide = long * detail.pick(0.27, 0.36, 0.44);
         let aside = way.cross(tip.way).normalize_or(Vec3::X);
         let top = aside.cross(way).normalize();
         let top = if top.dot(Vec3::Y) < 0.0 { -top } else { top };
@@ -144,6 +116,12 @@ fn star(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Dice)
             phase,
             skin: leaf_skin(BLADE),
         };
+        if detail == Detail::Low {
+            let [a, b, c, d] = [(0.0, 0.0, 0.0), (0.55, -1.0, 0.05), (1.0, 0.0, 0.24), (0.55, 1.0, 0.05)]
+                .map(|(along, width, drop)| mesh.add(corner(along, width, drop)));
+            mesh.solid.extend([a, b, c, a, c, d]);
+            continue;
+        }
         let mut last: Option<[u32; 3]> = None;
         for (along, width, drop) in rows {
             let ring = [mesh.add(corner(along, -width, drop)), mesh.add(corner(along, 0.0, drop)), mesh.add(corner(along, width, drop))];
@@ -156,38 +134,32 @@ fn star(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Dice)
     }
 }
 
-/// A few flowers above the leaves, each with five petals like a small wheel.
+/// A bunch of flowers above the leaves, white with a yellow heart.
 fn flowers(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Dice) {
     let high = (tip.at.y / tall).clamp(0.0, 1.0);
     let phase = dice.unit();
-    let white = vec3(0.86, 0.83, 0.74);
-    let heart = vec3(0.86, 0.52, 0.045);
-    for _ in 0..detail.pick(6, 3, 1) {
-        let out = vec3(dice.around(0.0, 1.0), dice.range(0.4, 1.1), dice.around(0.0, 1.0)).normalize();
-        let centre = tip.at + tip.way * 0.09 + out * dice.range(0.07, 0.13);
+    let (left, top) = quarter(0);
+    for index in 0..detail.pick(2, 1, 1) {
+        let loose = vec3(dice.around(0.0, 0.8), 0.0, dice.around(0.0, 0.8));
+        let out = (tip.way + Vec3::Y * 0.4 + loose * (1.0 + index as f32)).normalize();
+        let size = detail.pick(0.24, 0.28, 0.30) * dice.range(0.8, 1.15);
+        let centre = tip.at + tip.way * 0.10 + out * dice.range(0.05, 0.10);
         let right = Quat::from_axis_angle(out, dice.range(0.0, TAU)) * out.any_orthonormal_vector();
         let up = out.cross(right);
-        let size = detail.pick(0.042, 0.055, 0.105) * dice.range(0.85, 1.15);
-        let petals = detail.pick(5, 4, 3);
-        let corner = |at: Vec3, colour: Vec3, u: f32| Corner {
-            position: at,
-            normal: (out + Vec3::Y * 0.3).normalize(),
-            uv: vec2(0.5 + 0.2 * u, 0.5),
-            colour,
+        let corner = |x: f32, y: f32, lift: f32| Corner {
+            position: centre + (right * x + up * y) * 0.5 * size + out * lift * size,
+            normal: (out + Vec3::Y * 0.3 + (right * x + up * y) * 0.4).normalize(),
+            uv: vec2(left + 0.25 + 0.25 * x, top + 0.25 - 0.25 * y),
+            colour: Vec3::splat(0.5),
             open: 1.0,
             sway: vec3(0.35 * high * high, 0.25, 0.3),
             phase,
-            skin: Skin { layer: BLADE, glow: 0.35, roughness: 0.6 },
+            skin: Skin { layer: BLOOMS, glow: 0.3, roughness: 0.6 },
         };
-        let middle = mesh.add(corner(centre, heart, 0.0));
-        for petal in 0..petals {
-            let turn = petal as f32 / petals as f32 * TAU;
-            let at = |angle: f32, r: f32, lift: f32| centre + (right * angle.cos() + up * angle.sin()) * r * size + out * lift * size;
-            let wide = TAU / petals as f32 * 0.52;
-            let a = mesh.add(corner(at(turn - 0.55 * wide, 0.72, 0.16), white.lerp(heart, 0.12), -1.0));
-            let b = mesh.add(corner(at(turn + 0.05, 1.12, 0.30), white, 0.0));
-            let c = mesh.add(corner(at(turn + wide, 0.80, 0.30), white, 1.0));
-            mesh.solid.extend([middle, a, b, middle, b, c]);
+        let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| mesh.add(corner(x, y, 0.0)));
+        let middle = mesh.add(corner(0.0, 0.0, 0.22));
+        for side in 0..4 {
+            mesh.cutout.extend([edge[side], edge[(side + 1) % 4], middle]);
         }
     }
 }

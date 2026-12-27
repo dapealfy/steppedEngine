@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 
 use glam::{Quat, Vec3, vec2, vec3};
 
-use super::{BLADE, GOLDEN_ANGLE, LEAVES, SMALL_LEAVES, leaf_skin};
+use super::{BLOOMS, GLOSSY, GOLDEN_ANGLE, LEAVES, TOOTHED, quarter};
 use crate::mesh::{Corner, Detail, Dice, Mesh, Skin, mix, smoothstep};
 
 /// One part of its crown: where its middle is, and how far it reaches.
@@ -29,12 +29,12 @@ pub fn shrub(seed: u32, detail: Detail) -> Mesh {
     }
     let mut mesh = Mesh::default();
     let (dark, bright) = [
-        (vec3(0.026, 0.058, 0.010), vec3(0.128, 0.206, 0.030)),
-        (vec3(0.024, 0.054, 0.011), vec3(0.100, 0.178, 0.030)),
-        (vec3(0.036, 0.054, 0.010), vec3(0.240, 0.138, 0.034)),
-        (vec3(0.034, 0.074, 0.014), vec3(0.150, 0.245, 0.040)),
+        (vec3(0.27, 0.30, 0.27), vec3(0.62, 0.68, 0.55)),
+        (vec3(0.27, 0.31, 0.29), vec3(0.62, 0.70, 0.56)),
+        (vec3(0.30, 0.28, 0.24), vec3(1.00, 0.52, 0.42)),
+        (vec3(0.28, 0.32, 0.29), vec3(0.62, 0.70, 0.55)),
     ][kind.min(3) as usize];
-    let layer = if kind == 3 { LEAVES } else { SMALL_LEAVES };
+    let layer = [GLOSSY, TOOTHED, GLOSSY, LEAVES][kind.min(3) as usize];
     // The shade between the leaves is made of leaves, too.
     let shade = Look { tall: 4.0 * tall, dark: dark * 0.42, bright: dark, layer };
     for index in 0..detail.pick(90, 52, 16) {
@@ -143,10 +143,10 @@ fn spray(mesh: &mut Mesh, look: &Look, centre: Vec3, front: Vec3, up: Vec3, out:
     }
 }
 
-/// Bunches of bright pink bracts, most of them where the sun is.
+/// Bunches of bougainvillea, most of them where the sun is.
 fn flowers(mesh: &mut Mesh, seed: u32, domes: &[Dome], detail: Detail) {
-    let (every, bracts, size) = detail.pick((1, 6, 0.030), (2, 3, 0.055), (4, 2, 0.100));
-    for bunch in (0..46_u32).step_by(every) {
+    let (every, size) = detail.pick((1, 0.21), (2, 0.30), (5, 0.48));
+    for bunch in (0..150_u32).step_by(every) {
         let mut dice = Dice::new(seed, 9000 + bunch);
         let Some((place, out)) = on_a_dome(domes, &mut dice) else {
             continue;
@@ -154,29 +154,29 @@ fn flowers(mesh: &mut Mesh, seed: u32, domes: &[Dome], detail: Detail) {
         if out.y < -0.1 {
             continue;
         }
-        let tone = vec3(0.50, 0.035, 0.215).lerp(vec3(0.72, 0.150, 0.400), dice.unit());
         let phase = dice.unit();
-        for _ in 0..bracts {
-            let spread = 0.05 + size;
-            let shift = vec3(dice.around(0.0, spread), dice.around(0.0, spread), dice.around(0.0, spread));
-            let centre = place + out * dice.range(0.05, 0.12) + shift;
-            let front = (out + shift * 9.0).normalize_or(out);
-            let right = Quat::from_axis_angle(front, dice.range(0.0, TAU)) * front.any_orthonormal_vector();
-            let up = front.cross(right);
-            let size = size * dice.range(0.8, 1.25);
-            let corner = |x: f32, y: f32| Corner {
-                position: centre + (right * x + up * y) * size,
-                normal: (front + out * 0.6).normalize(),
-                uv: vec2(0.5 + 0.2 * x, 0.5 + 0.2 * y),
-                colour: tone,
-                open: 1.0,
-                sway: vec3(0.0, 0.15, 0.35),
-                phase,
-                skin: leaf_skin(BLADE),
-            };
-            // A pointed leaf.
-            let [a, b, c, d] = [(0.0, -1.0), (0.62, 0.05), (0.0, 1.1), (-0.62, 0.05)].map(|(x, y)| mesh.add(corner(x, y)));
-            mesh.solid.extend([a, b, c, a, c, d]);
+        let loose = vec3(dice.around(0.0, 0.5), dice.around(0.0, 0.5), dice.around(0.0, 0.5));
+        let front = (out + loose).normalize_or(out);
+        let right = Quat::from_axis_angle(front, dice.range(0.0, TAU)) * front.any_orthonormal_vector();
+        let up = front.cross(right);
+        let size = size * dice.range(0.75, 1.25);
+        let centre = place + out * 0.10;
+        let (left, top) = quarter(1);
+        let tint = Vec3::splat(0.5 * dice.range(0.8, 1.15));
+        let corner = |x: f32, y: f32, lift: f32| Corner {
+            position: centre + (right * x + up * y) * 0.5 * size + front * lift * size,
+            normal: (out + front * 0.5 + (right * x + up * y) * 0.3).normalize(),
+            uv: vec2(left + 0.25 + 0.25 * x, top + 0.25 - 0.25 * y),
+            colour: tint,
+            open: 1.0,
+            sway: vec3(0.0, 0.15, 0.35),
+            phase,
+            skin: Skin { layer: BLOOMS, glow: 0.4, roughness: 0.6 },
+        };
+        let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| mesh.add(corner(x, y, 0.0)));
+        let middle = mesh.add(corner(0.0, 0.0, 0.18));
+        for side in 0..4 {
+            mesh.cutout.extend([edge[side], edge[(side + 1) % 4], middle]);
         }
     }
 }

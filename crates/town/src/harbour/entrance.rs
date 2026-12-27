@@ -167,7 +167,7 @@ pub(super) fn forecourt(kit: &mut Kit<'_>) {
     for (asset, x, z, scale) in [
         ("round_tree", -18.0, 8.5, 0.8),
         ("frangipani", -29.0, 5.0, 1.0),
-        ("round_tree", 21.0, 7.5, 0.85),
+        ("flame_tree", 21.0, 7.5, 0.95),
         ("coconut_palm", 30.0, 13.0, 0.9),
         ("coconut_palm", -33.5, 15.0, 1.0),
         ("frangipani", 28.5, 4.0, 0.9),

@@ -228,7 +228,29 @@ fn glare(uv: vec2f) -> vec3f {
     let wide = SUN_SHOWN * min(eye.at.w / NORMAL, 1.0);
     let rim = abs(away - SUN_SHOWN + wide) / wide;
     let far = away / SUN_SHOWN;
-    return eye.sun.rgb * (40.0 / ((1.0 + rim * rim) * (1.0 + rim * rim)) + 0.5 / (1.0 + far * far / 16.0));
+    let round = 40.0 / ((1.0 + rim * rim) * (1.0 + rim * rim)) + 0.5 / (1.0 + far * far / 16.0);
+    return eye.sun.rgb * (round + flare(off, far));
+}
+
+// The flare of a sun that is partly hidden, between leaves or behind the edge of a roof: a
+// star of rays from the blades of the lens, and faint discs on the other side of the picture
+// from the light that is thrown back and forth between its glasses. The full disc has the
+// glare alone, which would outshine all of that.
+fn flare(off: vec2f, far: f32) -> f32 {
+    let peeks = smoothstep(0.01, 0.10, eye.sun.a) * (1.0 - 0.8 * smoothstep(0.40, 0.95, eye.sun.a));
+    if peeks < 0.01 { return 0.0; }
+    let turn = atan2(off.y, off.x);
+    let long = 6.5 * (1.0 + 0.35 * sin(3.0 * turn + 1.0));
+    let rays = pow(abs(cos(4.0 * turn + 0.5)), 50.0) + 0.35 * pow(abs(cos(7.0 * turn + 1.9)), 70.0);
+    var light = 5.0 * rays * exp(-far / long);
+    // Where the discs are along the line from the sun through the middle, and how large.
+    let places = array(vec2f(0.35, 0.022), vec2f(0.62, 0.050), vec2f(1.05, 0.085));
+    let here = off + eye.at.xy;
+    for (var i = 0; i < 3; i++) {
+        let away = length(here + eye.at.xy * places[i].x) / (places[i].y * eye.at.w / 0.4142);
+        light += 0.09 * (1.0 - smoothstep(0.88, 1.0, away)) * (0.45 + 0.55 * away * away);
+    }
+    return peeks * light;
 }
 
 @fragment

@@ -658,9 +658,10 @@ fn trunk(asset: &str) -> Option<f32> {
         "coconut_palm" => Some(0.17),
         "frangipani" => Some(0.13),
         "slim_tree" => Some(0.12),
-        "round_tree" => Some(0.2),
+        "round_tree" | "flame_tree" => Some(0.2),
+        "banyan" => Some(0.8),
         "mast_tree" => Some(0.14),
-        "broadleaf" | "broad_tree" | "rain_tree" | "banyan" => Some(0.35),
+        "broadleaf" | "broad_tree" | "rain_tree" => Some(0.35),
         _ => None,
     }
 }

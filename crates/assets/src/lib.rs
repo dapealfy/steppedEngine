@@ -26,6 +26,7 @@ pub mod sheet;
 pub mod signal;
 pub mod simplify;
 pub mod sounds;
+pub mod sprays;
 pub mod story;
 pub mod town;
 pub mod voices;

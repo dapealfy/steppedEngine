@@ -179,6 +179,11 @@ fn show(it: Instance, views: u32) {
             if version == NONE {
                 continue;
             }
+            // Where one can tell leaf from leaf, each has to be shaded by those in
+            // front of it, so the tree that throws the shadow is the one that is seen.
+            if view == 1u && version == 1u && pixels >= model.needs[0] {
+                version = 0u;
+            }
         }
         if index == 0xffffffffu {
             index = atomicAdd(&counters.instances, 1u);

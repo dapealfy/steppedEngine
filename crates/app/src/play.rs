@@ -827,7 +827,8 @@ fn obstacle(instance: &Instance, form: &Form) -> Option<Obstacle> {
         Group::Trees => {
             let radius = match form.asset.as_str() {
                 "canopy_tree" => 0.55,
-                "round_tree" => 0.2,
+                "banyan" => 0.8,
+                "round_tree" | "flame_tree" => 0.2,
                 "coconut_palm" => 0.15,
                 "column_tree" => 0.13,
                 "frangipani" => 0.12,

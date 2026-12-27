@@ -184,16 +184,26 @@ fn shafts(uv: vec2f, z: f32, size: vec2i) -> vec3f {
     let beam = visibility * pow(alignment, 14.0) * smoothstep(0.0, 0.085, frame.sun.y);
     if beam < 0.01 { return vec3f(0.0); }
     let jitter = fract(52.9829189 * fract(dot(uv * vec2f(size), vec2f(0.06711056, 0.00583715))));
+    // The gaps close to the sun are the bright ones, so they count the most.
+    // That is what draws single beams from them instead of a haze.
+    let aspect = vec2f(f32(size.x) / f32(size.y), 1.0);
     var clear = 0.0;
-    for (var i = 0; i < 12; i++) {
-        let t = (f32(i) + jitter) / 12.0;
-        let q = mix(uv, at, 0.84 * t);
+    var whole = 1e-4;
+    for (var i = 0; i < 16; i++) {
+        let t = (f32(i) + jitter) / 16.0;
+        let q = mix(uv, at, 0.97 * t);
         if any(q <= vec2f(0.0)) || any(q >= vec2f(1.0)) { break; }
-        clear += (1.0 - 0.7 * t) * f32(textureLoad(depth, vec2i(q * vec2f(size)), 0) == 0.0);
+        let off = (q - at) * aspect / 0.11;
+        let weight = 1.0 / (1.0 + dot(off, off));
+        whole += weight;
+        clear += weight * f32(textureLoad(depth, vec2i(q * vec2f(size)), 0) == 0.0);
     }
-    let reach = smoothstep(2.0, 40.0, z) * (1.0 - smoothstep(100.0, 500.0, z));
+    clear /= whole;
+    // Under an open sky there are no beams to see, only a little haze.
+    let strength = clear * mix(0.14, 0.46, smoothstep(0.0, 0.55, 1.0 - clear));
+    let reach = smoothstep(1.0, 24.0, z) * (1.0 - smoothstep(100.0, 500.0, z));
     let hue = select(vec3f(1.0, 0.81, 0.56), vec3f(0.17, 0.22, 0.30) * frame.moon.w, frame.moon.w > 0.0);
-    return hue * (0.019 * clear * beam * reach);
+    return hue * (strength * beam * reach);
 }
 
 @fragment

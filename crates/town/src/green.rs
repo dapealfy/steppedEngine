@@ -242,7 +242,7 @@ pub fn street_trees(
                     Trees::Columns => ("column_tree", dice.range(0.86, 1.08)),
                     Trees::Palms => ("coconut_palm", dice.range(0.72, 0.92)),
                     _ if dice.chance(0.7) => ("slim_tree", dice.range(0.62, 0.86)),
-                    _ => ("round_tree", dice.range(0.38, 0.50)),
+                    _ => ("flame_tree", dice.range(0.50, 0.62)),
                 };
                 plants.push(Plant { asset: tree, form: dice.next() % 8, place: vec3(place.x, level - 0.03, place.y), scale, turn: dice.range(0.0, std::f32::consts::TAU) });
                 // A few leaves hide where it comes out of the pavement.

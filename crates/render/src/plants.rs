@@ -1603,11 +1603,15 @@ impl Models {
                 };
             }
             for view in 1..=2 {
-                let version = table[index].shadows[view - 1] as usize;
-                let Some(it) = versions.get(index * 3 + version).filter(|_| version < 3) else { continue };
-                let at = |first: usize| ((view * DRAWS + first + index * 3 + version) * 20) as u64;
-                close[0].extend((it.solid[1] > 0).then(|| at(0)));
-                close[1].extend((it.cutout[1] > 0).then(|| at(3 * MODELS)));
+                let usual = table[index].shadows[view - 1] as usize;
+                // Trees right in front of the camera throw exact ones. See `show` in grow.wgsl.
+                let exact = (view == 1 && usual == 1).then_some(0);
+                for version in exact.into_iter().chain([usual]) {
+                    let Some(it) = versions.get(index * 3 + version).filter(|_| version < 3) else { continue };
+                    let at = |first: usize| ((view * DRAWS + first + index * 3 + version) * 20) as u64;
+                    close[0].extend((it.solid[1] > 0).then(|| at(0)));
+                    close[1].extend((it.cutout[1] > 0).then(|| at(3 * MODELS)));
+                }
             }
         }
         let device = &gpu.device;

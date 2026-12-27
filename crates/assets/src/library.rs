@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use glam::{Vec3, vec3};
 use serde::{Deserialize, Serialize};
 
-use crate::foliage::{self, Bunch, levels_with_holes};
+use crate::foliage::{self, levels_with_holes};
 use crate::image::linear;
 use crate::mesh::{Corner, Detail, Mesh, Skin, smoothstep};
 use crate::model::{Material, Model};
 use crate::simplify::{coarser, tidy};
-use crate::{Content, Format, Image, PackWriter, compress, plants, sheet};
+use crate::{Content, Format, Image, PackWriter, compress, plants, sheet, sprays};
 
 /// The file in the library that holds them.
 pub const FILE: &str = "models.pack";
@@ -441,27 +441,21 @@ pub fn prepare(
         }
     }
     baker.texture([colours, normals], false);
-    let large = Bunch {
-        twigs: 13,
-        leaves: 8,
-        length: 0.118,
-        slim: 0.43,
-    };
-    baker.texture(foliage::bunches(1, TEXTURE, &large), true);
-    let small = Bunch {
-        twigs: 18,
-        leaves: 11,
-        length: 0.072,
-        slim: 0.48,
-    };
-    baker.texture(foliage::bunches(9, TEXTURE, &small), true);
+    baker.texture(sprays::sprays(downloads, 1, TEXTURE, &sprays::BROAD)?, true);
+    baker.texture(sprays::sprays(downloads, 9, TEXTURE, &sprays::FIG)?, true);
     baker.texture(foliage::heart(TEXTURE), false);
+    for (seed, kind) in [(17, &sprays::FEATHER), (25, &sprays::GLOSSY), (33, &sprays::LONG), (41, &sprays::TOOTHED)] {
+        baker.texture(sprays::sprays(downloads, seed, TEXTURE, kind)?, true);
+    }
+    baker.texture(sprays::blooms(downloads, TEXTURE)?, true);
 
     type Make = fn(u32, Detail) -> Mesh;
-    let grown: [(&str, &[u32], Make, bool); 13] = [
+    let grown: [(&str, &[u32], Make, bool); 15] = [
         ("canopy_tree", &[1, 2, 3], plants::canopy_tree, true),
         ("round_tree", &[4, 5, 6], plants::round_tree, true),
         ("slim_tree", &[7, 8], plants::slim_tree, true),
+        ("banyan", &[1, 2], plants::banyan, true),
+        ("flame_tree", &[1, 2, 3], plants::flame_tree, true),
         ("coconut_palm", &[1, 2, 3, 4], plants::coconut_palm, true),
         ("column_tree", &[1, 2, 3], plants::column_tree, true),
         ("frangipani", &[1, 2, 3, 4], plants::frangipani, true),

@@ -48,8 +48,12 @@ All of them come from [Poly Haven](https://polyhaven.com) and are [CC0](https://
 | rock_moss_set_01, rock_moss_set_02 | mossy rocks | Kless Gyzen |
 | boulder_01 | boulders | Rico Cilliers |
 | dead_tree_trunk | fallen logs | Rob Tuytel |
+| island_tree_01 (pictures of its leaves only) | leaves of mangoes, figs and banyans | Rob Tuytel, Rico Cilliers |
+| jacaranda_tree (the same) | feathery leaves of rain trees and flame trees | Rico Cilliers, Rob Tuytel |
+| shrub_01, shrub_02, shrub_03 (the same) | leaves of shrubs, mast trees and slim trees | Rico Cilliers |
+| periwinkle_plant (the same) | flowers of frangipani, bougainvillea and flame trees, recoloured | Amal Kumar |
 
-Palms, banana plants, trees, mast trees, frangipani, shrubs, grass and taro are made by the app itself, and so are the textures of their leaves. So are all houses, temples, bridges and the monument in Renon.
+Palms, banana plants, trees, mast trees, frangipani, shrubs, grass and taro are made by the app itself. The leaves and flowers of trees, mast trees, frangipani and shrubs are photographs of the list above, which `crates/assets/src/sprays.rs` lays out as sprays on twigs; the textures of all other leaves are made by the app. So are all houses, temples, bridges and the monument in Renon.
 
 ## Cars, boats and the scooter
 

@@ -309,10 +309,10 @@ impl Place<'_> {
             }
             let (asset, scale, room) = match dice.weigh(&[(0, 3.0), (1, 1.6), (2, 1.2), (3, 1.0), (4, 0.6)]) {
                 0 => ("frangipani", dice.range(0.85, 1.25), 10.0),
-                1 => ("round_tree", dice.range(0.30, 0.48), 12.0),
+                1 => ("flame_tree", dice.range(0.66, 0.95), 12.0),
                 2 => ("coconut_palm", dice.range(0.55, 0.85), 9.0),
                 3 => ("slim_tree", dice.range(0.55, 0.85), 10.0),
-                _ => ("round_tree", dice.range(0.62, 0.80), 17.0),
+                _ => ("banyan", dice.range(0.62, 0.80), 17.0),
             };
             if add(at, room, asset, scale, &mut dice) && dice.chance(0.4) {
                 beds.push(at);

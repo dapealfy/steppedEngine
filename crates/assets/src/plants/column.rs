@@ -3,7 +3,7 @@
 
 use glam::{Quat, Vec3, vec2, vec3};
 
-use super::{GOLDEN_ANGLE, LEAVES, TREE_BARK};
+use super::{GOLDEN_ANGLE, LONG_LEAVES, TREE_BARK};
 use crate::mesh::{Corner, Detail, Dice, Mesh, Ring, Skin, mix, smoothstep};
 
 pub fn column_tree(seed: u32, detail: Detail) -> Mesh {
@@ -41,7 +41,7 @@ pub fn column_tree(seed: u32, detail: Detail) -> Mesh {
     mesh.tube(&rings, detail.pick(10, 7, 4), vec2(1.2, 1.2), bark);
 
     let tall = height - clear;
-    let (dark, bright) = (vec3(0.014, 0.036, 0.010), vec3(0.058, 0.118, 0.022));
+    let (dark, bright) = (vec3(0.26, 0.29, 0.27), vec3(0.62, 0.68, 0.54));
     // Leaves deep inside, then the curtain of those that hang outside.
     for (layer, (count, size)) in [detail.pick((150, 0.62), (70, 0.90), (12, 2.0)), detail.pick((470, 0.58), (190, 0.88), (44, 1.75))].into_iter().enumerate() {
         let inside = layer == 0;
@@ -63,7 +63,7 @@ pub fn column_tree(seed: u32, detail: Detail) -> Mesh {
             // Bright young leaves come out at the top and at the tips.
             let young = smoothstep(0.80, 1.0, t) * 0.7 + if dice.chance(0.10) { 0.5 } else { 0.0 };
             let light = dice.unit() * mix(0.55, 1.0, t);
-            let tint = if inside { dark * 0.8 } else { dark.lerp(bright, light).lerp(vec3(0.120, 0.190, 0.034), 0.6 * young) };
+            let tint = if inside { dark * 0.8 } else { dark.lerp(bright, light).lerp(vec3(1.05, 1.08, 0.62), 0.6 * young) };
             let open = if inside { 0.28 } else { mix(0.55, 1.0, t) };
             let phase = dice.unit();
             let (left, top, part) = if detail == Detail::Low {
@@ -82,7 +82,7 @@ pub fn column_tree(seed: u32, detail: Detail) -> Mesh {
                     open,
                     sway: vec3(0.45 * (centre.y / height).powi(2), 0.25, 0.15 + 0.45 * swing),
                     phase,
-                    skin: Skin { layer: LEAVES, glow: 0.5, roughness: 0.45 },
+                    skin: Skin { layer: LONG_LEAVES, glow: 0.5, roughness: 0.45 },
                 }
             };
             let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| mesh.add(corner(x, y, 0.0)));

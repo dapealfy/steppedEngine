@@ -7,7 +7,7 @@ use std::f32::consts::TAU;
 
 use glam::{Quat, Vec3, vec2, vec3};
 
-use super::{GOLDEN_ANGLE, TREE_BARK};
+use super::{BLOOMS, GOLDEN_ANGLE, TREE_BARK, quarter};
 use crate::mesh::{Corner, Detail, Dice, Mesh, Ring, Skin, mix, smoothstep};
 
 /// What sets one kind of tree apart from another.
@@ -20,17 +20,26 @@ pub struct Habit {
     pub spread: f32,
     /// How many domes the crown is made of.
     pub domes: u32,
+    /// How tall a dome is, as a share of the crown.
+    pub flat: f32,
     /// Radius of the trunk above its foot, as a share of the height.
     pub trunk: f32,
     /// How far roots stand out from the foot like walls, in metres.
     pub buttress: f32,
-    /// How wide a bunch of leaves is, in metres.
-    pub bunch: f32,
+    /// How many roots hang down from its branches.
+    pub roots: u32,
+    /// How long a spray of leaves is, in metres, and how many there are at the
+    /// end of each twig.
+    pub spray: f32,
+    pub sprays: u32,
     /// Layer of the texture with leaves.
     pub leaves: u8,
-    /// Tints of its leaves, in the dark and in the light.
+    /// Tints of its leaves, in the dark and in the light. A half leaves their
+    /// photo as it is.
     pub dark: Vec3,
     pub bright: Vec3,
+    /// How many of the twigs in the sun are in flower.
+    pub blooms: f32,
 }
 
 struct Node {
@@ -47,6 +56,7 @@ pub fn tree(seed: u32, habit: &Habit, detail: Detail) -> Mesh {
     let mut mesh = Mesh::default();
     foot(&mut mesh, seed, habit, height, &nodes, detail);
     branches(&mut mesh, height, &nodes, detail);
+    hanging_roots(&mut mesh, seed, habit, height, &nodes, detail);
     leaves(&mut mesh, seed, habit, height, &nodes, detail);
     mesh
 }
@@ -57,7 +67,7 @@ fn domes(seed: u32, habit: &Habit, height: f32) -> Vec<(Vec3, Vec3)> {
     let wide = height * habit.spread * 0.5;
     let low = height * habit.clear;
     let tall = height - low;
-    let size = vec3(0.52, 0.0, 0.52) * wide + Vec3::Y * tall * 0.42;
+    let size = vec3(0.52, 0.0, 0.52) * wide + Vec3::Y * tall * habit.flat;
     let mut domes = vec![(Vec3::Y * (low + tall * 0.6), size)];
     for index in 1..habit.domes {
         let turn = index as f32 * GOLDEN_ANGLE + dice.around(0.0, 0.5);
@@ -297,17 +307,62 @@ fn branches(mesh: &mut Mesh, height: f32, nodes: &[Node], detail: Detail) {
     }
 }
 
+/// Ropes of roots: some still hang in the air, others have reached the ground
+/// and become pillars, most of them close to the trunk.
+fn hanging_roots(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node], detail: Detail) {
+    let wide = height * habit.spread * 0.5;
+    let boughs: Vec<&Node> = nodes
+        .iter()
+        .skip(1)
+        .filter(|node| node.radius > 0.035 && node.at.y > height * habit.clear && node.at.y < height * 0.62)
+        .collect();
+    if boughs.is_empty() {
+        return;
+    }
+    for index in 0..habit.roots {
+        let mut dice = Dice::new(seed, 40_000 + index);
+        let bough = boughs[(dice.unit() * boughs.len() as f32) as usize % boughs.len()];
+        let out = vec3(bough.at.x, 0.0, bough.at.z).length() / wide;
+        let lands = dice.chance(mix(0.75, 0.10, smoothstep(0.05, 0.6, out)));
+        // Fine ones cannot be seen from afar.
+        if detail != Detail::Full && !(lands || detail == Detail::Medium && index % 3 == 0) {
+            continue;
+        }
+        let end = if lands { -0.3 } else { bough.at.y * dice.range(0.25, 0.75) };
+        let thick = if lands { dice.range(0.030, 0.095) } else { dice.range(0.010, 0.022) };
+        let drift = vec3(dice.around(0.0, 0.35), 0.0, dice.around(0.0, 0.35));
+        let phase = dice.unit();
+        let steps = detail.pick(5, 3, 1);
+        let rings: Vec<Ring> = (0..=steps)
+            .map(|step| {
+                let t = step as f32 / steps as f32;
+                let wave = vec3((t * 5.0 + phase * TAU).sin(), 0.0, (t * 4.0 + phase * 9.0).cos()) * 0.05;
+                let foot = if lands { 1.0 + 1.2 * (t - 0.8).max(0.0) * 5.0 } else { mix(1.0, 0.45, t) };
+                Ring {
+                    centre: vec3(bough.at.x, mix(bough.at.y, end, t), bough.at.z) + drift * t + wave,
+                    radius: thick * foot,
+                    colour: Vec3::splat(mix(0.36, 0.50, dice.unit())),
+                    open: 0.45,
+                    sway: if lands { Vec3::ZERO } else { vec3(0.1, 0.5 * t, 0.0) },
+                    phase,
+                }
+            })
+            .collect();
+        mesh.tube(&rings, detail.pick(if lands { 6 } else { 4 }, 4, 3), vec2(1.2, 1.2), bark());
+    }
+}
+
 fn leaves(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node], detail: Detail) {
     let low = height * habit.clear;
     let middle = Vec3::Y * mix(low, height, 0.35);
     let wide = height * habit.spread * 0.5;
     let twigs = nodes.iter().enumerate().filter(|(index, node)| {
-        let thin = node.radius < 0.02 && index % 3 == 0;
+        let thin = node.radius < (0.19 * habit.trunk).max(0.0045) * height && (index % 3 != 0);
         *index > 0 && node.at.y > low * 0.9 && (node.children == 0 || thin)
     });
     for (count, (index, node)) in twigs.enumerate() {
-        // Coarser versions have fewer, larger bunches.
-        let (every, cards, size) = detail.pick((1, 3, 1.0), (2, 2, 1.45), (5, 2, 2.3));
+        // Coarser versions have fewer and larger sprays, and then four on a card.
+        let (every, cards, size) = detail.pick((1, habit.sprays, 1.0), (2, 3, 1.35), (2, 2, 1.7));
         if count % every != 0 {
             continue;
         }
@@ -318,50 +373,71 @@ fn leaves(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node]
         let depth = (offset / vec3(wide, (height - low) * 0.75, wide)).length();
         let open = mix(0.22, 1.0, smoothstep(0.35, 0.95, depth))
             * mix(0.6, 1.0, smoothstep(-0.2, 0.5, out.y));
-        let tint = habit
-            .dark
-            .lerp(habit.bright, dice.unit() * mix(0.4, 1.0, open));
         let tall = (node.at.y / height).clamp(0.0, 1.0);
         let phase = (node.at.x * 0.13 + node.at.z * 0.17).fract();
-        for card in 0..cards {
-            let loose = vec3(
-                dice.around(0.0, 0.9),
-                dice.around(0.0, 0.5),
-                dice.around(0.0, 0.9),
-            );
-            // Some lie flat and catch the light, others hang down the sides.
-            let face = if card == 0 {
-                Vec3::Y * 1.2 + out * 0.5 + loose
+        let ahead = (node.at - nodes[node.parent].at).normalize_or(out);
+        let spin = dice.range(0.0, TAU);
+        // A whole twig is in flower, or none of it.
+        let sunny = depth > 0.5 && out.y > -0.1;
+        let flowering = sunny && dice.chance(habit.blooms);
+        for card in 0..cards + u32::from(flowering) * detail.pick(4, 3, 2) {
+            let bloom = card >= cards;
+            // Sprays go on where the twig ends, spread around it like fingers.
+            let turn = spin + card as f32 * GOLDEN_ANGLE + dice.around(0.0, 0.4);
+            let aside = Quat::from_axis_angle(ahead, turn) * ahead.any_orthonormal_vector();
+            let way = ahead * 0.55 + aside * dice.range(0.55, 1.0) + out * 0.25 - Vec3::Y * dice.range(0.0, 0.45);
+            let way = way.normalize_or(out);
+            // Their upper sides turn to the light: to the sky, or outwards.
+            let loose = vec3(dice.around(0.0, 0.5), dice.around(0.0, 0.35), dice.around(0.0, 0.5));
+            let sky = if card % 2 == 0 { 1.0 } else { 0.25 };
+            let face = if bloom { out + Vec3::Y * 0.4 + loose * 1.4 } else { Vec3::Y * sky + out * (1.15 - 0.6 * sky) + loose };
+            let (way, face) = if bloom {
+                let face = face.normalize_or(Vec3::Y);
+                (Quat::from_axis_angle(face, turn) * face.any_orthonormal_vector(), face)
             } else {
-                out * 1.1 + Vec3::Y * 0.25 + loose
+                (way, (face - way * way.dot(face)).normalize_or(way.any_orthonormal_vector()))
             };
-            let face = face.normalize_or(Vec3::Y);
-            let size = habit.bunch * size * dice.range(0.8, 1.2);
-            let centre = node.at + loose * 0.3 * habit.bunch;
-            let spin = Quat::from_axis_angle(face, dice.range(0.0, TAU));
-            let right = spin * face.any_orthonormal_vector();
-            let up = face.cross(right);
+            let right = way.cross(face);
+            let size = habit.spray * size * dice.range(0.8, 1.15) * if bloom { 0.55 } else { 1.0 };
+            let centre = if bloom {
+                node.at + (out * 0.5 + Vec3::Y * 0.5) * habit.spray * dice.range(0.25, 0.6) + aside * habit.spray * dice.range(0.1, 0.6)
+            } else {
+                node.at + way * size * mix(0.36, 0.44, dice.unit())
+            };
+            let tint = if bloom {
+                Vec3::splat(0.5 * dice.range(0.75, 1.1))
+            } else {
+                let light = dice.unit() * mix(0.4, 1.0, open);
+                habit.dark.lerp(habit.bright, light) * vec3(dice.range(0.92, 1.10), 1.0, dice.range(0.85, 1.1))
+            };
             let soft = (out * 0.9 + face * 0.45).normalize();
             let flip = if dice.chance(0.5) { -1.0 } else { 1.0 };
+            let (part, (left, top)) = if bloom {
+                (0.5, quarter(2))
+            } else if detail == Detail::Low {
+                (1.0, (0.0, 0.0))
+            } else {
+                (0.5, quarter((dice.unit() * 4.0) as u32))
+            };
             let corner = |x: f32, y: f32, lift: f32| Corner {
-                position: centre + (right * x * flip + up * y) * 0.5 * size + face * lift * size,
-                normal: (soft + (right * x * flip + up * y) * 0.35).normalize(),
-                uv: vec2(0.5 + 0.5 * x, 0.5 - 0.5 * y),
+                position: centre + (right * x * flip + way * y) * 0.5 * size + face * lift * size,
+                normal: (soft + (right * x * flip + way * y) * 0.35).normalize(),
+                uv: vec2(left + part * (0.5 + 0.5 * x), top + part * (0.5 - 0.5 * y)),
                 colour: tint,
-                open,
-                sway: vec3(0.6 * tall * tall, 0.6, 0.35 + 0.3 * (x * y).abs()),
+                open: if bloom { 1.0 } else { open },
+                sway: vec3(0.6 * tall * tall, 0.6, 0.30 + 0.15 * (1.0 + y)),
                 phase,
                 skin: Skin {
-                    layer: habit.leaves,
-                    glow: 0.55,
+                    layer: if bloom { BLOOMS } else { habit.leaves },
+                    glow: if bloom { 0.35 } else { 0.55 },
                     roughness: 0.55,
                 },
             };
-            let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-                .map(|(x, y)| mesh.add(corner(x, y, 0.0)));
+            // The point of a spray bends down, and so do its sides.
+            let edge = [(-1.0, -1.0, -0.02), (1.0, -1.0, -0.02), (1.0, 1.0, -0.12), (-1.0, 1.0, -0.12)]
+                .map(|(x, y, lift)| mesh.add(corner(x, y, lift)));
             if detail == Detail::Full {
-                // Bulging cards look less like paper.
-                let middle = mesh.add(corner(0.0, 0.0, 0.14));
+                let middle = mesh.add(corner(0.0, 0.0, 0.08));
                 for side in 0..4 {
                     mesh.cutout
                         .extend([edge[side], edge[(side + 1) % 4], middle]);

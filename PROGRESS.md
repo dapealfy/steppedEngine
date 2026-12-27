@@ -572,6 +572,17 @@ The rest of the chapter can be played, from Lex's message to "End of Chapter 1":
 
 Tests: the film reads from each of its 43 parts (the app's `the_story_can_be_read_from_every_part_on`), the new steps are read ([script.rs](crates/play/src/story/script.rs)), the things have their sizes ([gig.rs](crates/town/src/gig.rs), [things.rs](crates/play/src/story/things.rs)). No test plays an errand: knocks, posters and pulls have only been read, not run.
 
+### Trees like those of Bali (2026-12-27, in the cloud)
+
+The user found that trees and shrubs looked out of place beside the grass. The grass is real blades; the leaves of trees were flat drawings.
+
+- **Leaves are photographs now.** `crates/assets/src/sprays.rs` takes single leaves from the scans of six plants of Poly Haven, bends them, sets them on twigs and photographs that as cards, with colours, normals and light that shines through. Trees carry them outwards from their twigs, and more of them; the coarse versions are finer than before.
+- **Each tree stands for one that grows on Bali:** `canopy_tree` a rain tree, `round_tree` a mango or fig, `slim_tree` a waru or teak, `column_tree` a glodokan. New are `banyan`, the beringin with its hanging roots, which stands at temples and in parks, and `flame_tree`, the flamboyan, in parks, along streets and at the harbour. Frangipani and bougainvillea have real petals.
+- **The sun in the leaves,** which the user asked for next: leaves in front of the sun glow, also those behind others (`lit` in `plants.wgsl`). Where the sun peeks through a gap, it breaks into a star with faint discs across the picture (`flare` in `output.wgsl`), and beams reach out from the gaps close to it (`shafts` in `sky_engine.wgsl`). Trees that are close enough to show all their leaves also throw the shadows of exactly those (`show` in `grow.wgsl`); all others still throw those of their coarser version.
+- **After pulling:** `scripts/fetch-assets.py island_tree_01 jacaranda_tree shrub_01 shrub_02 shrub_03 periwinkle_plant` (4 MB), then `cargo run --release --bin prepare-assets -- plants`, and build the game again.
+- **To look at plants alone:** `cargo run --release -p studio-assets --example sprays -- FOLDER` writes the cards and the trees in plain light within seconds. `cargo run --release -p studio-render --example plants -- FOLDER VIEWS` shows them with the renderer of the game (see the top of the file).
+- **Not done:** the speed was not measured, because the cloud has no GPU, and nobody has walked through the island among them. The app itself could not be built there either.
+
 ## Measurements
 
 Release build, default window (2560×1600 pixels), camera moving throughout.
