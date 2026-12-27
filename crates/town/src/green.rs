@@ -99,7 +99,7 @@ pub fn boulevards(network: &Network) -> Vec<Plant> {
                             asset: below,
                             form: dice.next() % 8,
                             place: at(middle + (number as f32 - 1.5) * 0.5, dice.range(-0.7, 0.7) * earth),
-                            scale: dice.range(0.45, 0.75) * if below == "taro" { 0.6 } else { 1.0 },
+                            scale: dice.range(0.45, 0.75),
                             turn: dice.range(0.0, std::f32::consts::TAU),
                         });
                     }

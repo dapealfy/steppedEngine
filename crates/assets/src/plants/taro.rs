@@ -10,15 +10,15 @@ use crate::mesh::{Corner, Detail, Dice, Mesh, Ring, mix, smoothstep};
 pub fn taro(seed: u32, detail: Detail) -> Mesh {
     let mut mesh = Mesh::default();
     let mut dice = Dice::new(seed, 0);
-    let leaves = 6 + (dice.unit() * 4.0) as u32;
+    let leaves = 9 + (dice.unit() * 5.0) as u32;
     let size = dice.range(0.85, 1.25);
     for index in 0..leaves {
         let mut dice = Dice::new(seed, 10 + index);
         let age = (index as f32 + 0.5) / leaves as f32;
         let turn = index as f32 * GOLDEN_ANGLE + dice.around(0.0, 0.4);
         let out = vec3(turn.cos(), 0.0, turn.sin());
-        let tall = size * mix(1.45, 0.7, age) * dice.range(0.85, 1.15);
-        let reach = size * mix(0.25, 1.0, age) * dice.range(0.85, 1.15);
+        let tall = size * mix(0.92, 0.42, age) * dice.range(0.85, 1.15);
+        let reach = size * mix(0.14, 0.58, age) * dice.range(0.85, 1.15);
         let phase = dice.unit();
         let fresh = vec3(0.060, 0.135, 0.028).lerp(vec3(0.105, 0.190, 0.040), dice.unit());
 
@@ -31,7 +31,7 @@ pub fn taro(seed: u32, detail: Detail) -> Mesh {
                 let t = step as f32 / count as f32;
                 Ring {
                     centre: stalk(t),
-                    radius: size * mix(0.021, 0.008, t),
+                    radius: size * mix(0.014, 0.005, t),
                     colour: vec3(0.13, 0.19, 0.06) * mix(0.55, 1.0, t),
                     open: mix(0.3, 0.75, t),
                     sway: vec3(0.0, t * t, 0.0),
@@ -66,7 +66,8 @@ fn heart(
     fresh: Vec3,
     detail: Detail,
 ) {
-    let length = size * 0.72 * mix(0.75, 1.1, smoothstep(0.0, 0.5, age)) * dice.range(0.85, 1.15);
+    // As long as a forearm: with its lobes it is a third longer.
+    let length = size * 0.36 * mix(0.75, 1.1, smoothstep(0.0, 0.5, age)) * dice.range(0.85, 1.15);
     let dip = mix(0.35, 1.05, age) + dice.around(0.0, 0.2);
     let ahead = out * dip.cos() - Vec3::Y * dip.sin();
     let side = out.cross(Vec3::Y);

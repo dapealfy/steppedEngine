@@ -49,6 +49,12 @@ pub const TOOTHED: u8 = 9;
 /// Bunches of flowers: those of the frangipani, of the bougainvillea, of the
 /// flame tree, and yellow ones.
 pub const BLOOMS: u8 = 10;
+/// Half a leaf of a banana, from its middle rib to its edge. See foliage.rs.
+pub const BANANA: u8 = 11;
+/// A leaflet of a palm, from edge to edge.
+pub const LEAFLET: u8 = 12;
+/// The stem of a banana.
+pub const SHEATHS: u8 = 13;
 
 /// Turning by this much never puts two leaves on top of each other.
 const GOLDEN_ANGLE: f32 = 2.399_963;

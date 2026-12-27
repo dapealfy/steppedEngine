@@ -56,10 +56,17 @@ const HEART = 5u;
 const FEATHERS = 6u;
 const TOOTHED = 9u;
 const BLOOMS = 10u;
+const BANANA = 11u;
+const LEAFLET = 12u;
 
 // Whether a layer shows four sprays of leaves, made of photos.
 fn is_spray(layer: u32) -> bool {
     return layer == LEAVES || layer == SMALL_LEAVES || (layer >= FEATHERS && layer <= TOOTHED);
+}
+
+// Whether a layer shows one large, waxy leaf, which is a mesh of its own.
+fn is_waxy(layer: u32) -> bool {
+    return layer == BANANA || layer == LEAFLET;
 }
 
 struct Varyings {
@@ -158,7 +165,8 @@ fn lit(it: Lit, world: vec3f) -> vec3f {
     enter(world, it.normal);
     let sunny = sun_on_leaves(world, it.normal) * smoothstep(0.0, 0.45, it.open);
     // The normals of leaves are bent to make crowns look round. Gloss would give that away.
-    let sheen = select(0.8, 0.22, it.glow > 0.0);
+    // Those of large, waxy leaves are their own, and no other leaves are as smooth.
+    let sheen = select(0.8, select(0.22, 0.45, it.roughness < 0.5), it.glow > 0.0);
     var seen = reflected(world, it.colour, it.roughness, it.normal, view, it.open, sunny, sheen);
     if it.glow > 0.0 {
         // Light that went through a leaf is yellower, and strongest against the sun.
@@ -234,13 +242,13 @@ fn shaded(in: Varyings, colour: vec3f) -> vec3f {
             let size = select(25.0, 8.0, broad);
             let fine = near * (1.0 - smoothstep(0.3, 1.0, max(length(dx), length(dy)) * size));
             // Photos of leaves have flecks of their own.
-            if fine > 0.0 && !is_spray(in.layer) && in.layer != BLOOMS {
+            if fine > 0.0 && !is_spray(in.layer) && in.layer != BLOOMS && !is_waxy(in.layer) {
                 let q = in.uv * size;
                 let fleck = cloud_noise(q) * 0.64 + cloud_noise(q * 3.7) * 0.36;
                 pigment *= mix(vec3f(1.0), vec3f(0.65, 0.76, 0.81) + fleck * vec3f(0.73, 0.44, 0.39), fine);
                 relief *= 1.0 + 0.32 * fine;
             }
-            roughness = max(roughness, 0.62);
+            if !is_waxy(in.layer) { roughness = max(roughness, 0.62); }
         }
     }
     normal = detailed(normal, in.world, in.uv, relief);

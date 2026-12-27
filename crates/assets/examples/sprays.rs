@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use studio_assets::mesh::{Detail, Mesh};
-use studio_assets::{Image, downloads, plants, sheet, sprays};
+use studio_assets::{Image, downloads, foliage, plants, sheet, sprays};
 
 fn main() {
     let mut words = std::env::args().skip(1);
@@ -39,8 +39,16 @@ fn main() {
     show("card-blooms", &colours);
     layers.push(colours);
 
+    let photo = Image::read(&downloads().join(foliage::PIGMENT)).expect("run scripts/fetch-assets.py first");
+    let made = [("banana", foliage::banana(&photo, side)), ("leaflet", foliage::leaflet(&photo, side)), ("sheaths", foliage::sheaths(side))];
+    for (name, [colours, normals]) in made {
+        show(&format!("card-{name}"), &colours);
+        show(&format!("card-{name}-normals"), &normals);
+        layers.push(colours);
+    }
+
     type Make = fn(u32, Detail) -> Mesh;
-    let grown: [(&str, u32, Make); 10] = [
+    let grown: [(&str, u32, Make); 14] = [
         ("canopy_tree", 1, plants::canopy_tree),
         ("round_tree", 4, plants::round_tree),
         ("slim_tree", 7, plants::slim_tree),
@@ -48,6 +56,10 @@ fn main() {
         ("flame_tree", 1, plants::flame_tree),
         ("column_tree", 1, plants::column_tree),
         ("frangipani", 1, plants::frangipani),
+        ("coconut_palm", 1, plants::coconut_palm),
+        ("coconut_palm-2", 3, plants::coconut_palm),
+        ("banana", 1, plants::banana),
+        ("banana-2", 2, plants::banana),
         ("shrub", 1, plants::shrub),
         ("shrub-pink", 11, plants::shrub),
         ("shrub-large", 31, plants::shrub),

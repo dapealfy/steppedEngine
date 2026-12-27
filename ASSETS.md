@@ -53,7 +53,7 @@ All of them come from [Poly Haven](https://polyhaven.com) and are [CC0](https://
 | shrub_01, shrub_02, shrub_03 (the same) | leaves of shrubs, mast trees and slim trees | Rico Cilliers |
 | periwinkle_plant (the same) | flowers of frangipani, bougainvillea and flame trees, recoloured | Amal Kumar |
 
-Palms, banana plants, trees, mast trees, frangipani, shrubs, grass and taro are made by the app itself. The leaves and flowers of trees, mast trees, frangipani and shrubs are photographs of the list above, which `crates/assets/src/sprays.rs` lays out as sprays on twigs; the textures of all other leaves are made by the app. So are all houses, temples, bridges and the monument in Renon.
+Palms, banana plants, trees, mast trees, frangipani, shrubs, grass and taro are made by the app itself. The leaves and flowers of trees, mast trees, frangipani and shrubs are photographs of the list above, which `crates/assets/src/sprays.rs` lays out as sprays on twigs; the textures of all other leaves are made by the app, those of palms and bananas with the pigment of anthurium_botany_01. So are all houses, temples, bridges and the monument in Renon.
 
 ## Cars, boats and the scooter
 

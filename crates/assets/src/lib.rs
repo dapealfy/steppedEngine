@@ -8,7 +8,7 @@ pub mod coarse;
 mod compress;
 pub mod crashes;
 pub mod crowd;
-mod foliage;
+pub mod foliage;
 pub mod garage;
 pub mod ground;
 pub mod hand;

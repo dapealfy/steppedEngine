@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 
 use glam::{Quat, Vec3, vec2, vec3};
 
-use super::{BLADE, GOLDEN_ANGLE, PALM_BARK, leaf_skin};
+use super::{BLADE, GOLDEN_ANGLE, LEAFLET, PALM_BARK, leaf_skin};
 use crate::mesh::{Corner, Detail, Dice, Mesh, Ring, Skin, mix, smoothstep};
 
 pub fn coconut_palm(seed: u32, detail: Detail) -> Mesh {
@@ -24,15 +24,19 @@ pub fn coconut_palm(seed: u32, detail: Detail) -> Mesh {
         let bow = 0.12 * (t * 5.0 + wobble).sin() * t;
         side * out + side.cross(Vec3::Y) * bow + Vec3::Y * (height * t - 0.4 * (1.0 - t))
     };
-    let count = detail.pick(16, 9, 5);
+    // Every leaf that fell left a scar around the trunk, which is a little wider there.
+    let scars = (height / 0.17) as u32;
+    let count = detail.pick(scars * 2, 9, 5);
     let rings: Vec<Ring> = (0..=count)
         .map(|index| {
             let t = index as f32 / count as f32;
             Ring {
                 centre: trunk(t),
-                radius: 0.165 * (1.0 - 0.35 * t) + 0.16 * (-t * 22.0).exp(),
-                // Textures are multiplied by twice the tint.
-                colour: Vec3::splat(mix(0.36, 0.48, t)),
+                radius: (0.165 * (1.0 - 0.35 * t) + 0.16 * (-t * 22.0).exp()) * if detail == Detail::Full && index % 2 == 0 { 1.045 } else { 1.0 },
+                // Textures are multiplied by twice the tint. Moss darkens its foot.
+                colour: vec3(0.190, 0.188, 0.176).lerp(vec3(0.150, 0.150, 0.115), (-t * 9.0).exp())
+                    * if detail == Detail::Full { if index % 2 == 0 { 0.74 } else { 1.14 } } else { 1.0 }
+                    * mix(0.88, 1.12, dice.unit()),
                 open: mix(0.65, 0.8, t),
                 sway: vec3(t * t, 0.0, 0.0),
                 phase: 0.0,
@@ -54,6 +58,7 @@ pub fn coconut_palm(seed: u32, detail: Detail) -> Mesh {
         let age = (index as f32 + 0.5) / fronds as f32;
         frond(&mut mesh, seed, index, age, (crown, upright), detail);
     }
+    fibres(&mut mesh, seed, (crown, upright), detail);
     if detail != Detail::Low {
         nuts(&mut mesh, seed, crown, detail);
     }
@@ -79,8 +84,10 @@ fn frond(
     let phase = dice.unit();
     // Old fronds turn yellow, and the oldest brown.
     let dry = smoothstep(0.86, 1.0, age) * dice.range(0.3, 1.0);
-    let green = vec3(0.095, 0.165, 0.030) * dice.range(0.8, 1.15);
-    let green = green.lerp(vec3(0.17, 0.19, 0.04), dice.unit() * 0.35);
+    // Young ones are fresh, the grown ones deep green.
+    let green = vec3(0.125, 0.225, 0.036).lerp(vec3(0.066, 0.150, 0.026), smoothstep(0.0, 0.35, age));
+    let green = green * dice.range(0.82, 1.18);
+    let green = green.lerp(vec3(0.20, 0.21, 0.04), dice.unit().powi(2) * 0.5);
     let colour = green.lerp(vec3(0.24, 0.16, 0.07), dry);
 
     const FINE: usize = 24;
@@ -110,8 +117,9 @@ fn frond(
             let s = index as f32 / count as f32;
             Ring {
                 centre: along(s).0,
-                radius: 0.045 * (1.0 - s).powf(0.8) + 0.004,
-                colour: vec3(0.20, 0.22, 0.06).lerp(colour, 0.3),
+                // The foot of a frond is as wide as a hand, where it holds on to the trunk.
+                radius: 0.034 * (1.0 - s).powf(0.8) + 0.004 + 0.045 * (-s * 15.0).exp(),
+                colour: vec3(0.20, 0.24, 0.07).lerp(colour, 0.3).lerp(vec3(0.17, 0.115, 0.06), 0.8 * (-s * 11.0).exp().max(0.8 * dry)),
                 open: light(s),
                 sway: sway(s),
                 phase,
@@ -139,6 +147,9 @@ fn frond(
             let way = ahead * spread.cos() + (side * lift.cos() + up * lift.sin()) * spread.sin();
             let sag = mix(0.22, 0.5, age) * dice.range(0.7, 1.3) + 0.5 * dry;
             let place = |t: f32| base + way * (reach * t) - Vec3::Y * (reach * sag * t * t);
+            // Some points are dry, more of them on old fronds.
+            let burnt = if dice.chance(mix(0.15, 0.7, age)) { 0.8 } else { 0.0 };
+            let tone = dice.range(0.88, 1.12);
             let across = (ahead - way * ahead.dot(way)).normalize_or(up);
             let half = 0.026 * wide * mix(0.7, 1.0, size);
             let face = way.cross(across).normalize();
@@ -147,11 +158,11 @@ fn frond(
                 position,
                 normal,
                 uv: vec2(u, t * reach * 2.0),
-                colour: colour * mix(0.92, 1.12, t),
+                colour: colour.lerp(vec3(0.27, 0.18, 0.07), burnt * smoothstep(0.55, 1.0, t)) * mix(0.92, 1.12, t) * tone,
                 open: light(s),
                 sway: sway(s) + Vec3::Z * (0.25 + 0.75 * t),
                 phase: phase + s * 0.6 + 0.3 * hand as f32,
-                skin: leaf_skin(BLADE),
+                skin: Skin { layer: LEAFLET, glow: 0.6, roughness: 0.49 },
             };
             leaflet(mesh, detail, (&place, across * half, face), corner);
         }
@@ -197,10 +208,43 @@ fn leaflet(
     }
 }
 
+/// The feet of fallen fronds and a brown cloth of fibres wrap the top of the trunk, and
+/// old stalks of flowers hang out of it.
+fn fibres(mesh: &mut Mesh, seed: u32, (crown, upright): (Vec3, Vec3), detail: Detail) {
+    let mut dice = Dice::new(seed, 8);
+    let brown = vec3(0.150, 0.098, 0.052);
+    let skin = Skin { layer: BLADE, glow: 0.0, roughness: 0.95 };
+    let ring = |centre: Vec3, radius: f32, colour: Vec3| Ring { centre, radius, colour, open: 0.42, sway: vec3(1.0, 0.03, 0.0), phase: 0.0 };
+    let wrap = [(-0.62, 0.115), (-0.42, 0.165), (-0.12, 0.205), (0.16, 0.17), (0.38, 0.05)].map(|(up, wide)| ring(crown + upright * up, wide, brown));
+    mesh.tube(&wrap, detail.pick(11, 7, 5), vec2(0.12, 0.3), skin);
+    for index in 0..detail.pick(15, 9, 0) {
+        let turn = index as f32 * GOLDEN_ANGLE;
+        let out = vec3(turn.cos(), 0.0, turn.sin());
+        let from = crown - upright * dice.range(0.05, 0.60);
+        let long = dice.range(0.16, 0.38);
+        let end = from + out * (0.16 + 0.45 * long) + upright * long * 0.8;
+        let colour = brown * dice.range(0.8, 1.7);
+        let start = from + out * 0.08;
+        mesh.tube(&[ring(start, 0.060, colour), ring(start.lerp(end, 0.5) - upright * 0.01, 0.042, colour), ring(end, 0.018, colour * 0.6)], detail.pick(5, 3, 3), vec2(0.1, 0.3), skin);
+    }
+    for _ in 0..detail.pick(5, 2, 0) {
+        let turn = dice.range(0.0, TAU);
+        let out = vec3(turn.cos(), 0.0, turn.sin());
+        for _ in 0..detail.pick(6, 2, 0) {
+            let long = dice.range(0.45, 0.95);
+            let aside = vec3(dice.around(0.0, 0.18), 0.0, dice.around(0.0, 0.18));
+            let from = crown + out * 0.15;
+            let steps = [(0.0, 0.010), (0.35, 0.007), (0.7, 0.005), (1.0, 0.003)];
+            let rings = steps.map(|(t, wide): (f32, f32)| ring(from + (out * 0.42 + aside * 2.0) * (long * t) - Vec3::Y * (long * t * t * 1.1 - 0.12 * t), wide, brown * 1.5));
+            mesh.tube(&rings, 3, vec2(0.1, 0.3), skin);
+        }
+    }
+}
+
 /// Coconuts hang in bunches below the crown.
 fn nuts(mesh: &mut Mesh, seed: u32, crown: Vec3, detail: Detail) {
     let mut dice = Dice::new(seed, 7);
-    let count = dice.range(5.0, 12.0) as u32;
+    let count = dice.range(8.0, 17.0) as u32;
     let skin = Skin {
         layer: BLADE,
         glow: 0.0,
@@ -209,9 +253,9 @@ fn nuts(mesh: &mut Mesh, seed: u32, crown: Vec3, detail: Detail) {
     for _ in 0..count {
         let turn = dice.range(0.0, TAU);
         let out = vec3(turn.cos(), 0.0, turn.sin());
-        let centre = crown + out * dice.range(0.22, 0.36) - Vec3::Y * dice.range(0.15, 0.55);
+        let centre = crown + out * dice.range(0.25, 0.42) - Vec3::Y * dice.range(0.18, 0.62);
         let size = dice.range(0.10, 0.14);
-        let ripe = vec3(0.10, 0.13, 0.03).lerp(vec3(0.22, 0.13, 0.05), dice.unit());
+        let ripe = vec3(0.120, 0.185, 0.035).lerp(vec3(0.25, 0.17, 0.05), dice.unit().powi(2));
         let (steps, sides) = detail.pick((6, 8), (3, 5), (2, 4));
         let rings: Vec<Ring> = (0..=steps)
             .map(|step| {

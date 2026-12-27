@@ -187,7 +187,7 @@ impl Kit<'_> {
                 let shape = [(0.12, 0.0), (0.17, 0.06), (0.19, 0.26), (0.215, 0.27), (0.215, 0.32), (0.15, 0.31)];
                 kit.lathe(place, &shape.map(|(r, y)| (r * size, y * size)), sides, paint);
             }
-            let scale = if plant == "taro" { 0.45 } else { 0.8 };
+            let scale = if plant == "taro" { 0.75 } else { 0.8 };
             self.plant(plant, place + Vec3::Y * 0.28 * size, scale * size, luck);
         }
     }

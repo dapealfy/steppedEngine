@@ -448,6 +448,10 @@ pub fn prepare(
         baker.texture(sprays::sprays(downloads, seed, TEXTURE, kind)?, true);
     }
     baker.texture(sprays::blooms(downloads, TEXTURE)?, true);
+    let photo = Image::read(&downloads.join(foliage::PIGMENT))?;
+    baker.texture(foliage::banana(&photo, TEXTURE), false);
+    baker.texture(foliage::leaflet(&photo, TEXTURE), false);
+    baker.texture(foliage::sheaths(TEXTURE), false);
 
     type Make = fn(u32, Detail) -> Mesh;
     let grown: [(&str, &[u32], Make, bool); 15] = [
