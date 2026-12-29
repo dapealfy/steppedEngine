@@ -70,6 +70,76 @@
       "artist": "Santai FM",
       "source": "Made for the game with ElevenLabs Music",
       "stations": ["santai"]
+    },
+    {
+      "file": "santai/2.mp3",
+      "title": "2. Five K to Go Slower",
+      "artist": "Santai Dulu, with Jojo & Maya",
+      "source": "Written for the game, voices by ElevenLabs",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/lofi-b.mp3",
+      "title": "Sea Road Break",
+      "artist": "Santai FM",
+      "source": "Made for the game with ElevenLabs Music",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/3.mp3",
+      "title": "3. The Longest Night at Cicak",
+      "artist": "Santai Dulu, with Jojo & Maya",
+      "source": "Written for the game, voices by ElevenLabs",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/lofi-c.mp3",
+      "title": "Three in the Morning Break",
+      "artist": "Santai FM",
+      "source": "Made for the game with ElevenLabs Music",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/4.mp3",
+      "title": "4. My Cousin the Racing Legend",
+      "artist": "Santai Dulu, with Jojo & Maya",
+      "source": "Written for the game, voices by ElevenLabs",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/lofi-d.mp3",
+      "title": "Raincoat Break",
+      "artist": "Santai FM",
+      "source": "Made for the game with ElevenLabs Music",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/5.mp3",
+      "title": "5. Fried Chicken at the End of the World",
+      "artist": "Santai Dulu, with Jojo & Maya",
+      "source": "Written for the game, voices by ElevenLabs",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/lofi-e.mp3",
+      "title": "Warung in the Fog Break",
+      "artist": "Santai FM",
+      "source": "Made for the game with ElevenLabs Music",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/6.mp3",
+      "title": "6. Nobody Knows How to Say Goodbye",
+      "artist": "Santai Dulu, with Jojo & Maya",
+      "source": "Written for the game, voices by ElevenLabs",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/lofi-f.mp3",
+      "title": "Last Light Break",
+      "artist": "Santai FM",
+      "source": "Made for the game with ElevenLabs Music",
+      "stations": ["santai"]
     }
   ]
 }

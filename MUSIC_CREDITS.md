@@ -102,7 +102,7 @@ the page of each of the two on freesound.org.
 ## Santai FM: the podcast and its music
 
 "Santai Dulu" was written for this game. Its two hosts do not exist: voices from the Voice Library of ElevenLabs
-speak them ("Vic - Casual, Young and Natural" as Jojo, "Roxy - Conversational, Witty & Podcast" as Maya; model Eleven v4). The two breaks,
-"Bamboo Break" and "Sea Road Break", were made with ElevenLabs Music v2.5. All of it was made on 2026-12-29 in the
+speak them ("Vic - Casual, Young and Natural" as Jojo, "Roxy - Conversational, Witty & Podcast" as Maya; model Eleven v4). The six breaks
+between the episodes were made with ElevenLabs Music v2.5. All of it was made on 2026-12-29 in the
 user's own account and may be used as the terms of its plan allow: https://elevenlabs.io/terms-of-use. **The credits
 of the game should say that these voices and this music were made by an AI.**

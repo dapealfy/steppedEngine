@@ -16,6 +16,7 @@ ffmpeg and `pip install faster-whisper numpy`; WHISPER may name a folder with th
 """
 
 import difflib
+import json
 import os
 import re
 import subprocess
@@ -56,6 +57,10 @@ def strengths(samples, step):
 
 
 def listen(path):
+    """Every word in a recording, and when it begins and ends. It is kept beside it, for the next time."""
+    kept = Path(path).with_suffix(".words.json")
+    if kept.exists() and kept.stat().st_mtime > Path(path).stat().st_mtime:
+        return json.loads(kept.read_text())
     from faster_whisper import WhisperModel
 
     model = WhisperModel(os.environ.get("WHISPER", "small.en"), device="cpu", compute_type="int8")
@@ -73,7 +78,9 @@ def listen(path):
     for (_, _, end), (_, begin, _) in zip(found, found[1:]):
         if begin - end > 0.7 and (strong[int(100 * end) + 15 : int(100 * begin) - 15] > loud).sum() > 15:
             more += [it for it in heard(max(end - 1.2, 0), begin + 1.2) if end - 0.1 < (it[1] + it[2]) / 2 < begin + 0.1]
-    return sorted(found + more, key=lambda it: it[1])
+    found = sorted(((word, float(low), float(high)) for word, low, high in found + more), key=lambda it: it[1])
+    kept.write_text(json.dumps(found))
+    return found
 
 
 def cut(path, lines):
@@ -85,8 +92,8 @@ def cut(path, lines):
     for a, b, count in match.get_matching_blocks():
         for step in range(count):
             line = said[a + step][1]
-            first.setdefault(line, heard[b + step][1])
-            last[line] = heard[b + step][2]
+            first.setdefault(line, heard[b + step][1:])
+            last[line] = heard[b + step][1:]
             found[line] = found.get(line, 0) + 1
     for index, line in enumerate(lines):
         share = found.get(index, 0) / len(words(line))
@@ -99,8 +106,10 @@ def cut(path, lines):
     loud = np.percentile(strong, 90) - 34
     borders = [0]
     for index in range(len(lines) - 1):
-        # The longest silence around the place where the one ends and the other begins.
-        low, high = int(100 * (last[index] - 0.35)), int(100 * (first[index + 1] + 0.35))
+        # The longest silence between the beginning of the last word and the end of the next one. Where a word begins or
+        # ends is not known well beside a pause or a laugh.
+        begins, ends = first[index + 1]
+        low, high = int(100 * (last[index][0] + 0.05)), int(100 * max(begins + 0.35, min(ends - 0.1, begins + 1.2)))
         best, run = (0, (low + high) // 2), 0
         for at in range(max(low, 0), min(high, len(strong)) + 1):
             if at < min(high, len(strong)) and strong[at] < loud:
@@ -108,6 +117,9 @@ def cut(path, lines):
             else:
                 best, run = max(best, (run, at - run // 2 - 1)), 0
         if best[0] < 8:
+            # They laugh right into it, or hardly breathe: where it is quietest, soon after the word.
+            low = int(100 * last[index][1]) - 8
+            best = (0, low + int(np.argmin(np.convolve(strong[low : max(int(100 * begins), low + 12) + 4], np.ones(5) / 5, "same")[2:-2])) + 2)
             print(f"  hardly a pause after: {lines[index]}")
         borders.append(best[1] * step)
     borders.append(len(samples))

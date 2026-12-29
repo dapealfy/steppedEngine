@@ -1411,7 +1411,7 @@ The user: "i want you to make 1 radio as a podcast radio using elevenlabs.. i wi
 
 - **A fifth station, Santai FM,** with the podcast Santai Dulu: Jojo tells stories, Maya doesn't believe them. The names, the hosts and the sign are my choice. They talk of what one finds in the game: the fire dance, RydeGo, the toll gates, surfing, the bike race, cicak and KILAT.
 - **Maya's voice** is Roxy since the afternoon of that day. The user about the first one: "maya is like robotic quite a bit.. and the noise is weird on maya voice". It was: 25 dB more noise than Jojo's. They chose Roxy out of two; Jojo they like.
-- **One of the six episodes is on the air,** with a lofi break after it. Episode 2 waits until Maya's side is spoken again, 3 to 6 for both sides; all are written, and [docs/radio.md](docs/radio.md) says how they get on the air.
+- **All six episodes are on the air,** each with a lofi break of its own after it: 32 minutes before one hears anything twice. The user topped up the credits for the last four and for Maya's side of the second. [docs/radio.md](docs/radio.md) says how another one is made.
 - **`alone` in radio.json** keeps the podcast off the four stations that borrow songs, and their songs off this one. Files made for the game may lie in `assets/radio` instead of the downloads, so these come with the repository.
 - **State:** a program wrote down what it hears, and that is what was written, in its order. Nobody has heard it in a car. It needs `prepare-assets -- radio` and a build, because of the sign.
 
