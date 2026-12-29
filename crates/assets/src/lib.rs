@@ -85,6 +85,16 @@ pub fn effects() -> PathBuf {
     repository().join("sounds")
 }
 
+/// The music of the night club, which is part of the repository.
+pub fn set() -> PathBuf {
+    repository().join("club/set.mp3")
+}
+
+/// Where more of what people in the streets say lies, which is part of the repository.
+pub fn spoken() -> PathBuf {
+    repository().join("street")
+}
+
 /// Where people from Blender lie, which are part of the repository, too.
 pub fn characters() -> PathBuf {
     repository().join("people")

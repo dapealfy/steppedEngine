@@ -45,7 +45,8 @@ def words(text):
     return re.findall(r"[a-z0-9]+", text.replace("'", ""))
 
 
-def sound(path, rate=RATE):
+def sound(path, rate=None):
+    rate = rate or RATE
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"], capture_output=True, check=True)
     return np.frombuffer(raw.stdout, np.float32).copy()
 

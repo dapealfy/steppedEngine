@@ -207,9 +207,9 @@ const SOURCES: [Source; 38] = [
     source("toll", "red_blast", [25.0, FULL], Cut::Toll),
 ];
 
-/// The music of the night club, which scripts/club/music.py writes into the downloads. It
+/// The music of the night club, which scripts/club/remix.py has made and which is part of the repository. It
 /// starts over at its end without a seam.
-const MUSIC: (&str, &str) = ("party", "club/music.wav");
+const MUSIC: &str = "party";
 
 /// Sounds that were made for the game with ElevenLabs and lie in the repository, in `assets/sounds`: what each is
 /// called, how many takes there are of it, and none for one that goes on, whose end runs into its beginning. They
@@ -266,14 +266,15 @@ fn is_ours(name: &str) -> bool {
 /// The names of all sounds in the library.
 pub fn names() -> impl Iterator<Item = &'static str> {
     let others = SOURCES.iter().map(|it| it.name).chain(crashes::NAMES).filter(|it| !is_ours(it));
-    others.chain(OURS.iter().map(|it| it.0)).chain([MUSIC.0])
+    others.chain(OURS.iter().map(|it| it.0)).chain([MUSIC])
 }
 
-/// Turns the downloaded recordings, and `ours`, into one file. `copies` is a folder for the
+/// Turns the downloaded recordings, and `ours`, into one file, with the `set` of the night club. `copies` is a folder for the
 /// same sounds as WAV files, for listening to them.
 pub fn prepare(
     downloads: &Path,
     ours: &Path,
+    set: &Path,
     to: &Path,
     copies: Option<&Path>,
     mut tell: impl FnMut(&str),
@@ -302,15 +303,9 @@ pub fn prepare(
         let made = Made::ours(ours, &files_of(name, takes))?;
         sounds.push(made.write(name, takes > 0, takes == 0, &mut pack, copies, &mut tell)?);
     }
-    let (name, file) = MUSIC;
-    let music = downloads.join(file);
-    if music.exists() {
-        let it = Recording::plain(&music)?;
-        let made = Made { rate: it.rate, channels: 2, takes: vec![Piece { samples: it.frames, ..Piece::default() }] };
-        sounds.push(made.write(name, false, true, &mut pack, copies, &mut tell)?);
-    } else {
-        tell("the night club stays silent: run python3 scripts/club/music.py first");
-    }
+    let it = Recording::read(set, f32::MAX)?;
+    let made = Made { rate: it.rate, channels: 2, takes: vec![Piece { samples: it.frames, ..Piece::default() }] };
+    sounds.push(made.write(MUSIC, false, true, &mut pack, copies, &mut tell)?);
     pack.finish(SoundIndex { sounds })
 }
 
@@ -333,34 +328,6 @@ struct Recording {
 }
 
 impl Recording {
-    /// All of a WAV file with 16 bits for the left and the right in turn, as our own
-    /// scripts write them.
-    fn plain(path: &Path) -> Result<Self, String> {
-        let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let odd = || format!("{} is not a plain WAV file on two channels", path.display());
-        let number = |at: usize, count: usize| -> Option<usize> {
-            Some(bytes.get(at..at + count)?.iter().rev().fold(0, |sum, &it| sum << 8 | usize::from(it)))
-        };
-        // Pieces with four letters and their length follow each other.
-        let (mut at, mut rate) = (12, 0);
-        while let (Some(name), Some(length)) = (bytes.get(at..at + 4), number(at + 4, 4)) {
-            let from = at + 8;
-            if name == b"fmt " {
-                if [number(from, 2), number(from + 2, 2), number(from + 14, 2)] != [Some(1), Some(2), Some(16)] {
-                    return Err(odd());
-                }
-                rate = number(from + 4, 4).unwrap_or(0) as u32;
-            } else if name == b"data" && rate > 0 {
-                let samples = bytes.get(from..from + length).ok_or_else(odd)?;
-                let side = |it: &[u8]| f32::from(i16::from_le_bytes([it[0], it[1]])) / 32_768.0;
-                let frames = samples.chunks_exact(4).map(|it| [side(&it[..2]), side(&it[2..])]).collect();
-                return Ok(Self { rate, frames });
-            }
-            at = from + length + length % 2;
-        }
-        Err(odd())
-    }
-
     fn read(path: &Path, until: f32) -> Result<Self, String> {
         let problem = |error: String| format!("{}: {error}", path.display());
         let file = File::open(path).map_err(|error| problem(error.to_string()))?;
@@ -721,16 +688,14 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_file_is_read_as_it_was_written() {
-        let file = std::env::temp_dir().join(format!("studio-plain-{}.wav", std::process::id()));
-        write_wav(&file, 44_100, 2, &[1024, -2048, 32_767, -32_768]).unwrap();
-        let read = Recording::plain(&file).unwrap();
-        assert_eq!((read.rate, read.frames.len()), (44_100, 2));
-        assert_eq!(read.frames[0], [1024.0 / 32_768.0, -2048.0 / 32_768.0]);
-        // Only one side is not what it is made for.
-        write_wav(&file, 44_100, 1, &[1, 2, 3, 4]).unwrap();
-        assert!(Recording::plain(&file).is_err());
-        fs::remove_file(file).unwrap();
+    fn the_set_of_the_club_goes_round_in_whole_bars() {
+        let set = Recording::read(&crate::set(), f32::MAX).unwrap();
+        // As remix.py has it: so many samples in each of the four beats of a bar, by which people dance.
+        assert_eq!((set.rate, set.frames.len() % (4 * 21_340)), (44_100, 0), "{} samples", set.frames.len());
+        let step = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+        let usual = set.frames.windows(2).take(44_100 * 20).map(|it| step(it[0], it[1])).fold(0.0, f32::max);
+        let seam = step(set.frames[0], *set.frames.last().unwrap());
+        assert!(seam < 0.5 * usual, "it jumps by {seam} where it starts over, and by {usual} at most otherwise");
     }
 
     #[test]

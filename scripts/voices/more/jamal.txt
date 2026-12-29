@@ -1,0 +1,38 @@
+hello: What's good? | Hey, brother.
+greets: My man! What's the word?
+morning: Morning. Sun's up, I'm not.
+evening: Evening. Finally got some breeze.
+again: Look who it is. Again.
+fine: Blessed. Tired, but blessed. | One day at a time, man.
+bye: Stay safe out there.
+to_work: Night shift. Don't wait up.
+to_eat: Mama's cooking. I'm not late for that.
+to_home: Home. Got a couch with my name on it.
+to_fun: Little walk, little music. That's all I need.
+at_beach: Just listening to the water, man. You hear that?
+waiting: Waiting on my cousin. He runs on his own clock.
+welcome: Welcome, welcome. Eat first, sightsee later.
+hot: Even my shadow's looking for shade.
+wet: Rain messed up my whole outfit, man.
+moans: I washed the car. Ten minutes later, rain. | My boss calls it a family. My family pays better. | I been waiting on that bus since breakfast.
+tells: I lost an arm wrestle to the lady at the fruit stand. Both arms. | My uncle painted his boat pink. Said it scares the fish. | Dude at the gym was lifting with his helmet on. | I fell asleep on the bus, woke up on a mountain.
+plans: Basketball tomorrow. Bring water. | We're going to Kutara Friday. The whole crew. | Let's get that fried chicken. The spicy one.
+pities: Man, that ain't right. | You need anything, you call me.
+marvels: [laughs] You're lying to my face right now. | Hold on, hold on. Back up. Who?
+agrees: Bet. | Yeah, let's make it happen.
+phone: I said I'd handle it. I'm handling it. | Tell grandma I'm coming. Tell her I'm hungry. | Slow down. Who got married?
+party: [shouting] Ayy! That's what I'm talking about! | [shouting] DJ's killing it tonight!
+what_are_you_doing: You need something, or you just gonna stare?
+followed: Why you on my heels, man?
+leave_me: I'm not doing this today. Walk away.
+shoved: Watch the shoes, man! | Nah, nah. Don't touch me.
+dares: You sure about that? | That's how you wanna play it?
+scolds: [angry] There's kids out here, man! Kids!
+almost_hit: [shouting] Man, use your brakes! | [shouting] You see me? I'm right here!
+blocked: Let's go, let's go! Clock's ticking! | Yo! You asleep up there?
+fights: Alright. You wanted it, you got it.
+gun: Hey, easy. Nobody's gotta get shot today.
+oh_god: Nah. Nah, nah, nah.
+ouch: [in pain] Ah, man. That's gonna swell up.
+help: [shouting] Yo, move! Everybody move!
+took_it: Man, he took that car like it was his!

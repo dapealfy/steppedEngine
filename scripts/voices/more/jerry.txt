@@ -1,0 +1,38 @@
+hello: Oh, hey. Didn't see you there. | How's it going?
+greets: Hey, look at that. Somebody with manners.
+morning: Morning. My knees woke up before I did.
+evening: Evening. Sun's gone, mosquitoes are here.
+again: Twice in one day. We should start a club.
+fine: Still standing. That's the bar now. | Better than yesterday. Yesterday was awful.
+bye: Take it easy, pal.
+to_work: The office. Pray for me.
+to_eat: There's a noodle cart around the corner. Life changing.
+to_home: Home. My chair misses me.
+to_fun: No plan. Best plan there is.
+at_beach: Watching other people fall off surfboards. It's free.
+waiting: Waiting for a RydeGo. It says two minutes. It's been saying that.
+welcome: New here? Drink water, and don't trust the monkeys.
+hot: I sat on my scooter seat. I'll never sit again.
+wet: I bought an umbrella. It lasted one street.
+moans: My neighbor got a rooster. Then he got it a friend. | I told the barber, just a trim. Look at me. | They put a toll gate on my shortcut.
+tells: I pulled over to help a guy push his car. It wasn't his car. | My wife bought a drum. My wife doesn't play the drum. | I went fishing all day, and I caught a sandal. | So the waiter brings the bill, and it's got my drawing on it.
+plans: Let's go fishing Sunday. Real early. | You should come by, I finally fixed the grill. | How about the kecak show? My treat.
+pities: Oh, that's rough. I'm sorry. | You can't catch a break, can you?
+marvels: [laughs] Come on. That did not happen. | Wait. What did he do next?
+agrees: Sure. What time? | You had me at food.
+phone: No, don't touch it. I'll fix it when I get home. | I'm not lost. The road is lost. | Did you turn it off and on again?
+party: [shouting] I used to be good at this! | [shouting] Where's the bathroom?
+what_are_you_doing: You're standing awfully close, buddy.
+followed: Okay, that's three corners now. Are you following me?
+leave_me: I don't want any trouble. Just go.
+shoved: Hey, hey! I'm walking here! | What was that for?
+dares: Easy, tough guy. | You kiss your mother with that mouth?
+scolds: [angry] Somebody ought to take your keys away!
+almost_hit: [shouting] That's a sidewalk! A sidewalk! | [shouting] You trying to put me in the hospital?
+blocked: Any day now, pal! | Is this a road, or a parking lot?
+fights: Alright, that's it. Come here!
+gun: Okay. Okay. Nobody has to get hurt.
+oh_god: [shocked] Oh, that's bad. That's really bad.
+ouch: [in pain] My back. Of course it's my back.
+help: [shouting] Get away from there! Move!
+took_it: Hey! That guy's not the owner!

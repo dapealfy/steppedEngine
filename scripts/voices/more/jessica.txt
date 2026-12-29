@@ -1,0 +1,55 @@
+= r1KmysJdVYZjJCm4mL3b | woman | european southeastasian | Jessica | Playful, Bright, Warm
+hello: Hi! | Hey, you!
+how_are_you: Hey! How are you doing today?
+greets: Hi! Oh, I love your shirt!
+morning: Good morning! I'm way too awake for this.
+evening: Good evening! Did you see that sky?
+again: Hey, I remember you!
+fine: So good! I had cake. | I'm great! How about you?
+busy: I'm so sorry, I'm super late!
+bye: Okay, bye! Have the best day!
+forgiven: Aw, it's okay. Really.
+to_work: Yoga class. I teach it. I can't touch my toes.
+to_eat: Smoothie bowl! And then a burger.
+to_home: Home! I've got a show to finish.
+to_fun: Souvenir shopping. I already bought nine magnets.
+at_beach: Building a sandcastle. I'm not joking. Look at it!
+waiting: My sister's flight is late, so I'm just wandering.
+welcome: Your first time? You're going to love the waterfall!
+hot: Is it hot, or is it just me? It's hot, right?
+wet: It's raining! It's really, really raining!
+job: Oh! I heard about a job. It's on your map, 25K.
+moans: My suitcase wheel fell off. It rolled into the sea. | I made a sandcastle, and a dog sat on it. | I said bye to someone, and then we walked the same way. | My phone fixed my text. Now my boss thinks I'm pregnant.
+tells: I sat on a wet bench, and nobody told me. All day! | A baby laughed at my hat, so I bought a new hat. She laughed at that one too. | I was dancing in the shop, and there was a camera. I'm on their wall now. | I asked a statue for directions. In my defense, it was dark.
+plans: Snorkeling tomorrow! Please say yes. | We should go to the monkey forest. I'll hide my snacks. | Let's try every ice cream on this street.
+pities: Aw, no! You poor thing. | That's so mean. I'm mad for you.
+marvels: [laughs] No! You did not! | Oh my gosh, I can't breathe.
+agrees: Yes, yes, yes! | I'll bring the sunscreen!
+phone: Guess where I am! No, guess! | I sent you forty pictures. Did you see them? | Aw, put the dog on the phone!
+party: [shouting] I know all the words! | [shouting] Best night ever!
+what_are_you_doing: Hi! Um, do you need something?
+followed: Okay, why are you following me?
+what_do_you_want: [annoyed] What do you want from me?
+leave_me: Please just leave me alone.
+you_again: Oh, no. You again?
+shoved: Hey! Not nice! | Ow! What was that for?
+dares: Wow. Rude. | Would you say that to your mom?
+warns: I'm not kidding. Stop it.
+unforgiven: You can't just say sorry and smile!
+scolds: [angry] What is the matter with you? | [angry] You scared me half to death!
+almost_hit: [screaming] Hey! Stop! | [shouting] You almost hit me with that thing!
+blocked: Beep beep! Let's go! | Um, hello? Can you move?
+fights: Okay, now I'm mad!
+gun: Oh my gosh, is that a gun?
+my_car: [shouting] Hey! That's my car! Hey!
+thief: [shouting] Stop him! Somebody!
+wrecked: Oh, no. My poor little car!
+took_it: Wait, did he just steal that?
+oh_god: [gasps] Oh my gosh! | I can't believe that just happened!
+my_friend: [shouting] No! Please, get up!
+comfort: It's okay. I'm right here. Look at me.
+ouch: [in pain] Ow! That really hurts!
+help: [screaming] Help! Please, help! | [shouting] Run! Come on, run!
+car_gone: [stunned] He took it. He took my car. And my magnets.
+police: Hi, police? A man just stole my car!
+ambulance: Please, we need an ambulance, quick!

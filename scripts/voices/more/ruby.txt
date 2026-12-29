@@ -1,0 +1,38 @@
+hello: Alright? | Hiya, love.
+greets: Ooh, somebody's cheerful!
+morning: Morning, darling. Have you got the time?
+evening: Evening, babe. Smells like a good night, this.
+again: Blimey, you get about, don't you?
+fine: Mustn't grumble, love. | I'm knackered, but I'm grand.
+bye: Ta-ra, darling!
+to_work: The bar. Somebody's gotta pour the drinks.
+to_eat: I'm after chips. There must be chips somewhere.
+to_home: Home. Kettle on, feet up.
+to_fun: Having a nose about, that's all.
+at_beach: Getting some color. I came here white as milk.
+waiting: Waiting on my fella. Useless, he is.
+welcome: First day? Aw, bless. Don't drink the green one.
+hot: Hot? I've got steam coming off me, babe.
+wet: I came all this way for rain? I've got rain at home!
+moans: My sunglasses fell in the volcano. In the volcano! | The hotel's got one towel. One. We're four. | He proposed with a ring from a cereal box.
+tells: This monkey had my bra on its head. Swear down. | I got on the wrong boat, and joined a wedding. | I asked for a haircut. I got a massage and a chicken. | The taxi man sang to me the whole way. Beautiful voice, terrible driver.
+plans: Let's get matching tattoos. Small ones. | Fancy a boat trip? I'll bring the wine. | We're getting dressed up tonight. Heels and all.
+pities: Oh, babe. What a muppet. | Come on, let's get you a cuppa.
+marvels: [laughs] Give over! | Stop it, I'm crying!
+agrees: Go on, then. | I'll get my coat.
+phone: I told him, it's me or the parrot. | You're on speaker, babe. Mind your language. | Has the baby come? It's come? Oh, darling!
+party: [shouting] Whose round is it? | [shouting] This one's an absolute banger!
+what_are_you_doing: Can I help you, love, or are you decorating?
+followed: You following me, sunshine?
+leave_me: Jog on, will you?
+shoved: Watch it, you big lump! | Were you born with elbows for eyes?
+dares: You and whose army? | Ooh, listen to him.
+scolds: [angry] You want locking up, you do!
+almost_hit: [shouting] Oi! I've got shopping here! | [shouting] Are you mental?
+blocked: Come on, darling, I'm growing roots! | Shift that heap of rubbish!
+fights: Right, you asked for it, sunshine!
+gun: He's got a gun! He's only got a gun!
+oh_god: Oh, my days. Oh, my days.
+ouch: [in pain] Ow! That's my good knee!
+help: [shouting] Leg it! Leg it!
+took_it: He's nicked it! He's nicked that motor!

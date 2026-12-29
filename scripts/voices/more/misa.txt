@@ -1,0 +1,38 @@
+hello: Oh, hi! | Hello. How are you?
+greets: Hi! You have a kind face.
+morning: Good morning. Did you see the sunrise?
+evening: Good evening. I can already smell the night market.
+again: Oh, you again! Hi!
+fine: I'm good. A little sleepy. | Really good, actually!
+bye: Bye bye! Have a nice day!
+to_work: The flower shop. It smells better than an office.
+to_eat: Mango sticky rice. I've been thinking about it all day.
+to_home: Home. My cat is waiting.
+to_fun: Taking pictures. The light is so soft today.
+at_beach: Collecting shells. Look, this one's perfect.
+waiting: Waiting for my friend. She always gets lost.
+welcome: Oh, you're new? The temple by the lake is so beautiful.
+hot: I'm moving into the supermarket. By the ice cream.
+wet: I kind of like the rain. Not my shoes, though.
+moans: I dropped my ice cream. The whole thing. | My umbrella flew away. I watched it go. | I practiced the speech for a week, and then I sneezed through it.
+tells: I taught a parrot to say sorry. Now it won't stop. | An old lady gave me a fish. Just a fish. No reason. | I fell asleep in the library, and they locked me in. | My cat brought me a gift. It was my neighbor's sock.
+plans: Do you want to paint this weekend? | Let's go feed the turtles. | We could make dumplings. I'll teach you.
+pities: Oh no. Are you okay? | I'm so sorry. Do you want some of my snacks?
+marvels: [laughs] That's the best thing I've ever heard. | No way! Really?
+agrees: Yes, please! | Okay! I'll bring snacks.
+phone: I'm outside. Which door is it? | I miss you too. Two more weeks. | Wait, I'm almost there. I can see you! Look left!
+party: [shouting] Can we stay a bit longer? | [shouting] My ears are ringing!
+what_are_you_doing: Um, did you need something?
+followed: Please stop following me.
+leave_me: You're scaring me. Please go away.
+shoved: Hey! That hurt! | Why would you do that?
+dares: That's not a nice thing to say. | Do you feel big now?
+scolds: [upset] You should say sorry! Right now!
+almost_hit: [gasps] Watch out! | [shouting] Please, slow down!
+blocked: Excuse me! Could you move, please? | Hello? Are you okay in there?
+fights: I didn't want to do this!
+gun: He has a gun. Oh my gosh, he has a gun.
+oh_god: [shocked] No, no, no.
+ouch: [in pain] Ow, ow, ow. My ankle.
+help: [screaming] Please, somebody help!
+took_it: Um, I don't think that was his car.

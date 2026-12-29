@@ -1405,6 +1405,17 @@ The user, with a picture of the stations in GTA VI and three songs: "can we impl
 - **Numbers to turn:** `LEVEL` (how loud) and `DUCKS` (how much less while somebody speaks) in [radio.rs](crates/play/src/radio.rs) of the play crate, `SLOW` and the measures of the row in [radio.rs](crates/app/src/play/radio.rs) of the app.
 - **State:** in the game since the build of 16:33 on 2026-12-28. The tests of the radio and of the controller pass, and all of `studio-assets` and `studio-sound`; one of them unpacks a real song out of the pack while it plays. Nobody has heard the radio in the game or seen the row there: how loud it is, whether the blur and the slow motion feel right, and all of it with a real controller are for the user to judge.
 
+### A DJ set for La Selva, and people who say more (2026-12-29, in the cloud)
+
+The user: "lets do la selva music.. it should be dj music remix of the cc4 song we have / and make npc talk more diverse... so it doesnt sound repetitive".
+
+- **The set** (`assets/club/set.mp3`, 6:12, goes round without a seam) replaces the calculated Latin house: *Alive*, *In Tune*, *Happy* and *Good Feeling* from the radio, 48 bars each: drums, a verse, a break without a kick, and a drop. Only the voices and a little of the old instruments are left; the rest is played by [remix.py](scripts/club/remix.py) to the chords of the song. [vocals.py](scripts/club/vocals.py) takes the voices out. The other songs don't keep one speed, or are too far from it; *Deprecate* stays on one note.
+- **It has 124 beats a minute instead of 120.** `BEATS` in [tune.rs](crates/play/src/hearing/tune.rs) says so to the dancers, and a test holds the length to whole bars. Whoever changes the set has to change both.
+- **878 more lines** for the streets, the cars and the club, 1,596 in all: each of the ten voices has 57 more, mostly for what one hears most, and Mark, Armando, Jessica and Verity are new, with 77 each. The words are in [more](scripts/voices/more), and [more.py](scripts/voices/more.py) cut the recordings; they lie in `assets/street`, so they cost nothing to prepare. `street.py` knows nothing of them and won't speak them again.
+- **Nobody repeats a line within 25 minutes** as long as their voice has another one for that (`FORGOTTEN` in [voice.rs](crates/play/src/crowd/voice.rs)); it was 5 minutes.
+- **It needs** `prepare-assets -- sounds`, `prepare-assets -- voices` and a build.
+- **State:** nobody has heard any of it in the game. That voices and beat fit was measured, and a program understood the singing over the drums and the lines from the street.
+
 ### Real sounds, hosts on the radio and 21 songs (2026-12-29, in the cloud)
 
 The user, out of a list of what ElevenLabs could be used for: "i like 1 and 2 make it for me", which were sounds instead of those that were calculated, and hosts on the four stations with music; and "search for a cc4 songs with vocal? just download it and put it in the game.. make it at least 5 songs each radio".

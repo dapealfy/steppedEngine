@@ -1,0 +1,55 @@
+= TWUKKXAylkYxxlPe4gx0 | man | southeastasian southasian | Armando (realistic)
+hello: Hey. | Sup.
+how_are_you: Hey, man. You alright?
+greets: Hey! Good vibes today, right?
+morning: Morning. I haven't been to bed yet.
+evening: Evening. What are we doing tonight?
+again: Hey, it's my favorite stranger.
+fine: Broke, but good. | Can't complain. I tried. It didn't help.
+busy: Gotta run, man. I'm super late.
+bye: Peace, man.
+forgiven: Nah, it's cool. We're cool.
+to_work: The garage. Got a scooter in twelve pieces.
+to_eat: Fried rice. Extra egg. Always extra egg.
+to_home: Home. My mom's calling every five minutes.
+to_fun: Band practice. We're terrible. It's great.
+at_beach: Just chilling. The waves do all the work.
+waiting: My ride's coming. Any year now.
+welcome: Oh, you're new! Don't race the RydeGo guys. They always win.
+hot: I'm sticking to my own shirt.
+wet: My guitar's in this bag. Please, no.
+job: There's a job for you. It's on your map. 25K.
+moans: The band broke up. We had one song. | Got a flat tire. Fixed it. Got another one. | Somebody stole my helmet, and left me theirs. It's pink. | I worked all week, and I'm still broke.
+tells: We played a wedding, and the groom left. Not because of us. I think. | My buddy tried to jump the river. He's fine. The scooter's a fish now. | I found a wallet, gave it back, and it was my teacher's. | A monkey opened my backpack. With the zipper. Like a person.
+plans: Come to our show on Saturday. Please. Anybody. | Let's go see the bike races. | Midnight noodles. You know the place.
+pities: Damn. That's cold. | Hang in there, man.
+marvels: [laughs] Dude! No! | That's insane. I love it.
+agrees: I'm so in. | Hell yeah.
+phone: I'm five minutes away. Okay, I'm still at home. | Can you lend me a hundred? Fifty? Ten? | Mom. Mom. I ate. I swear I ate.
+party: [shouting] Jump! Everybody jump! | [shouting] This is so loud! I love it!
+what_are_you_doing: Uh, what's up, man?
+followed: Are you following me? That's weird, man.
+what_do_you_want: [annoyed] What? What do you want?
+leave_me: Just leave me alone, alright?
+you_again: Aw, man. This guy again.
+shoved: Yo! What's wrong with you? | Hey, watch it, man!
+dares: You talking to me? | Come on. Say it again.
+warns: Stop it, man. I'm serious now.
+unforgiven: Yeah, no. You don't just say sorry.
+scolds: [angry] Dude, what the hell? | [angry] You almost hurt somebody!
+almost_hit: [shouting] Whoa! Watch it! | [shouting] Are you crazy, man?
+blocked: Dude, move your car! | Hello? Anybody driving that thing?
+fights: Okay, let's go! Come on!
+gun: He's got a gun, man! He's got a gun!
+my_car: [shouting] No, no, no! That's my car!
+thief: Stop him! He's getting away!
+wrecked: Aw, no. I just fixed that!
+took_it: Whoa. He just jacked that car.
+oh_god: [shocked] Oh, no way. | Holy crap. Is he okay?
+my_friend: [shouting] No! That's my buddy!
+comfort: I got you, man. Just breathe.
+ouch: [in pain] Ah, my arm. Ah, man.
+help: [shouting] Somebody help! Come on! | [shouting] Let's go! Run!
+car_gone: [stunned] My guitar was in the back.
+police: Yeah, hi, somebody just stole my car.
+ambulance: We need an ambulance. Hurry, please.

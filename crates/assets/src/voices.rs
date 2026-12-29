@@ -1,14 +1,15 @@
 //! What people in the streets say: short lines in several voices, each of which has words of its
 //! own, and how far the mouth stands open while one hears them. `scripts/voices/street.py` has
-//! them spoken.
+//! them spoken, and what `scripts/voices/more.py` has cut lies in the repository.
 
 use std::f32::consts::TAU;
-use std::fs;
+use std::fs::{self, File};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::pack::{Pack, PackWriter};
+use crate::reel::Reel;
 use crate::sounds::LOUDNESS;
 
 /// The name of their file in the library.
@@ -76,23 +77,31 @@ struct Spoken {
     file: String,
 }
 
-/// Turns the recordings in a folder into one file.
-pub fn prepare(from: &Path, to: &Path, mut tell: impl FnMut(&str)) -> Result<(), String> {
-    let list = from.join("index.json");
-    let text = fs::read_to_string(&list).map_err(|error| format!("{}: {error}", list.display()))?;
-    let script: Script = serde_json::from_str(&text).map_err(|error| format!("{}: {error}", list.display()))?;
+/// Turns the recordings in some folders into one file. A voice that is in more than one of them has the lines of all.
+pub fn prepare(folders: &[&Path], to: &Path, mut tell: impl FnMut(&str)) -> Result<(), String> {
     let mut pack = PackWriter::create(to)?;
-    let mut about = VoiceIndex { voices: script.voices, ..VoiceIndex::default() };
+    let mut about = VoiceIndex::default();
     let mut seconds = 0.0;
-    for spoken in script.lines {
-        if spoken.voice >= about.voices.len() || spoken.file.split('/').any(|it| it == "..") {
-            return Err(format!("{}: {} belongs to nobody", list.display(), spoken.file));
+    let mut all = Vec::new();
+    for from in folders {
+        let list = from.join("index.json");
+        let script = script(&list)?;
+        // Which number each of its voices has among all of them.
+        let numbers: Vec<usize> = script.voices.into_iter().map(|voice| {
+            about.voices.iter().position(|it| it.name == voice.name).unwrap_or_else(|| {
+                about.voices.push(voice);
+                about.voices.len() - 1
+            })
+        }).collect();
+        for spoken in script.lines {
+            let Some(&voice) = numbers.get(spoken.voice).filter(|_| spoken.file.split('/').all(|it| it != "..")) else {
+                return Err(format!("{}: {} belongs to nobody", list.display(), spoken.file));
+            };
+            all.push((from.join(&spoken.file), Spoken { voice, ..spoken }));
         }
-        let path = from.join(&spoken.file);
-        let (rate, channels, samples) = read(&path)?;
-        if channels != 1 {
-            return Err(format!("{} has more than one channel", path.display()));
-        }
+    }
+    for (path, spoken) in all {
+        let (rate, samples) = line(&path)?;
         if about.rate != 0 && about.rate != rate {
             return Err(format!("{} has {rate} samples a second and the others {}", path.display(), about.rate));
         }
@@ -118,6 +127,31 @@ pub fn prepare(from: &Path, to: &Path, mut tell: impl FnMut(&str)) -> Result<(),
     }
     tell(&format!("{} voices, {} lines, {seconds:.0} s in all", about.voices.len(), about.lines.len()));
     pack.finish(about)
+}
+
+fn script(list: &Path) -> Result<Script, String> {
+    let text = fs::read_to_string(list).map_err(|error| format!("{}: {error}", list.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("{}: {error}", list.display()))
+}
+
+/// One line: its samples a second, and the samples.
+fn line(path: &Path) -> Result<(u32, Vec<f32>), String> {
+    let ending = path.extension().and_then(|it| it.to_str()).unwrap_or_default();
+    if ending != "wav" {
+        let problem = |error: String| format!("{}: {error}", path.display());
+        let mut reel = Reel::open(File::open(path).map_err(|error| problem(error.to_string()))?, ending).map_err(problem)?;
+        let (mut rate, mut samples) = (0, Vec::new());
+        while let Some((own, frames)) = reel.unpack().map_err(problem)? {
+            rate = own;
+            samples.extend(frames.iter().map(|it| it[0]));
+        }
+        return Ok((rate, samples));
+    }
+    let (rate, channels, samples) = read(path)?;
+    if channels != 1 {
+        return Err(format!("{} has more than one channel", path.display()));
+    }
+    Ok((rate, samples))
 }
 
 /// All of a WAV file of 16 bits: its samples a second, how many channels it has, and the
@@ -222,8 +256,18 @@ mod tests {
             r#"{"voices":[{"name":"ann","woman":true}],"lines":[{"voice":0,"cue":"hello","words":"Hi!","file":"ann/hello-0.wav"}]}"#,
         ).unwrap();
         let file = folder.join(FILE);
-        prepare(&folder, &file, |_| {}).unwrap();
+        // She is in both folders, and somebody else only in the second one.
+        let more = folder.join("more");
+        fs::create_dir_all(&more).unwrap();
+        write_wav(&more.join("a.wav"), rate, 1, &samples).unwrap();
+        fs::write(
+            more.join("index.json"),
+            r#"{"voices":[{"name":"bob","woman":false},{"name":"ann","woman":true}],"lines":[{"voice":0,"cue":"hello","words":"Yo!","file":"a.wav"},{"voice":1,"cue":"bye","words":"Bye!","file":"a.wav"}]}"#,
+        ).unwrap();
+        prepare(&[&folder, &more], &file, |_| {}).unwrap();
         let about = index(&file).unwrap();
+        let said: Vec<_> = about.lines.iter().map(|it| (about.voices[it.voice].name.as_str(), it.words.as_str())).collect();
+        assert_eq!(said, [("ann", "Hi!"), ("bob", "Yo!"), ("ann", "Bye!")]);
         fs::remove_dir_all(&folder).unwrap();
 
         let line = &about.lines[0];
@@ -232,5 +276,21 @@ mod tests {
         assert!((0.9..1.05).contains(&seconds), "{seconds} s are left of 0.9");
         let open = |time: f32| line.mouth[(time * MOUTH) as usize];
         assert!(open(0.2) > 200 && open(0.47) < 20 && open(0.8) > 200, "{:?}", line.mouth);
+    }
+
+    #[test]
+    fn what_lies_in_the_repository_is_complete() {
+        let folder = crate::spoken();
+        let script = script(&folder.join("index.json")).unwrap();
+        for spoken in &script.lines {
+            assert!(spoken.voice < script.voices.len() && !spoken.words.is_empty() && !spoken.words.contains(['[', ']']), "{}", spoken.file);
+            let (rate, samples) = line(&folder.join(&spoken.file)).unwrap();
+            // As many samples a second as street.py makes, or they would not fit into one file.
+            assert_eq!(rate, 48_000, "{}", spoken.file);
+            let seconds = samples.len() as f32 / rate as f32;
+            assert!((0.2..12.0).contains(&seconds), "{} lasts {seconds} s", spoken.file);
+        }
+        let files = fs::read_dir(&folder).unwrap().filter(|it| it.as_ref().unwrap().path().extension().is_some_and(|it| it == "mp3")).count();
+        assert_eq!(files, script.lines.len(), "a recording is on no list");
     }
 }

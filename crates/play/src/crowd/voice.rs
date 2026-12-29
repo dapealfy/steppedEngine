@@ -11,7 +11,7 @@ use super::Luck;
 use super::mind::Cue;
 
 /// Seconds before a sentence may be heard again, as long as there is another one.
-const FORGOTTEN: f32 = 300.0;
+const FORGOTTEN: f32 = 1500.0;
 /// If there is no other one, a shout waits for so many seconds, and anything else for so many: or
 /// whoever is on the phone says the same two things over and over, and so does whoever is angry.
 const RESTS: [f32; 2] = [12.0, 60.0];

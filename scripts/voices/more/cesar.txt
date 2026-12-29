@@ -1,0 +1,38 @@
+hello: Hello, my friend. | Hey, handsome.
+greets: Ah, finally, somebody polite!
+morning: Good morning! I haven't slept, but good morning!
+evening: Good evening. The night is young, and so are we.
+again: You again! It must be destiny.
+fine: I'm wonderful. Look at me. | A little heartbroken. But good hair.
+bye: Ciao, ciao!
+to_work: The restaurant. I carry plates, but with style.
+to_eat: Dinner. With candles. Alone, but with candles.
+to_home: Home. I need my beauty sleep.
+to_fun: To be seen, my friend. To be seen.
+at_beach: I'm working on my tan. This is serious.
+waiting: She said eight. It's nine. She'll come.
+welcome: Welcome! Wear something nice tonight. Trust me.
+hot: My hair took one hour. One hour! Look at it now.
+wet: Not the suede shoes. Please, not the suede shoes.
+moans: I wrote her a poem. She corrected the spelling. | My cologne attracts bees. Only bees. | The tailor made one leg shorter. He says I'm crooked.
+tells: I waved, she waved, we fell in love. She was waving at the taxi. | I sang under her window for an hour. Wrong house. Her father liked it. | My date brought her mother. The mother liked me more. | I told her I ride horses. She has horses.
+plans: Come to La Selva tonight. I know the doorman. | We should learn to tango. It opens doors. | Dinner in Umbara. White shirts only.
+pities: My poor friend. Come here. | She doesn't deserve you. Nobody does.
+marvels: And then? Don't stop now! | [laughs] Incredible. You're my hero.
+agrees: But of course! | Give me one hour to get ready.
+phone: No, no, you hang up first. | She's just a friend. No, the other one is my cousin. | Tell him the shirt was already like that.
+party: [shouting] Make some space! I need space! | [shouting] Who is she? Who is that?
+what_are_you_doing: Yes, I know. I'm very good looking. What else?
+followed: If you want my number, just ask.
+leave_me: Please. You're ruining my evening.
+shoved: Are you out of your mind? This is linen! | Don't touch the jacket!
+dares: Is that all you've got? | My grandmother hits harder than you talk.
+scolds: [angry] You have no class! None!
+almost_hit: [shouting] My life! You almost took my life! | [shouting] Are you driving with your feet?
+blocked: Move, please! Love is waiting! | Today, my friend! Today!
+fights: Fine! But not the face!
+gun: No, no, no. Please. I'm too young.
+oh_god: I can't look. Tell me when it's over.
+ouch: [in pain] Not my nose! Is my nose okay?
+help: [shouting] Somebody do something!
+took_it: He took it! Just like that, he took it!

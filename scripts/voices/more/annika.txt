@@ -1,0 +1,38 @@
+hello: Well, hi. | Hey, stranger.
+greets: Hello, hello. Do I owe you money?
+morning: Morning. I regret everything about last night.
+evening: Evening. I'm overdressed, and I love it.
+again: Okay, now it's a pattern.
+fine: Thriving. Barely. | Emotionally? Or, like, in general?
+bye: Bye! Text me! Wait, you don't have my number.
+to_work: Work. I've called in sick too many times.
+to_eat: Pancakes. For dinner. I'm an adult.
+to_home: Home, to stare at the ceiling.
+to_fun: Getting lost on purpose.
+at_beach: Pretending I don't have emails.
+waiting: Waiting for a sign. Or a taxi.
+welcome: Oh, a new one! Rule one, never say yes to a free tour.
+hot: I'm not sweating. I'm sparkling.
+wet: Great. I look like a wet cat.
+moans: My therapist went on vacation. Because of me. | I matched with my own cousin. | I paid for a silent retreat. My roommate snored.
+tells: I walked into a yoga class. It was a funeral. | So I'm crying in the taxi, and now the driver's crying too. | I told my boss I love you, instead of goodbye. | I followed a cute guy for three blocks. He was a mannequin on a truck.
+plans: Let's change our names and move to the mountains. | Karaoke, then regret. In that order. | Let's go to that psychic again. She owes me.
+pities: That's awful. Tell me more. | We hate him now. Officially.
+marvels: [laughs] I need to sit down. | No. No! Start over, slower.
+agrees: I was born ready. | Terrible idea. I love it.
+phone: I can't talk, I'm in a meeting. Yes, there are seagulls. | He said it's complicated? It's not complicated! | Okay, but what was she wearing?
+party: [shouting] I'm going to feel this on Monday! | [shouting] Is this the same song?
+what_are_you_doing: Is this a bit? Are you doing a bit?
+followed: Do you work here, or are you just following me?
+leave_me: This has been fun. Goodbye forever.
+shoved: Wow. Okay. Violence. | Watch it! I bruise like a peach!
+dares: Cute. Did you practice that? | Say one more thing. One.
+scolds: [angry] Were you dropped on your head?
+almost_hit: [shouting] I have so much to live for! Probably! | [shouting] Do you want my lawyer's number?
+blocked: Hello! Green means go! | Did you die up there?
+fights: I took one class, but I remember it!
+gun: Is that real? Please say it's not real.
+oh_god: I'm going to be sick.
+ouch: [in pain] Okay. Ow. That's a real ow.
+help: [screaming] Not today! Run!
+took_it: Bold. He just took that car.

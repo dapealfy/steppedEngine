@@ -1,0 +1,38 @@
+hello: Yo, what's up? | Hey, hey!
+greets: What's up! Nice shoes.
+morning: Morning! I already swam twice.
+evening: Evening! The night's just getting started.
+again: Hey, it's you! What are the odds?
+fine: Living the dream, man. | Sunburned, but happy.
+bye: Later! Be good!
+to_work: Work, then waves. Mostly waves.
+to_eat: Satay. Like, twenty sticks.
+to_home: Home. I've been awake since yesterday.
+to_fun: The skate spot. Wanna see me fall?
+at_beach: Waiting for the big one. Any minute now.
+waiting: My friend's parking. He can't park.
+welcome: First time here? Go see the volcano. Bring snacks.
+hot: I could cook an egg on my head.
+wet: Whatever, I was going to get wet anyway!
+moans: My board snapped. In half. On a baby wave. | I lost my phone, and I was using it as a flashlight to look for it. | Somebody ate my leftovers. I live alone.
+tells: This guy does a backflip off the pier, and loses his pants. | I raced a kid on a bicycle. He destroyed me. | A gecko fell in my coffee. I still drank it. | I said I speak Spanish. They brought me a Spanish guy.
+plans: Night swim. Who's in? | Let's ride to Ulukarang, just because. | Bike races tonight. We gotta see it.
+pities: Dude, no. | That's so unfair.
+marvels: Shut up! For real? | [laughs] I'm telling everybody.
+agrees: Already there! | Dude, obviously.
+phone: Bro, where are you? I'm at the thing. | Don't tell Mom. Do not tell Mom. | Okay, so, how mad is she?
+party: [shouting] Drop it! Drop it! | [shouting] I lost my shoe! I don't care!
+what_are_you_doing: Uh, hi? You good?
+followed: Dude, stop following me.
+leave_me: Not cool, man. Back off.
+shoved: Whoa! Chill out! | Bro! Seriously?
+dares: Oh, you're a big man now? | Try that again, I dare you.
+scolds: [angry] You could've killed somebody!
+almost_hit: [shouting] Dude! Crosswalk! | [shouting] Whoa! I felt that one!
+blocked: Come on, go! Go! | It's green! It's super green!
+fights: Oh, it's on!
+gun: Whoa, whoa! Chill! Put that down!
+oh_god: Oh man, oh man, oh man.
+ouch: [in pain] Ow! Okay, that's broken.
+help: [shouting] Everybody get back!
+took_it: Dude, he just took that guy's ride!

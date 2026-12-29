@@ -1,0 +1,55 @@
+= UgBBYS2sOqTuMpoF3BR0 | man | european eastasian | Mark - Natural Conversations
+hello: Hi there. | Oh, hey.
+how_are_you: Hey, how's your day going?
+greets: Hey! Do I know you? Doesn't matter. Hi.
+morning: Morning. I'm on my third coffee.
+evening: Evening. Long day, huh?
+again: We keep bumping into each other.
+fine: Pretty good, actually. | Not terrible. I'll take it.
+busy: Sorry, I've got a call in two minutes.
+bye: Good talking to you.
+forgiven: Forget it. We're good.
+to_work: Meeting. It could have been an email.
+to_eat: Lunch. I've been thinking about it since breakfast.
+to_home: Home. My laptop's at five percent, and so am I.
+to_fun: I'm supposed to be relaxing. I'm not good at it.
+at_beach: Working from the beach. There's sand in my keyboard.
+waiting: I'm early. I'm always early. It's a problem.
+welcome: Oh, you just got here? Get a local phone card first.
+hot: I came from the snow. I wasn't ready for this.
+wet: My laptop bag is not waterproof. I just found out.
+job: I put a pin on your map. It pays 25K.
+moans: The internet died in the middle of my interview. | I bought noise canceling headphones. I can still hear the rooster. | My landlord wants the rent in cash. In coins. | I waited an hour for a table, and then they closed.
+tells: I was on a video call, and a goat walked in. I got promoted. | I tried the spicy level five. I woke up in the clinic. | I haggled for ten minutes, and the price went up. | I told my boss I'm in the office. Then a parrot said hello.
+plans: Let's rent scooters and see the north. | Quiz night on Thursday. We need a fourth person. | We should do a real hike. With sandwiches.
+pities: Oh, wow. I'm sorry. | That sounds exhausting.
+marvels: [laughs] How are you still here? | Okay, that's amazing.
+agrees: Works for me. | Yeah, why not.
+phone: Can you hear me now? How about now? | I'll send it tonight. I promise. Tonight. | No, I moved here. Yes, on purpose.
+party: [shouting] I should go home! I'm not going home! | [shouting] I don't know this dance!
+what_are_you_doing: Hi. Is there something on my face?
+followed: Sorry, are we walking together?
+what_do_you_want: Okay, what is it? What do you want?
+leave_me: I'd like you to leave now.
+you_again: Oh, great. It's you.
+shoved: Hey! What the heck? | Excuse me! I was standing here!
+dares: Is that supposed to scare me? | Did you really just say that?
+warns: I'm asking you nicely. Last time.
+unforgiven: A sorry doesn't fix it, you know.
+scolds: [angry] What were you thinking? | [angry] That was so dangerous!
+almost_hit: [shouting] Hey! Look at the road! | [shouting] You nearly ran me over!
+blocked: Can we go? Please? | Come on, I'm late already!
+fights: You know what? Fine!
+gun: Oh God, he's got a gun.
+my_car: [shouting] Hey! That's my car! Stop!
+thief: Stop that guy! He's a thief!
+wrecked: Oh, come on. It's a rental!
+took_it: He just stole a car. In broad daylight.
+oh_god: [shocked] Oh my God. Oh my God. | Did that just happen?
+my_friend: [shouting] No! Somebody help him!
+comfort: Stay still. Help's on the way.
+ouch: [in pain] Ow. I think I need a minute.
+help: [shouting] Help! We need help! | [shouting] Run! Go!
+car_gone: [stunned] My laptop was in there.
+police: Hello, police? I want to report a stolen car.
+ambulance: Someone's hurt. Please send an ambulance.

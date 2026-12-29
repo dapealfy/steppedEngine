@@ -1,0 +1,38 @@
+hello: How ya going? | G'day.
+greets: Hey, mate! Beautiful day for it.
+morning: Morning, mate. Coffee's this way, if you're after one.
+evening: Evening! Beer o'clock, I reckon.
+again: Back again, are ya?
+fine: Yeah, not bad, not bad. | Can't whinge, mate.
+bye: Catch ya later, mate.
+to_work: The surf school. Somebody's gotta teach 'em to stand up.
+to_eat: Getting a feed. I could eat a horse.
+to_home: Back to the hostel. If I can find it.
+to_fun: Just having a wander, mate.
+at_beach: Checking the swell. It's rubbish. I'm still going in.
+waiting: Me mate's getting a tattoo. Third one today.
+welcome: Just landed, eh? You'll never leave. I didn't.
+hot: Hot enough to melt your thongs, mate. The shoes.
+wet: Bit of rain never hurt anyone. I'm freezing, but.
+moans: I rented a scooter with no brakes. Found out downhill. | Me tent flooded, so I slept in a rice field. Also flooded. | Sunburned me eyelids. Me eyelids!
+tells: A cow walked into the bar last night. Nobody said a word. | I got a tattoo that's meant to say freedom. It says freezer. | This bloke reckons he wrestled a shark. It was a tuna. | I came for two weeks. That was six years ago.
+plans: Footy on the beach this arvo? | Let's do the waterfall. I'll drive. | We should buy a boat. A cheap one. What could go wrong?
+pities: Bugger. That's awful. | Chin up, mate. I'll shout you a beer.
+marvels: [laughs] Pull the other one! | Fair dinkum? You serious?
+agrees: Yeah, I'm keen. | No worries. Count me in.
+phone: Mum, there are no crocodiles here. I checked. | Can you send me fifty bucks? A hundred. | Nah, mate, I missed the flight. On purpose.
+party: [shouting] Shots! Who wants shots? | [shouting] I can't feel me face!
+what_are_you_doing: You right there, mate?
+followed: You lost, mate? 'Cause you're right behind me.
+leave_me: Rack off, will ya?
+shoved: Steady on, mate! | Oi! What's that about?
+dares: Big mouth on ya, eh? | Keep talking, champion.
+scolds: [angry] Have you lost your bloody mind?
+almost_hit: [shouting] Mate! That's a footpath! | [shouting] Strewth! That was close!
+blocked: Mate! It's the pedal on the right! | Oi! Some of us have waves to catch!
+fights: Right. Let's go, then!
+gun: Whoa! Put that away, mate! Easy!
+oh_god: Oh, mate. Oh, that's nasty.
+ouch: [in pain] Ah! Me leg! Me bloody leg!
+help: [shouting] Get back! Everyone get back!
+took_it: Oi! That bloke just pinched a car!

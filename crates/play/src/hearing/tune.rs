@@ -1,6 +1,6 @@
 //! The music of a night club: how loud and how clear it is in each of its rooms, in the
-//! street in front of it and further away. scripts/club/music.py has made it, and it is
-//! always the same one, which goes round and round.
+//! street in front of it and further away. scripts/club/remix.py has made it, and it is
+//! always the same set of songs, which goes round and round.
 
 use glam::{Vec2, Vec3, vec2, vec3};
 use studio_core::{BuildingKind, right_of};
@@ -13,8 +13,8 @@ use crate::math::smoothing;
 /// Its name in the library, and a key that nothing else has.
 pub const SOUND: &str = "party";
 const KEY: u64 = 900;
-/// It has so many beats a second, and a bar has so many.
-pub const BEATS: f32 = 2.0;
+/// It has so many beats a second (`BEAT` in remix.py has how many samples each takes), and a bar has so many.
+pub const BEATS: f32 = 44_100.0 / 21_340.0;
 pub const BAR: f32 = 4.0;
 /// Further away than this nobody hears it, in metres.
 const REACH: f32 = 260.0;

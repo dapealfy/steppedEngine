@@ -142,6 +142,24 @@ between the episodes were made with ElevenLabs Music v2.5. All of it was made on
 user's own account and may be used as the terms of its plan allow: https://elevenlabs.io/terms-of-use. **The credits
 of the game should say that these voices and this music were made by an AI.**
 
+## The DJ set of La Selva
+
+Made on 2026-12-29 out of four of the songs above, `assets/club/set.mp3`. All of them are under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which allows remixes that name the artist and say what was
+changed:
+
+| Song | By | Page |
+| --- | --- | --- |
+| Alive (Doing It Right) | Mise | [Free Music Archive](https://freemusicarchive.org/music/Mise/Alive_Doing_It_Right/MISE_-_Alive_Doing_It_Right_-_Single_-_01_Alive_Doing_It_Right) |
+| In Tune (J. Glaze Remix) | Kellee Maize & J. Glaze | [Free Music Archive](https://freemusicarchive.org/music/Kellee_Maize__J_Glaze_Productions/The_Remixes/In_Tune_J_Glaze_Remix) |
+| Happy | Lamprey | [Free Music Archive](https://freemusicarchive.org/music/Lamprey/The_Greener_Grass/Happy) |
+| Good Feeling | Benjimanji | [Free Music Archive](https://freemusicarchive.org/music/Benjimanji/Benjimanji/03_Good_Feeling) |
+
+Changes: only parts of each are heard. The voice was taken out of the song (with Kim_Vocal_2, a model of Ultimate Vocal
+Remover), and voice and instruments were made faster or slower, to 124 beats a minute. Drums, bass, piano and all other
+new instruments are calculated by `scripts/club/remix.py`. None of the artists has anything to do with this game or
+approves of the remix. **The credits of the game have to name these four for the club, too.**
+
 ## The hosts of the other stations, their jingles and the adverts
 
 Made on 2026-12-29 in the same way, with voices of the Voice Library: Kadek is "Cody - Natural Conversation &
