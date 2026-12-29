@@ -4,14 +4,17 @@
 //! it stays where it is, with its warning lights on.
 
 use glam::{Vec2, Vec3, vec2};
+use rapier3d::prelude::RigidBodyHandle;
 
+use super::fright::{Flight, LEFT_BEHIND};
 use super::vehicle::Vehicle;
-use super::{GONE, NEAR, Traffic, UNSEEN};
+use super::{GONE, NEAR, Roadbed, Sits, Traffic, UNSEEN};
 use crate::car::{Car, Pedals};
 use crate::crowd::visible;
 use crate::follow::View;
 use crate::land::{Surroundings, kind};
 use crate::math::from_physics;
+use crate::parked::KEPT;
 use crate::rolling::Rolling;
 use crate::STEP;
 
@@ -30,6 +33,13 @@ const WAITS: f32 = 5.5;
 const BACKS: f32 = 2.6;
 /// After so many seconds a driver gives up on getting out.
 const PATIENCE: f32 = 25.0;
+/// Whoever is afraid of something: how fast they go then at most, in metres a second, and how many times as fast as
+/// others, after how many seconds they back off, and after how many they leave the car there if it does not get on. For so
+/// many seconds an explosion makes them brake.
+const FLEES: (f32, f32) = (13.0, 1.4);
+const BACKS_SOON: f32 = 1.4;
+const HURRIES: f32 = 2.6;
+const FREEZES: [f32; 2] = [0.2, 1.0];
 
 pub struct Shaken {
     pub vehicle: Vehicle,
@@ -43,6 +53,8 @@ pub struct Shaken {
     pushed: f32,
     /// Its driver still sits in it.
     inside: bool,
+    /// The player has driven it.
+    taken: bool,
 }
 
 /// What the driver of such a car is about.
@@ -56,6 +68,22 @@ pub(super) enum Mind {
     Backs(f32),
     /// Nobody drives it any more.
     Gone,
+    /// Whoever drives it is dead, and the car rolls on by itself, with the wheel turned so far to the left.
+    Slain(f32),
+}
+
+/// What the wheel and the pedals of a car do whose driver has died at the wheel so many seconds ago: a foot still
+/// lies on the gas for a moment, the wheel turns a little, and then it rolls until it stops.
+pub(super) fn rolls_on(car: &Car, since: f32, turns: f32) -> Pedals {
+    /// Seconds for which the foot stays there, and until the engine has slowed it down.
+    const GOES: f32 = 1.1;
+    const SLOWS: f32 = 2.2;
+    if car.speed.abs() < 0.6 && since > 0.3 {
+        return Pedals::held();
+    }
+    let steer = turns * ((since - 0.2) / 0.8).clamp(0.0, 1.0);
+    let (throttle, brake) = (if since < GOES && car.speed > 3.0 { 0.22 } else { 0.0 }, if since > SLOWS { 0.10 } else { 0.0 });
+    Pedals { throttle, brake, steer, smooth_steering: true, ..Pedals::default() }
 }
 
 impl Shaken {
@@ -63,12 +91,15 @@ impl Shaken {
     fn pedals(&self, car: &Car) -> Pedals {
         match self.mind {
             Mind::Gone | Mind::Shocked(_) => return Pedals::held(),
+            Mind::Slain(turns) => return rolls_on(car, self.since, turns),
             // The brake held down at a standstill finds the reverse gear.
             Mind::Backs(_) if car.speed > -BACKWARDS => return Pedals { brake: 0.6, ..Pedals::default() },
             Mind::Backs(_) => return Pedals::default(),
             Mind::Goes => {}
         }
-        if car.speed < -0.6 {
+        // To turn round in the road they wait until they have it back in their hands.
+        let flight = self.vehicle.flight();
+        if car.speed < -0.6 || flight == Some(Flight::Turns) {
             return Pedals::held();
         }
         let (place, turn) = car.now;
@@ -78,7 +109,14 @@ impl Shaken {
         let to = aim - vec2(rear.x, rear.z);
         let angle = ahead.perp_dot(to).atan2(ahead.dot(to));
         let steers = (2.0 * car.kind.wheelbase() * angle.sin() / to.length().max(1.0)).atan();
-        let wants = if self.hard > 0.0 { CAREFUL } else { self.vehicle.speed };
+        let wants = if flight.is_some() {
+            let soon = self.vehicle.path.between(self.vehicle.at, self.vehicle.at + 4.0 + 1.2 * car.speed.max(0.0));
+            soon.map(|it| FLEES.1 * it.most).fold(FLEES.0, f32::min)
+        } else if self.hard > 0.0 {
+            CAREFUL
+        } else {
+            self.vehicle.speed
+        };
         let lacks = wants - car.speed;
         Pedals {
             throttle: (0.5 * lacks).clamp(0.0, 1.0),
@@ -103,7 +141,7 @@ impl Shaken {
         // Small pushes add up, and are forgotten after a while.
         let push = push / car.kind.mass;
         self.pushed = self.pushed * (1.0 - 2.0 * STEP) + push;
-        if self.pushed > JOLT && push > 0.02 && self.mind != Mind::Gone {
+        if self.pushed > JOLT && push > 0.02 && !self.is_over() {
             if !matches!(self.mind, Mind::Shocked(_)) {
                 self.mind = Mind::Shocked(self.vehicle.luck.between(1.2, 2.6));
                 self.since = 0.0;
@@ -114,15 +152,19 @@ impl Shaken {
     }
 
     /// Whether nobody drives it any more.
-    fn is_over(&self) -> bool {
-        self.mind == Mind::Gone
+    pub(super) fn is_over(&self) -> bool {
+        matches!(self.mind, Mind::Gone | Mind::Slain(_))
+    }
+
+    fn is_slain(&self) -> bool {
+        matches!(self.mind, Mind::Slain(_))
     }
 
     /// Whether it can still drive, and gets back into its lane without turning around.
     pub(super) fn is_fit(&self, car: &Car) -> bool {
         let (place, turn) = car.now;
         let damage = &car.damage;
-        let runs = damage.engine > 0.3 && damage.bent.iter().all(|it| it.steers.abs() < 0.12 && it.drags < 0.4);
+        let runs = damage.engine > 0.3 && !car.fire.is_lost() && damage.bent.iter().all(|it| it.steers.abs() < 0.12 && it.drags < 0.4);
         let stands = (turn * Vec3::Y).y > 0.95 && car.contact().iter().filter(|it| it.0).count() >= 3;
         let front = place + turn * car.kind.wheels[0].with_x(0.0);
         let at = self.vehicle.path.at(self.vehicle.at);
@@ -134,10 +176,20 @@ impl Shaken {
 
 impl Traffic {
     /// Hands those over to the physics who are about to be hit by one of these cars, or
-    /// by one of each other. Returns the new cars.
+    /// by one of each other, and those that somebody leaves behind who runs from something. Returns the new cars.
     pub fn wake(&mut self, around: &mut Surroundings, cars: &[Rolling]) -> Vec<Car> {
         let mut solid = cars.to_vec();
         let mut woken = Vec::new();
+        while self.shaken.iter().filter(|it| it.mind == Mind::Gone && !it.taken).count() < LEFT_BEHIND
+            && let Some(index) = self.vehicles.iter().position(Vehicle::is_left)
+        {
+            solid.push(self.vehicles[index].rolling());
+            woken.push(self.hand_over(around, index));
+            if let Some(it) = self.shaken.last_mut() {
+                // They do not lose any time.
+                (it.mind, it.still) = (Mind::Gone, 0.7);
+            }
+        }
         let mut next = 0;
         while next < solid.len() {
             let car = solid[next];
@@ -160,6 +212,61 @@ impl Traffic {
         woken
     }
 
+    /// Hands those over to the physics that an explosion at a place reaches, so many metres away. Their
+    /// drivers brake for a moment. Returns the new cars.
+    pub fn startle(&mut self, around: &mut Surroundings, at: Vec2, reach: f32) -> Vec<Car> {
+        let mut woken = Vec::new();
+        while let Some(index) = self.vehicles.iter().position(|it| it.hired.is_none() && it.flat().distance(at) < reach + it.kind.body.z) {
+            woken.push(self.hand_over(around, index));
+            if let Some(it) = self.shaken.last_mut() {
+                it.mind = Mind::Shocked(it.vehicle.luck.between(FREEZES[0], FREEZES[1]));
+            }
+        }
+        woken
+    }
+
+    /// A bullet has hit the one with that body: it is a car like all others from now on, whose driver wants to get away
+    /// with it, or gives it up and gets out.
+    pub fn is_shot(&mut self, around: &mut Surroundings, body: RigidBodyHandle, gives_up: bool) -> Option<Car> {
+        let index = self.vehicles.iter().position(|it| it.body == Some(body))?;
+        let car = self.hand_over(around, index);
+        let it = self.shaken.last_mut()?;
+        if gives_up {
+            (it.mind, it.hard) = (Mind::Gone, 3.0);
+        }
+        Some(car)
+    }
+
+    /// The car with this number burns or is about to: its driver stops, and gets out as soon as it stands.
+    pub fn gives_up(&mut self, key: u32) {
+        self.shaken.iter_mut().filter(|it| it.vehicle.key == key && !it.is_slain()).for_each(|it| it.mind = Mind::Gone);
+    }
+
+    /// Whoever drives the car with this number has died at its wheel.
+    pub fn dies_at_the_wheel(&mut self, key: u32) {
+        if let Some(it) = self.shaken.iter_mut().find(|it| it.vehicle.key == key && it.inside && !it.is_slain()) {
+            let turns = it.vehicle.luck.between(0.06, 0.32) * if it.vehicle.luck.chance(0.5) { 1.0 } else { -1.0 };
+            (it.mind, it.since) = (Mind::Slain(turns), 0.0);
+        }
+        self.drivers.dies(key);
+    }
+
+    /// Whether whoever sits at the wheel of the car with this number is dead.
+    pub fn is_slain(&self, key: u32) -> bool {
+        self.drivers.of(key).is_some_and(|it| it.is_dead()) || self.shaken.iter().any(|it| it.vehicle.key == key && it.inside && it.is_slain())
+    }
+
+    /// The number of the car of the traffic with that body.
+    pub fn key_of(&self, body: RigidBodyHandle) -> Option<u32> {
+        self.vehicles.iter().find(|it| it.body == Some(body)).map(|it| it.key)
+    }
+
+    /// Hands the one with this number over to the physics.
+    pub fn hand_out(&mut self, around: &mut Surroundings, key: u32) -> Option<Car> {
+        let index = self.vehicles.iter().position(|it| it.key == key)?;
+        Some(self.hand_over(around, index))
+    }
+
     /// Makes a car of its own out of one of them.
     fn hand_over(&mut self, around: &mut Surroundings, index: usize) -> Car {
         let mut vehicle = self.vehicles.remove(index);
@@ -168,40 +275,44 @@ impl Traffic {
         }
         let mut car = Car::going(around, &self.makes[vehicle.make], vehicle.going(), vehicle.paint, vehicle.damage.clone());
         car.key = vehicle.key;
-        self.shaken.push(Shaken { vehicle, mind: Mind::Goes, since: 0.0, still: 0.0, hard: 0.0, pushed: 0.0, inside: true });
+        self.shaken.push(Shaken { vehicle, mind: Mind::Goes, since: 0.0, still: 0.0, hard: 0.0, pushed: 0.0, inside: true, taken: false });
         car
     }
 
-    /// What the driver of a car does, if it belongs to the traffic.
+    /// What the driver of a car does, if somebody else than the player drives it.
     pub fn pedals(&self, car: &Car) -> Option<Pedals> {
-        self.shaken.iter().find(|it| it.vehicle.key == car.key).map(|it| it.pedals(car))
+        self.shaken.iter().find(|it| it.vehicle.key == car.key).map(|it| it.pedals(car)).or_else(|| self.drivers.pedals(car))
     }
 
-    /// How bright the lamps of a car are, if it belongs to the traffic.
+    /// How bright the lamps of a car are, if somebody else than the player drives it.
     pub fn lamps(&self, car: &Car) -> Option<[f32; 4]> {
-        let it = self.shaken.iter().find(|it| it.vehicle.key == car.key)?;
+        let Some(it) = self.shaken.iter().find(|it| it.vehicle.key == car.key) else {
+            return self.drivers.of(car.key).map(|_| car.lamps(true));
+        };
         let warns = it.hard > 0.0 && car.damage.engine > 0.0 && (1.45 * (it.since + it.vehicle.apart)).fract() < 0.5;
         let (brakes, backs) = (matches!(it.mind, Mind::Shocked(_)), matches!(it.mind, Mind::Backs(_)));
         Some([1.0, f32::from(brakes), f32::from(backs), f32::from(warns)])
     }
 
-    /// Whether somebody of the traffic sits in a car, who may still drive on.
+    /// Whether somebody else sits in a car, who may still drive on.
     pub fn is_driven(&self, car: &Car) -> bool {
-        self.shaken.iter().any(|it| it.vehicle.key == car.key && !it.is_over() && it.still < 5.0)
+        let sent = self.drivers.of(car.key).is_some_and(|it| it.sits != Sits::Out && !it.is_dead());
+        sent || self.shaken.iter().any(|it| it.vehicle.key == car.key && !it.is_over() && it.still < 5.0)
     }
 
-    /// Whether somebody of the traffic sits in a car, whatever has become of it.
+    /// Whether somebody else than the player sits in a car, whatever has become of it.
     pub fn has_driver(&self, car: &Car) -> bool {
-        self.shaken.iter().any(|it| it.vehicle.key == car.key && it.inside)
+        self.drivers.drives(car.key) || self.shaken.iter().any(|it| it.vehicle.key == car.key && it.inside)
     }
 
     /// The cars that will not drive on, whose drivers want to get out now that they stand.
     pub fn given_up(&self) -> Vec<u32> {
-        self.shaken.iter().filter(|it| it.inside && it.is_over() && it.still > 1.0).map(|it| it.vehicle.key).collect()
+        self.shaken.iter().filter(|it| it.inside && it.mind == Mind::Gone && it.still > 1.0).map(|it| it.vehicle.key).collect()
     }
 
     /// Keep a car the player is getting into from resuming its route.
     pub fn take_over(&mut self, key: u32) {
+        self.drivers.remove(key);
         if let Some(it) = self.shaken.iter_mut().find(|it| it.vehicle.key == key) {
             (it.mind, it.inside) = (Mind::Gone, false);
         }
@@ -209,11 +320,13 @@ impl Traffic {
 
     /// The driver of a car cannot get out right now, and only tries again after a while.
     pub fn stays(&mut self, key: u32) {
+        self.drivers.sits(key, Sits::AtTheWheel);
         self.shaken.iter_mut().filter(|it| it.vehicle.key == key).for_each(|it| it.still = -3.0);
     }
 
     /// The driver of a car has got out.
     pub fn leave(&mut self, key: u32) {
+        self.drivers.sits(key, Sits::Out);
         self.shaken.iter_mut().filter(|it| it.vehicle.key == key).for_each(|it| it.inside = false);
     }
 
@@ -244,7 +357,7 @@ impl Traffic {
             let front = place + turn * car.kind.wheels[0].with_x(0.0);
             it.vehicle.at = it.vehicle.path.nearest(vec2(front.x, front.z), it.vehicle.at - 4.0, it.vehicle.at + 6.0);
             if Some(index) == *driving {
-                it.mind = Mind::Gone;
+                (it.mind, it.taken) = (Mind::Gone, true);
                 continue;
             }
             if Some(it.vehicle.key) == boarded && !it.is_over() {
@@ -261,6 +374,9 @@ impl Traffic {
                 others().all(|it| !there.meets(it, 0.1))
             };
             let fit = it.is_fit(car);
+            // Whoever is afraid of something has no patience.
+            let flees = it.vehicle.flight();
+            let (backs, stays) = if flees.is_some() { (BACKS_SOON, HURRIES) } else { (WAITS, 8.0) };
             match it.mind {
                 Mind::Goes if fit && it.since > 0.25 && clear(0.0) && clear(0.12) => fine.push((own, index)),
                 // It has bumped into something again without a jolt.
@@ -268,7 +384,7 @@ impl Traffic {
                 Mind::Shocked(fright) if it.still > fright + 0.2 * it.hard.min(12.0) && fit => {
                     if free(1.6) || !free(-1.6) {
                         it.mind = Mind::Goes;
-                    } else if it.still > WAITS {
+                    } else if it.still > backs {
                         it.mind = Mind::Backs(BACKS);
                     }
                 }
@@ -276,18 +392,23 @@ impl Traffic {
                 Mind::Backs(left) => it.mind = Mind::Backs(left - STEP),
                 _ => {}
             }
-            if (it.since > PATIENCE && it.hard > 0.0) || (it.still > 8.0 && !fit) {
+            let stuck = it.still > stays && (!fit || flees.is_some());
+            if ((it.since > PATIENCE && it.hard > 0.0) || stuck || flees == Some(Flight::Leaves)) && !it.is_slain() {
                 it.mind = Mind::Gone;
             }
             let away = place.distance(feet);
-            if away > GONE || (it.is_over() && away > NEAR && (away > UNSEEN || !visible(around, view, place + Vec3::Y))) {
+            // One that burns stays until it is a cold wreck: see `clear_wrecks`. What he has driven waits where
+            // he has left it.
+            let over = it.is_over() && !it.taken && !car.fire.is_lost();
+            if away > if it.taken { KEPT } else { GONE } || (over && away > NEAR && (away > UNSEEN || !visible(around, view, place + Vec3::Y))) {
                 gone.push(own);
             }
         }
         for &(own, index) in &fine {
             let car = &mut cars[index];
             let it = &mut self.shaken[own];
-            it.vehicle.resume(around, car);
+            let land = around.land.clone();
+            it.vehicle.resume(around, &Roadbed { land: &land, decks: &self.decks }, car);
         }
         // From the last one to the first, so that all others keep their places.
         let mut leave: Vec<(usize, bool)> = fine.iter().map(|it| (it.0, true)).chain(gone.iter().map(|&it| (it, false))).collect();

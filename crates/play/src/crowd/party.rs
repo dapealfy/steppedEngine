@@ -3,8 +3,8 @@
 //! out the places for them, of which chance leaves some empty. They are all there as long
 //! as somebody is close, but only those whom one can see are moved and drawn.
 
-mod dance;
-mod manners;
+pub(super) mod dance;
+pub(super) mod manners;
 mod words;
 
 use std::collections::HashMap;
@@ -229,7 +229,8 @@ impl Party {
             seed: chance,
             ..Manner::default()
         };
-        let figure = Figure::new((index, look), streets.bones[index].clone(), clothes, manner, &steering, |_| level);
+        let mut figure = Figure::new((index, look), streets.bones[index].clone(), clothes, manner, &steering, |_| level);
+        figure.blow(None);
         let glass = match role {
             Role::Sits { .. } if room == CINEMA => None,
             Role::Sits { seat } if matches!(seat.chair, Chair::Table | Chair::Stool) => luck.chance(0.8).then_some(()),
@@ -581,7 +582,7 @@ impl Guest {
         let figure = &mut self.figure;
         let level = self.level;
         figure.gait.update(&figure.bones, steering, gesture, |_| level, seconds, &mut figure.placed);
-        Held::of(&figure.placed, figure.gait.level())
+        Held::of(&figure.bones, &figure.placed, figure.gait.level())
     }
 
     /// Goes along behind the bar to a place so many metres to the right of their own, and
@@ -824,7 +825,7 @@ mod tests {
         for (room, sight) in plan().views.iter().enumerate() {
             let eye = stand.matrix().transform_point3(sight.eye);
             let feet = eye - Vec3::Y * 1.6;
-            let player = Player { feet, velocity: Vec2::ZERO, on_foot: true, car: None };
+            let player = Player { feet, velocity: Vec2::ZERO, on_foot: true, car: None, door: None, parked: false };
             let mut before: HashMap<usize, (Vec3, f32)> = HashMap::new();
             for step in 0..240 {
                 let seconds = 1.0 / 30.0;
@@ -849,7 +850,8 @@ mod tests {
         assert!(drawn > 20_000, "only {drawn} guests in all pictures");
     }
 
-    /// Also right in front of the shoulder, where the arm is folded up.
+    /// Also right in front of the shoulder, where the arm is folded up. Nobody reaches their own armpit
+    /// from behind.
     #[test]
     fn hands_get_where_they_are_told_to_go() {
         use super::super::bones::{ARM, HAND, SHOULDER, SIDES};
@@ -858,11 +860,14 @@ mod tests {
             let bones = super::super::Bones::new(look);
             let mut placed = Vec::new();
             bones.placed(&bones.relaxed(), &mut placed);
-            let stands = Held::of(&placed, 0.0);
+            let stands = Held::of(&bones, &placed, 0.0);
             let shoulders = SHOULDER.map(|it| placed[it + ARM].place);
             for (side, own) in SIDES.into_iter().enumerate() {
                 for away in [0.13, 0.20, 0.30, 0.42] {
                     for way in [vec3(0.1 * own, -1.0, 0.0), vec3(0.1 * own, -0.9, -0.3), vec3(0.0, -0.7, 0.7), vec3(-0.4 * own, 0.1, 0.9)] {
+                        if away < 0.2 && way.z < 0.0 {
+                            continue;
+                        }
                         let at = shoulders[side] + way.normalize() * away * bones.measures.scale;
                         let mut held = stands;
                         held.hands[side].at = at;

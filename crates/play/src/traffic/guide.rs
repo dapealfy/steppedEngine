@@ -50,7 +50,14 @@ impl Stop {
     /// Where something can stop next to a place that is so wide to each side and so long, with
     /// its path ending so many metres ahead of the place. The best one comes first. It keeps away
     /// from whatever is parked there.
-    pub fn beside(map: &Map<'_>, place: Vec3, [half, long, ahead]: [f32; 3], parked: &[Parked]) -> Vec<Self> {
+    pub fn beside(map: &Map<'_>, place: Vec3, sizes: [f32; 3], parked: &[Parked]) -> Vec<Self> {
+        let mut found = Self::anywhere_beside(map, place, sizes, parked);
+        found.retain(|it| map.junctions.leads_on(it.way, it.forward, it.along));
+        found
+    }
+
+    /// The same for whoever does not have to get on from there: on a road that leads nowhere as well.
+    pub fn anywhere_beside(map: &Map<'_>, place: Vec3, [half, long, ahead]: [f32; 3], parked: &[Parked]) -> Vec<Self> {
         let flat = vec2(place.x, place.z);
         let parked: Vec<&Parked> = parked.iter().filter(|it| it.0.distance(flat) < NEAR + LOOKS).collect();
         let mut found: Vec<(f32, Self)> = Vec::new();
@@ -68,9 +75,6 @@ impl Stop {
                 // From where to where on the road nobody else can stand at that kerb.
                 let taken: Vec<[f32; 2]> = parked.iter().filter_map(|it| takes(road, it, kerb, half)).collect();
                 let Some(ends) = clear_of_junctions(map, way, forward, along + toward * ahead, long, &taken) else { continue };
-                if !map.junctions.leads_on(way, forward, ends) {
-                    continue;
-                }
                 let aside = -toward * (road.half_at(ends) - half - KERB);
                 let at = road.course.at((ends - toward * ahead).clamp(0.0, road.course.length));
                 let kerb = at.place + right_of(at.ahead) * -toward * road.half;
@@ -137,6 +141,9 @@ type Before = (usize, usize, [f32; 2]);
 impl Guide {
     pub fn to(map: &Map<'_>, stop: Stop) -> Self {
         let nodes = &map.junctions.nodes;
+        // Nobody drives along a road that leads nowhere, but for those who want to get to somewhere on it.
+        let nowhere = !map.junctions.leads_on(stop.way, stop.forward, stop.along);
+        let is_open = |it: &Arm| it.leaves || nowhere && (it.forward || !map.roads.ways[it.way].one_way);
         let mut arms: Vec<Vec<[f32; 2]>> = nodes.iter().map(|it| vec![[f32::INFINITY; 2]; it.arms.len()]).collect();
         // Who leads to whom, the other way round: from every road away from a junction those by
         // which one gets there.
@@ -144,14 +151,14 @@ impl Guide {
         let mut open = BinaryHeap::new();
         let millis = |seconds: f32| (seconds * 1000.0) as u64;
         for (node, it) in nodes.iter().enumerate() {
-            for (number, arm) in it.arms.iter().enumerate().filter(|(_, it)| it.leaves) {
+            for (number, arm) in it.arms.iter().enumerate().filter(|(_, it)| is_open(it)) {
                 let pace = pace(map, arm.way);
                 if let Some(metres) = stop.ahead(map, arm.way, arm.forward, arm.edge) {
                     arms[node][number] = [metres / pace, metres];
                     open.push(Reverse((millis(metres / pace), node, number)));
                 }
                 let Some(next) = arm.next else { continue };
-                for (exit, turn) in map.junctions.exits(next, arm.way, arm.forward) {
+                for (exit, turn) in map.junctions.exits_anywhere(next, arm.way, arm.forward).filter(|it| is_open(it.0)) {
                     let own = nodes[next].arms.iter().position(|it| std::ptr::eq(it, exit)).unwrap_or(0);
                     let metres = arm.room + across(map, next, (arm.way, arm.forward), exit);
                     let seconds = metres / pace + crossing(map, next, (arm.way, arm.forward), turn);
@@ -179,8 +186,17 @@ impl Guide {
     pub fn best<'a>(&self, map: &Map<'a>, node: usize, way: usize, forward: bool) -> Option<(&'a Arm, f32)> {
         let junctions = map.junctions;
         let cost = |(arm, turn): &(&Arm, f32)| self.of(map, node, arm)[0] + crossing(map, node, (way, forward), *turn);
-        let exits = junctions.exits(node, way, forward).filter(|it| cost(it).is_finite());
+        let exits = junctions.exits_anywhere(node, way, forward).filter(|it| cost(it).is_finite());
         exits.min_by(|a, b| cost(a).total_cmp(&cost(b)))
+    }
+
+    /// It is too late to take that way out of a junction.
+    pub fn misses(&mut self, node: usize, way: usize, forward: bool, map: &Map<'_>) {
+        for (arm, own) in map.junctions.nodes[node].arms.iter().zip(&mut self.arms[node]) {
+            if arm.way == way && arm.forward == forward {
+                *own = [f32::INFINITY; 2];
+            }
+        }
     }
 
     fn of(&self, map: &Map<'_>, node: usize, arm: &Arm) -> [f32; 2] {

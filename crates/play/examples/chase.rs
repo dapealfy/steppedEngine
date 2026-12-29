@@ -58,7 +58,7 @@ fn main() {
     let heights = terrain.heights_now(&gpu).clone();
     let pools: Vec<Pool> = scene.lakes.iter().filter_map(|lake| lake.fill(&heights, scene.sea)).collect();
     let settled = Arc::new(Settled::new(&scene, &network, &heights, &pools));
-    let heights = Arc::new(heights);
+    let heights = Arc::new(settled.ground(&heights));
     let library = studio_assets::library_folder();
     let cars = studio_assets::garage::Garage::open(&library.join(studio_assets::garage::FILE)).and_then(|mut it| it.cars());
     let makes = cars.map_or_else(|_| vec![Make::stand_in()], |it| Make::all(&it));

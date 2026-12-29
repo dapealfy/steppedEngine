@@ -39,6 +39,9 @@ impl Lamp {
     /// The same for rooms as full of light as shops, where eyes get used to it: as bright on
     /// the screen at noon as at night.
     pub const STEADY: f32 = -2.0;
+    /// As [`Lamp::ALWAYS`], for one that flashes: it throws no shadows, whose maps would have to
+    /// be drawn anew with every flash.
+    pub const FLASHES: f32 = -0.5;
 
     /// The cone of a lamp on a pole: a pool of light on the street, and hardly any on roofs.
     pub const DOWN: (Vec3, f32) = (Vec3::NEG_Y, 1.35);

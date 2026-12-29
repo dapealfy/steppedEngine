@@ -3,7 +3,7 @@
 
 use egui::{Align2, Color32, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 use glam::Vec2 as Place;
-use studio_play::phone::{Page, Work, far, price};
+use studio_play::phone::{Driver, Page, Work, far, price};
 use studio_play::purse::written;
 
 use super::icons;
@@ -42,6 +42,11 @@ pub fn is_map(page: Page) -> bool {
 /// Such as "4 min": how long somebody drives for so many metres.
 fn minutes(metres: f32) -> String {
     format!("{:.0} min", (metres / 480.0).ceil().max(1.0))
+}
+
+/// Whoever he has ordered is there, and he only has to get on.
+pub fn waits(it: &Driver) -> bool {
+    !it.aboard && it.metres < HERE
 }
 
 impl View<'_> {
@@ -256,12 +261,12 @@ impl View<'_> {
         self.paper(from, WHITE, rgb(214, 214, 219));
         let Some(it) = &self.facts.driver else { return };
         pen.face(pen.at(43.0, from + 54.0), &it.name, 25.0);
-        let here = !it.aboard && it.metres < HERE;
+        let here = waits(it);
         let words = if it.aboard { "On the way".into() } else { format!("{} is {}", it.name, if here { "here" } else { "coming" }) };
         pen.cut(pen.at(80.0, from + 42.0), Align2::LEFT_CENTER, &words, pen.heavy(19.0), INK, 200.0);
         let about = match (it.aboard, here) {
             (true, _) => format!("{} to {}", far(it.metres), it.goal),
-            (_, true) => format!("Press F to get {}, {} in cash", if it.bike { "on" } else { "in" }, written(it.rusos)),
+            (_, true) => format!("Waits for you, {} in cash", written(it.rusos)),
             _ => format!("{} away, {} in cash", far(it.metres), written(it.rusos)),
         };
         pen.cut(pen.at(80.0, from + 66.0), Align2::LEFT_CENTER, &about, pen.plain(15.0), GREY, 206.0);

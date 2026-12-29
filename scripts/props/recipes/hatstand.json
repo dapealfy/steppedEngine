@@ -1,0 +1,13 @@
+{
+ "about": "A tall white stand with pegs all around, full of hats from top to bottom, 1.9 m high.",
+ "high": 1.9,
+ "triangles": 6000,
+ "side": 1024,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-5f0a-7311-a2cf-30376d58825c",
+  "textured": "01a2bb18-27a0-71a8-9e8d-a04ec3da5e9c",
+  "prompt": "A tall white metal hat stand of a street market, 1.9 m tall: a pole on a round foot with many short pegs all around, covered from top to bottom with about thirty straw hats, bucket hats and caps in beige, white, black, navy and pastel colours. A single object."
+ }
+}

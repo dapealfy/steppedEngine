@@ -9,7 +9,8 @@
 //! of those for somebody as tall as the shared body, and looks from lower at smaller people.
 //! `--play` draws the light of Play. `--walk 1.3` lets them walk at that speed, and
 //! `--phases 8` shows so many moments of one round of it. `--doing phone` shows something else
-//! that they do (several with commas between them, `all` for each), `--seed 3` gives them other
+//! that they do (several with commas between them, `all` for each), `--moment 0.4` so many seconds
+//! after they began with it, and what the police then have in their hand. `--seed 3` gives them other
 //! colours, and `--grey 0.6` makes their hair that grey. `--hit 14,90` lets a car come at the
 //! first of them at 14 m/s from 90 degrees to their left, and shows the moments given with
 //! `--at 0.1,0.5,2`, in seconds after it reaches them. `--wary 1.2` lets them notice it that
@@ -27,8 +28,9 @@ use glam::{UVec2, Vec2, Vec3, uvec2, vec2, vec3};
 use studio_assets::crowd::Passers;
 use studio_core::{Gpu, Network, Scene, Sun, Terrain};
 use studio_play::Make;
-use studio_play::crowd::{Bones, Doing, Figure, Luck, Manner, Stage, Steering, dress};
+use studio_play::crowd::{Bones, Doing, Figure, Luck, Manner, Stage, Steering, Strides, dress};
 use studio_render::{Camera, Renderer, View, World};
+use studio_town::{mesh::Mesh, police};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const STEP: f32 = 1.0 / 60.0;
@@ -61,7 +63,7 @@ fn main() {
     let (mut walk, mut phases, mut doings, mut seed, mut turning) = (0.0, 1, vec![Doing::Nothing], 1_u64, 0.0);
     let mut sun = Sun { azimuth: 145.0, elevation: 42.0 };
     let mut fov = 0.62;
-    let mut steer = f32::NAN;
+    let (mut steer, mut moment) = (f32::NAN, f32::NAN);
     let (mut hit, mut moments, mut wary, mut car, mut aside) = (Vec::<f32>::new(), vec![0.0, 0.1, 0.25, 0.5, 1.0, 2.0], 0.0, 0, 0.0);
     let mut over = Vec::new();
     let (mut every, mut list, mut face, mut grey, mut sky_engine, mut level_with) = (1, false, Vec::new(), None, false, false);
@@ -85,6 +87,7 @@ fn main() {
             "--fov" => fov = numbers(arguments.next(), 1)[0],
             "--hit" => hit = numbers(arguments.next(), 2),
             "--over" => over = numbers(arguments.next(), 3),
+            "--moment" => moment = numbers(arguments.next(), 1)[0],
             "--steer" => steer = numbers(arguments.next(), 1)[0],
             "--wary" => wary = numbers(arguments.next(), 1)[0],
             "--car" => car = numbers(arguments.next(), 1)[0] as usize,
@@ -120,6 +123,10 @@ fn main() {
                     ("shock", Doing::Shock),
                     ("tend", Doing::Tend),
                     ("pant", Doing::Pant),
+                    ("aims", Doing::Aims),
+                    ("halts", Doing::Halts),
+                    ("cuffs", Doing::Cuffs),
+                    ("swings", Doing::Swings),
                 ];
                 let wanted = arguments.next().unwrap_or_default();
                 doings = known.iter().filter(|it| wanted == "all" || wanted.split(',').any(|name| name == it.0)).map(|it| it.1).collect();
@@ -148,6 +155,9 @@ fn main() {
     renderer.load_people(&gpu, &library).expect("the library can be read");
     let looks = renderer.looks();
     assert!(!looks.is_empty(), "nobody is in the library: run prepare-assets -- crowd");
+    // They have learned from the player how to walk.
+    let player = studio_assets::people::open(&library.join("people.pack")).ok().and_then(|it| Strides::of(&it.first()?.rig));
+    let strides = Arc::new(player.unwrap_or_default());
     let level = terrain.heights().height(0.0, 0.0);
     let ground = |_: Vec2| level;
 
@@ -244,7 +254,7 @@ fn main() {
         };
         let steering = Steering { place, speed: walk, heading: std::f32::consts::PI, turning, ..Default::default() };
         let manner = Manner { seed: luck.share(), pace: walk, ..Manner::default() };
-        let bones = Arc::new(Bones::new(&looks[look]));
+        let bones = Arc::new(Bones::new(&looks[look]).taught(strides.clone()));
         let mut clothes = dress(&looks[look], &mut luck);
         clothes.grey = grey.unwrap_or(clothes.grey);
         (Figure::new((look, &looks[look]), bones, clothes, manner, &steering, ground), steering, luck.share())
@@ -261,7 +271,8 @@ fn main() {
                 let way = vec2(steering.heading.sin(), -steering.heading.cos());
                 steering.place += way * steering.speed * STEP;
                 steering.heading += turning * STEP;
-                let gesture = doing.at((0.45 * doing.lasts(*luck)).min(2.6), *luck);
+                let moment = if moment.is_finite() { moment } else { (0.45 * doing.lasts(*luck)).min(2.6) };
+                let gesture = doing.at(moment, *luck);
                 figure.follow(steering, &gesture, ground, STEP);
             }
         }
@@ -302,6 +313,15 @@ fn main() {
                 }
                 let mut passers = Passers::default();
                 people[index].0.show(&mut passers);
+                let mut held = Mesh::default();
+                if let Some(fist) = people[index].0.fist(1) {
+                    match doing {
+                        Doing::Aims => police::pistol(&mut held, fist),
+                        Doing::Swings => police::baton(&mut held, fist),
+                        _ => {}
+                    }
+                }
+                renderer.set_movers(&gpu, &held, &[]);
                 let place = passers.walkers[0].now;
                 let high = if level_with { looks[chosen[index]].size } else { 1.0 };
                 let from = |it: Vec3| place.transform_point3(it * vec3(1.0, high, 1.0));

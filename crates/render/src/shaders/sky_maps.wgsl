@@ -21,6 +21,7 @@ struct Light {
 // where the sun is close to the horizon, and most of its rows near the ground.
 @group(0) @binding(8) var dusky_transmittance: texture_2d<f32>;
 @group(0) @binding(9) var dusky_bounced: texture_2d<f32>;
+@group(0) @binding(10) var cloud_map: texture_2d<f32>;
 
 @compute @workgroup_size(8, 8)
 fn fill_transmittance(@builtin(global_invocation_id) id: vec3u) {
@@ -93,6 +94,9 @@ fn heaps(q: vec2f, side: f32, kind: i32, sizes: vec2f, often: f32, tops: i32) ->
         if dot(off, off) > 2.6 {
             continue;
         }
+        // Some banks spread under an inversion, others tower. Vary the
+        // convection of a whole bank and then the height of each turret.
+        let lift = mix(0.50, 1.38, cloud_hash(own + 3191));
         for (var j = 0; j < tops; j++) {
             let turn = f32(j) * 2.39996 + 6.2832 * luck.x;
             let one = fract(luck.yz * (3.0 + 7.0 * f32(j)) + 0.37 * f32(j));
@@ -102,8 +106,9 @@ fn heaps(q: vec2f, side: f32, kind: i32, sizes: vec2f, often: f32, tops: i32) ->
             let wide = select(mix(0.30, 0.52, one.y) * (1.28 - 0.75 * out), 0.60, j == 0);
             let at = (off - out * vec2f(cos(turn), 0.72 * sin(turn))) / wide;
             // The air above the highest ones is too warm for them to get any higher.
-            const HIGHEST = 0.70;
-            let high = HIGHEST * (1.0 - exp(-size * wide * select(1.2, 1.6, j == 0) / (HIGHEST * CLOUD_TALL)));
+            const HIGHEST = 0.82;
+            let rise = select(1.02 + 0.95 * fract(one.x * 13.1), 1.43, j == 0);
+            let high = HIGHEST * (1.0 - exp(-size * wide * lift * rise / (HIGHEST * CLOUD_TALL)));
             highest = together(highest, vec2f(high * high * (1.0 - dot(at, at)), high));
         }
     }
@@ -114,7 +119,10 @@ fn heaps(q: vec2f, side: f32, kind: i32, sizes: vec2f, often: f32, tops: i32) ->
 // grey sky, of the layer that they have grown together into.
 fn heaped(p: vec2f) -> vec2f {
     let coverage = frame.clouds.x;
-    let q = p + frame.time * vec2f(6.0, 2.0);
+    let wind = p - frame.gone.zw;
+    // Fold the contours on the weather map so the same breaks appear in
+    // the view, its reflection and the moving shadows.
+    let q = wind + 350.0 * (vec2f(cloud_noise(wind / 880.0), cloud_noise(wind / 730.0 + 6.4)) - 0.5);
     let grown = 1.0 + 0.5 * smoothstep(0.5, 0.9, coverage);
     let large = heaps(q, 6000.0, 1, vec2f(1100.0, 3300.0) * grown, 1.9 * coverage, 13);
     let small = heaps(q, 2300.0, 2, vec2f(300.0, 950.0) * grown, 0.95 * coverage, 7);
@@ -145,7 +153,7 @@ fn fill_clouds(@builtin(global_invocation_id) id: vec3u) {
     if frame.clouds.x > 0.0 {
         let p = (uv - 0.5) * SKY_CLOUD_SIDE;
         // The ice drifts at a different speed.
-        let q = (p + frame.time * vec2f(4.0, 1.5)) / vec2f(1840.0, 850.0);
+        let q = (p - 0.67 * frame.gone.zw) / vec2f(1840.0, 850.0);
         let curls = q + vec2f(0.0, 1.3 * cloud_noise(q * 0.6));
         // The wind up there combs it into fibres.
         let combed = vec2f(curls.x * 1.3, curls.y * 7.0 + 2.6 * cloud_noise(curls * 1.7));
@@ -335,7 +343,19 @@ fn evening_light(light: vec3f, rise: f32, side: f32) -> vec3f {
 // What the sky shines with by itself at night, and with the light of all the lamps below it.
 fn night_sky(rise: f32) -> vec3f {
     let low = exp(-max(rise, 0.0) / 0.18);
-    return NIGHT_WHITE * frame.day.w * (vec3f(0.0085, 0.0140, 0.0310) + low * vec3f(0.010, 0.016, 0.026));
+    return NIGHT_WHITE * frame.day.w * (vec3f(0.0032, 0.0054, 0.0127) + low * vec3f(0.0045, 0.0071, 0.0121));
+}
+
+// How much light the mist of Play takes away on a kilometre, so far from the camera and so high
+// above the sea, in kilometres. The mountains stand only 1.4 to 2.6 km from the towns. To look far
+// away they have to fade as if it were ten times as much: a street is clear to its end, at 600 m a
+// third of all contrast is gone, and at 2 km three quarters. Behind that the mist gets thinner
+// again, or nobody would see the island from a boat. Clouds and rain make it thicker: in a downpour a
+// tenth is gone at 100 m and two thirds at 600 m, and the mountains are hardly there any more.
+fn mist(away: f32, above: f32) -> f32 {
+    let damp = max(clear_day(), frame.weather.x);
+    let thick = mix(2.0, 2.4, damp) * (1.0 + 0.5 * frame.weather.y) * exp(-above / mix(0.55, 0.65, damp));
+    return (thick * smoothstep(0.08, 0.60, away) + 0.9 * frame.weather.y) / (1.0 + 1.3 * away);
 }
 
 @compute @workgroup_size(8, 8)
@@ -343,8 +363,8 @@ fn fill_air(@builtin(global_invocation_id) id: vec3u) {
     let size = textureDimensions(deep_map);
     let screen = (vec2f(id.xy) + 0.5) / vec2f(size.xy) * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
     let ray = normalize(frame.forward + screen.x * frame.right + screen.y * frame.up);
-    let between = dot(ray, frame.day.xyz);
-    let side = dot(ray.xz, frame.day.xz) / max(length(ray.xz) * length(frame.day.xz), 1e-4);
+    let between = dot(ray, frame.day.xyz) * one_sided();
+    let side = one_sided() * dot(ray.xz, frame.day.xz) / max(length(ray.xz) * length(frame.day.xz), 1e-4);
     let altitude = camera_altitude();
     let late = evening();
     var passage = Passage(vec3f(0.0), vec3f(1.0));
@@ -352,15 +372,35 @@ fn fill_air(@builtin(global_invocation_id) id: vec3u) {
     // Humid coastal air. Accumulate optical depth in kilometres along each
     // ray. The mist thins above the hills and takes its colour from this
     // part of the sky, so it also follows the sun at dusk.
-    var mist = 0.0;
+    var clear = 1.0;
+    var scatter = vec3f(0.0);
     var horizon = vec3f(0.0);
+    let day = clear_day();
+    let forward = smoothstep(0.65, 1.0, between);
     if sky_engine() {
-        let direction = normalize(vec3f(ray.x, 0.065, ray.z));
-        // Keep some contrast through sunlit mist even when looking into
-        // the forward scattering peak of the atmospheric model.
-        let sky = sky_light(sky_map, smooth_sampler, direction);
+        // A mountain fades into the sky that one sees right behind it: pale at its foot, and
+        // bluer towards its top.
+        let rise = clamp(0.55 * ray.y, 0.04, 0.9);
+        let level = normalize(ray.xz + vec2f(1e-6, 0.0)) * sqrt(1.0 - rise * rise);
+        let behind = vec3f(level.x, rise, level.y);
+        let sky = sky_light(sky_map, smooth_sampler, behind);
         let zenith = sky_light(sky_map, smooth_sampler, vec3f(0.0, 1.0, 0.0));
-        horizon = mix(sky, zenith, 0.23) * vec3f(0.92, 0.90, 0.86);
+        // With a low sun it glows on that side, and is bluer everywhere else.
+        let blue = mix(0.45, 0.23, smoothstep(-0.2, 0.9, between));
+        let dim = mix(sky, zenith, blue) * vec3f(0.92, 0.90, 0.86);
+        // By day keep some contrast even when looking into the forward scattering peak of the
+        // atmospheric model. Do not copy the solar peak into the mist on a hillside that hides
+        // the sun. All colours give way alike, or red would, and mountains turn green.
+        const BRIGHT = vec3f(0.2126, 0.7152, 0.0722);
+        let most = 3.5 * dot(zenith, BRIGHT);
+        let held = sky * min(most / max(dot(sky, BRIGHT), 1e-9), 1.0);
+        // The blue overhead is much darker. Only its hue is wanted, or mountains would come closer.
+        let low = low_sun();
+        let toned = mix(held, zenith, blue * low);
+        let lifted = toned * mix(1.0, dot(held, BRIGHT) / max(dot(toned, BRIGHT), 1e-9), 0.75);
+        let sunny = lifted * mix(vec3f(0.95, 1.02, 0.96), vec3f(0.98, 0.95, 0.96), low);
+        // Between the drops there is less of it than at the bright rim of the clouds, or mountains would glow.
+        horizon = under_clouds(deepened(mix(dim, sunny, day), behind)) * (1.0 + 0.5 * closed_sky() - 0.55 * frame.weather.y);
     }
     for (var slice = 0u; slice < size.z; slice++) {
         let start = pow(f32(slice) / AIR_SLICES, 2.0) * AIR_REACH;
@@ -383,11 +423,20 @@ fn fill_air(@builtin(global_invocation_id) id: vec3u) {
         let through = dot(lit.through, vec3f(1.0 / 3.0));
         if sky_engine() {
             let above = max(altitude + ray.y * middle, 0.0);
-            mist += 0.27 * exp(-above / 0.55) * (end - start) * smoothstep(0.03, 0.30, middle);
+            let passed = exp(-mist(middle, above) * (end - start));
+            // Each slice only adds its own light, through all the air in
+            // front of it. Clouds cast bands of shade through the low mist.
+            var shade = 0.0;
+            if day > 0.0 && frame.clouds.x > 0.0 && above < CLOUD_BASE * 0.001 {
+                let world = frame.eye + ray * (1000.0 * middle);
+                shade = heap_shade(cloud_map, smooth_sampler, world);
+            }
+            scatter += clear * (1.0 - passed) * horizon * (1.0 - day * shade * (0.28 + 0.36 * forward));
+            clear *= passed;
+            lit.light *= 1.0 - day * forward * 0.68;
         }
-        let clear = exp(-mist);
         textureStore(deep_map, vec3u(id.xy, slice),
-            vec4f(mix(horizon, lit.light, clear), through * clear));
+            vec4f(scatter + lit.light * clear, through * clear));
     }
 }
 
@@ -424,9 +473,9 @@ fn fill_light() {
         light.sky[i] = vec4f(sky[i] * spread, 0.0);
     }
     // As it gets dark eyes see more in the shade than the sky alone would show them, just so
-    // much that things stay about as bright from sunset until the moon shines on them.
+    // much that one still finds one's way there without a lamp.
     let late = clamp((-1.0 - degrees(asin(frame.day.y))) / 10.0, 0.0, 1.0);
-    let used = mix(vec3f(1.0), vec3f(3.9, 3.5, 2.9), late);
+    let used = mix(vec3f(1.0), vec3f(2.9, 2.6, 2.2), late);
     for (var i = 0; i < 9; i++) {
         light.sky[i] *= vec4f(used, 1.0);
     }
@@ -441,13 +490,19 @@ fn fill_light() {
     // Eyes adapt to dim light, but not completely, so evenings stay darker.
     light.exposure = min(4.4 * pow(max(brightness, 1e-4), -0.62), 1.0 / NIGHT_WHITE);
     if sky_engine() {
-        // Clouds, walls and dust throw their own light into the shade, so that it is
-        // brighter and closer to grey than the clear sky alone would make it.
-        for (var i = 0; i < 9; i++) {
-            light.sky[i] *= vec4f(mix(vec3f(1.0), vec3f(1.52, 1.34, 1.12), smoothstep(0.0, 0.35, frame.day.y)), 1.0);
-        }
+        // Cool fill from the open sky, warm light on surfaces facing the sun.
         let day = smoothstep(0.0, 0.35, frame.day.y);
+        let fair = clear_day();
+        let fill = mix(vec3f(1.52, 1.34, 1.12), vec3f(1.24, 1.22, 1.18), fair);
+        // A camera that is set for the light of a street does not see its shade as blue as that is. Otherwise
+        // whatever is grey, concrete above all, would turn navy beside grass and earth, which have a colour of their own.
+        const EVENED = 0.45;
+        for (var i = 0; i < 9; i++) {
+            let lit = light.sky[i].rgb * mix(vec3f(1.0), fill, day);
+            light.sky[i] = vec4f(mix(lit, vec3f(dot(lit, vec3f(0.2126, 0.7152, 0.0722))), EVENED * day), 0.0);
+        }
         light.sun *= mix(vec3f(1.0), vec3f(1.30, 1.19, 1.08), day);
+        light.sun *= 1.0 + fair * mix(vec3f(0.10, 0.20, 0.22), vec3f(0.32, 0.36, 0.23), low_sun());
         light.sun *= 1.0 - 0.88 * frame.weather.x;
         light.exposure *= 1.0 + 0.235 * day;
         // Diffuse bounce off warm stone and soil under the tropical sun.
@@ -462,5 +517,28 @@ fn fill_light() {
         dusky = true;
         light.clouds = vec4f(mix(light.sun, (sun_there(3.2, frame.day.y) + moon) * open, low), 0.0);
         light.ice = vec4f(mix(light.sun, (0.5 * sun_there(9.0, frame.day.y) + moon) * open, low), 0.0);
+    }
+    if sky_engine() {
+        // The camera of Play is set for daylight: a white wall in the sun is white to it, with
+        // a little of the yellow that the air has given the light. The lower the sun, the more
+        // of that is left. Clouds in front of the sun send all colours on alike.
+        let day = smoothstep(0.0, 0.35, frame.day.y);
+        let daylight = mix(vec3f(1.0), vec3f(0.93, 1.0, 1.19), day);
+        let balanced = light.sun * daylight;
+        let white = vec3f(dot(balanced, vec3f(0.2126, 0.7152, 0.0722)));
+        light.sun = mix(balanced, white, 0.8 * day * frame.weather.x);
+        light.ground = vec4f(light.ground.rgb * daylight, 0.0);
+        if frame.weather.x > 0.0 {
+            // Thick clouds leave only faint shadows, and rain clouds none at all, because no beam of the sun gets through. So
+            // hardly any light is left that the ground could throw back. But a closed sky shines from everywhere.
+            let thick = smoothstep(0.35, 0.72, frame.weather.x);
+            let from_everywhere = 1.0 + (0.3 * thick + 0.1 * frame.weather.y) * day;
+            for (var i = 0; i < 9; i++) {
+                light.sky[i] = vec4f(under_clouds(light.sky[i].rgb) * from_everywhere, 0.0);
+            }
+            light.sun *= (1.0 - 0.65 * thick) * (1.0 - 0.97 * smoothstep(0.0, 0.35, frame.weather.y));
+            light.clouds = vec4f(under_clouds(light.clouds.rgb), 0.0);
+            light.ground = vec4f(under_clouds(light.ground.rgb) * (1.0 - 0.55 * frame.weather.x * day), 0.0);
+        }
     }
 }

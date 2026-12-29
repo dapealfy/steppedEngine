@@ -20,6 +20,8 @@ pub const FILE: &str = "models.pack";
 /// from all sides.
 const TEXTURE: u32 = 2048;
 const SHEET: u32 = 1536;
+/// Pixels along each side of one of the pictures on a sheet.
+pub const PICTURE: u32 = SHEET / sheet::VIEWS as u32;
 
 /// Pixels along each side of a portrait, which shows an asset in the interface.
 pub const PORTRAIT: u32 = 128;

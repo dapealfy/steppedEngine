@@ -221,6 +221,7 @@ impl Studio {
         };
         let mut playing = crate::play::Playing::new(land, camera, start);
         playing.play.bring(self.makes(gpu));
+        playing.clock = crate::play::begins_at(self.document.scene().sun, self.loud);
         playing.pack(&self.ctx, self.document.scene(), None, self.loud);
         if self.loud
             && let Err(problem) = playing.open_sound()
@@ -284,7 +285,7 @@ impl Studio {
     }
 
     pub fn wants_pointer_lock(&self) -> bool {
-        self.playing.as_ref().is_some_and(|playing| !playing.map_expanded())
+        self.playing.as_ref().is_some_and(|playing| !playing.shows_pointer())
     }
 
     /// The mouse moved while the pointer is caught, in its own units.
@@ -1095,14 +1096,6 @@ impl Studio {
     /// Draws the scene alone, without the interface, from `frames` frames.
     pub fn picture(&mut self, gpu: &Gpu, size: UVec2, frames: u32) -> Vec<u8> {
         self.follow_models(gpu);
-        let world = World {
-            scene: self.document.scene(),
-            terrain: self.ground.shown(),
-            heights: self.ground.heights(),
-            pools: self.ground.pools(),
-            roads: self.ground.network(),
-            revision: self.ground.revision(),
-        };
         let view = View {
             camera: self.view.camera,
             grid: self.view.grid && self.playing.is_none(),
@@ -1110,7 +1103,21 @@ impl Studio {
             time: self.wind,
             ..Default::default()
         };
-        self.renderer.photo(gpu, world, &view, size, frames)
+        loop {
+            let world = World {
+                scene: self.document.scene(),
+                terrain: self.ground.shown(),
+                heights: self.ground.heights(),
+                pools: self.ground.pools(),
+                roads: self.ground.network(),
+                revision: self.ground.revision(),
+            };
+            let pixels = self.renderer.photo(gpu, world, &view, size, frames);
+            // Where the towns only stand since this picture, it shows the ground before it was levelled for them.
+            if !self.ground.level(gpu, self.renderer.settled()) {
+                return pixels;
+            }
+        }
     }
 
     /// Draws his hand with the phone, which the interface lays over the world, and before that the
@@ -1161,7 +1168,10 @@ impl Studio {
         let gpu_ms = self.timer.as_mut().and_then(|timer| timer.take(gpu));
 
         let time = input.time.unwrap_or_default();
-        self.wind += interval.unwrap_or_default();
+        // For the world little time passes while he looks for something.
+        let pace = self.playing.as_ref().map_or(1.0, |it| it.pace());
+        let passed = interval.map(|it| pace * it);
+        self.wind += passed.unwrap_or_default();
         self.message.take_if(|message| message.until <= time);
         let (mut commands, mut actions) = (Vec::new(), Vec::new());
         let mut pointer = None;
@@ -1182,7 +1192,7 @@ impl Studio {
             if let Some(playing) = &mut self.playing {
                 // Advance once, even if egui asks for another layout pass.
                 if ui.ctx().current_pass_index() == 0 {
-                    let seconds = interval.unwrap_or(1.0 / 60.0).min(0.1);
+                    let seconds = passed.unwrap_or(1.0 / 60.0).min(0.1);
                     leave = playing.update(ui.ctx(), seconds, self.wind, self.renderer.sun(self.document.scene()));
                 }
                 viewport = crate::play::overlay(ui, playing, self.document.scene());
@@ -1236,7 +1246,7 @@ impl Studio {
         if let Some(playing) = &mut self.playing {
             playing.follow_plants(gpu, &self.renderer, self.document.scene());
             self.view.camera = playing.camera();
-            playing.show(gpu, &mut self.renderer, interval.unwrap_or(1.0 / 60.0).min(0.1));
+            playing.show(gpu, &mut self.renderer, passed.unwrap_or(1.0 / 60.0).min(0.1));
             // Playing moves on all the time.
             self.ctx.request_repaint();
             if leave {
@@ -1257,6 +1267,7 @@ impl Studio {
         if self.ground.follow(gpu, self.document.scene(), dragging) {
             self.ctx.request_repaint();
         }
+        self.ground.level(gpu, self.renderer.settled());
 
         let device = &gpu.device;
         let scale = output.pixels_per_point;
@@ -1271,7 +1282,7 @@ impl Studio {
         const GAME: f32 = 0.72;
         /// So many pixels a film has in a cinema. Its frames are blended into no more of them.
         const CINEMA: f32 = 2048.0 * 858.0;
-        let screen = self.playing.as_ref().and_then(|it| it.play.story()).map(|it| &it.screen);
+        let screen = self.playing.as_ref().and_then(|it| it.play.scene());
         let (film, framed) = screen.map_or((false, false), |it| (it.bars > 0.5, it.framed));
         let fine = if framed { (CINEMA / shown.element_product() as f32).sqrt().min(1.0) } else { 1.0 };
         let pace = self.playing.is_some().then(|| self.pace.next(gpu_ms, if film { FILM } else { GAME }));
@@ -1293,6 +1304,7 @@ impl Studio {
             // Frames are blended at about the size of the viewport, however small
             // they are drawn.
             shown: (shown.as_vec2() * fine).round().as_uvec2(),
+            usual: (shown.y as f32 * self.view.resolution).round() as u32,
             blended: true,
         };
         let world = World {
@@ -1313,7 +1325,7 @@ impl Studio {
         );
 
         // Made with the first frame of Play, when nobody minds that it takes a moment.
-        if let Some(playing) = self.playing.as_mut().filter(|it| self.glass.is_none() || it.display.has_glass()) {
+        if let Some(playing) = self.playing.as_mut().filter(|it| self.glass.is_none() || it.has_glass()) {
             let (made, picture) = self.renderer.frost(gpu, &mut encoder, shown);
             let texture = match self.glass {
                 Some((it, texture)) if it == made => texture,
@@ -1452,6 +1464,7 @@ mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2};
     use studio_core::Sun;
+    use studio_play::day::Clock;
 
     /// The whole app without a window, driven by made-up input.
     struct Rig {
@@ -1558,6 +1571,120 @@ mod tests {
         rig.press(Key::Escape, Modifiers::NONE);
         assert!(rig.studio.playing.is_none());
         assert_eq!(rig.studio.view.camera, camera);
+    }
+
+    #[test]
+    fn with_a_controller_the_map_needs_no_pointer() {
+        use crate::play::pad::Button as Pad;
+        let mut rig = Rig::new(Scene::new(1024.0));
+        rig.studio.start_play(&rig.gpu, &[], false).unwrap();
+        let hold = |rig: &mut Rig, buttons: &[Pad]| {
+            rig.studio.playing.as_mut().unwrap().hold(buttons);
+            rig.frame(vec![]);
+        };
+        let expanded = |rig: &Rig| rig.studio.playing.as_ref().unwrap().map_expanded();
+        hold(&mut rig, &[]);
+        hold(&mut rig, &[Pad::Menu]);
+        assert!(expanded(&rig) && rig.studio.caught);
+        // Held on it does nothing, and neither do the buttons that he walks and jumps with.
+        (0..3).for_each(|_| hold(&mut rig, &[Pad::Menu, Pad::X, Pad::Rt]));
+        assert!(expanded(&rig));
+        // Whoever takes the mouse gets the pointer, until he takes the controller again.
+        hold(&mut rig, &[]);
+        rig.studio.mouse_moved(vec2(90.0, 0.0));
+        rig.frame(vec![]);
+        assert!(expanded(&rig) && !rig.studio.caught);
+        hold(&mut rig, &[Pad::Y]);
+        assert!(expanded(&rig) && rig.studio.caught);
+        hold(&mut rig, &[]);
+        hold(&mut rig, &[Pad::B]);
+        assert!(!expanded(&rig) && rig.studio.caught);
+        // There he leaves Play only if he holds the button for that.
+        hold(&mut rig, &[Pad::Menu]);
+        hold(&mut rig, &[Pad::View]);
+        assert!(expanded(&rig));
+        for _ in 0..120 {
+            if rig.studio.playing.is_some() {
+                hold(&mut rig, &[Pad::View]);
+            }
+        }
+        assert!(rig.studio.playing.is_none());
+    }
+
+    #[test]
+    fn a_day_goes_by_while_somebody_plays() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        let scene = rig.sun();
+        let shines = |rig: &Rig| rig.studio.renderer.sun(rig.studio.document.scene());
+        rig.studio.start_play(&rig.gpu, &[], false).unwrap();
+        rig.frame(vec![]);
+        assert_eq!(shines(&rig), scene, "pictures and tests keep their light");
+        // Two seconds are a minute of the game.
+        let mut clock = Clock::at(17.0);
+        rig.studio.playing.as_mut().unwrap().clock = Some(clock);
+        for _ in 0..30 {
+            rig.frame(vec![]);
+            clock.go_on(1.0 / 60.0, None);
+            assert_eq!(shines(&rig), clock.sun());
+        }
+        assert!((60.0 * (clock.hour() - 17.0) - 0.25).abs() < 0.01, "{clock:?} after half a second");
+        // The scene is as it was, and so is its light in the editor.
+        rig.press(Key::Escape, Modifiers::NONE);
+        assert!(rig.studio.playing.is_none());
+        assert_eq!([rig.sun(), shines(&rig)], [scene; 2]);
+    }
+
+    #[test]
+    fn a_cheat_code_is_typed_while_the_world_goes_on() {
+        let mut rig = Rig::new(Scene::new(1024.0));
+        rig.studio.start_play(&rig.gpu, &[], false).unwrap();
+        rig.studio.playing.as_mut().unwrap().clock = Some(Clock::at(17.0));
+        rig.frame(vec![]);
+        while rig.studio.playing.as_ref().unwrap().play.status().loading {
+            std::thread::sleep(Duration::from_millis(2));
+            rig.frame(vec![]);
+        }
+        // Until he stands.
+        (0..30).for_each(|_| rig.frame(vec![]));
+        let rusos = |rig: &Rig| rig.studio.playing.as_ref().unwrap().play.pocket.purse.rusos();
+        let typing = |rig: &Rig| rig.studio.playing.as_ref().is_some_and(|it| it.is_typing());
+        let hour = |rig: &Rig| rig.studio.playing.as_ref().unwrap().clock.unwrap().hour();
+        // How far he gets in a second in which that key is held.
+        let walks = |rig: &mut Rig| {
+            let key = |pressed| Event::Key { key: Key::W, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+            let from = rig.studio.playing.as_ref().unwrap().play.feet();
+            rig.frame(vec![key(true)]);
+            (0..60).for_each(|_| rig.frame(vec![]));
+            rig.frame(vec![key(false)]);
+            rig.studio.playing.as_ref().unwrap().play.feet().distance(from)
+        };
+        let before = rusos(&rig);
+        rig.press(Key::C, Modifiers::CTRL | Modifiers::SHIFT);
+        assert!(typing(&rig));
+        // M would open the map, and with W he would walk.
+        let since = hour(&rig);
+        for letter in ["gimme", "M", "oney"] {
+            rig.frame(vec![Event::Text(letter.into())]);
+        }
+        rig.press(Key::M, Modifiers::NONE);
+        let still = walks(&mut rig);
+        assert!(typing(&rig) && !rig.studio.playing.as_ref().unwrap().map_expanded());
+        assert!(rusos(&rig) == before && hour(&rig) > since && still < 0.05, "{still} m while he types");
+        rig.press(Key::Enter, Modifiers::NONE);
+        assert!(!typing(&rig));
+        assert_eq!(rusos(&rig) - before, 50_000);
+        let gone = walks(&mut rig);
+        assert!(gone > 0.3, "{gone} m afterwards");
+
+        // Esc only closes the field, and so do the keys that open it.
+        rig.press(Key::C, Modifiers::CTRL | Modifiers::SHIFT);
+        rig.frame(vec![Event::Text("gimmeMoney".into())]);
+        rig.press(Key::Escape, Modifiers::NONE);
+        assert!(rig.studio.playing.is_some() && !typing(&rig));
+        rig.press(Key::C, Modifiers::CTRL | Modifiers::SHIFT);
+        rig.press(Key::C, Modifiers::CTRL | Modifiers::SHIFT);
+        assert!(!typing(&rig));
+        assert_eq!(rusos(&rig) - before, 50_000);
     }
 
     /// The handle of the sun's first slider, with nothing selected.

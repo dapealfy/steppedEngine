@@ -6,10 +6,11 @@
 //! place was pushed, and everything between them follows. So it works the same for
 //! every car, whatever it was modelled from.
 
+use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use glam::{IVec2, Mat4, Quat, Vec2, Vec3, Vec4, Vec4Swizzles, ivec2, vec2, vec3};
-use studio_assets::cars::{Dents, NODES, NOTHING, Part, Role, node as number};
+use studio_assets::cars::{Class, Dents, NODES, NOTHING, Part, Role, node as number};
 
 use crate::kinds::Kind;
 
@@ -31,6 +32,8 @@ const REACHES: f32 = 0.7;
 const FAILING: f32 = 0.35;
 /// A blow within so many seconds after another one in the same place belongs to it.
 const TOGETHER: f32 = 0.15;
+/// A crash that would have been as fast as this against a wall, in metres a second, is a hard one.
+const HARD: f32 = 8.0;
 
 /// What hits a car in one step of the physics, in the car's own frame.
 #[derive(Clone, Copy, Debug)]
@@ -128,7 +131,15 @@ pub struct Damage {
     misses: f32,
     /// Seconds since it stopped for good.
     pub cold: f32,
+    /// What all crashes together have done to it, wherever they hit it, and how many of them were
+    /// hard: fire.rs says from where on it burns.
+    pub harm: f32,
+    pub hits: u32,
     pub bent: [Bent; 4],
+    /// Which of its wheels are gone.
+    pub lost: [bool; 4],
+    /// How worn the blades of a helicopter are that have hit something, from 0 to 1, which is the end of them.
+    pub rotor: f32,
     pub states: Vec<State>,
     /// How far the whole front and the whole back are pushed in, in metres.
     pub crushed: [f32; 2],
@@ -149,7 +160,11 @@ impl Damage {
             engine: 1.0,
             misses: 0.0,
             cold: 0.0,
+            harm: 0.0,
+            hits: 0,
             bent: [Bent::default(); 4],
+            lost: [false; 4],
+            rotor: 0.0,
             states: vec![State::default(); parts.len()],
             parts,
             crushed: [0.0; 2],
@@ -202,6 +217,16 @@ impl Damage {
         }
         self.wreck(blow, before.speed, speed);
         self.news.push(News::Crash { at: blow.at, speed });
+    }
+
+    /// Takes the blow of something that gave way, such as a small tree: the metal is pushed
+    /// in by `depth` at most, in the shape of what was hit, and no more breaks than what
+    /// lies right there.
+    pub fn brush(&mut self, blow: &Blow, depth: f32, own: Reach, other: Reach) {
+        if depth > 0.004 {
+            self.dent(blow.at, blow.into, depth, own, other);
+            self.wreck(blow, 0.0, 0.0);
+        }
     }
 
     /// Paint comes off where something rubs along the car.
@@ -371,6 +396,8 @@ impl Damage {
         let front = 0.22 + 0.78 * smooth(engine - 0.45, engine + 0.15, ahead) * (-blow.into.z).max(0.4);
         let loss = |speed: f32| ((speed - 4.0).max(0.0) / 28.0).powf(1.6);
         self.engine = (self.engine - front * (loss(speed) - loss(before))).max(0.0);
+        self.harm += loss(speed) - loss(before);
+        self.hits += u32::from(before < HARD && speed >= HARD);
 
         for (index, bent) in self.bent.iter_mut().enumerate() {
             let place = self.kind.wheels[index];
@@ -460,11 +487,14 @@ impl Damage {
             return;
         }
         self.states[part].hold = Hold::Off;
+        if let Role::Wheel(which) = self.parts[part].role {
+            self.lost[usize::from(which).min(3)] = true;
+        }
         self.news.push(News::Off { part });
         // What is on it goes as well: its glass bursts, and a mirror falls on its own.
         for other in 0..self.parts.len() {
             let it = self.parts[other];
-            if it.on == NOTHING || usize::from(it.on) != part || self.states[other].hold == Hold::Off {
+            if it.on == NOTHING || usize::from(it.on) != part || it.role == Role::Rotor || self.states[other].hold == Hold::Off {
                 continue;
             }
             let news = match it.role {
@@ -480,6 +510,108 @@ impl Damage {
             }
             self.states[other] = State { broken: 1.0, hold: Hold::Off, ..State::default() };
         }
+    }
+
+    /// Whether a helicopter has nothing left that carries it.
+    pub fn has_lost_rotor(&self) -> bool {
+        self.rotor >= 1.0
+    }
+
+    /// The blades above it break off, and fly away in one piece. Those at its tail only stop.
+    pub fn loses_rotor(&mut self) {
+        self.rotor = 1.0;
+        for part in 0..self.parts.len() {
+            let it = self.parts[part];
+            if it.role != Role::Rotor || it.axis.y.abs() < 0.5 {
+                continue;
+            }
+            if it.on == NOTHING {
+                self.drop_off(part);
+            } else {
+                // Nothing is left of the disc into which they blur.
+                self.states[part].hold = Hold::Off;
+            }
+        }
+    }
+
+    /// A bullet comes in there, that way, and does so much harm as the numbers of the weapons count. Glass cracks,
+    /// and bursts with the next one, lamps go out, the paint comes off around the place, and the engine suffers if
+    /// it is there. Returns whether it has gone through glass, to whoever sits behind that.
+    pub fn pierce(&mut self, at: Vec3, way: Vec3, harm: f32) -> bool {
+        let far = |it: &Part| at.distance(at.clamp(it.low, it.high));
+        let hit = |it: &Damage, role: Role, close: f32| {
+            let there = (0..it.parts.len()).filter(|&part| it.parts[part].role == role && it.states[part].hold != Hold::Off);
+            let there = there.map(|part| (part, far(&it.parts[part]))).filter(|found| found.1 < close);
+            there.min_by(|a, b| a.1.total_cmp(&b.1)).map(|found| found.0)
+        };
+        if let Some(part) = hit(self, Role::Lamp, 0.05).filter(|it| self.states[*it].broken < 1.0) {
+            self.states[part].broken = 1.0;
+            self.news.push(News::Lamp { part });
+            return false;
+        }
+        if let Some(part) = hit(self, Role::Mirror, 0.05) {
+            self.drop_off(part);
+            return false;
+        }
+        if let Some(part) = hit(self, Role::Pane, 0.11).filter(|_| at.y > 0.55 * self.kind.body.y) {
+            let whole = self.states[part].broken < 1.0;
+            self.states[part].broken = (self.states[part].broken + 0.16 * harm).min(1.0);
+            if whole && self.states[part].broken >= 1.0 {
+                self.news.push(News::Glass { part });
+            }
+            return true;
+        }
+        // The nodes of the grid are further apart than a bullet is wide.
+        let reach = self.dents.step + 0.06;
+        self.each(at - reach, at + reach, |place, node| {
+            let near = 1.0 - ((place - at) / reach).length();
+            if near > 0.0 {
+                *node = (node.xyz() + way * 0.012 * near).extend((node.w + 0.8 * near).min(1.0));
+            }
+        });
+        self.dents.version += 1;
+        let ahead = at.z / self.kind.body.z - self.kind.engine;
+        if ahead.abs() < 0.42 {
+            // Some of them end in the bonnet or in a tyre.
+            let much = harm * (0.5 + self.luck());
+            self.engine = (self.engine - 0.020 * much).max(0.0);
+            self.harm += 0.012 * much;
+            self.hits += 1;
+        }
+        false
+    }
+
+    /// It explodes: all of its glass bursts, its bonnet and its mirrors fly off, and so may a wheel or two
+    /// and whatever else is hinged to it or bolted on.
+    pub fn burst(&mut self) {
+        for part in 0..self.parts.len() {
+            // How likely it is that it does not stay on the car.
+            let chance = match self.parts[part].role {
+                Role::Bonnet => 1.0,
+                Role::Boot | Role::Flap => 0.7,
+                Role::Door | Role::FrontBumper | Role::BackBumper => 0.4,
+                Role::Pane | Role::Lamp => {
+                    if self.states[part].broken < 1.0 {
+                        self.states[part].broken = 1.0;
+                        self.news.push(News::Glass { part });
+                    }
+                    continue;
+                }
+                Role::Mirror => 1.0,
+                // Two of them at most, and never one of a scooter, which would have nothing to lie on.
+                Role::Wheel(_) if self.kind.class == Class::Car && self.lost.iter().filter(|it| **it).count() < 2 => 0.35,
+                _ => continue,
+            };
+            if self.luck() < chance {
+                self.drop_off(part);
+            } else if self.states[part].hold == Hold::Firm && !matches!(self.parts[part].role, Role::Wheel(_)) {
+                self.states[part].hold = Hold::Loose;
+            }
+        }
+        if self.kind.class == Class::Aircraft {
+            self.loses_rotor();
+        }
+        self.engine = 0.0;
     }
 
     /// Lets what is loose swing for a step, in a car that goes this fast ahead and
@@ -544,6 +676,16 @@ impl Damage {
             }
             if off {
                 self.drop_off(part);
+            }
+        }
+    }
+
+    /// Somebody lowers what closes the bed of a pickup at its back, from 0 for shut to 1 for level, unless a crash
+    /// has loosened it.
+    pub fn lower_flap(&mut self, share: f32) {
+        for (part, state) in self.parts.iter().zip(&mut self.states) {
+            if part.role == Role::Flap && state.hold == Hold::Firm {
+                state.swing = FRAC_PI_2 * share;
             }
         }
     }

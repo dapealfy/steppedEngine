@@ -1,4 +1,4 @@
-"""How Ibu Komang writes "Rafael Saja" into her notebook: the strokes that crates/town/src/notebook.rs
+"""How Ibu Komang writes "Just Rafael" into her notebook: the strokes that crates/town/src/notebook.rs
 draws, so that the pen is where the ink appears. Both read her letters from the same file."""
 
 import json
@@ -34,7 +34,7 @@ def high(aside):
     return 0.0014 + 0.0052 * (1 - np.exp(-far / 0.0065)) * np.exp(-far / 0.075) + 0.0006 * (1 - np.exp(-far / 0.03))
 
 
-def tip(written, text="Rafael Saja"):
+def tip(written, text="Just Rafael"):
     """Where the tip of the pen is as `written` goes from 0 to 1, in the frame of the notebook:
     x to the right of whoever reads it, y up from the paper, z towards them."""
     x, y, up = followed(strokes(text), written)

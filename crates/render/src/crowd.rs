@@ -11,15 +11,16 @@ use std::ops::Range;
 use std::path::Path;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3, Vec4, vec3, vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec3, vec4};
 use studio_assets::Format;
 use studio_assets::crowd::{self, Corner, Dye, FINE_SIDE, FINENESS, Feet, LEVELS, Look, Moves, Passers, Piece, SIDE, Walker, Wardrobe};
-use studio_core::Gpu;
+use studio_core::{Gpu, Wind};
 use wgpu::util::DeviceExt;
 
 use crate::actors::Mover;
 use crate::frame::{CASCADES, Cascade, Volume};
 use crate::lamps::{SHADES, Shade};
+use crate::people::{COARSEST_SHADOW, coarser_for};
 use crate::plants::Targets;
 use fingers::Fingers;
 
@@ -28,8 +29,6 @@ use fingers::Fingers;
 const AROUND: (Vec3, Vec3) = (vec3(-0.75, 0.03, -0.80), vec3(0.75, 2.15, 0.80));
 /// The same around somebody who lies there, however they are turned.
 const LYING: (Vec3, Vec3) = (vec3(-1.25, 0.02, -1.25), vec3(1.25, 2.1, 1.25));
-/// Shadows of people are left out where a texel of the shadow map is wider than this.
-const COARSEST_SHADOW: f32 = 0.30;
 
 /// Which people the wardrobe puts together. Their colours are up to the game.
 const SEED: u64 = 11;
@@ -43,6 +42,7 @@ struct WalkerData {
     /// story which fine pictures they have, and where the rows begin that move their face.
     first: [u32; 4],
     shape: Vec4,
+    body: Vec4,
     tuck: Vec4,
     top: Vec4,
     top_was: Vec4,
@@ -58,6 +58,8 @@ struct WalkerData {
     /// How the picture lies on the skin above the eyes, or where the eyeballs and the tip of
     /// the nose are, and whether the nape is seen down to the body.
     lids: [Vec4; 3],
+    /// Which way the air goes that comes at them, and how many metres a second.
+    air: Vec4,
 }
 
 /// Somebody as the wardrobe put them together.
@@ -101,6 +103,11 @@ impl Held {
         let data = WalkerData {
             first: [0, head.layer, head.fine.map_or(0, |it| it.layer), head.fine.map_or(0, |it| it.first)],
             shape: Vec4::new(look.size, look.build, look.lift, attire.thick),
+            // Fixed across frames and LOD changes. Keep the authored cast intact.
+            body: if look.cast.is_none() {
+                let trait_of = |n:usize| ((look.person*37 + look.attire*n)%101) as f32 / 100.0;
+                Vec4::new(trait_of(17)*2.0-1.0, trait_of(31), trait_of(47), trait_of(59))
+            } else {Vec4::ZERO},
             tuck: Vec4::new(line, side, neck.y, neck.z),
             top_was: fabric(0),
             below_was: fabric(1),
@@ -124,18 +131,39 @@ impl Held {
         let linear = |colour: [u8; 3]| Vec3::from(colour.map(studio_assets::linear));
         let dyed = |dye: Dye, was: Vec4| dye.fabric.map_or(was.truncate(), linear).extend(dye.turn);
         let clothes = &it.clothes;
+        // The soles and the laces of trainers are white, but the boots of the police are all black.
+        let of_shoes = match (self.look.feet, self.look.cast.as_deref()) {
+            (Feet::Trainers, Some("officer" | "officer2" | "officer3")) => 1.0,
+            (Feet::Trainers, _) => 0.12,
+            _ => 0.75,
+        };
         WalkerData {
             place: it.now,
             first: [it.first as u32, self.data.first[1], self.data.first[2], self.data.first[3]],
             top: dyed(clothes.top, self.data.top_was),
             below: dyed(clothes.below, self.data.below_was),
-            // The soles of trainers are white.
-            shoes: linear(clothes.shoes).extend(if self.look.feet == Feet::Trainers { 0.12 } else { 0.75 }),
+            shoes: linear(clothes.shoes).extend(of_shoes),
             tint: Vec4::new(clothes.skin, clothes.hair, clothes.grey, self.data.tint.w),
             face: Vec4::new(it.face.shut, it.face.open, it.face.brows, it.face.smile),
             ..self.data
         }
     }
+}
+
+/// The air that comes at somebody: the wind less their own way, or only that in a room. Whoever sits in a car
+/// takes it along.
+fn air_of(it: &Walker, wind: &Wind, passed: f32) -> Vec4 {
+    /// Nobody is faster than this. They were put somewhere else.
+    const FASTEST: f32 = 60.0;
+    if it.rides {
+        return Vec4::ZERO;
+    }
+    let (now, before) = (it.now.w_axis.truncate(), it.before.w_axis.truncate());
+    let goes = if passed > 0.0 { (now - before) / passed } else { Vec3::ZERO };
+    let goes = if goes.length() < FASTEST { goes } else { Vec3::ZERO };
+    let blows = if it.sheltered { Vec2::ZERO } else { wind.velocity(vec2(now.x, now.z)) };
+    let air = vec3(blows.x, 0.0, blows.y) - goes;
+    air.normalize_or_zero().extend(air.length())
 }
 
 /// Some who wear the same thing, drawn together: the range among the instances.
@@ -192,10 +220,12 @@ impl Crowd {
         let (scene, shadows) = (groups("crowd", light), groups("shadows of the crowd", nothing));
         let source = wgsl!(
             "shaders/frame.wgsl",
+            "shaders/marks.wgsl",
             "shaders/atmosphere.wgsl",
             "shaders/clouds.wgsl",
             "shaders/light.wgsl",
             "shaders/noise.wgsl",
+            "shaders/drape.wgsl",
             "shaders/crowd.wgsl",
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -364,7 +394,9 @@ impl Crowd {
 
     /// Brings them to the GPU for a frame, seen from `eye`, and puts together who is
     /// drawn at once. A metre that is one metre away fills `pixels` of the picture.
-    /// `mirrored` is what a mirror can show.
+    /// `mirrored` is what a mirror can show. The wind takes hold of their clothes, and `passed` is how many
+    /// seconds after the last frame this is.
+    #[allow(clippy::too_many_arguments)]
     pub fn follow(
         &mut self,
         gpu: &Gpu,
@@ -373,6 +405,7 @@ impl Crowd {
         [visible, mirrored]: [Option<&Volume>; 2],
         cascades: &[Cascade; CASCADES],
         shades: &[Shade],
+        (wind, passed): (&Wind, f32),
     ) {
         self.batches.iter_mut().for_each(Vec::clear);
         if self.passers.walkers.is_empty() {
@@ -382,7 +415,7 @@ impl Crowd {
         // A box around everybody in the world, and how fine they need to be.
         let mut stand = Vec::with_capacity(self.passers.walkers.len());
         for it in &self.passers.walkers {
-            data.push(self.held[it.look].now(it));
+            data.push(WalkerData { air: air_of(it, wind, passed), ..self.held[it.look].now(it) });
             let (low, high) = if it.lies { LYING } else { AROUND };
             let own = it.now.inverse().transform_point3(eye);
             let away = own.distance(own.clamp(low * 0.35, high * vec3(0.35, 0.85, 0.35))).max(0.1);
@@ -402,9 +435,7 @@ impl Crowd {
                     continue;
                 }
                 volume = Volume::new(cascade.matrix);
-                // Close by the same version as is drawn: a coarser one sits differently
-                // on the skin, and casts a shadow there that the sun should reach.
-                (&volume, usize::from(index > 1) + usize::from(index > 2))
+                (&volume, coarser_for(cascade.texel))
             } else if let Some(seen) = if index == 0 { visible } else { mirrored } {
                 (seen, 0)
             } else {
@@ -588,4 +619,44 @@ fn group(
     let entries: Vec<_> =
         (0..).zip(resources).map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }).collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("crowd"), layout, entries: &entries })
+}
+
+#[cfg(test)]
+mod tests {
+    use studio_assets::crowd::Face;
+
+    use super::*;
+
+    #[test]
+    fn whoever_walks_meets_the_wind_less_their_own_way() {
+        let wind = Wind::at(40.0, 0.0);
+        let place = vec3(1150.0, 3.0, -2240.0);
+        // Two metres a second to the east, 30 times a second.
+        let passed = 1.0 / 30.0;
+        let step = vec3(2.0 * passed, 0.0, 0.0);
+        let somebody = Walker {
+            look: 0,
+            clothes: Default::default(),
+            face: Face::default(),
+            now: Mat4::from_translation(place),
+            before: Mat4::from_translation(place - step),
+            first: 0,
+            lies: false,
+            rides: false,
+            sheltered: false,
+            phone: None,
+        };
+        let air = |it: &Walker| {
+            let air = air_of(it, &wind, passed);
+            air.truncate() * air.w
+        };
+        let blows = wind.velocity(vec2(place.x, place.z));
+        let blows = vec3(blows.x, 0.0, blows.y);
+        let goes = vec3(2.0, 0.0, 0.0);
+        assert!((air(&somebody) - (blows - goes)).length() < 0.02);
+        assert!((air(&Walker { sheltered: true, ..somebody.clone() }) + goes).length() < 0.02, "in a room there is only their own way");
+        assert_eq!(air(&Walker { rides: true, ..somebody.clone() }), Vec3::ZERO, "a car takes its air along");
+        let put = Walker { before: Mat4::from_translation(place - 300.0 * Vec3::X), ..somebody };
+        assert!((air(&put) - blows).length() < 0.02, "whoever is put somewhere has not flown there");
+    }
 }

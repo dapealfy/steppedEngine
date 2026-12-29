@@ -1,0 +1,13 @@
+{
+ "about": "An elephant carved from dark wood with its trunk raised and an ornate cloth on its back, 0.3 m long.",
+ "long": 0.3,
+ "triangles": 2500,
+ "side": 1024,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bb01-d294-7399-80e2-77144b7f230f",
+  "textured": "01a2bb03-8209-7606-a682-a9014de18680",
+  "prompt": "A carved wooden elephant statue standing on four legs with its trunk raised, 30 cm long, dark brown teak with a polished finish and a carved ornamental saddle cloth on its back. A souvenir carving from Bali. A single object."
+ }
+}

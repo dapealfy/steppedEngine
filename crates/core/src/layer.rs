@@ -7,7 +7,7 @@ use std::sync::Arc;
 use glam::{Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::Raster;
+use crate::{Cliffs, Raster, Ravines};
 
 /// Names a part of a scene for as long as its project exists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -135,6 +135,8 @@ pub enum LayerKind {
     Plateau(Plateau),
     Crater(Crater),
     Terraces(Terraces),
+    Ravines(Ravines),
+    Cliffs(Cliffs),
     Smoothing(Smoothing),
     Erosion(Erosion),
     Sculpt(Sculpt),
@@ -631,7 +633,7 @@ const RUGGEDNESS: &str = "How far it departs from a perfect shape";
 
 impl LayerKind {
     /// One of each that needs nothing but settings.
-    pub fn examples() -> [Self; 11] {
+    pub fn examples() -> [Self; 13] {
         [
             Self::Island(Island::default()),
             Self::Noise(Noise::new(NoiseStyle::Hills)),
@@ -642,6 +644,8 @@ impl LayerKind {
             Self::Plateau(Plateau::default()),
             Self::Crater(Crater::default()),
             Self::Terraces(Terraces::default()),
+            Self::Ravines(Ravines::default()),
+            Self::Cliffs(Cliffs::default()),
             Self::Smoothing(Smoothing::default()),
             Self::Erosion(Erosion::default()),
         ]
@@ -660,6 +664,8 @@ impl LayerKind {
             Self::Plateau(_) => "Plateau",
             Self::Crater(_) => "Crater",
             Self::Terraces(_) => "Terraces",
+            Self::Ravines(_) => "Ravines",
+            Self::Cliffs(_) => "Cliffs",
             Self::Smoothing(_) => "Smoothing",
             Self::Erosion(_) => "Erosion",
             Self::Sculpt(_) => "Sculpting",
@@ -671,7 +677,7 @@ impl LayerKind {
     pub fn is_filter(&self) -> bool {
         matches!(
             self,
-            Self::Terraces(_) | Self::Smoothing(_) | Self::Erosion(_)
+            Self::Terraces(_) | Self::Ravines(_) | Self::Cliffs(_) | Self::Smoothing(_) | Self::Erosion(_)
         )
     }
 
@@ -696,12 +702,14 @@ impl LayerKind {
             | Self::Mountain(Mountain { centre, .. })
             | Self::Plateau(Plateau { centre, .. })
             | Self::Crater(Crater { centre, .. })
+            | Self::Ravines(Ravines { centre, .. })
             | Self::Heightmap(Heightmap { centre, .. }) => vec![("Centre", centre)],
             Self::Ridge(Ridge { start, end, .. }) | Self::Canyon(Canyon { start, end, .. }) => {
                 vec![("Start", start), ("End", end)]
             }
             Self::Noise(_)
             | Self::Terraces(_)
+            | Self::Cliffs(_)
             | Self::Smoothing(_)
             | Self::Erosion(_)
             | Self::Sculpt(_) => vec![],
@@ -974,6 +982,8 @@ impl LayerKind {
                     "Keeps the steps from following exact contour lines",
                 ),
             ],
+            Self::Ravines(ravines) => ravines.settings(),
+            Self::Cliffs(cliffs) => cliffs.settings(),
             Self::Sculpt(_) => vec![],
             Self::Heightmap(heightmap) => vec![
                 Setting::new(

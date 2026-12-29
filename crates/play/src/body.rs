@@ -6,14 +6,22 @@
 //! to another die away, and feet that stand stay where they are.
 
 mod act;
+mod armed;
+mod claps;
+mod climb;
+mod surf;
 mod fade;
 mod feet;
+mod greet;
 mod lift;
+mod long_gun;
 mod phone;
 mod ride;
+mod rod;
 mod search;
 mod seat;
 mod shove;
+mod swim;
 
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
@@ -23,18 +31,24 @@ use studio_assets::people::moves::{Kind, Mirror, Moves, RATE};
 use studio_assets::people::{Joint, Posture, Rig};
 
 pub(crate) use act::Acted;
+pub(crate) use armed::{Armed, LETS_GO, THROWS, left_on};
+pub(crate) use climb::Ledge;
+pub(crate) use surf::Aboard;
 #[cfg(test)]
 pub(crate) use act::elbow_inside;
 
 use crate::STEP;
 use crate::crowd::{AT_ONCE, Looks, look_at};
+use crate::limits::Limits;
 use crate::math::{smoothing, turn_between};
 use crate::person::{Person, RUN, WALK};
+pub(crate) use fade::Follow;
 use fade::{Fade, Rest};
 pub(crate) use phone::Holding;
 use feet::{Foot, Stance};
 use search::{AHEAD, Index, Look, Spot};
 pub(crate) use ride::TWISTS;
+pub(crate) use rod::{Angling, Grasp};
 pub(crate) use seat::{Doorway, Riding};
 
 /// Off the ground for longer than this, it counts as a fall.
@@ -64,6 +78,24 @@ const HURRY: (f32, f32) = (0.55, 0.45);
 const STEERS: f32 = 3.2;
 /// Metres a second that this may push him aside each second.
 const ASIDE: f32 = 5.0;
+/// Round a bend in a stride that goes on he turns so many radians a second at most, and no
+/// faster than it takes to be pushed aside by so many metres a second each second: a run
+/// takes a wider bend than a walk. The people of the recordings take their time: 1.6 radians a
+/// second in the middle of a quarter turn at a walk, 3.3 at most.
+const BENDS: (f32, f32) = (3.6, 12.5);
+/// Into a bend that sharp he goes with so much of his pace, legs and all: a quarter turn, or
+/// more. At full pace he would circle around what is close by, and never get there.
+const SLOWS: f32 = 0.45;
+/// How far he leans into a bend at most, at a walk and at a run, in radians. In the recordings it is
+/// 0.03 and 0.13 for a quarter turn.
+const BANKS: (f32, f32) = (0.04, 0.14);
+/// How far he leans ahead for every metre a second that he gets faster in a second, in radians,
+/// and how far he comes up again and bows at most.
+const SURGES: (f32, f32, f32) = (0.012, -0.012, 0.08);
+/// Before he turns off he looks there: his head goes so much of the way, and his shoulders so
+/// much, in radians at most. In the recordings the head is 0.18 ahead of the hips in a quarter turn
+/// and the chest 0.14.
+const LEADS: ((f32, f32), (f32, f32)) = ((0.35, 0.30), (0.2, 0.14));
 /// How much faster and slower than recorded he may go to keep the pace.
 const TEMPO: (f32, f32) = (0.90, 1.12);
 /// Seconds that he looks ahead before he glances to one side, at least and at most.
@@ -73,6 +105,11 @@ const LIFTED: u8 = 7;
 /// Whoever has wanted to go ahead for so many seconds, at a walk and at a run, is in the middle
 /// of a full stride at last, however slowly the first steps went.
 const SETS_OFF: (f32, f32) = (0.9, 1.4);
+/// Whoever sets off counts as somebody who is on his way already, at so many metres a second, or he
+/// would stand there for as long as the people of the recordings do.
+const EAGER: f32 = 0.75;
+/// The first step has at least so many moments to go on in the take that it comes from.
+const FIRST: u16 = 50;
 /// How long before they leave the ground somebody who wants to jump begins with it, in
 /// moments, and how many seconds are right for that at rest and at a run.
 const GATHERS: (usize, usize) = (5, 20);
@@ -87,6 +124,25 @@ pub struct Step {
     pub turn: f32,
     /// The feet leave the ground now.
     pub leaps: bool,
+}
+
+/// How what somebody stands on has moved in a step: where a place of it was and is, and how far it
+/// has turned to the left.
+#[derive(Clone, Copy, Debug)]
+pub struct Carried {
+    pub from: Vec3,
+    pub to: Vec3,
+    pub turned: f32,
+}
+
+impl Carried {
+    pub fn place(&self, it: Vec3) -> Vec3 {
+        self.to + self.way(it - self.from)
+    }
+
+    pub fn way(&self, it: Vec3) -> Vec3 {
+        Quat::from_rotation_y(self.turned) * it
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +160,7 @@ pub struct Body {
     /// Which of the renderer's people it is.
     pub model: usize,
     rig: Arc<Rig>,
+    limits: Limits,
     upper: Option<seat::UpperBody>,
     idle_take: usize,
     mirror: Mirror,
@@ -136,12 +193,20 @@ pub struct Body {
     /// just jumped below him.
     press: Rest,
     rise: f32,
-    /// Bank into a bend, how much of a stride, and how much of a run.
-    lean: f32,
-    stride: f32,
+    /// Bank into a bend, and how much of a run his pace is.
+    lean: Follow,
     run: f32,
-    /// Extra yaw this step while steering a continuous stride.
-    steering: f32,
+    /// How fast he went at the last step, and how much faster he gets in a second, evened out.
+    paced: f32,
+    surge: Follow,
+    /// Extra yaw this step while steering a continuous stride, and how much of his pace is left
+    /// to him in a sharp bend.
+    steering: Follow,
+    eases: Follow,
+    /// How far to the left of where he faces he wants to go, in radians, and how far his
+    /// shoulders have turned there already.
+    bends: f32,
+    twist: Follow,
     luck: u32,
     /// Which feet came down in the last step.
     pub landed: [bool; 2],
@@ -158,6 +223,7 @@ pub struct Body {
     fresh: bool,
     /// He is in a scene. There he looks only where the script says.
     pub(crate) told: bool,
+    pub(crate) boxing: crate::crowd::Boxing,
     /// So far to his left he looks by himself while he stands there, in radians, and seconds until
     /// that changes.
     aside: f32,
@@ -170,6 +236,32 @@ pub struct Body {
     pub(crate) gives: Option<(Vec3, f32)>,
     /// How far he has something heavy in both hands in front of him, from 0 to 1.
     pub(crate) carries: f32,
+    /// The same for both hands behind his back, once he is arrested.
+    pub(crate) cuffed: f32,
+    /// How far his right hand is up to greet somebody, and how far he nods, both from 0 to 1.
+    pub(crate) hails: (f32, f32),
+    /// How he holds his fishing rod, while he has it out.
+    pub(crate) angles: Option<Angling>,
+    pub(crate) grasps: Grasp,
+    /// How far his right arm is around the surfboard that he carries, from 0 to 1.
+    pub(crate) board: f32,
+    /// The weapon in his hands. While he aims, how far to the left of south that is, and whether it is a long
+    /// one: his legs go wherever he wants then, backwards as well, and through their stride so fast.
+    pub(crate) armed: Option<Armed>,
+    pub(crate) aims: Option<(f32, bool)>,
+    /// How that weapon lay in the frame of his right hand after the last two steps, and how far his feet stand apart
+    /// for it.
+    lies: [Option<Joint>; 2],
+    braced: f32,
+    backs: bool,
+    stride: Follow,
+    /// How far the water carries him, from 0 on his feet to 1, how far he is through a stroke, and
+    /// how much of a calm stroke and of a fast one there is in it.
+    afloat: f32,
+    stroke: f32,
+    strokes: (f32, f32),
+    /// How far up his body the water reaches right now, in metres from his soles.
+    pub(crate) wet: f32,
     /// How each bone has moved since it was at rest, as it is drawn.
     pub bones: Vec<[Vec4; 2]>,
     /// Changes from one moment to another so far.
@@ -185,12 +277,22 @@ fn level(it: Vec3) -> Vec2 {
     vec2(it.x, it.z)
 }
 
+/// How fast somebody would go with steps as long as those on a street.
+fn goes_on(person: &Person) -> Vec2 {
+    level(person.velocity) / person.toils()
+}
+
 /// How much brisker somebody goes on who moves like this and wants something else.
 fn hurries(way: Vec2, wish: Vec2) -> f32 {
     let off = way.distance(wish) / way.length().max(wish.length()).max(0.5);
     let share = ((off - 0.15) / 0.45).clamp(0.0, 1.0);
     let runs = ((way.length().max(wish.length()) - WALK) / (RUN - WALK)).clamp(0.0, 1.0);
     1.0 + (HURRY.0 + (HURRY.1 - HURRY.0) * runs) * share * share * (3.0 - 2.0 * share)
+}
+
+/// Whether somebody walks somewhere, or stops doing that, and wants no more than that.
+fn is_calm(person: &Person, wish: Vec2) -> bool {
+    wish.length() < 1.3 * WALK && level(person.velocity).length() < 1.5 * WALK
 }
 
 /// A way over the ground, seen by somebody who is turned so far, or the other way round.
@@ -210,6 +312,7 @@ impl Body {
         let index = Index::new(&rig, &[feet[0].leg(), feet[1].leg()]);
         let mut body = Self {
             model,
+            limits: Limits::of(&rig),
             upper: seat::UpperBody::new(&rig, &rest),
             idle_take: first,
             mirror: Mirror::new(&rig.bones, &rest),
@@ -233,10 +336,14 @@ impl Body {
             wants: 0.0,
             press: Rest::default(),
             rise: 0.0,
-            lean: 0.0,
-            stride: 0.0,
+            lean: Follow::default(),
             run: 0.0,
-            steering: 0.0,
+            paced: 0.0,
+            surge: Follow::default(),
+            steering: Follow::default(),
+            eases: Follow::at(1.0),
+            bends: 0.0,
+            twist: Follow::default(),
             luck: 0x9E37_79B9,
             landed: [false; 2],
             down: [true; 2],
@@ -247,12 +354,28 @@ impl Body {
             looks: Looks::default(),
             fresh: true,
             told: false,
+            boxing: Default::default(),
             aside: 0.0,
             glances: GLANCES.1,
             phone: None,
             holds: phone::bones_that_hold(&rig),
             gives: None,
             carries: 0.0,
+            cuffed: 0.0,
+            hails: (0.0, 0.0),
+            angles: None,
+            grasps: Grasp::default(),
+            board: 0.0,
+            armed: None,
+            aims: None,
+            lies: [None; 2],
+            braced: 0.0,
+            backs: false,
+            stride: Follow::default(),
+            afloat: 0.0,
+            stroke: 0.0,
+            strokes: (0.0, 0.0),
+            wet: 0.0,
             bones: Vec::new(),
             changes: 0,
             rig,
@@ -264,6 +387,11 @@ impl Body {
 
     fn moves(&self) -> &Moves {
         &self.rig.moves
+    }
+
+    /// His bones, and all that he knows how to do.
+    pub(crate) fn rig(&self) -> &Rig {
+        &self.rig
     }
 
     /// A number from 0 to 1.
@@ -304,6 +432,9 @@ impl Body {
             Doing::Going | Doing::Standing | Doing::Gathering if aloft => self.fall(),
             _ => {}
         }
+        if let Some((aims, long)) = self.aims.filter(|_| matches!(self.doing, Doing::Going | Doing::Standing)) {
+            return self.stalk(person, aims, long, wish);
+        }
         match self.doing {
             Doing::Going => self.look_ahead(person, asked, wish),
             Doing::Standing if wish.length() > 0.2 => {
@@ -322,23 +453,34 @@ impl Body {
     /// Goes one step on in the take, and says where that leads.
     fn move_on(&mut self, person: &Person, wish: Vec2, slower: f32) -> Step {
         let yaw = yaw_of(person.facing);
-        let previous_turn = std::mem::take(&mut self.steering);
+        let steered = std::mem::take(&mut self.steering);
         if let Doing::Flying(share) = self.doing {
             return self.fly_on(person, share, wish);
         }
+        let local = turned(wish, -yaw);
+        self.bends = if self.doing == Doing::Going && wish.length() > 0.2 { local.x.atan2(local.y) } else { 0.0 };
+        // A stride that goes on bends towards where he wants to go on this very step, without
+        // speeding up the cycle to catch a turn, and he goes where he faces: round a bend, never
+        // sideways.
+        let steer_stride = self.doing == Doing::Going && self.can_steer(yaw, wish);
+        let eases = if steer_stride { SLOWS + (1.0 - SLOWS) * local.normalize_or_zero().y.max(0.0) } else { 1.0 };
+        self.eases.go(eases, 0.07);
         let take = &self.rig.moves.takes[self.now.take];
         let last = (take.moments.len() - 1) as f32;
         let before = self.now.time;
-        self.went_on = self.tempo * self.hurry * slower;
+        self.went_on = self.tempo * self.hurry * slower * self.eases.now;
         let time = before + self.went_on;
         let (way, turn) = self.motion(self.went_on);
         self.now.time = if take.circle { time.rem_euclid(last) } else { time.min(last) };
-        let mut travel = turned(way, yaw) + level(self.drift.off);
-        // Direct the stride on this very step. Torso yaw follows the new path
-        // over a few frames, without speeding up the cycle to catch a turn.
-        let steer_stride = self.doing == Doing::Going && self.can_steer(yaw, wish);
+        // On steep ground his steps are shorter, and no slower.
+        let wish = wish * person.toils();
+        let mut travel = turned(way, yaw) * person.toils() + level(self.drift.off);
         if steer_stride {
-            travel = wish.normalize() * travel.length().min(wish.length());
+            let pace = travel.length().min(wish.length());
+            let most = BENDS.0.min(BENDS.1 / pace.max(0.1)) * STEP;
+            self.steering = steered;
+            self.steering.go((self.bends * smoothing(STEP, 0.08)).clamp(-most, most), 0.035);
+            travel = turned(vec2(self.steering.now.sin(), self.steering.now.cos()), yaw) * pace;
         }
         if self.doing == Doing::Going && wish.length() < 0.2 {
             // A faster playback rate must not accelerate him after key-up.
@@ -361,16 +503,12 @@ impl Body {
                 way += back;
                 more += round;
             }
-            Doing::Going if steer_stride => {
-                let local = turned(wish, -yaw);
-                let turn = (local.x.atan2(local.y) * smoothing(STEP, 0.065)).clamp(-5.2 * STEP, 5.2 * STEP);
-                self.steering = previous_turn + (turn - previous_turn) * smoothing(STEP, 0.025);
-                more = self.steering / STEP;
-            }
+            Doing::Going if steer_stride => more = self.steering.now / STEP,
             Doing::Going => more += self.steer(yaw, wish),
             _ => {}
         }
-        let hurry = if self.doing == Doing::Going { hurries(self.went.0, wish) } else { 1.0 };
+        // Round a bend his legs go on as they went: he is on his way there already.
+        let hurry = if self.doing == Doing::Going && !steer_stride { hurries(self.went.0, wish) } else { 1.0 };
         self.hurry += (hurry - self.hurry) * smoothing(STEP, 0.08);
         let leaps = self.doing == Doing::Gathering && self.is_off();
         if leaps {
@@ -378,14 +516,15 @@ impl Body {
         }
         // A change of take can have a large yaw correction even on a straight.
         // Bank only for requested turns. The recorded turn already includes its lean.
-        let across = turned(wish, -yaw).x;
+        let across = local.x;
         let steer = more - self.drift.off.y;
         let lean = if steer * across > 0.0 {
-            (0.28 * steer * way.length() / 9.81).clamp(-0.065, 0.065) * (across.abs() / 0.6).min(1.0)
+            let most = BANKS.0 + (BANKS.1 - BANKS.0) * self.run;
+            (0.30 * steer * way.length() / 9.81).clamp(-most, most) * (across.abs() / 0.6).min(1.0)
         } else {
             0.0
         };
-        self.lean += (lean - self.lean) * smoothing(STEP, 0.12);
+        self.lean.go(lean, 0.10);
         Step { way, turn: -(turn + more), leaps }
     }
 
@@ -449,16 +588,16 @@ impl Body {
     }
 
     /// What he should look like if he did what the player wants. Whoever wants to go back
-    /// may turn to either side.
+    /// may turn to either side, but not somebody who goes back to one side.
     fn plans(&self, person: &Person, wish: Vec2, mut look: Look) -> Vec<Look> {
         let yaw = yaw_of(person.facing);
-        let (goal, speed) = (turned(wish, -yaw), turned(level(person.velocity), -yaw));
+        let (goal, speed) = (turned(wish, -yaw), turned(goes_on(person), -yaw));
         let spring = |half: f32, time: f32| {
             let stiff = 2.0 * std::f32::consts::LN_2 / half;
             (stiff, (-stiff * time).exp())
         };
         // Whoever gets there sooner than in the take is ahead of it.
-        let hurry = hurries(level(person.velocity), wish);
+        let hurry = hurries(goes_on(person), wish);
         let times = AHEAD.map(|it| it as f32 / RATE / hurry);
         let off = speed - goal;
         // At its fastest a spring changes by this, over the half of its time.
@@ -471,7 +610,7 @@ impl Body {
         let toward = if wish.length() > 0.2 { goal.x.atan2(goal.y) } else { 0.0 };
         let other = toward - TAU * toward.signum();
         let mut sides = vec![toward];
-        if toward.abs() > 0.7 * PI {
+        if toward.abs() > 0.85 * PI {
             // Whoever turns already goes on to that side.
             let spins = self.went.1;
             if spins.abs() < 0.6 {
@@ -524,7 +663,7 @@ impl Body {
         // first steps of a walk, at a creep.
         let runs = ((pace - WALK) / (RUN - WALK)).clamp(0.0, 1.0);
         let long = self.wants > SETS_OFF.0 + (SETS_OFF.1 - SETS_OFF.0) * runs;
-        let ready = (level(person.velocity).distance(wish) < 0.32 * pace || long)
+        let ready = (goes_on(person).distance(wish) < 0.32 * pace || long)
             && turned(wish, -yaw_of(person.facing)).y > 0.97 * pace;
         if !stops && self.waits <= 0.0
             && (ready || redirect)
@@ -542,9 +681,10 @@ impl Body {
         }
         let mut best = (self.now, f32::MAX);
         let mut here = f32::MAX;
+        let calm = is_calm(person, wish);
         for plan in self.plans(person, wish, look) {
             here = here.min(self.index.off(&plan, &look));
-            let found = self.index.best(&plan, Some(self.now));
+            let found = self.index.best(&plan, Some(self.now), calm, 0);
             if found.1 < best.1 {
                 best = found;
             }
@@ -559,9 +699,11 @@ impl Body {
 
     /// The first step from where he stands.
     fn set_off(&mut self, person: &Person, wish: Vec2) {
-        let look = self.looks_standing();
+        let mut look = self.looks_standing();
+        search::leaning(&mut look, turned(wish, -yaw_of(person.facing)).clamp_length_max(EAGER));
+        let calm = is_calm(person, wish);
         let best = (self.plans(person, wish, look).iter())
-            .map(|plan| self.index.best(plan, None))
+            .map(|plan| self.index.best(plan, None, calm, FIRST))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((spot, _)) = best {
             let went = self.went;
@@ -615,13 +757,6 @@ impl Body {
         }
         if spot.mirrored {
             self.mirror.swap(&mut posture);
-        }
-        // Correct the recording before blending. Otherwise a transition into
-        // a gesture briefly reveals the uncorrected idle pose as it fades out.
-        match self.moves().takes[spot.take].kind {
-            Kind::Stand => self.balance(&mut posture, 0.0, 0.0),
-            Kind::Go => self.balance(&mut posture, self.stride, self.run),
-            Kind::Act | Kind::Leap => {}
         }
         posture
     }
@@ -728,7 +863,7 @@ impl Body {
         let share = (share + STEP * if lands < 1.3 * long * (1.0 - share) + 0.05 { soon } else { free }).min(1.0);
         self.doing = Doing::Flying(share);
         self.now.time = first as f32 + share * air.len() as f32;
-        self.lean *= 1.0 - smoothing(STEP, 0.2);
+        self.lean.go(0.0, 0.15);
         let yaw = yaw_of(person.facing);
         let turn = if wish.length() > 0.2 {
             let (ahead, off) = (turned(Vec2::Y, yaw), wish);
@@ -763,7 +898,7 @@ impl Body {
         self.feet.iter_mut().for_each(Foot::lift);
         self.stance = Stance::default();
         (self.drift, self.press) = (Rest::default(), Rest::default());
-        (self.went, self.rise, self.lean) = ((Vec2::ZERO, 0.0), 0.0, 0.0);
+        (self.went, self.rise, self.lean) = ((Vec2::ZERO, 0.0), 0.0, Follow::default());
         self.hurry = 1.0;
         self.wished = Vec2::ZERO;
         self.lost = Vec2::ZERO;
@@ -772,114 +907,107 @@ impl Body {
         self.up = [0; 2];
         self.landed = [false; 2];
         self.place = person.feet;
+        self.paced = person.pace;
         (self.looks, self.fresh) = (Looks::default(), true);
         self.standing_pose();
     }
 
-    /// The very first frame is also the pose that the car exit blends into.
-    fn standing_pose(&mut self) {
-        self.stride = 0.0;
-        self.run = 0.0;
-        self.steering = 0.0;
-        let placed = self.rig.standing(&self.posture(self.now));
-        self.shown = [placed.clone(), placed];
+    /// The same after climbing up somewhere, also out of the water.
+    pub(crate) fn comes_ashore(&mut self, person: &Person) {
+        self.appear(person);
+        (self.afloat, self.strokes, self.wet) = (0.0, (0.0, 0.0), 0.0);
     }
 
-    /// Keep the shoulders over the hips through the last step and at rest.
-    /// Let go for jumps and gestures where the hands follow the face.
-    fn balance(&self, posture: &mut Posture, stride: f32, run: f32) {
-        let Some(upper) = &self.upper else { return };
-        let [spine, _, _, neck, head] = upper.spine;
-        let [left, right] = upper.arms.map(|it| it[0]);
-        let placed = self.rig.standing(posture);
-        let shoulders = placed[left].place.lerp(placed[right].place, 0.5);
-        let torso = shoulders - posture.hips;
-        let line = placed[head].place - placed[spine].place;
-        let roll = line.x.atan2(line.y);
-        // Pitch from the hips, independent of his gaze. The first spine joint
-        // is higher up, so it takes a larger turn there to move the shoulders.
-        let forward = 0.065 + stride * (0.055 + run * 0.12);
-        let error = forward - torso.z.atan2(torso.y);
-        let lever = torso.y / (shoulders.y - placed[spine].place.y).max(0.1);
-        let gain = if error > 0.0 { 0.88 } else { 0.52 };
-        let pitch = (gain * error * lever).clamp(-0.20, 0.48);
-        let straighten = Quat::from_rotation_z(0.63 * roll.clamp(-0.18, 0.18) * stride) * Quat::from_rotation_x(pitch);
-        let adjust = |posture: &mut Posture, bone: usize, delta: Quat| {
-            let parent = placed[self.rig.bones[bone].parent.unwrap()].turn;
-            posture.turns[bone] = parent.inverse() * delta * parent * posture.turns[bone];
-        };
-        adjust(posture, spine, straighten);
-        // Preserve where he looks from side to side. Take out most of the
-        // chin lift without folding the neck when the chest comes forward.
-        let gaze = placed[head].turn * self.back[head].turn * Vec3::Z;
-        let across = Vec3::Y.cross(gaze).normalize_or(Vec3::X);
-        let nod = 0.78 * (gaze.y.clamp(-1.0, 1.0).asin() + 0.07);
-        let level = straighten.inverse() * Quat::from_axis_angle(across, nod);
-        let half = Quat::IDENTITY.slerp(level, 0.5);
-        adjust(posture, neck, half);
-        adjust(posture, head, half);
-        // Share the timing of the two arms. One side of the recorded run
-        // folds much tighter than the other and sweeps across the chest.
-        let elbows = upper.arms.map(|[arm, elbow, _]| placed[elbow].place - placed[arm].place);
-        let [a, b] = elbows.map(|v| v.z.atan2(-v.y));
-        let [l, r] = self.feet.each_ref().map(|foot| placed[foot.leg()[2]].place.z);
-        let swing = 0.5 * (a - b) + (0.27 - 0.08 * run) * (r - l);
-        for (i, [arm, elbow, hand]) in upper.arms.into_iter().enumerate() {
-            let side = if i == 0 { 1.0 } else { -1.0 };
-            let drive = (side * swing).clamp(-0.39 - 0.35 * run, 0.39 + 0.35 * run);
-            let lift = drive - 0.28 - 0.26 * run;
-            let bend = 0.49 + 1.06 * run + 0.33 * drive;
-            // Tuck the elbows beside the body and bring the hands slightly
-            // inward as they rise. Retain the recorded twist and wrist motion.
-            let forward = (0.5 + drive / (0.68 + 0.58 * run)).clamp(0.0, 1.0);
-            let relaxed = straighten * Quat::from_rotation_x(-0.8 * pitch);
-            let guide = |bone: Vec3, angle: f32, outward: f32| {
-                let target = vec3(side * outward, -angle.cos(), angle.sin()).normalize();
-                let arc = Quat::from_rotation_arc(relaxed * bone.normalize(), target);
-                Quat::IDENTITY.slerp(arc, 0.90 * stride) * relaxed
-            };
-            let first = guide(elbows[i], lift, 0.19 + 0.10 * forward);
-            let forearm = placed[hand].place - placed[elbow].place;
-            let second = guide(forearm, lift + bend, 0.09 - forward * (0.11 + 0.36 * run));
-            adjust(posture, arm, straighten.inverse() * first);
-            adjust(posture, elbow, first.inverse() * second);
-            if let Some(knuckle) = upper.knuckles[i] {
-                // Soften the bend at the wrist without changing the palm's twist.
-                let palm = placed[knuckle].place - placed[hand].place;
-                let align = Quat::from_rotation_arc(palm.normalize(), forearm.normalize());
-                adjust(posture, hand, Quat::IDENTITY.slerp(align, 0.68 * stride));
-            }
-        }
+    /// The same after he has got off a surfboard or fallen off it, into water that carries him or into shallow one.
+    pub(crate) fn comes_off(&mut self, person: &Person) {
+        self.appear(person);
+        (self.afloat, self.strokes) = (f32::from(person.swims), (0.0, 0.0));
+        self.wet = if person.swims { crate::person::FLOATS } else { 0.0 };
+    }
+
+    /// What he stands on has taken him along: whatever he knows of the world has moved with it.
+    pub(crate) fn goes_with(&mut self, by: &Carried) {
+        self.place = by.place(self.place);
+        self.went.0 = level(by.way(vec3(self.went.0.x, 0.0, self.went.0.y)));
+        let turned = |it: Vec3| by.way(it.with_y(0.0)).with_y(it.y);
+        (self.drift.off, self.drift.speed) = (turned(self.drift.off), turned(self.drift.speed));
+        self.feet.iter_mut().for_each(|it| it.goes_with(by));
+    }
+
+    /// The very first frame is also the pose that the car exit blends into.
+    fn standing_pose(&mut self) {
+        self.run = 0.0;
+        (self.steering, self.eases) = (Follow::default(), Follow::at(1.0));
+        (self.bends, self.twist, self.surge) = (0.0, Follow::default(), Follow::default());
+        let mut placed = self.rig.standing(&self.posture(self.now));
+        self.limits.hold_placed(&self.rig, &mut placed);
+        self.shown = [placed.clone(), placed];
     }
 
     /// Takes on the posture of this moment, after the capsule has moved. `ground` finds
     /// the height of what lies below a place, if that is close.
     pub fn settle(&mut self, person: &Person, ground: impl Fn(Vec3) -> Option<f32>) {
         let flies = matches!(self.doing, Doing::Flying(_));
-        let weight = (person.pace / WALK).min(1.0);
-        self.stride += (weight - self.stride) * smoothing(STEP, 0.11);
         self.run = ((person.pace - WALK) / (RUN - WALK)).clamp(0.0, 1.0);
+        // Whoever gets faster leans into it, and comes up again as he brakes.
+        let gains = if flies { 0.0 } else { ((person.pace - self.paced) / STEP).clamp(-12.0, 12.0) };
+        self.paced = person.pace;
+        self.surge.go(gains, 0.13);
+        let bows = (SURGES.0 * self.surge.now).clamp(SURGES.1, SURGES.2);
         let mut posture = self.posture(self.now);
         self.fade.onto(&mut posture);
-        // Up a kerb the feet step at once, and the rest of him follows.
+        // Up a kerb the feet step at once, and the rest of him follows. On a slope all of him goes up or
+        // down with the ground, or he would run downhill high above it, and uphill with his hips too low.
         if person.grounded && !flies {
-            self.rise += self.place.y - person.feet.y;
+            self.rise += self.place.y - person.feet.y + person.rises;
         }
         self.rise = self.rise.clamp(-0.4, 0.4) * (1.0 - smoothing(STEP, 0.07));
         self.place = person.feet;
         posture.hips.y += self.rise + self.press.off.y.clamp(-0.3, 0.1);
-        let lean = Quat::from_rotation_z(-self.lean);
+        let lean = Quat::from_rotation_z(-self.lean.now) * Quat::from_rotation_x(bows);
         posture.hips = lean * posture.hips;
         posture.turns[0] = lean * posture.turns[0];
+        if !flies {
+            posture.turns[0] = self.limits.upright(posture.turns[0]);
+        }
+        posture.hips.y -= self.braces();
         self.keep_still(&mut posture);
+        self.boxing_pose(&mut posture);
         let mut placed = self.rig.standing(&posture);
+        // Before he turns off his shoulders begin to turn there, and his head goes ahead of them.
+        let bends = if self.told || self.bends.abs() > 2.0 { 0.0 } else { self.bends };
+        let ((looks, most), (turns, far)) = LEADS;
+        self.twist.go((turns * bends).clamp(-far, far), 0.12);
+        if self.twist.now.abs() > 1e-3 && let Some([_, low, chest, ..]) = self.upper.as_ref().map(|it| it.spine) {
+            for bone in [low, chest] {
+                let parent = placed[self.rig.bones[bone].parent.unwrap()].turn;
+                posture.turns[bone] = parent.inverse() * Quat::from_rotation_y(0.5 * self.twist.now) * parent * posture.turns[bone];
+            }
+            placed = self.rig.standing(&posture);
+        }
+        let armed = self.armed.filter(|it| it.is_up());
+        if let Some(it) = &armed {
+            self.squares_up(&mut posture, &placed, it);
+            placed = self.rig.standing(&posture);
+        }
+        let lead = (bends.abs() > 0.12).then(|| (looks * bends).clamp(-most, most)).map(|it| vec3(10.0 * it.sin(), 1.5, 10.0 * it.cos()));
         let glance = self.glance();
-        if (self.watches.is_some() || glance.is_some() || self.looks.are_aside())
+        let target = armed.map(|it| it.looks());
+        if (target.is_some() || self.watches.is_some() || glance.is_some() || lead.is_some() || self.looks.are_aside())
             && let Some([_, _, chest, neck, head]) = self.upper.as_ref().map(|it| it.spine)
         {
-            let own = self.watches.map(|it| self.frame(person.feet, person.facing).inverse().transform_point3(it)).or(glance);
-            // Whoever looks around for no reason takes their time.
-            let hurries = if self.watches.is_some() || self.told { 1.0 } else { 0.7 };
+            let watched = self.watches.map(|it| self.frame(person.feet, person.facing).inverse().transform_point3(it));
+            let own = target.or(watched).or(lead).or(glance);
+            // Whoever looks around for no reason takes their time, and whoever turns off or aims none.
+            let hurries = if target.is_some() {
+                2.5
+            } else if self.watches.is_some() || self.told {
+                1.0
+            } else if lead.is_some() {
+                1.6
+            } else {
+                0.7
+            };
             let within = if self.fresh { AT_ONCE } else { hurries * STEP };
             look_at(&mut posture.turns, &placed, [chest, neck, head], own, &mut self.looks, within);
             placed = self.rig.standing(&posture);
@@ -893,8 +1021,25 @@ impl Body {
             self.reach_out(&mut posture, &placed, gives);
             placed = self.rig.standing(&posture);
         }
-        if self.carries > 0.0 {
+        if self.carries.max(self.cuffed) > 0.0 {
             self.carry(&mut posture, &placed);
+            placed = self.rig.standing(&posture);
+        }
+        if self.hails != (0.0, 0.0) {
+            self.hail(&mut posture, &placed);
+            placed = self.rig.standing(&posture);
+        }
+        if self.grasps != Grasp::default() {
+            self.grasp(&mut posture, &placed);
+            placed = self.rig.standing(&posture);
+        }
+        if self.board > 0.0 {
+            self.hugs(&mut posture, &placed, crate::door::ease(0.0, 1.0, self.board));
+            placed = self.rig.standing(&posture);
+        }
+        let weapon = self.armed.and_then(|it| self.wields(&mut posture, &mut placed, &it));
+        if let Some(angles) = self.angles {
+            self.angle(&mut posture, &placed, &angles);
             placed = self.rig.standing(&posture);
         }
         let moment = {
@@ -908,14 +1053,19 @@ impl Body {
         self.down = down;
         let level = Quat::from_rotation_y(yaw_of(person.facing));
         let swivels = self.index.swivels(self.moves(), self.now).map(|it| it * self.went_on);
+        self.stands_apart(&mut placed);
         feet::stand(
             (&mut self.feet, &mut self.stance),
             &mut placed,
             (person.feet, level),
-            (down, swivels, self.steering),
+            (down, swivels, self.steering.now),
             ground,
             flies,
+            (&self.limits, person.toils()),
         );
+        self.float(person, &mut placed);
+        self.limits.hold_placed(&self.rig, &mut placed);
+        self.lies = [self.lies[1], self.armed.and_then(|it| self.lies_in_hand(&placed, &it, weapon))];
         let [before, now] = &mut self.shown;
         std::mem::swap(before, now);
         *now = placed;
@@ -956,7 +1106,7 @@ mod tests {
 
     /// Somebody of the library on level ground, once that has been prepared, facing
     /// north. A kerb of 15 cm lies from 3 m to 6 m north of them.
-    fn somebody() -> Option<Play> {
+    pub(super) fn somebody() -> Option<Play> {
         let people = studio_assets::people::open(&studio_assets::library_folder().join("people.pack")).ok()?;
         let land = Land {
             heights: Arc::new(HeightField::level(1024.0, 513)),
@@ -980,6 +1130,39 @@ mod tests {
         }
         assert!(there(&play) && play.embody(0, people.into_iter().next()?.rig));
         Some(play)
+    }
+
+    #[test]
+    fn he_turns_to_somebody_taunts_them_and_is_shoved() {
+        let Some(mut play) = somebody() else { return };
+        let path = studio_assets::library_folder().join(studio_assets::crowd::FILE);
+        let Ok(wardrobe) = studio_assets::crowd::wardrobe(&path) else { return };
+        play.populate(wardrobe.looks(11));
+        let before = play.person.feet;
+        assert!(play.poses("guard", vec2(before.x, before.z - 0.92), PI));
+        play.pocket.arsenal.takes(crate::arms::Arm::Banteng);
+        (play.masked, play.dyed, play.long_gun) = (true, true, true);
+        for step in 0..900 {
+            // Each time he says it first, and they have heard enough after the third time at the latest.
+            let taunt = step % 200 == 4;
+            let social = crate::crowd::Social { focus: true, taunt, ..Default::default() };
+            play.update(STEP, &Controls { social, ..Default::default() });
+            if taunt && step < 200 {
+                assert_eq!(play.street_talk().map(|it| it.0), Some("Rafael"));
+            }
+            if step == 8 {
+                assert!(play.prompts().is_some(), "he has turned to nobody: he looks {:?} from {:?}, and there are {:?}", play.view().heading, play.person.feet, play.tell_of_streets());
+            }
+            // Whatever he wears and whatever hits him, all of him stays where numbers are.
+            let frame = play.shown();
+            assert!(frame.people[0].dyed);
+            assert!(frame.people[0].bones.iter().flatten().all(|it| it.is_finite()));
+            assert!(frame.mesh.corners.iter().all(|it| it.position.iter().all(|it| it.is_finite())));
+            if play.person.feet.z - before.z > 0.2 {
+                break;
+            }
+        }
+        assert!(play.person.feet.z - before.z > 0.2, "he still stands at {:?}", play.person.feet);
     }
 
     /// Presses keys, and calls something after every step.
@@ -1012,6 +1195,29 @@ mod tests {
             });
             assert!(there.is_some_and(|it| it < within), "{script}: {there:?}");
             assert!(turn_between(play.person.facing, 0.5 * PI).abs() < 0.3, "he looks to where he goes");
+        }
+    }
+
+    #[test]
+    fn he_sets_off_straight_ahead_however_he_stands() {
+        for (script, pace) in [("W 1.2", WALK), ("Wr 1.2", RUN)] {
+            for (take, time) in (0..2).flat_map(|take| [40.0, 200.0, 420.0].map(|time| (take, time))) {
+                let Some(mut play) = somebody() else { return };
+                play.put_down(vec2(0.0, 4.0), 0.0);
+                let it = play.body.as_mut().unwrap();
+                let idle = it.takes(Kind::Stand).nth(take).unwrap();
+                it.now = Spot { take: idle, time, mirrored: false };
+                it.standing_pose();
+                let (first, mut soon) = (play.person.feet.x, None);
+                press(&mut play, script, |time, play| {
+                    if -play.person.velocity.z > 0.75 * pace {
+                        soon.get_or_insert(time);
+                    }
+                });
+                let aside = play.person.feet.x - first;
+                assert!(aside.abs() < 0.2, "{script} from idle {take} at {time}: {aside} m aside");
+                assert!(soon.is_some_and(|it| it < 0.75), "{script} from idle {take} at {time}: {soon:?}");
+            }
         }
     }
 
@@ -1126,7 +1332,7 @@ mod tests {
                 it.standing_pose();
                 let pitch = torso_pitch(it);
                 let gaze = it.shown[1][head].turn * it.back[head].turn * Vec3::Z;
-                assert!((0.0..8.0).contains(&pitch), "idle {take} at {frame}: {pitch} degrees");
+                assert!((3.0..12.0).contains(&pitch), "idle {take} at {frame}: {pitch} degrees");
                 assert!(gaze.y < 0.08, "chin lifted in idle {take} at {frame}");
             }
             it.fade.clear();
@@ -1184,7 +1390,8 @@ mod tests {
                 assert!((play.person.velocity.z + speed).abs() < 0.12);
                 let placed = &it.shown[1];
                 assert!(placed[head].place.x.abs() < 0.05, "{script} at {time}");
-                let forward = if speed == RUN { 8.0..17.0 } else { 2.0..9.0 };
+                // A little bent forward at a walk, never with his chest out, and into it at a run.
+                let forward = if speed == RUN { 12.0..27.0 } else { 5.0..16.0 };
                 assert!(forward.contains(&torso_pitch(it)), "{script} at {time}");
                 for (i, hand) in ["LeftHand", "RightHand"].into_iter().enumerate() {
                     let wrist = placed[it.rig.bone(hand).unwrap()].place;

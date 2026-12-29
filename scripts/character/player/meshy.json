@@ -1,0 +1,38 @@
+{
+  "about": "What Rafael's second set of clothes was made of with Meshy, in the account of the user on 2026-12-26. The files belong into assets/downloads/meshy under the names given here; `PLAYER_CLOTHES=meshy make.py WORK --from garment-shorts` puts them on him (see make.py). All three came from text, with the geometry of Meshy 7.5 and a 4K texture of Meshy 7. His body came the same evening: see the last three entries, and `PLAYER_BODY=meshy` in make.py. Before that a body in a T-pose was made from three pictures of the body that he has (task 01a2b141-8bcc-701e-a6d7-940a5a5f2631): it has 30,000 triangles and a blurred face, and is not used.",
+  "player-shirt.glb": {
+    "what": "the sleeveless ribbed vest",
+    "preview": "01a2b141-9ab8-70cb-b7b4-d3e3d916b55d",
+    "model": "01a2b143-69fd-7257-9446-8d8afc336258",
+    "from": "A single men's sleeveless vest, a tank top of heavy ribbed cotton knit in washed terracotta rust colour, vertical ribs clearly visible, scoop neck, wide shoulder straps, narrow binding of the same cloth around the neck and the armholes with visible stitching, straight hem at hip length with a double-stitched seam, slightly loose athletic fit in the shape of a muscular male torso, soft natural folds at the waist and below the arms, a little sun-faded and worn, ghost mannequin product shot, hollow inside, nobody wearing it, upright, symmetrical, realistic, plain without any print, logo or brand"
+  },
+  "player-shorts.glb": {
+    "what": "the shorts",
+    "preview": "01a2b141-b315-707e-a520-eb8d2da3c376",
+    "model": "01a2b143-7827-76f9-9497-c37ad182c0ee",
+    "from": "A single pair of men's knee-length shorts of woven cotton in deep indigo blue with an all-over cream pattern of small hand-drawn waves and dots in the manner of batik, elastic waistband with a cream drawstring, straight legs ending just above the knee, side seams, side pockets, one stitched back pocket, double-stitched hems, slightly loose fit in the shape of an athletic man standing with his legs a little apart, soft natural folds at the crotch and above the hems, ghost mannequin product shot, hollow inside, nobody wearing them, upright, symmetrical, realistic, without any logo or brand"
+  },
+  "player-shoe.glb": {
+    "what": "the left shoe; the right one is its mirror image",
+    "preview": "01a2b141-bd7f-7547-b723-a7ebb07cee6b",
+    "model": "01a2b143-83d1-763e-9de1-2c7527f36aae",
+    "from": "One single low-top canvas sneaker for the left foot, off-white cotton canvas with a visible weave, cream laces tied in a bow, natural gum rubber sole with a rubber toe cap, metal eyelets, stitched panels, padded collar, tongue, a little worn and dusty, open and hollow where the foot goes in, standing flat on its sole, realistic, plain without any brand, logo or lettering"
+  },
+  "rafael-body-4k.glb": {
+    "what": "his body in a T-pose with the colours that the user chose: the user's own model \"T-Pose Character Darker Skin\", made on Meshy's website from a second picture of Rafael with darker skin and without a necklace; 580,560 triangles, 4K colour",
+    "model": "9eb897e5-7b78-46a8-84d8-6a9ecbe62586",
+    "from": "a picture: Meshy 7.5, standard geometry, T-pose"
+  },
+  "rafael-body-8k.glb": {
+    "what": "the same mesh with a sharper picture of his skin (8K colour, 4K normals and roughness), which is lighter and more orange than the user chose: only its fine detail is used",
+    "model": "01a2b26e-a8b4-726d-b67f-88fbe5797376",
+    "from": "the model above uploaded again and painted anew after the same picture: Meshy 7, 8K, PBR"
+  },
+  "rafael-body-rigged.glb": {
+    "what": "a lighter copy of the body (280,000 triangles) with Meshy's joints, which have the names of the player's skeleton, and its weights; it tells where elbows, wrists and knuckles are, and brings him out of the T-pose",
+    "remesh": "01a2b26e-1251-7475-b663-4216116aca91",
+    "check": "01a2b26e-d0fb-7615-90e2-a27a4d1ece56",
+    "model": "01a2b26f-11c6-7251-bb5e-da672259d97c",
+    "from": "the body above, with fewer triangles and then with the skeleton `mixamo` and fingers"
+  }
+}

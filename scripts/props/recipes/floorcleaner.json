@@ -1,0 +1,11 @@
+{
+ "about": "Bottles of soap for floors.",
+ "made": "by hand",
+ "script": "mart",
+ "side": 512,
+ "boxes": 0,
+ "beside": 0.004,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [3, 3, 1], "apart": [0.0965, 0.064, 0.27], "loose": 0.002, "turn": 2.5, "seed": 125}
+}

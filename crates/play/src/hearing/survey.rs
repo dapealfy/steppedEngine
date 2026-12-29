@@ -215,7 +215,7 @@ impl Nature {
             rice: None,
             streams: streams(land),
             stages: (lots.iter())
-                .filter(|it| matches!(it.kind, BuildingKind::Temple | BuildingKind::Hall))
+                .filter(|it| matches!(it.kind, BuildingKind::Temple | BuildingKind::CliffTemple | BuildingKind::Hall))
                 .map(|it| (it.front + it.into * 0.5 * it.depth, (it.seed % 1657) as f32))
                 .collect(),
             homes: (lots.iter())

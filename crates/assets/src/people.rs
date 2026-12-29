@@ -7,7 +7,9 @@
 //! at 0. Lengths are in metres.
 
 mod build;
+mod even;
 pub mod moves;
+pub mod wardrobe;
 
 use std::ops::Range;
 use std::path::Path;
@@ -21,7 +23,7 @@ use crate::Pack;
 use crate::crowd::Face;
 
 pub(crate) use build::only_bones;
-pub use build::{prepare, rig};
+pub use build::{prepare, prepare_wardrobe, rig};
 pub use moves::Moves;
 
 pub const FILE: &str = "people.pack";
@@ -87,7 +89,8 @@ pub struct Corner {
     /// The bones that move it, and how much each of them does.
     pub bones: [u8; 4],
     pub weights: [u8; 4],
-    /// What it is made of, the side of a hair, and a number of the hair's own.
+    /// What it is made of. Then for a hair its side and a number of its own, for the skin how wet and how
+    /// thin it is, and for cloth which way is out and, never 0 there, how loosely it hangs: see drape.rs.
     pub look: [u8; 4],
 }
 
@@ -237,6 +240,16 @@ impl Rig {
     }
 }
 
+/// What moves somebody's clothes and hair, in the world.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Drape {
+    /// The air that comes at them, in metres a second: the wind less their own way.
+    pub air: Vec3,
+    /// How far the hem of what they wear above the waist lags behind the body, and then that of the left
+    /// and of the right leg of their trousers, in metres.
+    pub lags: [Vec3; 3],
+}
+
 /// Somebody as they are drawn in a frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PersonPose {
@@ -256,8 +269,13 @@ pub struct PersonPose {
     pub worn: Vec3,
     /// They wear a helmet, which presses their hair flat.
     pub hat: bool,
+    pub dyed: bool,
     /// The camera looks out of their eyes: only shadows and mirrors show them.
     pub unseen: bool,
+    pub cloth: Drape,
+    /// What they wear instead of what the model has on: garments of the [`wardrobe`], by their places in its list,
+    /// in the order in which they go over each other.
+    pub clothes: Vec<usize>,
 }
 
 /// Somebody from the library.
@@ -317,18 +335,15 @@ pub fn open(path: &Path) -> Result<Vec<Person>, String> {
             Arc::new(Rig { bones: it.bones, moves })
         };
         let bones = rig.bones.len();
-        let sound = indices.iter().all(|&index| (index as usize) < corners.len())
-            && it.levels.iter().all(|range| range.start <= range.end && range.end as usize <= indices.len())
-            && it.levels.len() == LEVELS
-            && faces.len() <= corners.len()
-            && corners.iter().all(|corner| corner.bones.iter().all(|&bone| usize::from(bone) < bones))
+        let model = Model { corners, faces, indices, levels: it.levels };
+        let sound = model.is_sound(bones)
             && rig.bones.iter().enumerate().all(|(index, bone)| bone.parent.is_none_or(|parent| parent < index))
             && rig.moves.is_sound(bones);
         if !sound {
             return Err(format!("{} is damaged in the library", it.name));
         }
         people.push(Person {
-            model: Model { corners, faces, indices, levels: it.levels },
+            model,
             rig,
             skin: pack.read(it.skin)?,
             name: it.name,

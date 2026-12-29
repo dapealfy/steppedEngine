@@ -58,6 +58,8 @@ const POSTER: (&str, &[u8]) = ("poster", include_bytes!("../../fonts/Anton-Regul
 /// The sign for money on Nirwana, which no font has: scripts/fonts/ruso.py makes it.
 const SIGN: (&str, &[u8]) = ("sign", include_bytes!("../../fonts/ruso-regular.ttf"));
 const BOLD_SIGN: (&str, &[u8]) = ("bold sign", include_bytes!("../../fonts/ruso-bold.ttf"));
+/// The signs on the buttons of a controller: scripts/fonts/pad.py makes them.
+const BUTTONS: (&str, &[u8]) = ("buttons", include_bytes!("../../fonts/pad.ttf"));
 
 /// For whatever has to stand out of a text, and for titles.
 pub fn bold(size: f32) -> FontId {
@@ -77,10 +79,10 @@ fn fonts() -> FontDefinitions {
         (BOLD, BOLD_SIGN, FontFamily::Name(BOLD.0.into())),
         (POSTER, BOLD_SIGN, FontFamily::Name(POSTER.0.into())),
     ] {
-        for (name, file) in [(name, file), sign] {
+        for (name, file) in [(name, file), sign, BUTTONS] {
             fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(file)));
         }
-        fonts.families.insert(family, [name, sign.0].map(String::from).into_iter().chain(others.clone()).collect());
+        fonts.families.insert(family, [name, sign.0, BUTTONS.0].map(String::from).into_iter().chain(others.clone()).collect());
     }
     fonts
 }
@@ -370,7 +372,7 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
         divider(ui);
         if ui
             .button("▶ Play")
-            .on_hover_text(format!("Walk and drive where the camera looks. Esc comes back.\n\n{KEYS}\nT: a car or a boat   B: other weather   − +: volume   N: mute"))
+            .on_hover_text(format!("Walk and drive where the camera looks. Esc comes back.\n\n{KEYS}\n{}", codes()))
             .clicked()
         {
             actions.push(Action::Play);
@@ -381,8 +383,26 @@ fn tools(ui: &mut Ui, bench: &mut Workbench<'_>) {
 
 /// Nothing on the screen tells these while somebody plays.
 const KEYS: &str = "W A S D: walk or drive   Shift: run   Space: jump, or the handbrake\n\
-    F: get in or on, get out, rent, sleep in a bed\n\
-    ↑: phone, arrows and Enter in it, hold ↓ to put it away   ↓: money   M: map";
+    Space at a wall, a car or a boat: climb it, also out of the water\n\
+    F: get in or on, get out, jump out at speed, leave or take the helm, rent, sleep in a bed\n\
+    E: fish at the sea, a river or a lake, sell the fish at a counter, and try things on in a clothes shop\n\
+    Left mouse: punch   Hold right mouse near someone: R greet or defuse, F antagonize, E take lead, buy or sell,\n\
+    Q guard, Space dodge\n\
+    Tab: hold it for what you have with you, point with the mouse, E and Q for the next and the last thing there;\n\
+    tap it to put away what is in your hand, or to take it again\n\
+    With a weapon from there: hold right mouse to aim, left mouse shoots or throws, R reloads\n\
+    V mask   C change clothes   H hair colour   G carry or put away shotgun\n\
+    Hold H while driving a car or bike: horn
+\
+    R in a vehicle: the next radio station, or hold it and choose one with Q and E or the mouse\n\
+    ↑: phone, arrows and Enter in it, hold ↓ to put it away   ↓: money   M: map\n\
+    A controller works as well, one for the Xbox or for the PlayStation: hold its View or Create button in the game\n\
+    to see what all the others do";
+
+/// The same for cheat codes.
+fn codes() -> String {
+    format!("Ctrl Shift C: type a cheat code, then Enter\n{}", crate::play::cheat::codes())
+}
 
 /// Where to begin with the story: where one left it, at the beginning, or at any part.
 fn story_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -406,7 +426,7 @@ fn story_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
             });
         }
     });
-    menu.response.on_hover_text(format!("Rafael's story. Esc comes back.\n\n{KEYS}"));
+    menu.response.on_hover_text(format!("Rafael's story. Esc comes back.\n\n{KEYS}\n{}", codes()));
 }
 
 fn file_menu(ui: &mut Ui, actions: &mut Vec<Action>) {

@@ -11,8 +11,8 @@ use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
 
-/// Keeps macOS from slowing the app down while its window is hidden, for as long
-/// as it is held.
+/// Keeps macOS from slowing the app down while its window is hidden, or from turning
+/// off the screen, for as long as it is held.
 pub struct Awake {
     _activity: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
@@ -20,6 +20,16 @@ pub struct Awake {
 pub fn stay_awake() -> Awake {
     let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep;
     let reason = ns_string!("An AI may be working in the app");
+    Awake {
+        _activity: NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, reason),
+    }
+}
+
+/// For whoever plays with a controller: macOS does not count that as using the computer,
+/// and would turn off the screen.
+pub fn stay_lit() -> Awake {
+    let options = NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled;
+    let reason = ns_string!("Somebody plays with a controller");
     Awake {
         _activity: NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, reason),
     }

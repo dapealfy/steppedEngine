@@ -15,6 +15,10 @@ pub(super) type Colours = [Color32; ALL.len()];
 /// Texels along each side at most: four metres each on the largest island.
 const SIDE: usize = 2048;
 
+/// Walls, gullies and the banks of roads would be a tangle of lines on a map. So light falls on the
+/// means of the heights this many metres around, and rock lies where it is steep over the second.
+const FORMS: [f32; 2] = [8.0, 20.0];
+
 /// One square of the grid that the shore runs through.
 pub(super) struct Shore {
     /// Its middle and half its side, in metres.
@@ -50,11 +54,13 @@ pub(super) fn picture(land: &Land, scene: &Scene, rice: Option<&Rice>) -> Pictur
         let row = &field.heights()[sample(z) * (last + 1)..][..last + 1];
         (0..side).map(|x| row[sample(x)]).collect()
     });
+    let [lit, steep] = FORMS.map(|reach| calmed(&heights, side, (reach / cell).round() as usize));
     // Beyond the edges of the world the ground goes on as at them.
-    let height = |x: isize, z: isize| {
+    let read = |from: &[f32], x: isize, z: isize| {
         let inside = |it: isize| it.clamp(0, side as isize - 1) as usize;
-        heights[inside(z) * side + inside(x)]
+        from[inside(z) * side + inside(x)]
     };
+    let height = |x: isize, z: isize| read(&heights, x, z);
 
     // How deep every texel lies under water; above it, less than nothing.
     let index = |p: Vec2| {
@@ -109,12 +115,12 @@ pub(super) fn picture(land: &Land, scene: &Scene, rice: Option<&Rice>) -> Pictur
         let i = z as usize * side + x as usize;
         let h = height(x, z);
         let p = place(x as f32 + 0.5, z as f32 + 0.5);
-        let across = vec2(height(x + 1, z) - height(x - 1, z), height(x, z + 1) - height(x, z - 1));
+        let across = vec2(read(&steep, x + 1, z) - read(&steep, x - 1, z), read(&steep, x, z + 1) - read(&steep, x, z - 1));
         let slope = across.length() / (2.0 * cell);
         let high = if sea.is_finite() { h - sea } else { h };
         // Banks at the water are not woods.
         let wooded = (smooth(0.16, 0.34, slope) * smooth(3.0, 9.0, high)).max(smooth(36.0, 68.0, high));
-        let (rice, rocky) = (paddy(p), smooth(0.9, 1.3, slope));
+        let (rice, rocky) = (paddy(p), smooth(0.7, 1.05, slope));
         // Low ground with the sea close by is beach.
         let mut sandy = 0.0;
         if high < 2.6 && sea.is_finite() {
@@ -124,7 +130,7 @@ pub(super) fn picture(land: &Land, scene: &Scene, rice: Option<&Rice>) -> Pictur
             }
         }
         // Light from the north-west.
-        let rise = (height(x + 1, z + 1) - height(x - 1, z - 1)) / (2.0 * cell);
+        let rise = (read(&lit, x + 1, z + 1) - read(&lit, x - 1, z - 1)) / (2.0 * cell);
         ALL.map(|inks| {
             let earth = &inks.earth;
             let mut colour = mix(earth.land, earth.town, town[i]);
@@ -191,6 +197,32 @@ pub(super) fn picture(land: &Land, scene: &Scene, rice: Option<&Rice>) -> Pictur
     Picture { images, shore }
 }
 
+/// Heights without whatever is small: each becomes the mean of those up to so many texels `around` it,
+/// along both axes and twice over.
+fn calmed(heights: &[f32], side: usize, around: usize) -> Vec<f32> {
+    let (around, last) = (around as isize, side as isize - 1);
+    let share = 1.0 / (2 * around + 1) as f32;
+    let mut calm = heights.to_vec();
+    for _ in 0..2 {
+        calm = rows(side, |z| {
+            // Across the rows first, which is quickest a whole row at a time, and then along this one.
+            let mut across = vec![0.0_f32; side];
+            for other in z as isize - around..=z as isize + around {
+                let row = &calm[other.clamp(0, last) as usize * side..][..side];
+                across.iter_mut().zip(row).for_each(|(sum, it)| *sum += share * it);
+            }
+            let at = |x: isize| across[x.clamp(0, last) as usize];
+            let mut sum: f32 = (-around - 1..around).map(at).sum();
+            let mean = |x| {
+                sum += at(x + around) - at(x - around - 1);
+                share * sum
+            };
+            (0..=last).map(mean).collect()
+        });
+    }
+    calm
+}
+
 /// All `count` rows, one after another, made several at a time: the picture has
 /// millions of texels and is wanted as Play begins.
 fn rows<T: Send>(count: usize, row: impl Fn(usize) -> Vec<T> + Sync) -> Vec<T> {
@@ -214,4 +246,22 @@ fn mix(from: [f32; 3], to: [f32; 3], share: f32) -> [f32; 3] {
 fn smooth(from: f32, to: f32, value: f32) -> f32 {
     let share = ((value - from) / (to - from)).clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::calmed;
+
+    #[test]
+    fn maps_show_the_forms_of_a_mountain_and_not_each_of_its_walls() {
+        // It rises by a metre a texel towards the east: in walls of six metres with ledges between them.
+        const SIDE: usize = 64;
+        let stairs: Vec<f32> = (0..SIDE * SIDE).map(|it| (it % SIDE / 6 * 6) as f32).collect();
+        let calm = calmed(&stairs, SIDE, 5);
+        let steepest = |of: &[f32]| (20..44).map(|x| of[32 * SIDE + x + 1] - of[32 * SIDE + x]).fold(0.0, f32::max);
+        assert_eq!(steepest(&stairs), 6.0);
+        assert!((steepest(&calm) - 1.0).abs() < 0.1, "one even slope, not {} a texel", steepest(&calm));
+        let across = |z: usize| (calm[z * SIDE + 32] - calm[32 * SIDE + 32]).abs();
+        assert!((0..SIDE).all(|z| across(z) < 0.01), "level towards the south, up to the edges");
+    }
 }

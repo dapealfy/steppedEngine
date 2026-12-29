@@ -1,0 +1,12 @@
+{
+ "about": "A long-tailed macaque that sits with its arms on its knees, 0.48 m high. Its tail lies beside it.",
+ "high": 0.48,
+ "triangles": 5000,
+ "side": 512,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1e-8a12-732b-b2cc-3dd82a3f3241",
+  "prompt": "An adult long-tailed macaque monkey sitting upright on its bottom on flat ground, knees drawn up, forearms resting on its knees, looking straight ahead, greyish brown fur with a paler belly, pinkish grey face with whiskers and a small pointed crest of hair on its head, very long tail lying on the ground beside it in a soft curve, natural realistic anatomy and proportions, short realistic fur, calm, full body, no base, no clothes"
+ }
+}

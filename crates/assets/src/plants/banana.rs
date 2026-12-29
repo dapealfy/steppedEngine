@@ -31,7 +31,7 @@ fn single(mesh: &mut Mesh, seed: u32, stem: u32, (foot, size): (Vec3, f32), deta
     let side = vec3(towards.cos(), 0.0, towards.sin());
     let lean = side * tall * dice.range(0.02, 0.14);
     let trunk = |t: f32| foot + lean * t * t + Vec3::Y * (tall * t - 0.15 * (1.0 - t));
-    let count = detail.pick(12, 5, 2);
+    let count = detail.pick(12, 7, 2);
     let rings: Vec<Ring> = (0..=count)
         .map(|index| {
             let t = index as f32 / count as f32;
@@ -48,12 +48,13 @@ fn single(mesh: &mut Mesh, seed: u32, stem: u32, (foot, size): (Vec3, f32), deta
         })
         .collect();
     let skin = Skin { layer: SHEATHS, glow: 0.0, roughness: 0.55 };
-    mesh.tube(&rings, detail.pick(14, 7, 4), vec2(0.8, 0.8), skin);
+    mesh.tube(&rings, detail.pick(14, 9, 4), vec2(0.8, 0.8), skin);
 
     let crown = trunk(1.0);
-    let leaves = detail.pick(9, 9, 8);
-    for index in 0..leaves {
-        let age = (index as f32 + 0.5) / leaves as f32;
+    // Every version has the same leaves.
+    const LEAVES: u32 = 9;
+    for index in 0..LEAVES {
+        let age = (index as f32 + 0.5) / LEAVES as f32;
         leaf(mesh, seed, stem * 32 + index, Life::Green(age), (crown, size), detail);
     }
     // Dead ones hang down around the stem until somebody cuts them off.
@@ -149,7 +150,6 @@ fn leaf(mesh: &mut Mesh, seed: u32, index: u32, life: Life, (crown, size): (Vec3
         let t = ((s - STALK) / (1.0 - STALK)).clamp(0.0, 1.0);
         half_width * (PI * t.powf(0.80)).sin().max(0.0).powf(0.42)
     };
-    // Every version of the plant has the same tears, coarser ones without the short ones.
     let ragged = if dead { 0.75 } else { (mix(0.02, 0.85, age.powf(1.2)) * dice.range(0.5, 1.4)).min(1.0) };
     let across: &[f32] = detail.pick(&[0.0, 0.25, 0.5, 0.75, 1.0], &[0.0, 0.5, 1.0], &[0.0, 0.55, 1.0]);
     for (hand, sign) in [(0, 1.0), (1, -1.0)] {
@@ -163,6 +163,7 @@ fn leaf(mesh: &mut Mesh, seed: u32, index: u32, life: Life, (crown, size): (Vec3
             if tear.at > 0.965 {
                 break;
             }
+            // From afar they are the same. Only shadows do without the short ones.
             if detail != Detail::Low || tear.deep > 0.72 && gap > 0.022 {
                 tears.push(tear);
             }
@@ -176,7 +177,7 @@ fn leaf(mesh: &mut Mesh, seed: u32, index: u32, life: Life, (crown, size): (Vec3
             let own = dice.around(0.25, 0.35) + 0.9 * dice.unit() * (1.0 - smoothstep(0.03, 0.30, long));
             let tone = dice.range(0.92, 1.08);
             let shorter = 1.0 - 0.10 * dice.unit().powi(2);
-            let steps = (long / detail.pick(0.055, 0.13, 0.32)).ceil().max(1.0) as usize;
+            let steps = (long / detail.pick(0.055, 0.11, 0.32)).ceil().max(1.0) as usize;
             let mut before: Vec<u32> = Vec::new();
             for step in 0..=steps {
                 let share = step as f32 / steps as f32;

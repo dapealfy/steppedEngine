@@ -1,0 +1,22 @@
+{
+ "about": "Garuda, half man and half eagle, with his wings spread, on a pedestal in the shape of a lotus, 1.9 m high, of dark stone.",
+ "high": 1.9,
+ "triangles": 10000,
+ "side": 1024,
+ "boxes": 1,
+ "stone": {
+  "colour": [
+   92,
+   89,
+   83
+  ],
+  "dirt": 0.9,
+  "moss": 0.75,
+  "keeps": 0.0
+ },
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1e-9adc-728c-9678-9122c79d4ca1",
+  "prompt": "A Balinese garden fountain statue of white stone: Garuda, the mythical bird man with a beak, crown and spread feathered wings, standing with raised arms on a round carved lotus pedestal, deep traditional Balinese ornament, weathered pale limestone of one single colour with some dark stains, not painted, realistic, a single object"
+ }
+}

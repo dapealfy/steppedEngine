@@ -33,15 +33,23 @@ fn stock(light: vec3f) -> vec3f {
     var colour = response / (response + pow(GREY, CONTRAST) * (1.0 - GREY) / GREY);
     // Green that nothing else in the picture balances is what gives leaves of a
     // computer away. Some of it goes over to red.
+    let day = clear_day() * (1.0 - frame.lens.z);
     let green = max(colour.g - max(colour.r, colour.b), 0.0);
-    colour += green * vec3f(0.16, -0.30, 0.02);
+    colour += green * vec3f(0.16, -0.30, 0.02) * (1.0 - 0.75 * day);
     let brightness = dot(colour, BRIGHT);
     // Strong colours lose more than faint ones, and get darker: dyes swallow light.
     let strong = (max(colour.r, max(colour.g, colour.b)) - min(colour.r, min(colour.g, colour.b))) / max(brightness, 0.02);
     colour = mix(vec3f(brightness), colour, 1.10 - 0.18 * smoothstep(0.6, 3.0, strong));
     colour *= 1.0 - 0.26 * smoothstep(1.0, 3.4, strong);
-    let tone = mix(vec3f(1.015, 0.985, 1.005), vec3f(1.030, 1.000, 0.955), smoothstep(0.01, 0.30, brightness));
-    return clamp(0.0012 + 0.9988 * colour * tone, vec3f(0.0), vec3f(1.0));
+    let tone = mix(vec3f(1.015, 0.985, 1.005), vec3f(1.012, 1.000, 0.985), smoothstep(0.01, 0.30, brightness));
+    // Separate sunlit midtones from shade while retaining the roll-off
+    // to white. Keep some sky colour in shadow, even on neutral stone.
+    let cool = mix(vec3f(0.91, 0.95, 1.035), vec3f(0.95, 0.95, 0.91), low_sun());
+    let shade = mix(cool, vec3f(1.0), smoothstep(0.015, 0.19, brightness));
+    let sunlit = colour + 0.31 * colour * (1.0 - colour) * smoothstep(0.07, 0.42, brightness);
+    let warm = mix(vec3f(1.0), vec3f(1.020, 1.012, 0.985), low_sun() * smoothstep(0.16, 0.80, brightness));
+    let print = mix(colour * tone, sunlit * shade * warm, day);
+    return clamp(0.0012 + 0.9988 * print, vec3f(0.0), vec3f(1.0));
 }
 
 // What eyes make of a night. In little light they hardly see colours, blue ones best and red
@@ -50,7 +58,7 @@ fn by_night(light: vec3f) -> vec3f {
     let seen = max(dot(light, vec3f(0.08, 0.52, 0.40)), 1e-5);
     let colourless = 0.60 * frame.day.w * (1.0 - smoothstep(0.02, 0.12, seen));
     let colour = mix(light, seen * vec3f(0.70, 0.97, 1.42), colourless);
-    return colour * pow(min(seen / 0.10, 1.0), -0.20 * frame.day.w);
+    return colour * pow(min(seen / 0.10, 1.0), -0.10 * frame.day.w);
 }
 
 // Half a step of it hides the bands that 8 bits leave in a smooth sky.

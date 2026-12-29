@@ -54,15 +54,15 @@ impl Balance {
         self.share > 0.0
     }
 
-    /// Draws it at the upper right of `room`.
-    pub fn draw(&mut self, painter: &Painter, room: Rect, purse: &Purse, blurred: Option<Blurred>, seconds: f32) {
+    /// Draws it at the upper right of `room`, and returns how far down it needs that.
+    pub fn draw(&mut self, painter: &Painter, room: Rect, purse: &Purse, blurred: Option<Blurred>, seconds: f32) -> f32 {
         self.asked -= seconds;
         let news: Vec<&Change> = purse.news().take(MOST).collect();
         let wanted = self.asked > 0.0 || !news.is_empty();
         self.share = (self.share + if wanted { seconds } else { -seconds } / COMES).clamp(0.0, 1.0);
         if self.share <= 0.0 {
             self.size = None;
-            return;
+            return 0.0;
         }
         let unit = (room.height() / 900.0).clamp(0.62, 2.2);
         // What has just come or gone is counted, and not simply there.
@@ -85,6 +85,7 @@ impl Balance {
         let wanted = vec2(wide, high * unit);
         let size = self.size.get_or_insert(wanted);
         *size += (wanted - *size) * (1.0 - (-seconds / 0.07).exp());
+        let needs = (size.y + 12.0 * unit) * share;
         let rect = Rect::from_min_size(pos2(room.right() - size.x, room.top() - 16.0 * unit * (1.0 - share)), *size);
         glass(&fades, rect, 23.0, unit, blurred);
         let inside = fades.with_clip_rect(rect.intersect(fades.clip_rect()));
@@ -100,6 +101,7 @@ impl Balance {
             own.galley(pos2(rect.left() + 20.0 * unit, y - 0.5 * what.size().y), what, WHITE);
             own.galley(pos2(rect.right() - 20.0 * unit - words.size().x, y - 0.5 * words.size().y), words, WHITE);
         }
+        needs
     }
 }
 

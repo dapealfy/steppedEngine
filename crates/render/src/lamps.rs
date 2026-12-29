@@ -2,14 +2,18 @@
 //! night. The ones close to what the camera sees are sorted into a grid over the ground, so
 //! that every pixel only asks the few that reach it. Around each of them, however far away,
 //! hangs a little haze. Those that matter most to the picture throw shadows: each of them has
-//! a map of what it sees, as the sun has. See light.wgsl and lamps.wgsl.
+//! a map of what it sees, as the sun has. What stands still in its light is drawn into a map
+//! of its own now and then, and what moves on top of a copy of that in every frame: a map in
+//! which a car is where it was a frame ago lets its shadow lag behind it, and darkens the car
+//! itself in every other frame. See light.wgsl and lamps.wgsl.
+
+use std::f32::consts::FRAC_PI_2;
 
 use bytemuck::{Pod, Zeroable};
 use glam::camera::rh;
 use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec3};
 use studio_core::{Gpu, Lamp};
 
-use crate::actors::Mover;
 use crate::frame::{Cascade, Volume};
 use crate::heavens::{Heavens, share};
 use crate::plants::Targets;
@@ -28,27 +32,27 @@ const LAST: f32 = 6000.0;
 /// How far a street lamp reaches, in metres.
 const STREET: f32 = 22.0;
 /// So many lamps throw shadows at once, each into a map of its own with so many texels a side.
-pub const SHADES: usize = 3;
+pub const SHADES: usize = 4;
 const MAP: u32 = 1024;
 /// A lamp has to reach this far for its shadows to be worth a map, in metres.
 const CASTS: f32 = 10.0;
 /// How wide such a map looks at most, to each side of where the lamp shines, in radians.
 const WIDEST: f32 = 1.05;
-/// Two lamps that are no further apart share a map, as at the front of a car. It looks from so
-/// far behind them that it sees what either of them shines on, in metres.
+/// Two lamps that are no further apart share a map, as at the front of a car. It looks from
+/// between them, as the one lamp does that stands for both from further away.
 const PAIR: f32 = 2.5;
-const BACK: f32 = 1.0;
 /// Closer to a lamp than this nothing throws a shadow, in metres.
 const NEAREST: f32 = 0.4;
 /// A lamp that is so close to where one was a frame ago is the same one, in metres.
 const MOVES: f32 = 2.0;
 /// How much a lamp has to matter to the picture for its shadows to be seen at all.
 const LEAST: f32 = 0.5;
-/// The map of a lamp in whose light nothing moves is drawn anew only every so many frames.
-const RESTS: u64 = 12;
-/// Where something moves, the lamps that matter most draw theirs in every frame, and the
-/// others, one after the other, in every so many.
-const TURNS: [u64; SHADES] = [1, 2, 2];
+/// What stands still in the light of a lamp that does not move is drawn anew only every so
+/// many frames, one lamp after the other: leaves sway, and the camera comes closer.
+const RESTS: u64 = 4;
+/// Around a lamp that moves it is drawn anew in every frame if that lamp matters most, and for
+/// the others in every so many.
+const TURNS: [u64; SHADES] = [1, 2, 2, 2];
 
 /// Matches `Shining` in light.wgsl.
 #[repr(C)]
@@ -77,7 +81,9 @@ struct Shaded {
     /// How much of its shadows is there, from 0 to 1, and how far away they end, in metres.
     dark: f32,
     far: f32,
-    _pad: [f32; 2],
+    /// How close to it its map begins, and how far the light comes from around its place, in metres.
+    near: f32,
+    broad: f32,
 }
 
 /// What a square of the grid knows: the numbers of its lamps from 1 on, and then 0.
@@ -105,7 +111,7 @@ struct Haze {
 }
 
 /// A lamp that may throw shadows, or two of them side by side.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Caster {
     place: Vec3,
     way: Vec3,
@@ -114,6 +120,8 @@ struct Caster {
     reach: f32,
     /// How bright it is.
     power: f32,
+    /// How far its light comes from around its place, in metres: 0 for a lamp.
+    broad: f32,
     pair: bool,
     /// It sheds light on something that the camera sees.
     seen: bool,
@@ -125,12 +133,13 @@ impl Caster {
     fn of(lamp: &Lamp) -> Option<Self> {
         let (way, wide) = lamp.cone.unwrap_or((Vec3::NEG_Y, WIDEST));
         let power = lamp.colour.dot(vec3(0.2126, 0.7152, 0.0722));
-        (lamp.reach >= CASTS && power > 0.0).then(|| Self {
+        (lamp.reach >= CASTS && power > 0.0 && lamp.starts != Lamp::FLASHES).then(|| Self {
             place: lamp.place,
             way,
             wide: (1.15 * wide + 0.05).min(WIDEST),
             reach: lamp.reach,
             power,
+            broad: 0.0,
             pair: false,
             seen: false,
         })
@@ -147,19 +156,22 @@ impl Caster {
         beside
     }
 
-    /// How much its shadows matter to somebody at `eye`: bright lamps close by come first.
-    fn matters(&self, eye: Vec3) -> f32 {
+    /// How much its shadows matter to somebody at `eye` who looks `forward`: bright lamps close by
+    /// come first. Those behind matter less the further back they are, but as much as any other
+    /// while their light still falls on what is ahead.
+    fn matters(&self, [eye, forward]: [Vec3; 2]) -> f32 {
         // Most of what it lights is some way along its light.
         let along = (eye - self.place).dot(self.way).clamp(0.0, (0.5 * self.reach).min(12.0));
-        let away = eye.distance(self.place + self.way * along);
-        self.power * (self.reach / STREET).sqrt() / (1.0 + (away / 15.0).powi(2))
+        let off = self.place + self.way * along - eye;
+        let away = off.length();
+        let behind = share(0.2, -0.6, off.dot(forward) / away.max(1.0)) * share(8.0, 20.0, away);
+        self.power * (self.reach / STREET).sqrt() / (1.0 + (away / 15.0).powi(2)) * (1.0 - 0.6 * behind)
     }
 
     /// Where its map looks from, how close to that it begins, and how far away something
     /// can be that throws a shadow in its light: further on there is little of it left.
     fn range(&self) -> (Vec3, f32, f32) {
-        let far = if self.wide < 0.8 { 0.7 } else { 0.8 } * self.reach;
-        if self.pair { (self.place - self.way * BACK, BACK + NEAREST, far + BACK) } else { (self.place, NEAREST, far) }
+        (self.place, NEAREST, if self.wide < 0.8 { 0.7 } else { 0.8 } * self.reach)
     }
 
     /// Turns the world into the picture that its map is.
@@ -170,11 +182,42 @@ impl Caster {
     }
 }
 
-/// The casters whose shadows matter most to somebody at `eye`, as many as there are maps at
-/// most, and how much of the shadows of each is there, from 0 to 1: whoever comes close to
-/// losing its map, or matters too little, loses its shadows first.
-fn chosen(casters: &[Caster], eye: Vec3) -> Vec<(usize, f32)> {
-    let mut order: Vec<(f32, usize)> = casters.iter().map(|it| it.matters(eye)).zip(0..).collect();
+/// A wall of lamps that sheds the colours of its picture on what is in front of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wall {
+    pub middle: Vec3,
+    /// Which way it shines.
+    pub out: Vec3,
+    /// From one of its parts to the next one on the right.
+    pub aside: Vec3,
+    /// What its parts shed from left to right, as [`Lamp::colour`].
+    pub colours: [Vec3; 3],
+    /// How bright it is on average. Its shadows must not come and go with its pictures.
+    pub power: f32,
+}
+
+impl Wall {
+    /// How far its light reaches, in metres.
+    const REACH: f32 = 38.0;
+
+    /// Its parts as lamps, and what throws the shadows of all of them.
+    fn lamps(&self) -> ([Lamp; 3], Caster) {
+        // Nothing of it gets behind the wall. Most of what throws shadows in it is below.
+        let way = (self.out - Vec3::Y * 0.5).normalize();
+        let place = self.middle + self.out * 0.6;
+        let lamps = std::array::from_fn(|part| {
+            let place = place + self.aside * (part as f32 - 1.0);
+            Lamp { cone: Some((self.out, FRAC_PI_2)), starts: Lamp::STEADY, haze: 0.0, ..Lamp::new(place, self.colours[part], Self::REACH) }
+        });
+        (lamps, Caster { place, way, wide: WIDEST, reach: Self::REACH, power: self.power, broad: 3.0, pair: true, seen: false })
+    }
+}
+
+/// The casters whose shadows matter most to somebody at a place who looks `forward`, as many as
+/// there are maps at most, and how much of the shadows of each is there, from 0 to 1: whoever
+/// comes close to losing its map, or matters too little, loses its shadows first.
+fn chosen(casters: &[Caster], view: [Vec3; 2]) -> Vec<(usize, f32)> {
+    let mut order: Vec<(f32, usize)> = casters.iter().map(|it| it.matters(view)).zip(0..).collect();
     order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
     let limit = order.get(SHADES).map_or(LEAST, |it| it.0.max(LEAST));
     order.truncate(SHADES);
@@ -191,6 +234,8 @@ pub struct Shade {
     place: Vec3,
     pub way: Vec3,
     far: f32,
+    /// What stands still in its light is drawn anew in this frame, and not only what moves.
+    pub rests: bool,
 }
 
 impl Shade {
@@ -202,6 +247,11 @@ impl Shade {
     pub fn volume(&self) -> &Volume {
         &self.volume
     }
+
+    /// Where its map looks from.
+    pub fn looks_from(&self) -> Vec3 {
+        self.place
+    }
 }
 
 /// Whose shadows a map holds: where that lamp was a frame ago.
@@ -210,15 +260,14 @@ struct Held {
     place: Vec3,
     way: Vec3,
     reach: f32,
-    /// Whether the map was ever drawn, and whether it has to be drawn anew soon, because the
-    /// lamp or something in its light has moved since.
-    drawn: bool,
-    stale: bool,
+    /// The lamp as it was when what stands still in its light was last drawn, if it ever was:
+    /// its map still looks from there.
+    shown: Option<Caster>,
 }
 
 impl Held {
     fn of(caster: &Caster) -> Self {
-        Self { place: caster.place, way: caster.way, reach: caster.reach, drawn: false, stale: true }
+        Self { place: caster.place, way: caster.way, reach: caster.reach, shown: None }
     }
 
     /// Whether a lamp is where this one was.
@@ -226,22 +275,31 @@ impl Held {
         self.place == caster.place && self.way == caster.way && self.reach == caster.reach
     }
 
-    /// Whether a lamp may be this one, a little further on.
+    /// Whether a lamp may be this one, a little further on. Those of a car reach less far the
+    /// further away it is.
     fn follows(&self, caster: &Caster) -> bool {
-        self.reach == caster.reach && self.way.dot(caster.way) > 0.9 && self.place.distance(caster.place) < MOVES
+        let alike = self.reach.max(caster.reach) < 1.5 * self.reach.min(caster.reach);
+        alike && self.way.dot(caster.way) > 0.9 && self.place.distance(caster.place) < MOVES
     }
 
-    /// Whether the map of a lamp is drawn in a frame, and what it holds after that. `stirred`
-    /// says whether something moves in its light, `rank` how many lamps matter more.
-    fn next(before: Option<Self>, caster: &Caster, stirred: bool, (rank, layer, frame): (usize, usize, u64)) -> (bool, Self) {
-        let stirred = stirred || !before.is_some_and(|it| it.is(caster));
-        let stale = stirred || before.is_some_and(|it| it.stale);
+    /// Whether what stands still in the light of a lamp is drawn into its map anew in a frame,
+    /// and what the map holds after that. `rank` says how many lamps matter more. Nobody
+    /// draws the map of a lamp whose light nobody sees.
+    fn next(before: Option<Self>, caster: &Caster, (rank, layer, frame): (usize, usize, u64)) -> (bool, Self) {
+        let shown = before.and_then(|it| it.shown).filter(|_| caster.seen);
         // Not all of them in the same frame.
-        let turn = if stale { TURNS[rank] } else { RESTS + layer as u64 };
-        let drawn = before.is_some_and(|it| it.drawn);
-        let draws = caster.seen && (!drawn || (frame + layer as u64).is_multiple_of(turn));
-        // After something has moved, the map is drawn once more: it may have left.
-        (draws, Self { drawn: drawn || draws, stale: if draws { stirred } else { stale }, ..Self::of(caster) })
+        let due = if before.is_some_and(|it| it.is(caster)) {
+            (frame + layer as u64).is_multiple_of(RESTS)
+        } else {
+            (frame + rank as u64).is_multiple_of(TURNS[rank])
+        };
+        let rests = caster.seen && (shown.is_none() || due);
+        // A map that is not drawn anew in the next frame looks from where its lamp is then: one
+        // that looks from where the lamp was is inside the car by now, whose own front shades all
+        // of its light in every other frame.
+        let moved = before.filter(|_| TURNS[rank] > 1).map_or(Vec3::ZERO, |it| caster.place - it.place);
+        let ahead = Caster { place: caster.place + moved, ..*caster };
+        (rests, Self { shown: if rests { Some(ahead) } else { shown }, ..Self::of(caster) })
     }
 }
 
@@ -279,24 +337,69 @@ pub struct Lamps {
     /// How much the lamps around the camera outshine the stars, from 0 to 1.
     pub glare: f32,
     casters: Vec<Caster>,
-    /// Those whose shadows are drawn anew in this frame.
+    /// Those that throw shadows in this frame: what moves in their light is drawn into their
+    /// maps anew.
     pub shades: Vec<Shade>,
     held: [Option<Held>; SHADES],
     frame: u64,
 }
 
-/// The maps of the lamps that throw shadows. They have to be there before any pipeline.
-pub fn maps(gpu: &Gpu) -> wgpu::Texture {
-    gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("shadow maps of lamps"),
-        size: wgpu::Extent3d { width: MAP, height: MAP, depth_or_array_layers: SHADES as u32 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
+/// The maps of the lamps that throw shadows, and as many that only hold what stands still in
+/// their light. They have to be there before any pipeline.
+pub fn maps(gpu: &Gpu) -> [wgpu::Texture; 2] {
+    use wgpu::TextureUsages as Usage;
+    [("shadow maps of lamps", Usage::TEXTURE_BINDING | Usage::COPY_DST), ("what stands still around lamps", Usage::COPY_SRC)].map(|(label, usage)| {
+        gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d { width: MAP, height: MAP, depth_or_array_layers: SHADES as u32 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: Usage::RENDER_ATTACHMENT | usage,
+            view_formats: &[],
+        })
     })
+}
+
+/// Puts what stands still in the light of a lamp into its map, for what moves to be drawn on top.
+pub fn rest(encoder: &mut wgpu::CommandEncoder, [still, map]: [&wgpu::TextureView; 2], layer: usize) {
+    fn whole(view: &wgpu::TextureView, layer: usize) -> wgpu::TexelCopyTextureInfo<'_> {
+        wgpu::TexelCopyTextureInfo {
+            texture: view.texture(),
+            mip_level: 0,
+            origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
+            aspect: wgpu::TextureAspect::All,
+        }
+    }
+    let size = wgpu::Extent3d { width: MAP, height: MAP, depth_or_array_layers: 1 };
+    encoder.copy_texture_to_texture(whole(still, layer), whole(map, layer), size);
+}
+
+/// Begins to draw into the map of a lamp, on top of what it holds or of nothing, with the view
+/// of that lamp first among the groups.
+pub fn pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    map: &wgpu::TextureView,
+    on_top: bool,
+    groups: [Option<&wgpu::BindGroup>; 4],
+    times: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) -> wgpu::RenderPass<'a> {
+    let load = if on_top { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(1.0) };
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("shadows of a lamp"),
+        timestamp_writes: times,
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: map,
+            depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    });
+    for (index, group) in (0..).zip(groups) {
+        pass.set_bind_group(index, group, &[]);
+    }
+    pass
 }
 
 /// What the group with the light reads. It has to be there before any pipeline.
@@ -326,8 +429,10 @@ fn burning(lamp: &Lamp, heavens: &Heavens) -> f32 {
         return 1.0;
     }
     if lamp.starts < 0.0 {
-        // While the sun is up the eye is closed so far that lamps look dim.
-        return 0.25 + 0.75 * heavens.evening;
+        // While the sun is up the eye is closed so far that lamps look dim. Those that flash are
+        // so strong that by day they would dye the whole road.
+        let by_day = if lamp.starts == Lamp::FLASHES { 0.08 } else { 0.25 };
+        return by_day + (1.0 - by_day) * heavens.evening;
     }
     if heavens.evening <= 0.0 || heavens.late > lamp.ends {
         return 0.0;
@@ -413,7 +518,7 @@ impl Lamps {
         }
     }
 
-    /// Takes in all lamps that there are for the next frame, and what moves in their light.
+    /// Takes in all lamps that there are for the next frame.
     pub fn follow<'a>(
         &mut self,
         gpu: &Gpu,
@@ -421,7 +526,7 @@ impl Lamps {
         visible: &Volume,
         heavens: &Heavens,
         lamps: impl Iterator<Item = &'a Lamp>,
-        movers: impl Iterator<Item = &'a Mover> + Clone,
+        walls: &[Wall],
     ) {
         self.close.clear();
         self.seen.clear();
@@ -459,8 +564,20 @@ impl Lamps {
                 }
             }
         }
+        for (lamps, mut caster) in walls.iter().map(Wall::lamps) {
+            for lamp in lamps {
+                let (middle, far) = lit(&lamp);
+                let small = (middle.distance(eye) - far).max(0.0) * STREET / far;
+                if small < furthest && visible.touches(middle - far, middle + far) {
+                    caster.seen = true;
+                    self.close.push((small, lamp, self.casters.len() + 1));
+                }
+                glare += lamp.colour.element_sum() / (1.0 + (lamp.place.distance(eye) / 12.0).powi(2));
+            }
+            self.casters.push(caster);
+        }
         self.glare = 1.0 - (-0.012 * glare).exp();
-        let layers = self.shade(eye, movers);
+        let layers = self.shade([eye, forward]);
         self.fill([eye, forward], furthest, &layers);
         // Every pixel looks at their number first, so without any the rest does not matter.
         let used = if self.filled.count > 0 { size_of::<Field>() } else { 16 };
@@ -473,41 +590,32 @@ impl Lamps {
         }
     }
 
-    /// Gives the maps to the lamps whose shadows matter most, and finds out which of them
-    /// have to be drawn in this frame: those of lamps that have moved, and those in whose light
-    /// something moves. The others are still right, and are only looked after now and then.
-    /// Returns the map of each caster, counted from 1, or 0 for none.
-    fn shade<'a>(&mut self, eye: Vec3, movers: impl Iterator<Item = &'a Mover> + Clone) -> Vec<u32> {
+    /// Gives the maps to the lamps whose shadows matter most, and finds out around which of
+    /// them what stands still has to be drawn anew in this frame: around those that have moved,
+    /// and now and then around the others. Returns the map of each caster, counted from 1, or 0
+    /// for none.
+    fn shade(&mut self, view: [Vec3; 2]) -> Vec<u32> {
         self.frame += 1;
         self.shades.clear();
-        let chosen = chosen(&self.casters, eye);
+        let chosen = chosen(&self.casters, view);
         let casters: Vec<Caster> = chosen.iter().map(|it| self.casters[it.0]).collect();
         let maps = maps_of(&self.held, &casters);
         let mut layers = vec![0; self.casters.len()];
         for (rank, (((index, dark), caster), layer)) in chosen.into_iter().zip(&casters).zip(maps).enumerate() {
             let Some(layer) = layer else { continue };
             let before = self.held[layer].filter(|it| it.follows(caster));
-            let (place, _, far) = caster.range();
-            let matrix = caster.sees();
-            let texel = 2.0 * caster.wide.tan() / MAP as f32;
+            let (rests, held) = Held::next(before, caster, (rank, layer, self.frame));
+            self.held[layer] = Some(held);
+            // Its map looks from where the lamp was when it was last drawn whole.
+            let Some(shown) = held.shown else { continue };
+            let (place, near, far) = shown.range();
+            let matrix = shown.sees();
+            let texel = 2.0 * shown.wide.tan() / MAP as f32;
+            self.filled.shades[layer] = Shaded { matrix, place, texel, dark, far, near, broad: shown.broad };
+            layers[index] = layer as u32 + 1;
             // Most of what stands in its light is some ten metres away.
             let cascade = Cascade::of_lamp(matrix, 10.0 * texel);
-            let shade = Shade { cascade, volume: Volume::new(matrix), layer, place, way: caster.way, far };
-            let stirred = movers.clone().filter(|it| it.moves()).any(|it| {
-                let (low, high) = crate::cars::around(&it.now, it.low, it.high);
-                shade.touches(low, high)
-            });
-            let (draws, held) = Held::next(before, caster, stirred, (rank, layer, self.frame));
-            self.held[layer] = Some(held);
-            if draws {
-                self.filled.shades[layer] = Shaded { matrix, place, texel, dark, far, _pad: [0.0; 2] };
-                self.shades.push(shade);
-            }
-            // A map that is not drawn anew is as it was, and so is what it shows.
-            if held.drawn {
-                self.filled.shades[layer].dark = dark;
-                layers[index] = layer as u32 + 1;
-            }
+            self.shades.push(Shade { cascade, volume: Volume::new(matrix), layer, place, way: shown.way, far, rests });
         }
         layers
     }
@@ -690,12 +798,15 @@ mod tests {
             let caster = casters(lamps)[0];
             let matrix = caster.sees();
             let (eye, _, far) = caster.range();
+            // The two lamps of a car shine on the same from some metres away, where most of their
+            // light goes.
+            let (most, nearest) = if caster.pair { (0.75, 3.0) } else { (0.98, 1.0) };
             for (lamp, step) in lamps.iter().flat_map(|it| (0..400).map(move |step| (it, step))) {
                 let (way, wide) = lamp.cone.unwrap();
                 // All over its cone, as far to the side as its map looks, from a metre away.
-                let off = (0.98 * wide).min(0.9 * caster.wide) * ((step % 20) as f32 / 19.0).sqrt();
+                let off = (most * wide).min(0.9 * caster.wide) * ((step % 20) as f32 / 19.0).sqrt();
                 let aside = glam::Quat::from_axis_angle(way, 2.4 * step as f32) * way.any_orthonormal_vector();
-                let away = 1.0 + (0.8 * far - 1.0) * (step / 20) as f32 / 19.0;
+                let away = nearest + (0.8 * far - nearest) * (step / 20) as f32 / 19.0;
                 let at = lamp.place + (way * off.cos() + aside * off.sin()) * away;
                 let spot = matrix.project_point3(at);
                 assert!(spot.x.abs().max(spot.y.abs()) < 0.86 && (0.0..1.0).contains(&spot.z), "{at} is at {spot}");
@@ -717,14 +828,14 @@ mod tests {
         lamps.extend([headlight(vec3(5.5, 0.7, -0.6)), headlight(vec3(5.5, 0.7, 0.6))]);
         let all = casters(&lamps);
         let eye = vec3(0.0, 2.2, 0.0);
-        let first = chosen(&all, eye);
+        let first = chosen(&all, [eye, Vec3::X]);
         assert_eq!(first.len(), SHADES);
         assert!(all[first[0].0].pair && first[0].1 == 1.0, "the lamps of the car come first");
         // As the camera goes along the street, no shadow is there or gone all at once.
         let mut before = vec![0.0; all.len()];
         for step in 0..1500 {
             let mut now = vec![0.0; all.len()];
-            for (index, dark) in chosen(&all, eye + Vec3::X * 0.1 * step as f32) {
+            for (index, dark) in chosen(&all, [eye + Vec3::X * 0.1 * step as f32, Vec3::X]) {
                 assert!((0.0..=1.0).contains(&dark));
                 now[index] = dark;
             }
@@ -732,7 +843,24 @@ mod tests {
             assert!(step == 0 || !jumps, "{step}: {before:?} and then {now:?}");
             before = now;
         }
-        assert!(chosen(&all, vec3(0.0, 2.2, 500.0)).is_empty(), "far away from all of them nothing does");
+        assert!(chosen(&all, [vec3(0.0, 2.2, 500.0), Vec3::X]).is_empty(), "far away from all of them nothing does");
+        // Nor as somebody turns around where they stand, and those that they look at come first.
+        let mut before: Option<Vec<f32>> = None;
+        for step in 0..=360 {
+            let turned = (step as f32).to_radians();
+            let forward = vec3(turned.cos(), 0.0, turned.sin());
+            let mut now = vec![0.0; all.len()];
+            for (index, dark) in chosen(&all, [eye, forward]) {
+                now[index] = dark;
+            }
+            if let Some(before) = &before {
+                let jumps = now.iter().zip(before).any(|(now, before)| (now - before).abs() > 0.2);
+                assert!(!jumps, "{step}: {before:?} and then {now:?}");
+            }
+            before = Some(now);
+        }
+        let [ahead, behind] = [Vec3::X, Vec3::NEG_X].map(|forward| all[26].matters([vec3(0.0, 2.2, 0.0), forward]));
+        assert!(all[26].place.x > 20.0 && ahead > 1.5 * behind, "{ahead} ahead and {behind} behind");
     }
 
     #[test]
@@ -758,35 +886,45 @@ mod tests {
     }
 
     #[test]
-    fn maps_are_drawn_anew_while_something_moves_in_their_light() {
+    fn what_stands_still_is_drawn_anew_now_and_then() {
         let lamp = Caster { seen: true, ..Caster::of(&street_lamp(vec3(0.0, 8.3, 0.0))).unwrap() };
-        let (rank, layer) = (SHADES - 1, 3);
-        let turns = |frames: std::ops::Range<u64>| frames.filter(|it| (it + layer as u64).is_multiple_of(TURNS[rank])).collect::<Vec<_>>();
+        let (rank, layer) = (SHADES - 1, 2);
         let mut held = None;
         let mut drawn = Vec::new();
-        // Nothing moves, then somebody walks through its light for 40 frames, and then nothing again.
-        for frame in 1..=200 {
-            let (draws, next) = Held::next(held, &lamp, (60..100).contains(&frame), (rank, layer, frame));
+        for frame in 1..=60 {
+            let (rests, next) = Held::next(held, &lamp, (rank, layer, frame));
+            assert_eq!(next.shown, Some(lamp), "its map looks from where it hangs");
             held = Some(next);
-            drawn.extend(draws.then_some(frame));
+            drawn.extend(rests.then_some(frame));
         }
         assert_eq!(drawn[0], 1, "at once when it gets its map");
-        let count = |frames: std::ops::Range<u64>| drawn.iter().filter(|it| frames.contains(it)).count();
-        assert!(count(8..60) <= 4 && count(110..200) <= 6, "seldom while nothing moves: {drawn:?}");
-        assert_eq!(count(60..100), turns(60..100).len(), "every few frames for a lamp that matters less: {drawn:?}");
-        assert!(drawn.contains(&turns(100..110)[0]), "once more after the last one has left: {drawn:?}");
-        // A lamp that moves is always drawn anew, in every frame if it matters most.
+        assert!(drawn[1..].windows(2).all(|it| it[1] - it[0] == RESTS), "and then every few frames: {drawn:?}");
+        // Around a lamp that moves in every frame, if it matters most.
+        let car = |frame: u64| Caster { seen: true, ..Caster::of(&headlight(vec3(0.5 * frame as f32, 0.7, 0.0))).unwrap() };
         let mut held = None;
         for frame in 1..=30 {
-            let car = Caster { seen: true, ..Caster::of(&headlight(vec3(0.5 * frame as f32, 0.7, 0.0))).unwrap() };
-            let (draws, next) = Held::next(held, &car, false, (0, 5, frame));
-            assert!(draws && next.follows(&car));
+            let (rests, next) = Held::next(held, &car(frame), (0, 1, frame));
+            assert!(rests && next.follows(&car(frame)) && next.shown == Some(car(frame)));
+            held = Some(next);
+        }
+        // If it matters less, in every other frame. Its map looks from where the lamp is in the
+        // frame between those, and never from behind it.
+        let mut held = None;
+        for frame in 1..=30 {
+            let (rests, next) = Held::next(held, &car(frame), (1, 1, frame));
+            // Only as it gets its map nobody knows yet how fast it goes.
+            let from = match frame {
+                1 | 2 => 1,
+                _ if rests => frame + 1,
+                _ => frame,
+            };
+            assert_eq!(next.shown, Some(car(from)), "frame {frame}");
             held = Some(next);
         }
         // Nobody draws the map of a lamp whose light nobody sees, until somebody does.
         let hidden = Caster { seen: false, ..lamp };
-        let (draws, held) = Held::next(None, &hidden, true, (rank, layer, 7));
-        assert!(!draws && !held.drawn);
-        assert!(Held::next(Some(held), &lamp, false, (rank, layer, 8)).0);
+        let (rests, held) = Held::next(None, &hidden, (rank, layer, 7));
+        assert!(!rests && held.shown.is_none());
+        assert!(Held::next(Some(held), &lamp, (rank, layer, 8)).0);
     }
 }

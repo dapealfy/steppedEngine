@@ -2,7 +2,7 @@
 
 Draft of 2026-12-24.
 
-**Decided by the user:** the hero is Rafael Pello, a migrant from Lombok who speaks English with an Indonesian accent. Somebody cheats him and he kills them. He builds a nightclub empire, which takes money and fame. Five chapters, 15 to 20 hours of play. Real events belong in it: Ratna owns a club that thrives because she brings mafia drugs through it, and there is a scam compound. The player chooses whether Rafael sells drugs. Rafael can own up to three nightclubs and upgrade them, the island gets at least twelve, and an influencer he works with makes them famous. The island is invented, inspired by Bali, with no real street or town names (see [the name list](docs/place-names.md)). It has two harbours, in Denpura and in Macanraja. In the prologue the player gets from the airport to Merak themselves, on a rented scooter or a ride ordered on RydeGo, by bike or by car. Rafael kills Bobby there and runs away to Macanraja, where chapter 1 starts. The game has no markers: only the map shows where things are, and a mission starts when the player goes there or, inside a building, finds the right person.
+**Decided by the user:** the hero is Rafael Pello, a migrant from Lombok. He speaks normal, natural English without an Indonesian accent (until 28 December 2026 he was to have one). Somebody cheats him and he kills them. He builds a nightclub empire, which takes money and fame. Five chapters, 15 to 20 hours of play. Real events belong in it: Ratna owns a club that thrives because she brings mafia drugs through it, and there is a scam compound. The player chooses whether Rafael sells drugs. Rafael can own up to three nightclubs and upgrade them, the island gets at least twelve, and an influencer he works with makes them famous. The island is invented, inspired by Bali, with no real street or town names (see [the name list](docs/place-names.md)). It has two harbours, in Denpura and in Macanraja. In the prologue the player gets from the airport to Merak themselves, on a rented scooter or a ride ordered on RydeGo, by bike or by car. Rafael kills Bobby there and runs away to Macanraja, where chapter 1 starts. The game has no markers: only the map shows where things are, and a mission starts when the player goes there or, inside a building, finds the right person.
 
 **Everything else here is a proposal:** the other names, the chapters, the missions and the lists.
 
@@ -12,11 +12,11 @@ Draft of 2026-12-24.
 
 24, from Lombok. Pello is a name from Timor, so his father came from there and settled in Lombok. Quiet, quick with numbers, proud. His temper comes rarely and all at once. He is the player's character as the game has him since 2026-12-24: the man made with Tripo after the user's picture (`scripts/character/player/make.py`).
 
-**His voice.** The accent lives in the sound, not in broken grammar: short, direct sentences, now and then "ya", "lah" or "boss". With people from the islands he speaks Indonesian, with English subtitles: his mother, Pak Gede, Ibu Komang, Hartono. With Bobby, Ratna, Nadia Sol, Lex, Misha and Baranov he speaks English. He never whispers. How his voice is made, and how it stays the same in every chapter, is fixed in [docs/voice-rafael.md](docs/voice-rafael.md).
+**His voice.** Natural English, as a young man speaks it: short, direct sentences, with *I'm* and *don't*, now and then "boss", and full of feeling. No Indonesian accent, no "ya" and no "lah": the user decided that on 28 December 2026. Everybody in the story speaks English, his mother, Gede and Komang too. He never whispers. How his voice is made, and how it stays the same in every chapter, is fixed in [docs/voice-rafael.md](docs/voice-rafael.md).
 
-- "Fifteen million is a lot of money, boss. It is my mother's gold."
+- "Fifteen million is a lot of money, boss. It's my mother's gold."
 - "Where are they, Bobby?"
-- "Yes, Mama. The job is good. The boss is very kind."
+- "It's good, Mama. The boss is... he's really kind."
 
 ## Cast
 
@@ -48,9 +48,9 @@ Getting there, some 3 km by road, is up to the player:
 - **Rent a scooter** at the counter and ride it. Free to wander on the way, and the rental form has his name on it.
 - **Order a ride on RydeGo**, the island's ride app, and choose a bike or a car. A bike is cheaper and slips through traffic. A car costs more, and there is time to talk with the driver. Either ride can be skipped, and the driver will remember his face.
 
-On every way there he hears of others who went before him. Pak Nyoman: "The last boy who went to Merak: the scooter came back. He did not." Udin: "His number is not active any more." Bu Tini: "I drove many boys to Merak, son. I never drove one back." The doorman only says "Another one."
+On every way there he hears of others who went before him. Pak Nyoman: "The last boy who went to Merak, the scooter came back. He didn't." Udin: "His number's not active any more." Bu Tini: "I've driven a lot of boys to Merak, son. I've never driven one back." The doorman only says "Another one."
 
-**Why Bobby dies.** Behind the club Bobby is all smiles and has one question: "Who knows that you are here?" Nobody. "Good boy. Put your bag in the car." In the boot lie the bags of the boys before him, a parcel, and a phone that rings: MAMA. "Every night," says Bobby. "They all stop, after a while." Then he knocks Rafael down with a hoe. When Rafael comes to, he lies at the edge of the rice field beside four mounds of earth, and Bobby digs the fifth hole. The phone rings again. Bobby answers it and tells the mother of a dead boy that her son works hard and will call her. "Tomorrow. Trust me." Those are the words that he told Rafael. Rafael gets up. "Bobby." "What now?" "Today." He throws him down and does not stop, also when he could.
+**Why Bobby dies.** Behind the club Bobby is all smiles and has one question: "Who knows you're here?" Nobody. "Good boy. Put your bag in the car." In the boot lie the bags of the boys before him, a parcel, and a phone that rings: MAMA. "Every night," says Bobby. "They all stop, after a while." Then he knocks Rafael down with a hoe. When Rafael comes to, he lies at the edge of the rice field beside four mounds of earth, and Bobby digs the fifth hole. The phone rings again. Bobby answers it and tells the mother of a dead boy that her son works hard and will call her. "Tomorrow. Trust me." Those are the words that he told Rafael. Rafael gets up. "Bobby." "What now?" "Today." He throws him down and does not stop, also when he could.
 
 So he did not kill over money: Bobby had killed the ones before him, and he would have been the next. But he went on hitting when Bobby did not move any more, and he knows it.
 

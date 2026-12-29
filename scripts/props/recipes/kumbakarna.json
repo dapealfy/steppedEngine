@@ -1,0 +1,22 @@
+{
+ "about": "The giant Kumbakarna, whom an army of monkeys holds by his arms and legs, 3.9 m high: a group of pale stone for the middle of a fountain.",
+ "high": 3.9,
+ "triangles": 15000,
+ "side": 1024,
+ "boxes": 2,
+ "stone": {
+  "colour": [
+   184,
+   175,
+   154
+  ],
+  "dirt": 0.85,
+  "moss": 0.4,
+  "keeps": 0.0
+ },
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1b-ba3b-75af-be49-ac9c5a374a01",
+  "prompt": "A Balinese temple statue group carved from grey volcanic stone: the crowned giant Kumbakarna with bulging eyes and fangs stands with raised arms and fights a dozen small monkeys that climb on his legs, arms and shoulders and pull at him, carved cloth and jewellery, deep traditional Balinese ornament, on a low square carved plinth, weathered stone of one single grey colour with some moss and lichen, realistic, not painted"
+ }
+}

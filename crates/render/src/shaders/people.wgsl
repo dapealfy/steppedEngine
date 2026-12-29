@@ -13,6 +13,12 @@ struct Person {
     // Where the eyes look: so many radians to the left, and up. Then how far they are shut,
     // and how far the mouth is open.
     eyes: vec4f,
+    // Which way the air goes that comes at them, and how many metres a second: the wind less
+    // their own way.
+    air: vec4f,
+    // How far the hem of what they wear above the waist lags behind the body, and those of the
+    // left and the right leg of their trousers, in metres.
+    lags: array<vec4f, 3>,
 }
 
 // How a bone has moved since the person was at rest, as a dual quaternion.
@@ -51,15 +57,23 @@ const HAIR = 14u;
 const TEETH = 15u;
 const MOUTH = 16u;
 
+const TAU = 6.2831853;
+
 // Millimetres, and metres, that the first number of `uv` counts for hair and cloth.
 const THICKEST = 16.0;
+// How many single hairs one can tell apart across a ribbon of them.
+const LANES = 9.0;
 const FROM_HEM = 0.5;
 // Metres that the largest number in `faces` counts for.
 const FURTHEST = 0.05;
-// The room for a head in a helmet, in the frame of whoever wears it: its middle, and how far away
-// its lining is. Matches ride/helmet.rs.
+// The room for a head in his helmet, in the frame of whoever wears it: its middle, and how far away
+// its lining is. Matches ride/helmet.rs, where his is 1.15 times as large as the others.
 const HAT = vec3f(0.0, 1.640, 0.018);
-const HAT_ROOM = vec3f(0.101, 0.118, 0.120);
+const HAT_ROOM = vec3f(0.1162, 0.1357, 0.138);
+// Where the skin and the cloth lie that span from his trunk to his arms, in metres and at rest: from which
+// height to which they begin, where they end higher up, and where they end at the inside of his arms.
+const SPANS = vec4f(1.18, 1.24, 1.28, 1.38);
+const SPANS_ASIDE = vec2f(0.20, 0.24);
 
 struct PersonCorner {
     @location(0) position: vec3f,
@@ -69,7 +83,8 @@ struct PersonCorner {
     @location(3) bones: vec4u,
     @location(4) weights: vec4f,
     // What it is made of, and then for a hair its side and two numbers of its own, for an eye
-    // how far away the lids are, and for the skin how wet and how thin it is.
+    // how far away the lids are, for the skin how wet and how thin it is, and for cloth in two
+    // numbers which way is out, and how loosely it hangs.
     @location(5) look: vec4u,
 }
 
@@ -93,7 +108,12 @@ struct PersonVaryings {
     @location(9) @interpolate(flat) worn: vec3f,
     // Which way the surface faces at rest.
     @location(10) faces: vec3f,
+    // Whether the hair is dyed, and whether this is cloth that flutters.
+    @location(11) @interpolate(flat) marks: u32,
 }
+
+const DYED = 0x02000000u;
+const FLUTTERS = 1u;
 
 struct Posed {
     place: vec3f,
@@ -109,7 +129,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 // A corner after the face has moved it, with a new normal, and as open to the light as it is then.
 fn faced(corner: PersonCorner, number: u32, who: u32) -> PersonCorner {
     var it = corner;
-    if (people[who].first.w >> 24u) != 0u && is_hair(corner.look.x) {
+    if (people[who].first.w & 0x01000000u) != 0u && is_hair(corner.look.x) {
         // Hair that finds no room in a helmet lies flat below its lining.
         let own = (it.position - HAT) / HAT_ROOM;
         it.position = HAT + HAT_ROOM * own * min(0.97 / length(own), 1.0);
@@ -131,6 +151,11 @@ fn faced(corner: PersonCorner, number: u32, who: u32) -> PersonCorner {
     return it;
 }
 
+// How far a dual quaternion of length one moves things after it has turned them.
+fn shifted(real: vec4f, dual: vec4f) -> vec3f {
+    return 2.0 * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
+}
+
 // Where the bones have taken a corner, in the world. Mixing dual quaternions keeps
 // elbows and shoulders full where mixing matrices would pinch them.
 fn posed(corner: PersonCorner, person: Person) -> Posed {
@@ -149,10 +174,65 @@ fn posed(corner: PersonCorner, person: Person) -> Posed {
     let scale = 1.0 / length(real);
     real *= scale;
     dual *= scale;
-    let shift = 2.0 * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
-    let place = person.place * vec4f(turned(real, corner.position) + shift, 1.0);
+    var own = turned(real, corner.position) + shifted(real, dual);
+    // Below his arms they would swell like a sail as soon as an arm goes up. There the places are mixed and
+    // not the turns, and so they run straight from the trunk to the arm.
+    let high = corner.position.y;
+    let spans = (smoothstep(SPANS.x, SPANS.y, high) - smoothstep(SPANS.z, SPANS.w, high))
+        * (1.0 - smoothstep(SPANS_ASIDE.x, SPANS_ASIDE.y, abs(corner.position.x)));
+    if spans > 0.0 && corner.weights.y > 0.0 {
+        var straight = vec3f(0.0);
+        for (var i = 0; i < 4; i++) {
+            let bone = bones[person.first.x + corner.bones[i]];
+            straight += corner.weights[i] * (turned(bone.real, corner.position) + shifted(bone.real, bone.dual));
+        }
+        own = mix(own, straight / dot(corner.weights, vec4f(1.0)), spans);
+    }
+    let place = person.place * vec4f(own, 1.0);
     let normal = person.place * vec4f(turned(real, corner.normal.xyz), 0.0);
     return Posed(place.xyz, normal.xyz, real);
+}
+
+// How loosely cloth hangs at a corner, from 0 where it cannot move. Nothing else has such a number.
+fn looseness(corner: PersonCorner) -> f32 {
+    return select(0.0, f32(corner.look.w) / 255.0, corner.look.x == SKIN || corner.look.x == JERSEY || corner.look.x == TWILL);
+}
+
+// Which way is away from the body there. Takes apart what drape.rs has packed.
+fn outward(corner: PersonCorner) -> vec3f {
+    let p = vec2f(corner.look.yz) / 127.5 - 1.0;
+    let z = 1.0 - abs(p.x) - abs(p.y);
+    return normalize(vec3f(p - max(-z, 0.0) * select(vec2f(1.0), vec2f(-1.0), p < vec2f(0.0)), z));
+}
+
+// What the air and their own motion make of loose cloth: see drape.wgsl. It never comes more than a
+// millimetre or two closer to them than it hangs at rest, so nothing shows through: his vest has hardly
+// more room above the waistband.
+fn draped(corner: PersonCorner, it: Posed, person: Person) -> Posed {
+    let loose = looseness(corner);
+    if loose == 0.0 {
+        return it;
+    }
+    let away = outward(corner);
+    let out = normalize((person.place * vec4f(turned(it.turn, away), 0.0)).xyz);
+    let own = corner.position;
+    let lag = person.lags[select(0u, select(2u, 1u, own.x > 0.0), own.y < 0.88)].xyz;
+    let blown = in_the_air(own, out, person.air, lag, bitcast<f32>(person.first.z) / distance(frame.eye, it.place), 0.0);
+    let by = loose * blown.by;
+    let slope = (person.place * vec4f(turned(it.turn, loose * blown.slope), 0.0)).xyz;
+    let off = dot(by, out);
+    let kept = clamp(off, -0.0015 * loose, room_outside(own, away));
+    return Posed(it.place + by + out * (kept - off), leaned(it.normal, out, slope), it.turn);
+}
+
+// The ends of curls go along with the air, unless a helmet holds them.
+fn blown(corner: PersonCorner, it: Posed, person: Person) -> vec3f {
+    if corner.look.x != CURLS || (person.first.w & 0x01000000u) != 0u {
+        return it.place;
+    }
+    let fast = person.air.w;
+    let trembles = 0.0012 * min(fast / 3.0, 2.5) * sin(13.0 * frame.time + 0.0246 * f32(corner.look.z));
+    return it.place + corner.uv.y * corner.uv.y * (person.air.xyz * (0.0012 * min(fast, 10.0) + trembles) + 0.2 * person.lags[0].xyz);
 }
 
 fn is_hair(stuff: u32) -> bool {
@@ -185,10 +265,13 @@ fn spread(it: Posed, corner: PersonCorner, toward: vec3f, radius: f32) -> vec3f 
 fn walk(at_rest: PersonCorner, @builtin(vertex_index) number: u32, @builtin(instance_index) instance: u32) -> PersonVaryings {
     let person = people[instance >> 3u];
     let corner = faced(at_rest, number, instance >> 3u);
-    let it = posed(corner, person);
-    var world = it.place;
+    var it = draped(corner, posed(corner, person), person);
     var out: PersonVaryings;
-    out.more = vec2f(corner.look.yz) / 255.0;
+    let is_cloth = looseness(corner) > 0.0;
+    // Cloth is neither wet nor thin.
+    out.more = select(vec2f(corner.look.yz) / 255.0, vec2f(0.0), is_cloth);
+    it.place = blown(corner, it, person);
+    var world = it.place;
     if is_strand(corner.look.x) {
         let toward = frame.eye - it.place;
         let width = width_of(corner, 0.6 * length(toward) / bitcast<f32>(person.first.z));
@@ -205,6 +288,7 @@ fn walk(at_rest: PersonCorner, @builtin(vertex_index) number: u32, @builtin(inst
     out.look = corner.look;
     out.eyes = person.eyes;
     out.worn = unpack4x8unorm(person.first.w).xyz;
+    out.marks = select(person.first.w & DYED, FLUTTERS, is_cloth && person.air.w > 0.4);
     if corner.look.x == EYE || in_mouth {
         out.left = normalize((person.place * vec4f(turned(it.turn, vec3f(1.0, 0.0, 0.0)), 0.0)).xyz);
         out.up = normalize((person.place * vec4f(turned(it.turn, vec3f(0.0, 1.0, 0.0)), 0.0)).xyz);
@@ -220,7 +304,8 @@ fn walk_shadow(
 ) -> @builtin(position) vec4f {
     let person = people[instance >> 3u];
     let corner = faced(at_rest, number, instance >> 3u);
-    let it = posed(corner, person);
+    var it = draped(corner, posed(corner, person), person);
+    it.place = blown(corner, it, person);
     let cascade = &frame.cascades[instance & 7u];
     var world = it.place;
     if is_strand(corner.look.x) {
@@ -327,38 +412,82 @@ fn shown_at(world: vec3f) -> vec2f {
     return clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
 }
 
+// How much of the sun reaches a hair, as `sun_reaches` says it. Short hairs are so many and so thin
+// that one look at the shadows is enough for each of them, where a long one takes nine.
+fn sun_on_hair(world: vec3f, normal: vec3f, short_hair: bool) -> f32 {
+    if indoors > 0.5 && max(sky_around[2], max(open_sky(turned_into_club(normal)), sky_around[5])) < 0.012 {
+        return 0.0;
+    }
+    let map = map_of(world);
+    var lit = map_on_hair(map.index, world, normal, short_hair);
+    if map.next > 0.0 {
+        lit = mix(lit, map_on_hair(map.index + 1u, world, normal, short_hair), map.next);
+    }
+    return lit * cloud_shadow(world);
+}
+
+fn map_on_hair(index: u32, world: vec3f, normal: vec3f, short_hair: bool) -> f32 {
+    let cascade = frame.cascades[index];
+    let grazing = 1.0 - clamp(dot(normal, frame.sun), 0.0, 1.0);
+    let at = (cascade.matrix * vec4f(world + normal * cascade.texel * (0.8 + 2.2 * grazing), 1.0)).xyz;
+    let uv = at.xy * vec2f(0.5, -0.5) + 0.5;
+    let texel = select(1.25, 0.90, sky_engine() && index < 3u) / vec2f(textureDimensions(shadow_maps));
+    let reach = select(1, 0, short_hair);
+    var lit = 0.0;
+    var all = 0.0;
+    for (var y = -reach; y <= reach; y++) {
+        for (var x = -reach; x <= reach; x++) {
+            let weight = f32((2 - abs(x)) * (2 - abs(y)));
+            lit += weight * textureSampleCompareLevel(shadow_maps, shadow_sampler, uv + vec2f(f32(x), f32(y)) * texel, index, at.z);
+            all += weight;
+        }
+    }
+    return lit / all;
+}
+
 // Hair: every thread is a mirror that is bent around itself, so that its gloss lies
-// across it (Kajiya and Kay), once off its surface and once, tinted, off its inside.
-fn shaded_hair(in: PersonVaryings, view: vec3f) -> vec3f {
+// across it (Kajiya and Kay), once off its surface and once, tinted, off its inside. The last
+// number is how much of a ribbon is hair at a place.
+fn shaded_hair(in: PersonVaryings, view: vec3f) -> vec4f {
     let along = normalize(in.normal.xyz);
     let aside = normalize(cross(along, view));
     let across = clamp(in.more.x, -1.0, 1.0);
     let front = normalize(cross(aside, along));
-    let n = normalize(aside * across * 0.85 + front * sqrt(1.0 - 0.72 * across * across));
     let open = clamp(in.normal.w, 0.0, 1.0);
     let seed = vec2f(f32(in.look.z), f32(in.look.w)) / 255.0;
     // A ribbon is a bundle of finer hairs, which part a little along the way.
     let threads = spots(vec2f(across * 3.6 + seed.x * 40.0, in.uv.y * 5.0 + seed.y * 90.0));
     let short_hair = in.look.x != CURLS;
-    var colour = mix(vec3f(0.011, 0.0085, 0.0075), vec3f(0.024, 0.0165, 0.0125), threads * seed.y);
+    // Each of those lies a little differently, as long as a pixel can tell them apart.
+    let told = 1.0 - smoothstep(0.3, 0.7, LANES * fwidth(in.more.x));
+    let fibre = mix(0.5, spots(vec2f(across * LANES + seed.y * 70.0, in.uv.y * 1.5 + seed.x * 30.0)), told);
+    let lean = clamp(0.6 * across + 0.7 * (fibre - 0.5), -0.95, 0.95);
+    let n = normalize(aside * lean + front * sqrt(1.0 - lean * lean));
+    // No two locks have quite the same colour, and what lies on top is lighter than what is below.
+    let pale = (0.2 + 0.8 * threads) * (0.25 + 0.75 * seed.y) + 0.35 * (fibre - 0.5);
+    var colour = mix(vec3f(0.0044, 0.0040, 0.0040), vec3f(0.0144, 0.0123, 0.0116), clamp(pale, 0.0, 1.0))
+        * mix(0.6, 1.2, smoothstep(0.2, 0.9, open));
     if short_hair {
-        colour = vec3f(0.016, 0.011, 0.0085);
+        colour = vec3f(0.0085, 0.0075, 0.0068) * mix(0.8, 1.25, seed.y);
     }
-    let lit = sun_reaches(in.world, n) * mix(0.35, 1.0, open);
+    if in.marks == DYED && is_hair(in.look.x) { colour *= vec3f(9.4, 5.1, 2.5); }
+    let lit = sun_on_hair(in.world, n, short_hair) * mix(0.3, 1.0, open);
     let to_sun = dot(along, frame.sun);
     let halfway = normalize(view + frame.sun);
     let wrapped = clamp((dot(n, frame.sun) + 0.35) / 1.35, 0.0, 1.0);
     let matt = sqrt(max(1.0 - to_sun * to_sun, 0.0)) * wrapped;
-    let shifted = normalize(along + front * (0.10 * (threads - 0.5) - 0.05));
-    let deeper = normalize(along + front * (0.16 * (threads - 0.5) + 0.12));
+    // Every hair has its gloss at a place of its own along it.
+    let shifted = normalize(along + front * (0.10 * (threads - 0.5) - 0.05 + 0.14 * (fibre - 0.5)));
+    let deeper = normalize(along + front * (0.16 * (threads - 0.5) + 0.12 + 0.22 * (fibre - 0.5)));
     let a = dot(shifted, halfway);
     let b = dot(deeper, halfway);
     // Wet hair sticks together, and is darker and smoother.
     let wet = in.worn.x;
     colour *= 1.0 - 0.35 * wet;
-    let sharp = pow(max(1.0 - a * a, 0.0), 60.0) * select(0.034, 0.014, short_hair) * (1.0 + 1.6 * wet);
-    let soft = pow(max(1.0 - b * b, 0.0), 14.0) * select(0.018, 0.010, short_hair);
-    var gloss = (vec3f(sharp) + soft * vec3f(0.62, 0.40, 0.26)) * wrapped;
+    let glints = 0.45 + 1.1 * fibre;
+    let sharp = pow(max(1.0 - a * a, 0.0), 60.0) * select(0.030, 0.014, short_hair) * (1.0 + 1.6 * wet) * glints;
+    let soft = pow(max(1.0 - b * b, 0.0), 14.0) * select(0.028, 0.010, short_hair) * glints;
+    var gloss = (vec3f(sharp) + soft * vec3f(0.30, 0.28, 0.26)) * wrapped;
     if short_hair && in.worn.z > 0.0 {
         // Earth sticks between short hairs as it does on the skin below them.
         let outward = normalize(vec3f(in.own.x, 0.2 * (in.own.y - 1.62), in.own.z));
@@ -368,15 +497,20 @@ fn shaded_hair(in: PersonVaryings, view: vec3f) -> vec3f {
         gloss *= 1.0 - covers;
     }
     var seen = light.sun * lit * (colour / PI * matt + gloss);
-    // The sky lies on it as a faint sheen, less so further inside.
+    // The sky lies on it as a sheen along each hair, less so further inside: in the shade that is
+    // all that tells one black hair from the next.
     let around = around_people(n, view, open, false, distance(frame.eye, in.world)) / PI * open;
-    seen += around * (colour + 0.016 * (0.4 + threads));
-    return seen;
+    let above = dot(shifted, normalize(view + vec3f(0.0, 1.0, 0.0)));
+    let sheen = pow(max(1.0 - above * above, 0.0), 8.0) * select(1.0, 0.3, short_hair);
+    seen += around * (colour + (0.008 + 0.040 * sheen * glints) * (0.4 + threads));
+    // Towards its edges a ribbon is single hairs, with air between them.
+    let frays = smoothstep(0.45, 1.0, abs(across)) * told * select(1.0, 0.0, short_hair);
+    return vec4f(seen, 1.0 - frays * (1.0 - smoothstep(0.35, 0.6, fibre)));
 }
 
 // Between his eyes at rest, and how far to each side they are.
-const EYES = vec3f(-0.002, 1.6355, 0.0985);
-const EYES_APART = 0.0352;
+const EYES = vec3f(-0.0014, 1.6387, 0.0952);
+const EYES_APART = 0.0324;
 
 // How much a place on the skin belongs to an upper lid that is down: the skin that lay in the fold
 // above it is stretched then.
@@ -401,6 +535,66 @@ struct Finish {
     grease: f32,
     slick: vec3f,
     water: f32,
+    // How rough that layer on top is.
+    smear: f32,
+}
+
+// Where the lips meet, and half of how far they are apart from side to side and, wide open, from
+// top to bottom.
+const LIPS = vec3f(-0.0014, 1.5726, 0.128);
+const APART = vec2f(0.026, 0.011);
+
+// How much a place on his skin at rest belongs to his lips, from 0 to 1: they are widest in the
+// middle, the upper one with a dip there, and end in the corners of the mouth.
+fn on_lips(own: vec3f) -> f32 {
+    let up = own.y - LIPS.y;
+    if abs(own.x) > APART.x + 0.0005 || abs(up) > 0.014 || own.z < 0.09 {
+        return 0.0;
+    }
+    let across = own.x / (APART.x + 0.0005);
+    let wide = 1.0 - across * across;
+    let round = sqrt(wide) * sqrt(sqrt(wide));
+    let high = select(0.0105, 0.0092 * (1.0 - 0.10 * exp(-own.x * own.x / 2.0e-5)), up > 0.0) * round;
+    return (1.0 - smoothstep(high - 0.0020, high + 0.0012, abs(up))) * smoothstep(0.0, 0.08, wide);
+}
+
+// Where hair grows in his face, from 0 to 1: in his brows, and from below his nose down to his neck.
+fn grown(own: vec3f) -> f32 {
+    let above = own.y - EYES.y;
+    let brows = min(333.0 * (above - 0.0085), 200.0 * (0.034 - above));
+    let beard = min(333.0 * (LIPS.y + 0.0246 - own.y), 50.0 * (own.y - 1.455));
+    return clamp(min(max(brows, beard), 25.0 * own.z + 0.5), 0.0, 1.0);
+}
+
+// How many of them there are to a metre across short hairs, and along them.
+const BRISTLES = vec2f(4100.0, 470.0);
+
+// One short hair for each cell of a sheet, which lies along the second number of a place on it: how
+// much of a pixel that is `wide` it covers there, and a number of its own from 0 to 1. It begins
+// somewhere in its cell, leans to one side, and ends in a point. `thick` is half of how wide it is.
+fn bristle(at: vec2f, wide: f32, thick: f32) -> vec2f {
+    let row = floor(at.x);
+    let along = at.y + chances_of(vec2i(i32(row), 7)).x;
+    let own = chances_of(vec2i(i32(row), i32(floor(along))));
+    let share = fract(along);
+    let middle = 0.3 + 0.4 * own.x + 0.35 * (own.y - 0.5) * share;
+    let half = thick * (1.0 - 0.75 * share * share);
+    let pixel = max(wide, 0.06);
+    return vec2f(clamp((half - abs(fract(at.x) - middle)) / pixel + 0.5, 0.0, 1.0) * min(2.0 * half / pixel, 1.0), own.z);
+}
+
+// The short hairs of his face, seen from the side that a place faces most: how much of a pixel one of
+// them covers, and its number. Those of his brows lie across and rise towards the temples, all
+// others go down and away from the middle.
+fn bristles(own: vec3f, n: vec3f, pixel: f32) -> vec2f {
+    let brow = own.y > EYES.y;
+    let out = abs(own.x);
+    let side = abs(n);
+    var lies = select(vec2f(out + 0.4 * own.y, -own.y), vec2f(own.y - 0.3 * out, out), brow) + vec2f(0.012 * step(0.0, own.x), 0.0);
+    if side.z < max(side.x, side.y) {
+        lies = select(vec2f(own.x, -own.z), select(vec2f(own.z, -own.y), vec2f(own.y, -own.z), brow), side.x >= side.y);
+    }
+    return bristle(lies * BRISTLES, pixel * BRISTLES.x, 0.36);
 }
 
 // How much skin shows between short hairs that lie downwards and back to the ears. Beyond the edge of
@@ -412,7 +606,7 @@ fn between_hairs(own: vec3f, thin: f32) -> f32 {
 }
 
 fn finish_of(in: PersonVaryings, smooth_side: vec3f, away: f32) -> Finish {
-    var it = Finish(vec3f(0.5), smooth_side, 0.6, 0.04, 0.0, vec3f(0.0), 1.0, 0.0, smooth_side, 0.0);
+    var it = Finish(vec3f(0.5), smooth_side, 0.6, 0.04, 0.0, vec3f(0.0), 1.0, 0.0, smooth_side, 0.0, 0.36);
     let lie = Lie(normalize(in.faces), dpdx(in.own), dpdy(in.own), dpdx(in.world), dpdy(in.world));
     let pixel = max(length(lie.own_aside), length(lie.own_below));
     // What is finer than a pixel evens out.
@@ -427,43 +621,97 @@ fn finish_of(in: PersonVaryings, smooth_side: vec3f, away: f32) -> Finish {
         let bare = smoothstep(0.3, 0.7, picture.a);
         // The skin of a lid is so thin that the blood below it shows.
         it.colour = picture.rgb * mix(vec3f(1.0), vec3f(0.90, 0.80, 0.78), lid);
-        it.roughness = mix(0.88, 0.52, bare);
-        it.least = mix(0.03, 0.026, bare);
-        it.fluff = 0.020 * (1.0 - bare);
-        it.glows = vec3f(0.13, 0.065, 0.045) * bare;
+        // Below that it says how much cloth shines, as leather, nylon and zips do.
+        let gloss = clamp(4.0 * picture.a, 0.0, 1.0) * (1.0 - bare);
+        it.roughness = mix(mix(0.88, 0.36, gloss), 0.56, bare);
+        it.least = mix(mix(0.03, 0.055, gloss), 0.026, bare);
+        it.fluff = 0.020 * (1.0 - bare) * (1.0 - gloss);
+        it.glows = vec3f(0.17, 0.08, 0.05) * bare;
         // Lips are wet where they meet, and so are the edges of the lids.
         let wet = in.more.x * bare;
         it.roughness = mix(it.roughness, 0.36, wet);
         it.grease = mix(0.3, 0.7, wet) * bare;
+        it.smear = mix(0.44, 0.26, wet);
+        // A wrinkle that bends the skin within a millimetre does not glint like a scratch: the fine
+        // hairs on it and what lies below spread its gloss.
+        let bends = (length(dpdx(in.normal.xyz)) + length(dpdy(in.normal.xyz))) / max(pixel, 1e-5);
+        let spread = min(bends * bends * 1.6e-6, 0.3) * bare * (1.0 - wet);
+        it.roughness = sqrt(it.roughness * it.roughness + spread);
+        it.smear = sqrt(it.smear * it.smear + spread);
+        // The picture of his skin has his lips, with their own outline and creases. Here they only get a
+        // little darker where they meet, and a little more of a sheen than skin, which their folds break up.
+        let lips = bare * on_lips(in.own);
+        if lips > 0.0 {
+            let inner = 1.0 - smoothstep(0.0, 0.006, abs(in.own.y - LIPS.y));
+            it.colour *= mix(1.0, 0.90, inner * lips);
+            it.roughness = mix(it.roughness, 0.50, lips);
+            it.smear = mix(it.smear, 0.38, lips);
+            it.grease = mix(it.grease, 0.5, lips);
+        }
         // Hair that is painted on it is no smoother than hair.
-        let painted = bare * (1.0 - smoothstep(0.012, 0.045, picture.g));
+        var painted = bare * (1.0 - smoothstep(0.012, 0.045, picture.g));
+        // From close by his brows, his moustache and his beard are no blur of paint but single hairs:
+        // as many of them as the paint is dark, with skin between them.
+        let single = 1.0 - smoothstep(0.00022, 0.0006, pixel);
+        if picture.g < 0.135 && single > 0.0 {
+            let hairy = clamp((0.14 - picture.g) / 0.128, 0.0, 1.0) * grown(in.own) * bare * (1.0 - wet) * (1.0 - lips);
+            if hairy > 0.03 {
+                // Where the paint is all dark, hairs lie on hairs.
+                let one = bristles(in.own, lie.faces, pixel);
+                let hair = max(one.x * step(one.y, 1.8 * hairy), smoothstep(0.5, 0.9, hairy));
+                let between = it.colour / max(1.0 - 0.6 * hairy, 0.3);
+                it.colour = mix(it.colour, mix(between, vec3f(0.022, 0.015, 0.0115), hair), single);
+                painted = mix(painted, hair, single);
+            }
+        }
         it.roughness = mix(it.roughness, 0.78, painted);
         it.least = mix(it.least, 0.014, painted);
         it.grease *= 1.0 - 0.9 * painted;
-        if close > 0.0 {
+        // Skin is soft: its pores are only seen from much closer than the threads of cloth.
+        let fine_enough = mix(close, 1.0 - smoothstep(0.00012, 0.00040, pixel), bare);
+        if fine_enough > 0.0 {
             // Threads, or fine lines and pores, which grease fills by half. Where skin is wet,
             // water fills them.
-            let lines = 0.05 * (1.0 - 0.8 * wet) * bare;
+            let lines = 0.034 * (1.0 - 0.8 * wet) * bare;
             let fine = grain(in.own, lie.faces, 1150.0);
-            var relief = mix(0.17, lines, bare) * fine.xyz;
-            let closest = 1.0 - smoothstep(0.0002, 0.0005, pixel);
+            var relief = mix(0.17 * (1.0 - 0.8 * gloss), lines, bare) * fine.xyz;
+            let closest = 1.0 - smoothstep(0.0001, 0.00025, pixel);
             if closest * lines > 0.0 {
                 relief += closest * lines * grain(in.own, lie.faces, 2600.0).xyz;
             }
-            relief = close * held(relief, lie);
+            relief = fine_enough * held(relief, lie);
             it.normal = normalize(smooth_side - relief);
             it.slick = normalize(smooth_side - 0.5 * relief);
-            it.roughness += close * 0.14 * (0.5 - fine.w) * bare * (1.0 - wet);
-            // Pores are darker than what is between them, and the blood below shows here more, there less.
+            it.roughness += fine_enough * 0.05 * (0.5 - fine.w) * bare * (1.0 - wet);
+            // Pores are a little darker than what is between them, and the blood below shows here more,
+            // there less.
             let blood = stains(in.own, lie.faces, 270.0) - 0.5;
-            it.colour *= mix(vec3f(1.0), 1.0 + 0.30 * (fine.w - 0.5) + vec3f(0.06, -0.05, -0.05) * blood, close * bare);
+            it.colour *= mix(vec3f(1.0), 1.0 + 0.07 * (fine.w - 0.5) + vec3f(0.03, -0.025, -0.025) * blood, fine_enough * bare);
+        }
+        if lips * single > 0.0 {
+            // Fine folds run across his lips, from the line where they meet to their edges.
+            let folds = spots_and_slope(vec2f(in.own.x * 1500.0, in.own.y * 110.0) + 5.0);
+            let bent = lips * single * 0.2 * held(vec3f(folds.y, 0.0, 0.0), lie);
+            it.normal = normalize(it.normal - bent);
+            it.slick = normalize(it.slick - bent);
+            it.colour *= 1.0 - 0.14 * lips * single * (1.0 - folds.x);
         }
     } else if stuff == HAIR {
         // Modelled in one piece, what lies between and below the hairs that one can tell
         // apart. The first number of `uv` is how bright it is there.
         it.colour = mix(vec3f(0.0045, 0.0036, 0.0032), vec3f(0.022, 0.017, 0.015), in.uv.x);
+        if in.marks == DYED { it.colour *= vec3f(9.4, 5.1, 2.5); }
         it.roughness = 0.74;
         it.least = 0.022;
+        if close > 0.0 {
+            // Short hair lies downwards all around the head, one hair beside the other.
+            let lies = vec2f(atan2(in.own.x, in.own.z + 0.01) * 0.085, in.own.y);
+            let combed = 0.6 * spots_and_slope(lies * vec2f(1300.0, 55.0)) + 0.4 * spots_and_slope(lies * vec2f(3100.0, 90.0) + 7.0);
+            let aside = normalize(cross(vec3f(0.0, 1.0, 0.0), lie.faces) + vec3f(1e-5, 0.0, 0.0));
+            it.colour *= mix(1.0, 0.5 + 1.2 * combed.x, close);
+            it.normal = normalize(smooth_side - close * 0.45 * held(aside * combed.y, lie));
+            it.slick = it.normal;
+        }
         if in.uv.y > 0.0 {
             // The second one says how thin it gets in front of the ears, until it is skin.
             let skin = smoothstep(0.0, 0.25, in.uv.y) * between_hairs(in.own, in.uv.y);
@@ -509,7 +757,7 @@ fn finish_of(in: PersonVaryings, smooth_side: vec3f, away: f32) -> Finish {
         let seam = 1.0 - smoothstep(0.0006, 0.0006 + 1.5 * wide, abs(hem - band));
         it.hidden = 1.0 - 0.5 * seam * near;
     } else {
-        // Shoes.
+        // His white shoes.
         it.roughness = 0.5;
         if stuff == LEATHER {
             it.colour = vec3f(0.70, 0.70, 0.69);
@@ -726,6 +974,7 @@ fn worn_down(finish: Finish, in: PersonVaryings, lie: Lie, pixel: f32) -> Finish
         it.colour *= 1.0 - 0.10 * wet;
         it.roughness = mix(it.roughness, 0.42, 0.8 * wet);
         it.grease = mix(it.grease, 0.75, wet);
+        it.smear = mix(it.smear, 0.26, wet);
         it.water = 0.30 * wet;
         let seen = 1.0 - smoothstep(0.0005, 0.0013, pixel);
         if wet * seen > 0.0 {
@@ -768,10 +1017,10 @@ fn worn_down(finish: Finish, in: PersonVaryings, lie: Lie, pixel: f32) -> Finish
 
 // Shares of the radius of the ball: how wide the iris is, how strongly the cornea in front of
 // it is bent, and where the middle of that lies. The iris is flat, a little further inside.
-const IRIS = 0.455;
-const CORNEA = 0.62;
-const CORNEA_MIDDLE = 0.469;
-const IRIS_PLANE = 0.835;
+const IRIS = 0.37;
+const CORNEA = 0.50;
+const CORNEA_MIDDLE = 0.593;
+const IRIS_PLANE = 0.874;
 
 // How far below the upper and above the lower lid a place on an eye is, in millimetres.
 fn from_lids(in: PersonVaryings) -> vec2f {
@@ -801,13 +1050,13 @@ fn shaded_eye(in: PersonVaryings, n: vec3f, view: vec3f, lit: f32) -> vec3f {
     let far = length(at);
     let turn = atan2(at.y, at.x);
     let fibres = spots(vec2f(turn * 13.0, far * 9.0)) * 0.6 + spots(vec2f(turn * 31.0, far * 5.0 + 9.0)) * 0.4;
-    var iris = mix(vec3f(0.0140, 0.0056, 0.0025), vec3f(0.052, 0.0205, 0.0074), fibres * smoothstep(0.44, 0.17, far));
-    iris = mix(iris, vec3f(0.0050, 0.0036, 0.0030), smoothstep(0.375, 0.435, far));
-    iris = mix(vec3f(0.003), iris, smoothstep(0.165 - wide, 0.165 + wide, far));
+    var iris = mix(vec3f(0.0175, 0.0072, 0.0033), vec3f(0.066, 0.027, 0.0100), fibres * smoothstep(0.358, 0.138, far));
+    iris = mix(iris, vec3f(0.0050, 0.0036, 0.0030), smoothstep(0.305, 0.354, far));
+    iris = mix(vec3f(0.003), iris, smoothstep(0.134 - wide, 0.134 + wide, far));
     // Towards the nose it is pink. Which eye it is one can tell from its place.
     let own = in.uv * 2.0 - 1.0;
     let inner = -own.x * sign(in.own.x);
-    var white = vec3f(0.42, 0.37, 0.335) * (1.0 - 0.45 * smoothstep(0.46, 0.90, r));
+    var white = vec3f(0.42, 0.37, 0.335) * (1.0 - 0.45 * smoothstep(0.375, 0.90, r));
     let threads = spots(vec2f(own.x * 9.0 + 4.0, own.y * 34.0) + 3.0 * spots(own * 7.0));
     // They are red when he has been hit, or has cried.
     let sore = in.worn.y;
@@ -815,21 +1064,26 @@ fn shaded_eye(in: PersonVaryings, n: vec3f, view: vec3f, lit: f32) -> vec3f {
     white = mix(white, white * vec3f(1.0, 0.62, 0.55), (0.5 + 0.4 * sore) * smoothstep(0.55 - 0.2 * sore, 0.9, r) * smoothstep(0.62 - 0.12 * sore, 0.80, threads));
     white = mix(white, vec3f(0.36, 0.135, 0.105), smoothstep(0.74, 0.86, inner));
     let open = clamp(in.normal.w, 0.0, 1.0);
-    // The lids keep most of the light away, and the upper one throws a shadow.
+    // The lids keep most of the light away, and the upper one throws a shadow, which its lashes make
+    // longer and softer.
     let lids = from_lids(in);
-    let reach = 1.5 * max(dot(frame.sun, in.up), 0.0) / max(dot(frame.sun, n), 0.15);
-    let sunny = lit * smoothstep(reach - 0.6, reach + 0.6, lids.x);
-    // They throw back some of what they keep away from the ball, in the colour of the skin.
+    let reach = 2.4 * max(dot(frame.sun, in.up), 0.0) / max(dot(frame.sun, n), 0.15);
+    let sunny = lit * smoothstep(reach - 1.2, reach + 1.0, lids.x);
+    // They throw back some of what they keep away from the ball, in the colour of the skin. Below the
+    // lashes it is darkest.
     let free = sqrt(open);
     let away = distance(frame.eye, in.world);
-    let around = around_people(n, view, free, true, away) * mix(vec3f(0.24, 0.15, 0.12), vec3f(0.92), free)
-        * mix(0.45, 1.15, smoothstep(-0.3, 2.6, lids.x));
+    let around = around_people(n, view, free, true, away) * mix(vec3f(0.30, 0.20, 0.165), vec3f(0.92), free)
+        * mix(0.32, 1.15, smoothstep(-0.3, 4.2, lids.x));
     let matt = clamp((dot(n, frame.sun) + 0.25) / 1.25, 0.0, 1.0);
     // The cornea gathers light on the side of the iris that is away from the sun.
     let toward = vec2f(dot(frame.sun, left), dot(frame.sun, up));
     let gathered = clamp(1.0 - 1.5 * dot(at / IRIS, toward), 0.2, 2.4) * clamp(dot(frame.sun, ahead) + 0.35, 0.0, 1.0);
     let share = smoothstep(0.440 - wide, 0.475 + wide, r);
-    var seen = mix(iris * gathered, white * matt, share) / PI * light.sun * sunny + mix(iris, white, share) / PI * around;
+    // Light from all around falls through it onto the lower half of the iris, so that even in the shade
+    // an eye is no dark hole.
+    let lifted = clamp(1.3 - 1.1 * at.y / IRIS, 0.5, 2.3);
+    var seen = mix(iris * gathered, white * matt, share) / PI * light.sun * sunny + mix(iris * lifted, white, share) / PI * around;
     // Tears stand along the lower lid, where their surface goes up to it.
     let tears = exp(-lids.y * lids.y / (0.2 + 0.35 * sore));
     let wet = normalize(film + 0.9 * tears * in.up);
@@ -841,22 +1095,22 @@ fn shaded_eye(in: PersonVaryings, n: vec3f, view: vec3f, lit: f32) -> vec3f {
     let clear = (1.0 - 0.9 * smoothstep(0.55, 0.9, dot(ray, in.up))) * smoothstep(-0.2, 1.2, lids.x) * mix(0.5, 1.0, free);
     let mirrors_here = mirrors(mix(0.036, 0.055, tears), dot(wet, view)) * clear;
     seen += mirrors_here * mirrored;
+    // Where they stand highest, right at the lid, they mirror the sky as a bright line.
+    let line = exp(-(lids.y - 0.3) * (lids.y - 0.3) / 0.05) * smoothstep(-0.2, 1.2, lids.x) * mix(0.5, 1.0, free);
+    seen += 0.22 * line * mirrored;
     // So does the white sheet of `around_people`, beside the camera and a little above it. As a
-    // spot of light next to the pupil it is what makes eyes look alive in the evening.
+    // spot of light next to the pupil it is what makes eyes look alive: by day it is the bright
+    // sky, in the evening far brighter than that, and at night and indoors the lamps around.
     let sheet = normalize(view + 0.32 * normalize(frame.up) + 0.22 * normalize(frame.right));
-    let spot = smoothstep(0.960, 0.986, dot(ray, sheet)) * evening() * (1.0 - indoors);
-    seen += mirrors_here * skylight(vec3f(0.0, 1.0, 0.0)) * vec3f(10.0, 9.0, 7.6) * spot;
+    let spot = smoothstep(0.960, 0.986, dot(ray, sheet));
+    let sky = skylight(vec3f(0.0, 1.0, 0.0)) * mix(vec3f(2.2, 2.2, 2.3), vec3f(10.0, 9.0, 7.6) * (1.0 + 1.6 * frame.day.w), evening()) * (1.0 - indoors);
+    seen += mirrors_here * (sky + 1.6 * surroundings(sheet, 1.0)) * spot;
     seen += light.sun * sunny * mix(0.028, 0.05, tears) * gleam(wet, view, 0.13);
     // Nose and brows keep most lamps away from the corners.
     seen += lamp_gloss(in.world, wet, view, 0.13) * clear * mix(0.15, 1.0, smoothstep(3.0, 7.0, lids.x + lids.y));
     // Between lids that are all but shut it is dark.
     return seen * smoothstep(-0.4, 0.8, lids.x + lids.y);
 }
-
-// Where the lips meet, and half of how far they are apart from side to side and, wide open, from
-// top to bottom.
-const LIPS = vec3f(0.0, 1.5619, 0.130);
-const APART = vec2f(0.026, 0.011);
 
 // How much of the sun gets in between the lips to a place in the mouth, for which a shadow map is
 // too coarse, and how much gets in at all.
@@ -872,10 +1126,6 @@ fn between_lips(in: PersonVaryings) -> vec2f {
     return comes * vec2f(through, ahead);
 }
 
-// What the alpha of the picture says where somebody's body is, for the blending of frames. It means
-// a gloss that is too weak to be seen. Matches people.rs and history.wgsl.
-const BODY = 1.02;
-
 fn person_pixel(in: PersonVaryings, towards: bool) -> vec4f {
     let offset = frame.eye - in.world;
     let away = length(offset);
@@ -884,10 +1134,13 @@ fn person_pixel(in: PersonVaryings, towards: bool) -> vec4f {
     // through the skin beside it. Its normals still say which side is the outside.
     let front = towards || dot(in.normal.xyz, view) > 0.0;
     var seen = vec3f(0.0);
+    var thick = 1.0;
     let strand = is_strand(in.look.x);
     enter(in.world, select(normalize(in.normal.xyz), view, strand));
     if strand {
-        seen = shaded_hair(in, view);
+        let hair = shaded_hair(in, view);
+        seen = hair.rgb;
+        thick = hair.a;
     } else {
         let smooth_side = normalize(select(-in.normal.xyz, in.normal.xyz, front));
         // Inside clothes it is dark.
@@ -949,7 +1202,7 @@ fn person_pixel(in: PersonVaryings, towards: bool) -> vec4f {
             // skin itself.
             var gloss = gleam(n, view, it.roughness);
             if it.grease > 0.0 {
-                gloss = (1.0 - it.grease) * gloss + it.grease * gleam(it.slick, view, mix(0.36, 0.26, (it.grease - 0.3) / 0.4));
+                gloss = (1.0 - it.grease) * gloss + it.grease * gleam(it.slick, view, it.smear);
             }
             seen += light.sun * lit * gloss * mirrors(it.least, halfway);
             let share = mirrors_around(it.least, toward_eye, it.roughness) * mix(1.0, 0.5, it.roughness);
@@ -970,7 +1223,7 @@ fn person_pixel(in: PersonVaryings, towards: bool) -> vec4f {
             seen += rim / PI * (light.sun * lit * clamp(toward_sun + 0.15, 0.0, 1.0) + around);
         }
     }
-    return vec4f(through_air(seen, shown_at(in.world), away) * light.exposure, select(BODY, in.more.y, strand));
+    return vec4f(through_air(seen, shown_at(in.world), away) * light.exposure, select(select(BODY, LOOSE, in.marks == FLUTTERS), in.more.y * thick, strand));
 }
 
 @fragment

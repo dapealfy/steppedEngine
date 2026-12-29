@@ -62,10 +62,10 @@ impl Kit<'_> {
         let treads = Paint::new(look::STONE, [122, 118, 110]).aged(0.55);
         let floor = -drop;
         self.block(vec3(-62.0, floor - 0.8, 0.0), vec3(62.0, floor + 0.08, PARKING), pavers);
-        // A walk of red bricks up the middle, edged with grey stone.
-        self.block(vec3(-7.0, floor - 0.8, 0.0), vec3(7.0, floor + 0.14, PARKING), bricks);
+        // A walk of red bricks up the middle, edged with grey stone. Both lie on the pavers, the walk between its edges.
+        self.block(vec3(-6.7, floor + 0.08, 0.0), vec3(6.7, floor + 0.14, PARKING), bricks);
         for side in [-1.0, 1.0] {
-            self.block(vec3(side * 7.0 - 0.3, floor - 0.8, 0.0), vec3(side * 7.0 + 0.3, floor + 0.2, PARKING), masonry.trim);
+            self.block(vec3(side * 7.0 - 0.3, floor + 0.08, 0.0), vec3(side * 7.0 + 0.3, floor + 0.2, PARKING), masonry.trim);
         }
         if self.sees(0.2) {
             // Bays on both sides of the walk, in two rows that face each other.
@@ -130,8 +130,8 @@ impl Kit<'_> {
                 self.at(vec3(side * 10.5, floor + 0.14, PARKING - 2.5), 0.0).giant(4.6, &masonry);
             }
         }
-        // The landing before the gate: grey stone, bordered with bricks.
-        self.block(vec3(-12.0, -0.8, top), vec3(12.0, 0.12, COURT), treads);
+        // The landing before the gate: grey stone, between borders of bricks.
+        self.block(vec3(-10.0, -0.8, top), vec3(10.0, 0.12, COURT), treads);
         for side in [-1.0, 1.0] {
             self.block(vec3(side * 11.0 - 1.0, -0.8, top), vec3(side * 11.0 + 1.0, 0.16, COURT), bricks);
         }
@@ -145,7 +145,8 @@ impl Kit<'_> {
 
     /// A banner as they stand at festivals and gates: a long, narrow cloth in
     /// bands of two colours, hanging from the bowed tip of a bamboo pole.
-    fn umbul(&mut self, foot: Vec3, tall: f32, colours: [[u8; 3]; 2], luck: &mut Dice) {
+    pub(crate) fn umbul(&mut self, foot: Vec3, tall: f32, colours: [[u8; 3]; 2], luck: &mut Dice) {
+        self.firm_post(foot, [0.14, 0.4 * tall]);
         if !self.sees(0.6) {
             return;
         }
@@ -163,10 +164,11 @@ impl Kit<'_> {
         let long = 0.72 * tall;
         let rows = if self.near() { 4 } else { 2 };
         let phase = luck.range(0.0, TAU);
+        let mut kit = self.hanging(tip.y);
         for band in 0..6 {
             let paint = Paint::new(look::CLOTH, colours[band % 2]);
             let (v0, v1) = (band as f32 / 6.0, (band + 1) as f32 / 6.0);
-            self.surface(
+            kit.surface(
                 [1, rows],
                 vec2(0.5, long / 6.0),
                 &|u, v| {
@@ -185,6 +187,7 @@ impl Kit<'_> {
     /// A ceremonial umbrella: a canopy of cloth with a deep fringe, on a red
     /// pole with a finial of gold.
     fn tedung(&mut self, foot: Vec3, tall: f32, colour: [u8; 3]) {
+        self.firm_post(foot, [0.12, tall]);
         if !self.sees(0.5) {
             return;
         }
@@ -199,8 +202,9 @@ impl Kit<'_> {
         self.lathe(top - Vec3::Y * 0.5, &canopy, round, cloth);
         let below: Vec<(f32, f32)> = canopy.iter().rev().map(|&(r, y)| (r * 0.98, y - 0.03)).collect();
         self.lathe(top - Vec3::Y * 0.5, &below, round, cloth.shaded(0.8));
-        self.lathe(top - Vec3::Y * 0.95, &[(1.3, 0.0), (1.3, 0.45)], round, cloth.shaded(0.9));
-        self.lathe(top - Vec3::Y * 0.95, &[(1.29, 0.45), (1.29, 0.0)], round, cloth.shaded(0.75));
+        let mut fringe = self.hanging(top.y - 0.5);
+        fringe.lathe(top - Vec3::Y * 0.95, &[(1.3, 0.0), (1.3, 0.45)], round, cloth.shaded(0.9));
+        fringe.lathe(top - Vec3::Y * 0.95, &[(1.29, 0.45), (1.29, 0.0)], round, cloth.shaded(0.75));
         self.lathe(top + Vec3::Y * 0.02, &[(0.12, 0.0), (0.1, 0.15), (0.0, 0.38)], 6, gold);
     }
 
@@ -265,7 +269,8 @@ impl Kit<'_> {
                 rocks.push(([x0, PARKING + 1.0 + luck.range(0.0, 1.5), x1, COURT], drop));
             }
         }
-        let rock = Paint::new(look::PARAS, [156, 146, 128]).aged(0.92);
+        // Limestone is pale where it was cut, and black and green only in streaks.
+        let rock = Paint::new(look::PARAS, [186, 176, 156]).aged(0.75);
         for (index, ([x0, z0, x1, z1], foot)) in rocks.into_iter().enumerate() {
             // Their tops are the rim of the hill, which stands 18 m above the
             // lawn: as high as it, or a little higher.
@@ -283,7 +288,8 @@ impl Kit<'_> {
         let cell = match self.detail {
             Detail::Near => vec2(1.4, 1.1),
             Detail::Middle => vec2(3.0, 2.4),
-            Detail::Far => vec2(8.0, 7.0),
+            // Nobody shall reach into it, and what stops people is as it looks from there.
+            Detail::Far => vec2(4.0, 3.5),
             Detail::Distant => vec2(40.0, 40.0),
         };
         let rough = if self.detail == Detail::Distant { 0.0 } else { 1.0 };

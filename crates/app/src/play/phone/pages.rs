@@ -49,6 +49,8 @@ pub struct View<'a> {
     pub moment: &'a Moment,
     pub posts: &'a [crate::play::pamer::Post],
     pub photos: &'a [TextureHandle],
+    /// What the cars and the scooter look like.
+    pub plates: &'a super::plates::Plates,
     /// The streets around him, for pages with a map.
     pub land: Option<Land<'a>>,
     /// What is chosen on this page, unless it only slides away, and what a list has moved up for.

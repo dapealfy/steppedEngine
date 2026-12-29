@@ -34,7 +34,7 @@ const LODGERS: [(usize, &str, &str); 4] =
 const BOUGHT: [(&str, &str); 6] = [("beras 5 kg", "60"), ("telur 1 rak", "52"), ("minyak 2 l", "45"), ("gula 2 kg", "34"), ("kopi", "18"), ("", "209")];
 
 /// The open notebook, lying on a table: its upper edge points to -z, the middle of its back lies
-/// on the origin, and one reads it from +z. "Rafael Saja" appears stroke by stroke as `written`
+/// on the origin, and one reads it from +z. "Just Rafael" appears stroke by stroke as `written`
 /// goes from 0 to 1.
 pub fn notebook(written: f32) -> Mesh {
     static OTHERS: LazyLock<Mesh> = LazyLock::new(|| {
@@ -57,7 +57,7 @@ pub fn notebook_pen(written: f32) -> Vec3 {
     vec3(it.x, it.y + 0.0001 + up, -it.z)
 }
 
-static HIS: LazyLock<Writing> = LazyLock::new(|| hers("Rafael Saja").0);
+static HIS: LazyLock<Writing> = LazyLock::new(|| hers("Just Rafael").0);
 
 fn his(at: Vec2) -> Vec3 {
     on(HIS_START + at.x * SMALL, TOP + PITCH * HIS_LINE as f32 - at.y * SMALL, WRITTEN)

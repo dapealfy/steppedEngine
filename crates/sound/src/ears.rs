@@ -100,6 +100,11 @@ impl Default for Ears {
 }
 
 impl Ears {
+    /// Nothing has been heard of it for a while, or ever.
+    pub fn is_silent(&self) -> bool {
+        self.now.is_none()
+    }
+
     /// Whether anything is to be heard. If not, everything about the sound is
     /// forgotten, and it begins anew next time.
     pub fn hear(&mut self, wanted: &Placing) -> bool {

@@ -1,19 +1,43 @@
 //! Homes: compounds of pavilions behind a wall, houses of today, villas and
 //! cottages. Each fills its lot from the street to the back.
 
+use std::f32::consts::FRAC_PI_2;
+
 use glam::{Vec2, Vec3, vec2, vec3};
 use studio_core::{BuildingKind, Lamp};
 
 use crate::carving::{GateRoof, Masonry};
 use crate::dice::Dice;
+use crate::floorplan;
+use crate::forecourt::LIP;
+use crate::furniture::{Taste, porch_seats};
 use crate::layout::Lot;
-use crate::mesh::{Kit, Outline, Paint, Step, look};
+use crate::leaf::{Door, Make};
+use crate::mesh::{Kit, Outline, Paint, Step, look, out_of};
 use crate::parts::{Fill, Opening, Rail, Shade, Wall};
 use crate::roof::{Crown, Roof, Under};
+use crate::rooms::{HALF, Opens, Storey, Use, stands_open};
 use crate::style::Style;
 
 /// A rectangle on the plan of a lot that is taken: `[x0, z0, x1, z1]`.
 type Rect = [f32; 4];
+
+/// What the gates of yards are made of.
+pub(crate) mod gate {
+    use crate::mesh::{Paint, look};
+
+    pub const SHEETS: u8 = 0;
+    pub const BOARDS: u8 = 1;
+    /// One looks through these.
+    pub const BARS: u8 = 2;
+    /// Two leaves of thin bars that show half a sun, as low as a person's chest.
+    pub const SUN: u8 = 3;
+
+    /// The frame of a gate of some colour.
+    pub fn metal(paint: Paint) -> Paint {
+        Paint { look: look::PAINT, extra: [100, 0, 0], ..paint }
+    }
+}
 
 fn apart(a: &Rect, b: &Rect, gap: f32) -> bool {
     a[2] + gap <= b[0] || b[2] + gap <= a[0] || a[3] + gap <= b[1] || b[3] + gap <= a[1]
@@ -22,34 +46,42 @@ fn apart(a: &Rect, b: &Rect, gap: f32) -> bool {
 impl Kit<'_> {
     /// The level ground of a lot, with walls below it where the land falls away.
     pub fn yard(&mut self, lot: &Lot, paint: Paint) {
+        self.yard_behind(lot, 0.0, paint);
+    }
+
+    /// The same from so many metres behind the street on.
+    pub fn yard_behind(&mut self, lot: &Lot, front: f32, paint: Paint) {
         let half = 0.5 * lot.width;
         let below = lot.low - lot.level - 0.7;
         let side = Paint::new(look::ROCK, [104, 100, 94]).aged(0.6);
         if self.sees(1.0) {
             // A little inside: some houses stand right at the edge of their land.
-            let (half, back) = (half - 0.01, lot.depth - 0.01);
-            let around = [vec2(-half, 0.01), vec2(half, 0.01), vec2(half, back), vec2(-half, back)];
+            let (half, front, back) = (half - 0.01, front + 0.01, lot.depth - 0.01);
+            let around = [vec2(-half, front), vec2(half, front), vec2(half, back), vec2(-half, back)];
             for corner in 0..4 {
                 self.upright(around[corner], around[(corner + 1) % 4], below, 0.0, [0.7, 0.9], side);
             }
         }
-        self.level([-half, 0.0, half, lot.depth], 0.0, 0.92, paint);
+        self.level([-half, front, half, lot.depth], 0.0, 0.92, paint);
     }
 
     /// A ramp from the street up to the yard, or down to it.
     pub fn ramp(&mut self, lot: &Lot, from: f32, to: f32) {
         self.way_in(from, to);
         self.gate_light(lot, from, to);
+        self.canang_at_gate(lot, from, to);
+        let ends = [from, to].map(|x| vec3(x, lot.rise(x), -LIP));
+        let slope = [ends[0], ends[1], vec3(to, 0.012, 0.25), vec3(from, 0.012, 0.25)];
         if !self.sees(0.4) {
-            return;
+            // Cars roll up there.
+            return self.firm_sheet(slope, 0.4, false);
         }
-        let drop = lot.street - lot.level;
-        let paint = Paint::new(look::CONCRETE, [156, 152, 144]).aged(0.5);
-        let places = [vec3(from, drop, -0.55), vec3(to, drop, -0.55), vec3(to, 0.012, 0.25), vec3(from, 0.012, 0.25)];
-        self.face(places, Vec3::Y, 0.95, paint);
-        for (x, way) in [(from, Vec3::NEG_X), (to, Vec3::X)] {
-            let places = [vec3(x, drop, -0.55), vec3(x, 0.012, 0.25), vec3(x, drop - 0.3, 0.25), vec3(x, drop - 0.3, -0.55)];
-            self.face(places, way, 0.7, paint);
+        let paint = Paint::new(look::CONCRETE, [141, 137, 129]).aged(0.5);
+        self.lip(ends, paint);
+        self.face(slope, Vec3::Y, 0.95, paint);
+        for (end, way) in ends.into_iter().zip([Vec3::NEG_X, Vec3::X]) {
+            let low = end.y - 0.3;
+            self.face([end, vec3(end.x, 0.012, 0.25), vec3(end.x, low, 0.25), end.with_y(low)], way, 0.7, paint);
         }
     }
 
@@ -74,53 +106,101 @@ impl Kit<'_> {
         self.compound_wall(vec2(-half, back), vec2(-half, 0.1), high, masonry, false);
     }
 
-    /// A gate for a car that slides to the side.
+    /// A gate for a car that slides to the side. It is shut, and nobody gets through it.
     pub fn car_gate(&mut self, from: f32, to: f32, z: f32, high: f32, paint: Paint, dice: &mut Dice) {
-        if !self.sees(0.6) {
+        let kind = dice.below(3) as u8;
+        self.shut_gate([from, to], z, high, paint, kind);
+    }
+
+    fn shut_gate(&mut self, [from, to]: [f32; 2], z: f32, high: f32, paint: Paint, kind: u8) {
+        self.solid(vec3(from, 0.0, z - 0.035), vec3(to, high, z + 0.035), kind == gate::BARS);
+        self.gate_panel([from, to], z, high, paint, kind);
+    }
+
+    /// The gates of somebody's yard, all of them shut. Where one can get `in`, there is one for people that gives way: both
+    /// halves of a narrow gate, or a leaf beside the piece for cars, at the end that `side` says.
+    pub fn yard_gates(&mut self, [from, to]: [f32; 2], z: f32, high: f32, paint: Paint, dice: &mut Dice, side: Option<f32>) {
+        const LEAF: f32 = 0.95;
+        let kind = dice.below(3) as u8;
+        let Some(side) = side else { return self.shut_gate([from, to], z, high, paint, kind) };
+        let door = Door::new(Make::Gate(kind), paint);
+        if to - from < 2.0 {
+            return self.hang_two(vec3(0.5 * (from + to), 0.0, z), 0.5 * (to - from) - 0.01, high, door, 0.0);
+        }
+        // A post stands between the two.
+        let (cars, post, hinge) = if side > 0.0 { ([from, to - LEAF - 0.06], to - LEAF - 0.03, to - 0.01) } else { ([from + LEAF + 0.06, to], from + LEAF + 0.03, from + 0.01) };
+        self.shut_gate(cars, z, high, paint, kind);
+        self.solid(vec3(post - 0.03, 0.0, z - 0.03), vec3(post + 0.03, high, z + 0.03), true);
+        if self.sees(0.3) {
+            self.post(vec3(post, -0.05, z), vec3(0.06, high + 0.05, 0.06), gate::metal(paint));
+        }
+        self.hang(vec3(hinge, 0.0, z), -side, [LEAF - 0.01, high], door, 0.0);
+    }
+
+    /// A piece of a gate along x: sheets, boards of wood, or bars, in a frame of steel.
+    pub(crate) fn gate_panel(&mut self, [from, to]: [f32; 2], z: f32, high: f32, paint: Paint, kind: u8) {
+        if !self.sees(1.5) {
             return;
         }
-        let kind = dice.below(3);
         let (a, b) = (vec2(from, z), vec2(to, z));
-        let metal = Paint { look: look::PAINT, extra: [100, 0, 0], ..paint };
-        let frame = |kit: &mut Self| {
-            let mut kit = kit.little();
-            for y in [0.12, high] {
-                kit.beam(vec3(from, y, z), vec3(to, y, z), 0.06, 0.07, metal);
-            }
-            for x in [from + 0.03, to - 0.03, 0.5 * (from + to)] {
-                kit.beam(vec3(x, 0.05, z), vec3(x, high, z), 0.06, 0.06, metal);
-            }
-        };
+        let metal = gate::metal(paint);
         match kind {
-            0 => {
-                // Closed sheets in a frame.
+            gate::SHEETS => {
                 let sheet = Paint { look: look::SHUTTER, ..paint };
                 self.upright(a, b, 0.1, high, [0.75, 0.95], sheet);
                 self.upright(b, a, 0.1, high, [0.7, 0.9], sheet);
-                frame(self);
             }
-            1 => {
-                // Slats of wood in a steel frame.
+            gate::BOARDS => {
                 let slat = Paint { look: look::WOOD, colour: [126, 84, 52], ..paint };
                 if self.near() {
                     let count = ((high - 0.2) / 0.13) as usize;
                     let mut kit = self.little();
                     for one in 0..count {
                         let y = 0.2 + one as f32 * 0.13;
-                        kit.beam(vec3(from, y, z), vec3(to, y, z), 0.03, 0.095, slat);
+                        kit.beam(vec3(from + 0.01, y, z), vec3(to - 0.01, y, z), 0.03, 0.095, slat);
                     }
                 } else {
                     self.upright(a, b, 0.1, high, [0.7, 0.9], slat.shaded(0.9));
                     self.upright(b, a, 0.1, high, [0.7, 0.9], slat.shaded(0.9));
                 }
-                frame(self);
+            }
+            gate::SUN => {
+                // An arc from the top of its free end down to the hinge, a smaller one, and rays between them.
+                const FOOT: f32 = 0.10;
+                let at = |turn: f32, share: f32| vec3(to - (to - from) * share * turn.cos(), FOOT + (high - FOOT) * share * turn.sin(), z);
+                let steps = if self.near() { 12 } else { 6 };
+                let sides = self.sides(7);
+                let mut kit = self.little();
+                for share in [1.0, 0.34] {
+                    let line: Vec<Vec3> = (0..=steps).map(|it| at(FRAC_PI_2 * it as f32 / steps as f32, share)).collect();
+                    kit.tube(&line, &[0.022], sides, metal);
+                }
+                for ray in 1..8 {
+                    let turn = FRAC_PI_2 * ray as f32 / 8.0;
+                    kit.beam(at(turn, 0.34), at(turn, 0.99), 0.016, 0.016, metal);
+                }
+                kit.beam(at(0.0, 1.0), at(0.0, 0.0), 0.034, 0.044, metal);
+                kit.beam(at(FRAC_PI_2, 0.0), at(FRAC_PI_2, 1.0), 0.034, 0.034, metal);
+                return;
             }
             _ => {
-                self.railing(vec3(from, 0.05, z), vec3(to, 0.05, z), high - 0.05, metal, Rail::Bars);
+                if self.sees(0.5) {
+                    self.railing(vec3(from, 0.05, z), vec3(to, 0.05, z), high - 0.05, metal, Rail::Bars);
+                }
                 // Its lower half is closed, so that dogs stay out.
                 let sheet = metal.shaded(0.95);
                 self.upright(a, b, 0.1, 0.8, [0.75, 0.9], sheet);
                 self.upright(b, a, 0.1, 0.8, [0.7, 0.9], sheet);
+                return;
+            }
+        }
+        if self.sees(0.3) {
+            let mut kit = self.little();
+            for y in [0.12, high] {
+                kit.beam(vec3(from + 0.004, y, z), vec3(to - 0.004, y, z), 0.064, 0.07, metal);
+            }
+            for x in [from + 0.03, to - 0.03, 0.5 * (from + to)] {
+                kit.beam(vec3(x, 0.05, z), vec3(x, high, z), 0.06, 0.06, metal);
             }
         }
     }
@@ -201,6 +281,7 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
     let mut plan = dice.fork(2);
     let (half, depth) = (0.5 * lot.width, lot.depth);
     kit.yard(lot, style.yard);
+    let open = stands_open(lot);
 
     // The wall to the street, with the gate somewhere in it.
     let high = plan.range(1.75, 2.1);
@@ -208,8 +289,9 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
     let masonry = &style.masonry;
     let reach = 1.45;
     let front = 0.35;
-    kit.compound_wall(vec2(-half + 0.1, front), vec2(gate - reach, front), high, masonry, true);
-    kit.compound_wall(vec2(gate + reach, front), vec2(half - 0.1, front), high, masonry, true);
+    // Its last pillars stand a hair inside of the coping of the walls along the sides, which runs into them.
+    kit.compound_wall(vec2(-half + 0.102, front), vec2(gate - reach, front), high, masonry, true);
+    kit.compound_wall(vec2(gate + reach, front), vec2(half - 0.102, front), high, masonry, true);
     kit.fence_in(lot, high - 0.15, masonry);
     kit.ramp(lot, gate - 0.75, gate + 0.75);
     {
@@ -219,11 +301,11 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
         } else {
             GateRoof::Covered(style.roof, style.ridge, style.crown)
         };
-        let top = kit.at(vec3(gate, 0.0, front), 0.0).house_gate(&mut dice, masonry, style.door, cover);
+        let top = kit.at(vec3(gate, 0.0, front), 0.0).house_gate(&mut dice, masonry, style.door, cover, open);
         kit.hook(vec3(gate + 0.8, (top - 0.9).max(2.4), front));
     }
     // A screen behind the gate keeps evil spirits out: they only move straight on.
-    if plan.chance(0.6) && kit.sees(0.9) {
+    if plan.chance(0.6) {
         kit.compound_wall(vec2(gate - 1.0, front + 2.1), vec2(gate + 1.0, front + 2.1), 1.55, masonry, false);
     }
 
@@ -274,7 +356,7 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
     let toward = up - east * 0.75;
     if let Some(at) = fit(toward, turned(up, size)) {
         let turn = turn_to(up);
-        kit.at(vec3(at.x, 0.0, at.y), turn).closed_pavilion(&mut dice.fork(6), size, &style);
+        kit.at(vec3(at.x, 0.0, at.y), turn).closed_pavilion(&mut dice.fork(6), size, &style, open.then_some(Use::Everything));
     }
     // An open pavilion for ceremonies in the east, one to live in in the west.
     let size = vec2(sizes.range(4.0, 5.4), sizes.range(3.6, 4.6));
@@ -283,7 +365,7 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
     }
     let size = vec2(sizes.range(5.4, 7.4), sizes.range(3.9, 4.6));
     if let Some(at) = fit(-east, turned(east, size)) {
-        kit.at(vec3(at.x, 0.0, at.y), turn_to(-east)).closed_pavilion(&mut dice.fork(8), size, &style);
+        kit.at(vec3(at.x, 0.0, at.y), turn_to(-east)).closed_pavilion(&mut dice.fork(8), size, &style, open.then_some(Use::Bedroom));
     }
     // The kitchen and the rice barn towards the sea.
     let size = vec2(sizes.range(3.6, 5.0), sizes.range(3.2, 3.9));
@@ -293,7 +375,7 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
         if roofs.chance(0.35) {
             simple.roof = Style::iron(&mut roofs);
         }
-        kit.at(vec3(at.x, 0.0, at.y), turn_to(-up)).closed_pavilion(&mut roofs, size, &simple);
+        kit.at(vec3(at.x, 0.0, at.y), turn_to(-up)).closed_pavilion(&mut roofs, size, &simple, open.then_some(Use::Kitchen));
     }
     let size = vec2(3.0, 3.4);
     if sizes.chance(0.55)
@@ -310,8 +392,9 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
         if !taken.iter().all(|other| apart(&rect, other, 0.35)) {
             continue;
         }
-        taken.push(rect);
         let asset = green.weigh(&[("slim_tree", 1.2), ("coconut_palm", 1.0), ("banana", 1.6), ("sapling", 1.6), ("taro", 1.0), ("calathea", 1.0)]);
+        let asset = if taken.iter().all(|other| away_from(*other, at) > spread(asset)) { asset } else { "calathea" };
+        taken.push(rect);
         let scale = match asset {
             "slim_tree" => green.range(0.4, 0.62),
             "coconut_palm" => green.range(0.55, 0.85),
@@ -325,7 +408,8 @@ pub fn compound(kit: &mut Kit<'_>, lot: &Lot) {
         if feast.chance(0.10 + 0.42 * lot.manner.tradition) {
             // A pole of bamboo for the feast of Galungan beside the gate.
             let side = feast.sign();
-            kit.festive_pole(vec3(gate + side * 2.1, lot.street - lot.level, -0.12), feast.range(6.6, 8.4), &mut feast);
+            let x = gate + side * 2.1;
+            kit.festive_pole(vec3(x, lot.rise(x), -0.12), feast.range(6.6, 8.4), &mut feast);
         }
     }
     let along = vec3(gate + 1.6, 0.0, front + 0.65);
@@ -377,13 +461,13 @@ impl Kit<'_> {
             self.at(vec3(x, floor, at.z), facing).shrine(dice, masonry, scale, cloth);
         }
         let down = ((2.0 * hz - 2.6) / step) as usize;
-        let aside = if corner.x > 0.0 { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
+        let aside = if corner.x > 0.0 { -FRAC_PI_2 } else { FRAC_PI_2 };
         for one in 1..=down.min(2) {
             let z = (hz - 0.85 - step * one as f32) * corner.y;
             let scale = dice.range(0.72, 0.95);
             self.at(vec3(at.x, floor, z), aside).shrine(dice, masonry, scale, cloth);
         }
-        if cloth && self.sees(0.5) {
+        if cloth {
             self.parasol(vec3((hx - 1.75) * corner.x, floor, (hz - 0.35) * corner.y), dice);
         }
     }
@@ -394,6 +478,10 @@ impl Kit<'_> {
         let cloth = Paint::new(look::CLOTH, colour);
         let pole = Paint::new(look::PAINT, [180, 138, 60]).with([110, 0, 0]);
         let tall = dice.range(2.3, 2.9);
+        self.firm_post(foot, [0.08, tall]);
+        if !self.sees(0.8) {
+            return;
+        }
         let sides = self.sides(12);
         let mut kit = self.little();
         kit.tube(&[foot, foot + Vec3::Y * tall], &[0.022, 0.018], 5, pole);
@@ -403,14 +491,16 @@ impl Kit<'_> {
         kit.finial(top, 0.22, pole);
     }
 
-    /// A house of one room or two on a plinth, with a porch in front of its
-    /// carved door.
-    pub fn closed_pavilion(&mut self, dice: &mut Dice, size: Vec2, style: &Style) {
+    /// A house of one room on a plinth, with a porch in front of its carved door. That stands open if it is known what
+    /// the room is for.
+    pub(crate) fn closed_pavilion(&mut self, dice: &mut Dice, size: Vec2, style: &Style, inside: Option<Use>) {
         let (hx, hz) = (0.5 * size.x, 0.5 * size.y);
         let floor = dice.range(0.35, 0.65);
         let masonry = &style.masonry;
         self.plinth(vec2(hx, hz), floor, style);
         let porch = dice.range(1.1, 1.5);
+        // A kitchen needs its room inside.
+        let porch = if inside == Some(Use::Kitchen) { porch.min(1.12) } else { porch };
         let tall = dice.range(2.5, 2.9);
         let (x0, x1) = (-hx + 0.35, hx - 0.35);
         let (z0, z1) = (-hz + porch, hz - 0.3);
@@ -423,7 +513,15 @@ impl Kit<'_> {
         let front: Vec<Opening> = if long > 4.4 { vec![window(0.17 * long), door, window(0.83 * long)] } else { vec![door] };
         let deep = z1 - z0;
         let aside = [window(0.5 * deep)];
-        self.walls([x0, z0, x1, z1], [floor, eaves], wall, shade, [&front, &aside, &[], &aside]);
+        let outline = [x0, z0, x1, z1];
+        // Some kitchens have hardly room for a stove.
+        if let Some(of) = inside.filter(|_| deep > 1.75) {
+            let plan = floorplan::single(outline, of, opens_of(outline, [&front, &aside, &[], &aside]));
+            let own = dice.fork(62);
+            self.storey(&Storey { rooms: &plan.rooms, opens: &plan.opens, up: [floor, eaves], wall, shade, taste: Taste::new(&own, 0.2, style.frame) }, &own);
+        } else {
+            self.walls(outline, [floor, eaves], wall, shade, [&front, &aside, &[], &aside]);
+        }
         // Pillars of stone at its corners and beside its door.
         if self.sees(0.3) {
             let body = Masonry { body: wall, ..*masonry };
@@ -470,12 +568,14 @@ impl Kit<'_> {
 
     /// A square post on a small stone, with brackets below the beam.
     fn wooden_post(&mut self, foot: Vec3, tall: f32, style: &Style) {
+        self.firm_post(foot, [0.18, tall]);
         if !self.sees(0.25) {
             return;
         }
         let trim = style.masonry.trim;
         self.post(foot, vec3(0.26, 0.24, 0.26), trim);
-        self.post(foot + Vec3::Y * 0.24, vec3(0.13, tall - 0.24, 0.13), style.wood);
+        // It ends a hair below the top of the beam that lies on it.
+        self.post(foot + Vec3::Y * 0.24, vec3(0.13, tall - 0.25, 0.13), style.wood);
         if self.near() {
             let top = foot + Vec3::Y * (tall - 0.16);
             let mut kit = self.little();
@@ -496,7 +596,8 @@ impl Kit<'_> {
         self.hip(&Roof {
             middle: Vec2::ZERO,
             half,
-            eaves: eaves + if thatched { 0.2 } else { 0.02 },
+            // Where two of them reach into each other, they do not lie at the same height.
+            eaves: eaves + if thatched { 0.2 } else { 0.02 } + dice.fork(77).range(0.0, 0.05),
             rise: half.min_element() * steep,
             cover: style.roof,
             thick,
@@ -541,11 +642,12 @@ impl Kit<'_> {
                 self.wall(&Wall { from, to, low: floor, high: eaves - 0.15, paint, shade, thick: 0.1 }, &[]);
             }
         }
+        // The bed, a hand above the floor.
+        let bed = [vec3(-bx * 0.86, floor + 0.1, 0.1 * bz - 0.2), vec3(bx * 0.86, floor + 0.62, bz - 0.2)];
         if self.sees(0.5) {
-            // The bed, a hand above the floor.
-            let deep = bz * 0.9;
-            self.block(vec3(-bx * 0.86, floor + 0.1, bz - 0.2 - deep), vec3(bx * 0.86, floor + 0.62, bz - 0.2), Paint { look: look::WOOD, ..style.wood });
+            self.block(bed[0], bed[1], Paint { look: look::WOOD, ..style.wood });
         }
+        self.solid(bed[0], bed[1], true);
         self.steps(0.0, 1.3, -hz, [0.0, floor], style.masonry.trim);
         let thatched = style.roof.look == look::THATCH;
         let half = vec2(hx, hz) + 0.65;
@@ -610,14 +712,14 @@ impl Kit<'_> {
     }
 }
 
-/// A house of today: plaster and tiles, a porch on masonry pillars, and
-/// ornaments on its roof.
-pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
+/// A house of today: plaster and tiles, a porch on masonry pillars at its corner, and ornaments on its roof. The others
+/// are in houses.rs.
+pub(crate) fn porch_house(kit: &mut Kit<'_>, lot: &Lot) {
     let dice = Dice::new(lot.seed);
     let style = Style::new(&dice.fork(1), &lot.manner, dice.fork(20).chance(lot.manner.tradition * 0.7));
     let mut plan = dice.fork(2);
     let (half, depth) = (0.5 * lot.width, lot.depth);
-    kit.yard(lot, if style.yard.look == look::EARTH { Paint::new(look::PAVERS, [150, 142, 130]).aged(style.age) } else { style.yard });
+    kit.yard(lot, if style.yard.look == look::EARTH { Paint::new(look::PAVERS, [124, 116, 105]).aged(style.age) } else { style.yard });
     let floors = if plan.chance((lot.manner.floors - 1.0) * 0.45) { 2 } else { 1 };
     let floors = if floors == 2 && lot.manner.floors > 2.9 && plan.chance(0.16) { 3 } else { floors };
 
@@ -627,7 +729,8 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
     let (x0, x1) = (-half + gap, half - gap);
     let deep = (depth - setback - plan.range(2.2, 4.0)).clamp(5.5, 13.0);
     let (z0, z1) = (setback, setback + deep);
-    fence_and_gates(kit, lot, &dice, &style, plan.chance(0.45));
+    let open = stands_open(lot);
+    fence_and_gates(kit, lot, &dice, &style, plan.chance(0.45), open);
 
     let floor = plan.range(0.2, 0.5);
     let ground_high = plan.range(3.0, 3.4);
@@ -639,7 +742,7 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
     let (px0, px1) = if porch_side < 0.0 { (x0, x0 + porch) } else { (x1 - porch, x1) };
     let trim = style.trim;
     kit.block(vec3(x0 - 0.1, -0.5, z0 - 0.1), vec3(x1 + 0.1, floor, z1 + 0.1), style.masonry.foot);
-    kit.level([x0, z0 - 0.05, x1, z0 + porch_deep], floor + 0.01, 0.6, style.floor);
+    kit.level([px0, z0 - 0.05, px1, z0 + porch_deep], floor + 0.01, 0.6, style.floor);
     kit.steps(0.5 * (px0 + px1), 1.8, z0 - 0.1, [0.0, floor], style.floor);
 
     let accent = plan.chance(0.35 + 0.4 * lot.manner.tradition);
@@ -665,7 +768,6 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
         // The wing beside the porch comes forward, the wall behind the porch stays back.
         let (wx0, wx1) = if porch_side < 0.0 { (px1, x1) } else { (x0, px0) };
         let wing = row(wx0, wx1, 0.85, tall, wide, &mut windows);
-        kit.wall(&Wall { from: vec2(wx0, z0), to: vec2(wx1, z0), low: base, high: top, paint: style.wall, shade, thick: 0.14 }, &wing);
         let back_z = z0 + porch_deep;
         let door = if level == 0 {
             Opening::new(0.3 * porch, 1.3, 0.0, 2.25, Fill::Door(style.door))
@@ -673,22 +775,38 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
             Opening::new(0.32 * porch, 1.6, 0.0, 2.2, Fill::GlassDoor { frame: style.frame, panes: 2 })
         };
         let beside = Opening::new(0.76 * porch, (0.3 * porch).clamp(0.7, 1.4), 0.7, 1.5, fill);
-        kit.wall(&Wall { from: vec2(px0, back_z), to: vec2(px1, back_z), low: base, high: top, paint: style.wall, shade, thick: 0.14 }, &[door, beside]);
         let step = if porch_side < 0.0 { [vec2(px1, back_z), vec2(px1, z0)] } else { [vec2(px0, z0), vec2(px0, back_z)] };
-        kit.wall(&Wall { from: step[0], to: step[1], low: base, high: top, paint: style.wall, shade, thick: 0.1 }, &[]);
         // Sides and back, with the porch open to its own side.
         let (left_from, right_from) = if porch_side < 0.0 { (back_z, z0) } else { (z0, back_z) };
         let side_windows = |from: f32, dice: &mut Dice| row(from, z1, 1.0, 1.1, 0.9, dice);
         let right = side_windows(right_from, &mut windows);
-        kit.wall(&Wall { from: vec2(x1, right_from), to: vec2(x1, z1), low: base, high: top, paint: style.wall, shade, thick: 0.12 }, &right);
         let left = side_windows(left_from, &mut windows);
-        kit.wall(&Wall { from: vec2(x0, z1), to: vec2(x0, left_from), low: base, high: top, paint: style.wall, shade, thick: 0.12 }, &left);
         let back = row(x0, x1, 1.0, 1.1, 0.9, &mut windows);
-        kit.wall(&Wall { from: vec2(x1, z1), to: vec2(x0, z1), low: base, high: top, paint: style.wall, shade, thick: 0.12 }, &back);
+        let sides: [([Vec2; 2], f32, &[Opening]); 6] = [
+            ([vec2(wx0, z0), vec2(wx1, z0)], 0.14, &wing),
+            ([vec2(px0, back_z), vec2(px1, back_z)], 0.14, &[door, beside]),
+            (step, 0.1, &[]),
+            ([vec2(x1, right_from), vec2(x1, z1)], 0.12, &right),
+            ([vec2(x0, z1), vec2(x0, left_from)], 0.12, &left),
+            ([vec2(x1, z1), vec2(x0, z1)], 0.12, &back),
+        ];
+        if open && level == 0 {
+            let outer = sides.iter().flat_map(|(wall, _, openings)| opens_in(*wall, openings)).collect();
+            let own = dice.fork(62);
+            let plan = floorplan::house([x0, z0, x1, z1], [px0, px1], back_z, outer, Fill::Door(inner_door(&style, &own)), &own);
+            let taste = Taste::new(&own, own.fork(2).range(0.25, 0.7), style.frame).with_stairs(floors > 1);
+            kit.storey(&Storey { rooms: &plan.rooms, opens: &plan.opens, up: [base, top], wall: style.wall, shade, taste }, &own);
+            // They stand beside the door.
+            porch_seats(&mut kit.at(vec3(0.0, floor + 0.01, back_z), 0.0), [px0 + 0.6 * porch, px1 - 0.2], porch_deep, &own);
+        } else {
+            for ([from, to], thick, openings) in sides {
+                kit.wall(&Wall { from, to, low: base, high: top, paint: style.wall, shade, thick }, openings);
+            }
+        }
         // What holds up the porch.
         let columns = if porch > 4.6 { 3 } else { 2 };
         for column in 0..columns {
-            let x = px0 + 0.2 + (porch - 0.4) * column as f32 / (columns - 1) as f32;
+            let x = px0 + 0.21 + (porch - 0.42) * column as f32 / (columns - 1) as f32;
             let inner = (porch_side < 0.0 && column + 1 == columns) || (porch_side > 0.0 && column == 0);
             if inner {
                 continue;
@@ -696,7 +814,7 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
             let body = if accent { style.masonry } else { Masonry { body: style.wall, trim, foot: trim } };
             kit.pillar(vec3(x, base, z0 + 0.2), Vec2::splat(if accent { 0.2 } else { 0.16 }), high - 0.12, &body, 0.0);
         }
-        kit.block_shaded(vec3(px0, top - 0.32, z0 + 0.04), vec3(px1, top, z0 + 0.34), trim, [0.7, 0.8], true);
+        kit.block_shaded(vec3(px0, top - 0.32, z0 + 0.03), vec3(px1, top, z0 + 0.35), trim, [0.7, 0.8], true);
         kit.ceiling([px0, z0, px1, back_z], top - 0.03, 0.3, style.soffit);
         if accent && level == 0 && kit.near() {
             // A field of carving beside the wing's windows.
@@ -735,17 +853,7 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
 
     let mut extras = dice.fork(50);
     if extras.chance(0.75) {
-        // The tank on its stand behind the house.
-        let foot = vec3(extras.range(x0 + 1.0, x1 - 1.0), 0.0, (z1 + 1.1).min(depth - 0.9));
-        let high = extras.range(3.2, 5.5);
-        if kit.sees(0.8) {
-            let steel = Paint::new(look::PAINT, [92, 94, 96]).with([60, 0, 0]);
-            for (x, z) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
-                kit.beam(foot + vec3(x, 0.0, z), foot + vec3(x * 0.85, high, z * 0.85), 0.06, 0.06, steel);
-            }
-            kit.block_shaded(foot + vec3(-0.6, high, -0.6), foot + vec3(0.6, high + 0.06, 0.6), steel, [0.7, 1.0], true);
-        }
-        kit.water_tank(foot + Vec3::Y * (high + 0.06), &mut extras);
+        tank_on_a_stand(kit, vec3(extras.range(x0 + 1.0, x1 - 1.0), 0.0, (z1 + 1.1).min(depth - 0.9)), &mut extras);
     }
     for _ in 0..extras.below(3) {
         let x = extras.range(x0 + 0.8, x1 - 0.8);
@@ -757,16 +865,76 @@ pub fn house(kit: &mut Kit<'_>, lot: &Lot) {
         kit.at(vec3(side * (half - 1.0), 0.0, 1.3), 0.0).shrine(&mut dice.fork(51), &style.masonry, 0.85, extras.chance(0.5));
     }
     if !lot.inner && extras.chance(0.3) {
-        kit.rubbish(vec3(extras.range(-0.3, 0.3) * lot.width, lot.street - lot.level, -0.28), &mut extras);
+        let x = extras.range(-0.3, 0.3) * lot.width;
+        kit.rubbish(vec3(x, lot.rise(x), -0.28), &mut extras);
     }
     let mut green = dice.fork(52);
     kit.pots(vec3(px0 + 0.4, 0.0, z0 - 0.5), vec3(px1 - 0.4, 0.0, z0 - 0.5), 4, &mut green);
-    garden(kit, &mut green, [-half + 0.8, 0.9, half - 0.8, (z0 - 0.9).max(1.2)], 2);
-    garden(kit, &mut green, [-half + 0.9, (z1 + 0.8).min(depth - 1.0), half - 0.9, depth - 0.7], 3);
+    garden_beside(kit, &mut green, [-half + 0.8, 0.9, half - 0.8, (z0 - 0.9).max(1.2)], [x0, z0, x1, z1], 2);
+    garden_beside(kit, &mut green, [-half + 0.9, (z1 + 0.8).min(depth - 1.0), half - 0.9, depth - 0.7], [x0, z0, x1, z1], 3);
+}
+
+/// A tank for water behind a house, on a stand of steel that is higher than its eaves.
+pub(crate) fn tank_on_a_stand(kit: &mut Kit<'_>, foot: Vec3, dice: &mut Dice) {
+    let high = dice.range(3.2, 5.5);
+    kit.firm_post(foot, [1.0, high]);
+    if kit.sees(0.8) {
+        let steel = Paint::new(look::PAINT, [92, 94, 96]).with([60, 0, 0]);
+        for (x, z) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+            kit.beam(foot + vec3(x, 0.0, z), foot + vec3(x * 0.85, high, z * 0.85), 0.06, 0.06, steel);
+        }
+        kit.block_shaded(foot + vec3(-0.6, high, -0.6), foot + vec3(0.6, high + 0.06, 0.6), steel, [0.7, 1.0], true);
+    }
+    kit.water_tank(foot + Vec3::Y * (high + 0.06), dice);
+}
+
+/// What is in a wall whose outer face runs from one place to another, for the rooms behind it.
+pub(crate) fn opens_in([from, to]: [Vec2; 2], openings: &[Opening]) -> Vec<Opens> {
+    let (way, out) = ((to - from).normalize_or(Vec2::X), out_of(from, to));
+    openings
+        .iter()
+        .map(|it| {
+            // People do not climb over sills.
+            let foot = if it.sill < 0.1 { 0.0 } else { it.sill };
+            Opens { at: from + way * (it.left + 0.5 * it.width) - out * HALF, wide: it.width, up: [foot, it.sill + it.height], fill: it.fill }
+        })
+        .collect()
+}
+
+/// The same for four walls in the order of [`Kit::walls`].
+fn opens_of([x0, z0, x1, z1]: Rect, openings: [&[Opening]; 4]) -> Vec<Opens> {
+    let [a, b, c, d] = [vec2(x0, z0), vec2(x1, z0), vec2(x1, z1), vec2(x0, z1)];
+    [[a, b], [b, c], [c, d], [d, a]].into_iter().zip(openings).flat_map(|(wall, openings)| opens_in(wall, openings)).collect()
+}
+
+/// The doors between rooms are plainer than the one to the street, and often white.
+pub(crate) fn inner_door(style: &Style, dice: &Dice) -> Paint {
+    let colour = dice.fork(63).pick(&[[222, 220, 212], [150, 108, 70], [118, 80, 52], [206, 196, 176]]);
+    Paint { colour, age: 0.12, ..style.door }
+}
+
+/// How far the leaves of a plant reach, in metres. Those of trees do so high above the heads.
+fn spread(asset: &str) -> f32 {
+    match asset {
+        "banana" => 1.7,
+        "slim_tree" | "sapling" => 1.0,
+        "taro" => 0.8,
+        _ => 0.5,
+    }
+}
+
+/// How far a place is from a rectangle.
+fn away_from([x0, z0, x1, z1]: Rect, at: Vec2) -> f32 {
+    (vec2(x0, z0) - at).max(at - vec2(x1, z1)).max(Vec2::ZERO).length()
 }
 
 /// Some plants in a free corner.
-pub fn garden(kit: &mut Kit<'_>, dice: &mut Dice, [x0, z0, x1, z1]: Rect, count: usize) {
+pub fn garden(kit: &mut Kit<'_>, dice: &mut Dice, area: Rect, count: usize) {
+    garden_beside(kit, dice, area, [f32::MAX, f32::MAX, f32::MAX, f32::MAX], count);
+}
+
+/// The same beside a building that one walks into: no leaves grow through its walls.
+pub fn garden_beside(kit: &mut Kit<'_>, dice: &mut Dice, [x0, z0, x1, z1]: Rect, walls: Rect, count: usize) {
     if x1 - x0 < 0.4 || z1 - z0 < 0.2 {
         return;
     }
@@ -779,12 +947,13 @@ pub fn garden(kit: &mut Kit<'_>, dice: &mut Dice, [x0, z0, x1, z1]: Rect, count:
             _ => dice.range(0.7, 1.1),
         };
         let luck = dice.seed();
-        kit.plant(asset, at, scale, luck);
+        let fits = away_from(walls, vec2(at.x, at.z)) > spread(asset) * scale;
+        kit.plant(if fits { asset } else { "fern" }, at, if fits { scale } else { 0.75 }, luck);
     }
 }
 
-/// The wall to the street with a gate for people and one for a car.
-fn fence_and_gates(kit: &mut Kit<'_>, lot: &Lot, dice: &Dice, style: &Style, grand: bool) {
+/// The wall to the street with a gate for people and one for a car. One of them stands `open` if the home does.
+fn fence_and_gates(kit: &mut Kit<'_>, lot: &Lot, dice: &Dice, style: &Style, grand: bool, open: bool) {
     let mut plan = dice.fork(60);
     let half = 0.5 * lot.width;
     let masonry = &style.masonry;
@@ -796,7 +965,7 @@ fn fence_and_gates(kit: &mut Kit<'_>, lot: &Lot, dice: &Dice, style: &Style, gra
         let gate = plan.range(-0.25, 0.25) * lot.width;
         kit.compound_wall(vec2(-half + 0.1, front), vec2(gate - 0.75, front), high, masonry, false);
         kit.compound_wall(vec2(gate + 0.75, front), vec2(half - 0.1, front), high, masonry, false);
-        kit.car_gate(gate - 0.75, gate + 0.75, front, high - 0.1, style.rail, &mut plan);
+        kit.yard_gates([gate - 0.75, gate + 0.75], front, high - 0.1, style.rail, &mut plan, open.then_some(1.0));
         kit.ramp(lot, gate - 0.7, gate + 0.7);
         return;
     }
@@ -809,13 +978,14 @@ fn fence_and_gates(kit: &mut Kit<'_>, lot: &Lot, dice: &Dice, style: &Style, gra
     for x in [a - 0.18, b + 0.18] {
         kit.pillar(vec3(x, 0.0, front), Vec2::splat(0.2), high + 0.35, masonry, if grand { 0.55 } else { 0.0 });
     }
-    kit.car_gate(a, b, front, high, style.rail, &mut plan);
+    let small_gate = grand && to - from > 4.6;
+    kit.yard_gates([a, b], front, high, style.rail, &mut plan, (open && !small_gate).then_some(-side));
     kit.ramp(lot, a, b);
-    if grand && to - from > 4.6 {
+    if small_gate {
         kit.compound_wall(vec2(from, front), vec2(small - 1.35, front), high, masonry, true);
         kit.compound_wall(vec2(small + 1.35, front), vec2(to, front), high, masonry, true);
         let cover = if plan.chance(0.4) { GateRoof::Stone } else { GateRoof::Covered(style.roof, style.ridge, style.crown) };
-        kit.at(vec3(small, 0.0, front), 0.0).house_gate(&mut plan, masonry, style.door, cover);
+        kit.at(vec3(small, 0.0, front), 0.0).house_gate(&mut plan, masonry, style.door, cover, open);
         kit.ramp(lot, small - 0.7, small + 0.7);
     } else {
         kit.compound_wall(vec2(from, front), vec2(to, front), high, masonry, plan.chance(0.6));
@@ -828,7 +998,7 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
     let mut plan = dice.fork(2);
     let (half, depth) = (0.5 * lot.width, lot.depth);
     let mut style = Style::new(&dice.fork(1), &lot.manner, false);
-    let white = plan.pick(&[[228, 224, 214], [224, 214, 198], [216, 204, 188], [206, 202, 196]]);
+    let white = plan.pick(&[[213, 208, 198], [211, 201, 185], [207, 195, 178], [199, 195, 188]]);
     style.age *= 0.5;
     style.wall = Paint::new(look::PLASTER, white).aged(style.age);
     let stone = plan.weigh(&[
@@ -837,8 +1007,13 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
         (Paint::new(look::PARAS, [150, 146, 136]), 1.5),
         (Paint::new(look::WOOD, [138, 96, 60]), 1.5),
     ]);
-    let arched = plan.chance(0.62);
-    kit.yard(lot, Paint::new(look::PAVERS, [178, 170, 154]).aged(0.2));
+    // Some have one large roof of thatch or shingles, which reaches out over a deck on posts of timber.
+    let lodge = dice.fork(14).chance(0.45);
+    let arched = plan.chance(0.62) && !lodge;
+    if lodge {
+        style.wall = plan.weigh(&[(style.wall, 2.0), (Paint::new(look::STONE, [188, 174, 146]).aged(0.3), 1.6), (Paint::new(look::ROCK, [128, 118, 104]).aged(0.3), 1.0)]);
+    }
+    kit.yard(lot, Paint::new(look::PAVERS, [146, 138, 123]).aged(0.2));
     // A high plain wall to the street with a door of wood in it.
     let high = plan.range(2.2, 2.7);
     let plain = Masonry { body: style.wall, trim: style.wall.shaded(0.94), foot: stone };
@@ -849,22 +1024,29 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
     let (a, b) = if car < 0.0 { (-half + 0.3, -half + 0.3 + wide) } else { (half - 0.3 - wide, half - 0.3) };
     let (from, to) = if car < 0.0 { (b, half - 0.1) } else { (-half + 0.1, a) };
     let long = to - from;
-    let gate = Opening::new(0.5 * long, 1.25, 0.0, 2.15, Fill::Door(style.door)).arched(if arched { 0.6 } else { 0.0 });
+    let open = stands_open(lot);
+    let gate = Opening::new(0.5 * long, 1.25, 0.0, 2.15, Fill::Door(style.door)).arched(if arched && !open { 0.6 } else { 0.0 });
     let wall = Wall { from: vec2(from, front - 0.12), to: vec2(to, front - 0.12), low: 0.0, high, paint: style.wall, shade: Shade { ground: Some(0.0), eaves: None }, thick: 0.13 };
-    kit.wall(&wall, &[gate]);
-    kit.wall(&Wall { from: wall.to + vec2(0.0, 0.24), to: wall.from + vec2(0.0, 0.24), ..wall }, &[]);
+    let behind = Wall { from: wall.to + vec2(0.0, 0.24), to: wall.from + vec2(0.0, 0.24), ..wall };
+    if open {
+        for wall in [wall, behind] {
+            kit.wall_with_a_way(&wall, gate);
+        }
+        kit.hang_two(vec3(from + 0.5 * long, 0.02, front), 0.6, 2.13, Door::new(Make::Wood, style.door), 0.0);
+    } else {
+        kit.wall(&wall, &[gate]);
+        kit.wall(&behind, &[]);
+    }
     kit.level([from, front - 0.12, to, front + 0.12], high, 1.0, style.wall.shaded(0.95));
-    kit.block(vec3(from, lot.street - lot.level - 0.4, front - 0.12), vec3(to, 0.02, front + 0.12), stone);
+    kit.block(vec3(from, lot.rise(from).min(lot.rise(to)) - 0.4, front - 0.12), vec3(to, 0.02, front + 0.12), stone);
     kit.car_gate(a, b, front, high - 0.15, Paint::new(look::PAINT, [60, 56, 54]), &mut plan);
     kit.ramp(lot, a, b);
     let door = from + 0.5 * long;
     kit.ramp(lot, door - 0.65, door + 0.65);
-    if kit.near() {
-        // Stone beside the door.
-        let side = if plan.chance(0.5) { [from + 0.2, door - 0.8] } else { [door + 0.8, to - 0.2] };
-        if side[1] - side[0] > 0.6 {
-            kit.block(vec3(side[0], 0.0, front - 0.16), vec3(side[1], high - 0.02, front - 0.11), stone);
-        }
+    // Stone beside the door.
+    let side = if plan.chance(0.5) { [from + 0.2, door - 0.8] } else { [door + 0.8, to - 0.2] };
+    if side[1] - side[0] > 0.6 && kit.near() {
+        kit.block(vec3(side[0], 0.0, front - 0.16), vec3(side[1], high - 0.02, front - 0.11), stone);
     }
 
     // Two boxes, one on top of the other and moved to the side.
@@ -878,7 +1060,7 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
     let top = floor + first;
     kit.block(vec3(x0 - 0.1, -0.5, z0 - 0.1), vec3(x1 + 0.1, floor, z1 + 0.1), stone);
     let glass = |count| Fill::GlassDoor { frame: style.frame, panes: count };
-    let shade = Shade { ground: Some(floor), eaves: None };
+    let shade = Shade { ground: Some(floor), eaves: lodge.then_some(top) };
     let count = (main / 2.7).round().max(2.0) as usize;
     let arches: Vec<Opening> = (0..count)
         .map(|it| {
@@ -891,11 +1073,32 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
         })
         .collect();
     let small = |at: f32| Opening::new(at, 0.7, 1.3, 0.9, Fill::Window { frame: style.frame, panes: [1, 1] }).arched(if arched { 0.35 } else { 0.0 });
+    let two = lot.manner.floors > 1.4 && plan.chance(0.75) && !lodge;
     let sides = [small(0.3 * deep), small(0.7 * deep)];
-    kit.walls([x0, z0, x1, z1], [floor, top], style.wall, shade, [&arches, &sides, &arches, &sides]);
-    kit.flat([x0 - 0.05, z0 - 0.05, x1 + 0.05, z1 + 0.05], top + 0.16, 0.3, Paint::new(look::PAVERS, [186, 180, 168]), style.wall);
+    let outline = [x0, z0, x1, z1];
+    if open {
+        // Of the doors of glass one is open on either side, and the others are as good as windows.
+        let own = dice.fork(62);
+        let front = own.fork(1).below(count);
+        let doors = |ajar: usize| -> Vec<Opening> {
+            let door = |(index, it): (usize, &Opening)| Opening { arch: 0.0, sill: 0.0, fill: if index == ajar { it.fill } else { Fill::Window { frame: style.frame, panes: [2, 1] } }, ..*it };
+            arches.iter().enumerate().map(door).collect()
+        };
+        let sides = sides.map(|it| Opening { arch: 0.0, ..it });
+        // Seen from behind they are counted from the other side.
+        let outer = opens_of(outline, [&doors(front), &sides, &doors(count - 1 - front), &sides]);
+        let plan = floorplan::villa(outline, count, outer, Fill::Door(inner_door(&style, &own)), &own);
+        let taste = Taste::new(&own, 1.0, style.frame).with_stairs(two);
+        kit.storey(&Storey { rooms: &plan.rooms, opens: &plan.opens, up: [floor, top], wall: style.wall, shade, taste }, &own);
+    } else {
+        kit.walls(outline, [floor, top], style.wall, shade, [&arches, &sides, &arches, &sides]);
+    }
     kit.hook(vec3(if shift < 0.0 { x0 } else { x1 }, top - 0.2, z0));
-    let two = lot.manner.floors > 1.4 && plan.chance(0.75);
+    if lodge {
+        large_roof(kit, outline, floor, top, &style, &mut dice.fork(15));
+    } else {
+        kit.flat([x0 - 0.05, z0 - 0.05, x1 + 0.05, z1 + 0.05], top + 0.16, 0.3, Paint::new(look::PAVERS, [186, 180, 168]), style.wall);
+    }
     if two {
         let share = plan.range(0.55, 0.8);
         let upper = main * share;
@@ -950,21 +1153,55 @@ pub fn villa(kit: &mut Kit<'_>, lot: &Lot) {
         small.roof = Paint::new(look::THATCH, [128, 110, 82]).aged(0.4);
         small.ridge = small.roof.shaded(0.8);
         if p1 - p0 > 2.6 {
-            kit.at(vec3(half - 2.0, 0.0, 0.5 * (p0 + p1)), std::f32::consts::FRAC_PI_2).open_pavilion(&mut rest, vec2(2.5, 2.3), &small, false);
+            kit.at(vec3(half - 2.0, 0.0, 0.5 * (p0 + p1)), FRAC_PI_2).open_pavilion(&mut rest, vec2(2.5, 2.3), &small, false);
         }
     }
     let mut green = dice.fork(12);
     kit.pots(vec3(x0 + 0.5, 0.0, z0 - 0.6), vec3(x1 - 0.5, 0.0, z0 - 0.6), 5, &mut green);
-    garden(kit, &mut green, [-half + 0.8, 1.0, half - 0.8, z0 - 1.2], 4);
-    garden(kit, &mut green, [-half + 0.7, depth - 1.0, half - 0.7, depth - 0.5], 3);
+    garden_beside(kit, &mut green, [-half + 0.8, 1.0, half - 0.8, z0 - 1.2], outline, 4);
+    garden_beside(kit, &mut green, [-half + 0.7, depth - 1.0, half - 0.7, depth - 0.5], outline, 3);
     if plan.chance(0.6) {
         let side = -shift * (half - 1.1);
         kit.at(vec3(side, 0.0, z1 - 1.0), 0.0).shrine(&mut dice.fork(13), &Masonry { body: stone, trim: Paint::new(look::PARAS, [150, 146, 136]), foot: stone }, 0.8, false);
     }
 }
 
+/// One steep roof over a whole house, far out over the decks before and behind it, where it stands on posts of timber.
+fn large_roof(kit: &mut Kit<'_>, [x0, z0, x1, z1]: Rect, floor: f32, top: f32, style: &Style, dice: &mut Dice) {
+    let deck = dice.range(1.7, 2.3);
+    let timber = Paint::new(look::WOOD, dice.pick(&[[126, 84, 52], [104, 70, 46], [146, 108, 72]])).aged(0.3);
+    let thatched = dice.chance(0.6);
+    let cover = if thatched { Paint::new(look::THATCH, dice.pick(&[[132, 114, 84], [112, 98, 76]])).aged(0.45) } else { Paint::new(look::FINE_TILES, dice.pick(&[[104, 82, 64], [92, 84, 76], [120, 86, 62]])).aged(0.5) };
+    for (from, to) in [(z0 - deck, z0 - 0.1), (z1 + 0.1, z1 + deck)] {
+        kit.block(vec3(x0 - 0.1, -0.3, from), vec3(x1 + 0.1, floor - 0.02, to), timber.shaded(1.1));
+    }
+    let posts = ((x1 - x0) / 2.9).round().max(2.0) as usize;
+    let eaves = top - 0.08;
+    for z in [z0 - deck + 0.25, z1 + deck - 0.25] {
+        for post in 0..=posts {
+            kit.post(vec3(x0 + 0.1 + (x1 - x0 - 0.2) * post as f32 / posts as f32, floor - 0.02, z), vec3(0.17, eaves - floor, 0.17), timber);
+        }
+        kit.beam(vec3(x0, eaves - 0.1, z), vec3(x1, eaves - 0.1, z), 0.14, 0.2, timber);
+    }
+    let walls = vec2(0.5 * (x1 - x0), 0.5 * (z1 - z0));
+    let half = walls + vec2(0.75, deck + 0.35);
+    let roof = Roof {
+        middle: vec2(0.5 * (x0 + x1), 0.5 * (z0 + z1)),
+        half,
+        eaves,
+        rise: half.min_element() * dice.range(0.72, 0.95),
+        cover,
+        thick: if thatched { 0.26 } else { 0.06 },
+        under: Under::Soffit(walls, Paint::new(look::BAMBOO, [176, 146, 100])),
+        board: timber,
+        ridge: if thatched { cover.shaded(0.8) } else { Paint::new(look::PLASTER, cover.shaded(0.85).colour).aged(0.4) },
+        crown: Some(Crown { paint: style.crown, finial: 0.5, horns: 0.0 }),
+    };
+    kit.hip(&roof);
+}
+
 /// A small home of one floor under a simple roof.
-pub fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
+pub(crate) fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
     let dice = Dice::new(lot.seed);
     let mut plan = dice.fork(2);
     let mut style = Style::new(&dice.fork(1), &lot.manner, plan.chance(0.4));
@@ -982,8 +1219,9 @@ pub fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
     let porch = plan.range(1.2, 1.8);
     let floor = plan.range(0.15, 0.4);
     let top = floor + plan.range(2.6, 3.0);
+    let open = stands_open(lot);
     if plan.chance(0.55) {
-        fence_and_gates(kit, lot, &dice, &style, false);
+        fence_and_gates(kit, lot, &dice, &style, false, open);
     } else {
         kit.way_in(-1.5, 1.5);
         kit.gate_light(lot, -1.5, 1.5);
@@ -1003,12 +1241,29 @@ pub fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
         .collect();
     let deep_inside = z1 - z0 - porch;
     let side = [Opening::new(0.5 * deep_inside, 0.9, 1.0, 1.1, fill)];
-    kit.walls([x0, z0 + porch, x1, z1], [floor, top], style.wall, shade, [&front, &side, &[], &side]);
-    if kit.sees(0.3) {
-        let posts = (long / 2.6).round().max(1.0) as usize;
-        for post in 0..=posts {
-            let x = x0 + 0.12 + (long - 0.24) * post as f32 / posts as f32;
-            kit.post(vec3(x, floor, z0 + 0.12), vec3(0.14, top - floor, 0.14), style.trim);
+    let outline = [x0, z0 + porch, x1, z1];
+    let door = x0 + spot * long;
+    if floor > 0.2 {
+        kit.steps(door, 1.4, z0, [0.0, floor], style.floor);
+    }
+    if open {
+        let own = dice.fork(62);
+        let outer = opens_of(outline, [&front, &side, &[], &side]);
+        let plan = floorplan::cottage(outline, door, outer, Fill::Door(inner_door(&style, &own)), &own);
+        let taste = Taste::new(&own, own.fork(2).range(0.0, 0.3), style.frame);
+        kit.storey(&Storey { rooms: &plan.rooms, opens: &plan.opens, up: [floor, top], wall: style.wall, shade, taste }, &own);
+        // The longer piece of the porch beside the door is where one sits.
+        let free = if spot > 0.5 { [x0 + 0.3, door - 0.9] } else { [door + 0.9, x1 - 0.3] };
+        porch_seats(&mut kit.at(vec3(0.0, floor + 0.01, z0 + porch), 0.0), free, porch, &own);
+    } else {
+        kit.walls(outline, [floor, top], style.wall, shade, [&front, &side, &[], &side]);
+    }
+    let posts = (long / 2.6).round().max(1.0) as usize;
+    for post in 0..=posts {
+        let foot = vec3(x0 + 0.12 + (long - 0.24) * post as f32 / posts as f32, floor, z0 + 0.12);
+        kit.firm_post(foot, [0.14, top - floor]);
+        if kit.sees(0.3) {
+            kit.post(foot, vec3(0.14, top - floor, 0.14), style.trim);
         }
     }
     let middle = vec2(0.0, 0.5 * (z0 + z1));
@@ -1036,8 +1291,21 @@ pub fn cottage(kit: &mut Kit<'_>, lot: &Lot) {
         kit.at(vec3(half - 0.9, 0.0, 1.1), 0.0).shrine(&mut dice.fork(6), &style.masonry, 0.72, false);
     }
     kit.pots(vec3(x0, 0.0, z0 - 0.4), vec3(x1, 0.0, z0 - 0.4), 3, &mut green);
-    garden(kit, &mut green, [-half + 0.7, 0.8, half - 0.7, z0 - 0.6], 2);
-    garden(kit, &mut green, [-half + 0.7, z1 + 0.5, half - 0.7, depth - 0.6], 3);
+    garden_beside(kit, &mut green, [-half + 0.7, 0.8, half - 0.7, z0 - 0.6], outline, 2);
+    garden_beside(kit, &mut green, [-half + 0.7, z1 + 0.5, half - 0.7, depth - 0.6], outline, 3);
+}
+
+/// Four rusty rods that stick out of the top of a column, for the floor that will come one day.
+pub(crate) fn steel_of_a_column(kit: &mut Kit<'_>, top: Vec3, dice: &mut Dice) {
+    if !kit.near() {
+        return;
+    }
+    let steel = Paint::new(look::PAINT, [104, 62, 42]).with([30, 0, 0]);
+    let mut kit = kit.little();
+    for (dx, dz) in [(-0.08, -0.08), (0.08, -0.08), (0.08, 0.08), (-0.08, 0.08)] {
+        let rod = top + vec3(dx, -0.05, dz);
+        kit.beam(rod, rod + vec3(dice.range(-0.08, 0.08), dice.range(0.5, 0.95), dice.range(-0.08, 0.08)), 0.018, 0.018, steel);
+    }
 }
 
 /// A building of bare concrete that waits for more money: columns with their
@@ -1050,7 +1318,6 @@ pub fn unfinished(kit: &mut Kit<'_>, lot: &Lot) {
     kit.yard(lot, Paint::new(look::EARTH, [122, 104, 82]).aged(0.5));
     let concrete = Paint::new(look::CONCRETE, [168, 166, 160]).aged(0.35);
     let blocks = Paint::new(look::BRICK, [152, 152, 148]).aged(0.35);
-    let steel = Paint::new(look::PAINT, [104, 62, 42]).with([30, 0, 0]);
     let bamboo = Paint::new(look::BAMBOO, [170, 146, 96]);
     let (x0, x1) = (-half + 0.5, half - 0.5);
     let z0 = plan.range(0.9, 2.2);
@@ -1067,13 +1334,7 @@ pub fn unfinished(kit: &mut Kit<'_>, lot: &Lot) {
             let foot = vec3(x(column), -0.4, z(row));
             let tall = top + 0.4 + if plan.chance(0.6) { 0.0 } else { plan.range(0.4, 1.3) };
             kit.block(foot - vec3(0.15, 0.0, 0.15), foot + vec3(0.15, tall, 0.15), concrete);
-            if kit.near() {
-                let mut kit = kit.little();
-                for (dx, dz) in [(-0.1, -0.1), (0.1, -0.1), (0.1, 0.1), (-0.1, 0.1)] {
-                    let rod = foot + vec3(dx, tall - 0.05, dz);
-                    kit.beam(rod, rod + vec3(plan.range(-0.08, 0.08), plan.range(0.5, 0.95), plan.range(-0.08, 0.08)), 0.018, 0.018, steel);
-                }
-            }
+            steel_of_a_column(kit, foot + Vec3::Y * tall, &mut dice.fork(80 + (10 * column + row) as u32));
         }
     }
     for floor in 1..=floors {
@@ -1106,20 +1367,25 @@ pub fn unfinished(kit: &mut Kit<'_>, lot: &Lot) {
         }
     }
     // Bamboo in front of it, and under the floor that was poured last.
+    let mut props = dice.fork(2);
+    let pole = |kit: &mut Kit<'_>, foot: Vec3, up: Vec3| {
+        kit.firm_post(foot, [0.1, up.y]);
+        if kit.near() {
+            kit.little().tube(&[foot, foot + up], &[0.04], 5, bamboo);
+        }
+    };
+    for column in 0..across * 3 {
+        for row in 0..2 {
+            let foot = vec3(x0 + (x1 - x0) * (column as f32 + 0.5) / (across * 3) as f32, top - high, z0 + 0.7 + 1.4 * row as f32);
+            pole(kit, foot, vec3(props.range(-0.1, 0.1), high - 0.16, props.range(-0.1, 0.1)));
+        }
+    }
+    for column in 0..=across * 2 {
+        let foot = vec3(x0 + (x1 - x0) * column as f32 / (across * 2) as f32, -0.1, z0 - 0.75);
+        pole(kit, foot, vec3(props.range(-0.05, 0.05), top + 1.0, 0.0));
+    }
     if kit.near() {
-        let mut props = dice.fork(2);
         let mut kit = kit.little();
-        let base = top - high;
-        for column in 0..across * 3 {
-            for row in 0..2 {
-                let at = vec3(x0 + (x1 - x0) * (column as f32 + 0.5) / (across * 3) as f32, base, z0 + 0.7 + 1.4 * row as f32);
-                kit.tube(&[at, at + vec3(props.range(-0.1, 0.1), high - 0.16, props.range(-0.1, 0.1))], &[0.04], 5, bamboo);
-            }
-        }
-        for column in 0..=across * 2 {
-            let at = vec3(x0 + (x1 - x0) * column as f32 / (across * 2) as f32, -0.1, z0 - 0.75);
-            kit.tube(&[at, at + vec3(props.range(-0.05, 0.05), top + 1.0, 0.0)], &[0.04], 5, bamboo);
-        }
         for level in 1..=(top / 1.7) as usize {
             let y = 1.7 * level as f32;
             kit.tube(&[vec3(x0 - 0.5, y, z0 - 0.75), vec3(x1 + 0.5, y + 0.05, z0 - 0.75)], &[0.04], 5, bamboo);

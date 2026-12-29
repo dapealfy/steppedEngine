@@ -78,6 +78,7 @@ fn shade_sheet(in: Falling) -> @location(0) vec4f {
     cover *= smoothstep(0.0, 1.0, edge / (0.25 + 1.5 * share) + 1.7 * (it.x - 0.42));
     // At its foot it dissolves into spray.
     cover *= mix(0.62, 0.96, white) * (1.0 - 0.8 * smoothstep(0.88, 1.0, share));
+    if cover < THINNEST { discard; }
 
     let world = in.world;
     let metres = distance(frame.eye, world);
@@ -172,6 +173,7 @@ fn shade_mist(in: Mist) -> @location(0) vec4f {
     let behind = frame.clouds.z / max(textureLoad(solid_depth, vec2i(in.position.xy), 0), 1e-7);
     let here = frame.clouds.z / in.position.z;
     cover *= smoothstep(0.0, 0.8 * in.size, behind - here) * smoothstep(0.4, 3.0, here);
+    if cover < THINNEST { discard; }
     let metres = distance(frame.eye, in.world);
     let view = (frame.eye - in.world) / metres;
     let lit = sun_on_leaves(in.world, vec3f(0.0, 1.0, 0.0));

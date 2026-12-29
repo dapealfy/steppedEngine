@@ -1,5 +1,5 @@
 """The body as the game shows it from close by: Tripo's, thinned region by region. The face and the
-hands keep most. This takes two minutes.
+hands keep most.
 
 Reads cut.npz and light_cut.npz, writes thin.npz.
 """
@@ -26,7 +26,8 @@ used[T.ravel()] = True
 tree = KDTree(len(old['v']))
 [tree.insert(p, i) for i, p in enumerate(old['v'].tolist())]
 tree.balance()
-lab = np.array([old['lab'][tree.find(p)[1]] for p in V.tolist()])
+known = old['lab']
+lab = np.array([known[tree.find(p)[1]] for p in V.tolist()])
 print('labels', np.bincount(lab), f'{time.time() - t0:.0f}s', flush=True)
 x, y, z = (np.abs(V[:, 0]), V[:, 1], V[:, 2])
 hair = lab == 2
@@ -109,7 +110,7 @@ ids = np.unique(t)
 w = -np.ones(len(v), 'i4')
 w[ids] = np.arange(len(ids))
 v, n, col, t = (v[ids], n[ids], col[ids], w[t])
-lb = np.array([old['lab'][tree.find(p)[1]] for p in v.tolist()])
+lb = np.array([known[tree.find(p)[1]] for p in v.tolist()])
 E = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
 for _ in range(3):
     s = np.zeros((len(lb), 3))

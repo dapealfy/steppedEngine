@@ -1,4 +1,5 @@
-"""Who speaks in the story, and how: for story.py.
+"""Who spoke in the story until 28 December 2026, and how: for story.py. The voices of today stand in
+eleven.json.
 
 Every voice begins with a few sentences in Indonesian, made up by VoxCPM2 from a description. They
 are the root. From them the same voice speaks some sentences in English, and takes the accent along:
@@ -301,6 +302,27 @@ CAST = {
                 "Silakan dilihat dulu, tidak usah terburu-buru. Semua barang di sini pernah disayang orang. Saya hanya menjaganya sebentar.",
                 "A thin Indonesian man in his late fifties, soft, precise, polite, quiet tenor voice, slow, like a clerk",
                 language="id",
+            ),
+        },
+    ),
+    "alvaro": Voice(
+        (88, 128), (16.0, 19.0), (3.6, 6.2), (1.0, 11.0),
+        {
+            "calm_id": Sample(
+                "Bukan urusan saya kamu pakai untuk apa. Saya cuma jual mangga. Lihat dulu, pilih satu, bayar tunai. Habis itu kita tidak pernah ketemu.",
+                "A wiry Indonesian man in his mid-forties, a smuggler, low, dry, raspy smoker's voice, relaxed, sure of himself, half a smile",
+                language="id",
+            ),
+            "calm": Sample(
+                "What you do with it is not my business. I only sell mangoes. Have a look, pick one, pay cash. After that we never met. Understood?",
+                f"{ACCENT}, a smuggler, low, dry, raspy, relaxed, sure of himself",
+                "calm_id",
+                say="What you do wit it is not my bisnis. I only sell mangoes. Have a look, pick one, pay cash. After dat we never met. Understood?",
+            ),
+            "upset": Sample(
+                "Hey! Hey! What are you doing? Put that away! Not here, not now! You want everybody to hear us? Go! Go!",
+                "alarmed, angry, loud, hurried, raising his voice",
+                "calm", closely=2.8, height=(1.1, 2.2),
             ),
         },
     ),

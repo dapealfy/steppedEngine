@@ -4,6 +4,16 @@ use glam::Vec3;
 
 use crate::Area;
 
+/// Which ground a copy of the heights shows. It stays the same when that ground is levelled for buildings.
+#[derive(Clone, Debug, Default)]
+pub struct Origin(Arc<()>);
+
+impl PartialEq for Origin {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// A copy of the terrain's heights that the processor can read.
 #[derive(Clone)]
 pub struct HeightField {
@@ -15,6 +25,15 @@ pub struct HeightField {
     /// The lowest and highest point of every tile: the finest tiles first, then
     /// tiles twice as wide, up to a single one.
     bounds: Vec<Vec<(f32, f32)>>,
+    origin: Origin,
+    /// The samples that were levelled for buildings, the lowest index first, and how high they were before.
+    before: Arc<Vec<(u32, f32)>>,
+}
+
+impl std::fmt::Debug for HeightField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{0} x {0} heights of {1} m, {2} of them levelled", self.resolution, self.size, self.before.len())
+    }
 }
 
 impl HeightField {
@@ -42,6 +61,8 @@ impl HeightField {
             resolution,
             heights: Arc::new(heights),
             bounds,
+            origin: Origin::default(),
+            before: Arc::default(),
         };
         field.join_bounds();
         field
@@ -80,6 +101,12 @@ impl HeightField {
     /// Takes new heights for an area from rows of `row` bytes each.
     pub(super) fn replace(&mut self, area: Area, bytes: &[u8], row: usize) {
         let width = area.size()[0];
+        let resolution = self.resolution;
+        let inside = |at: u32| {
+            let at = [at as usize % resolution, at as usize / resolution];
+            [0, 1].into_iter().all(|axis| (area.low[axis]..area.high[axis]).contains(&at[axis]))
+        };
+        let levelled: Vec<(u32, f32)> = self.before.iter().map(|it| (it.0, self.heights[it.0 as usize])).filter(|it| inside(it.0)).collect();
         for (line, z) in bytes.chunks(row).zip(area.low[1]..area.high[1]) {
             let heights = line[..width * size_of::<f32>()].as_chunks::<4>().0;
             let old = &mut Arc::make_mut(&mut self.heights)[z * self.resolution + area.low[0]..][..width];
@@ -87,7 +114,83 @@ impl HeightField {
                 *old = f32::from_le_bytes(*new);
             }
         }
+        // Where the ground was made anew, nothing is levelled any more.
+        let anew: Vec<u32> = levelled.into_iter().filter(|it| self.heights[it.0 as usize] != it.1).map(|it| it.0).collect();
+        if !anew.is_empty() {
+            Arc::make_mut(&mut self.before).retain(|at| anew.binary_search(&at.0).is_err());
+        }
+        self.origin = Origin::default();
         self.update_bounds(area);
+    }
+
+    /// Which ground this is, however it was levelled since.
+    pub fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
+    /// Whether it is the very same copy.
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.heights, &other.heights)
+    }
+
+    /// The same ground levelled for buildings: with other heights at some samples, of which the one with the
+    /// lowest index comes first. What was levelled before is as it had been.
+    pub fn levelled(&self, heights: &[(u32, f32)]) -> Self {
+        let mut field = self.natural();
+        if !heights.is_empty() {
+            field.before = Arc::new(heights.iter().map(|&(at, _)| (at, field.heights[at as usize])).collect());
+            field.set(heights);
+        }
+        field
+    }
+
+    /// The ground as it was before anything was levelled.
+    pub fn natural(&self) -> Self {
+        let mut field = self.clone();
+        let before = std::mem::take(&mut field.before);
+        if !before.is_empty() {
+            field.set(&before);
+        }
+        field
+    }
+
+    /// The samples that were levelled, by their index.
+    pub(super) fn changed(&self) -> impl Iterator<Item = u32> + '_ {
+        self.before.iter().map(|it| it.0)
+    }
+
+    fn set(&mut self, samples: &[(u32, f32)]) {
+        let heights = Arc::make_mut(&mut self.heights);
+        for &(at, height) in samples {
+            heights[at as usize] = height;
+        }
+        let tiles = self.bounds[0].len().isqrt();
+        let step = (self.resolution - 1) / tiles;
+        let mut touched = vec![false; tiles * tiles];
+        for &(at, _) in samples {
+            let (x, z) = (at as usize % self.resolution, at as usize / self.resolution);
+            // Samples on an edge belong to the tiles on both sides.
+            for tile_z in z.saturating_sub(1) / step..=(z / step).min(tiles - 1) {
+                for tile_x in x.saturating_sub(1) / step..=(x / step).min(tiles - 1) {
+                    touched[tile_z * tiles + tile_x] = true;
+                }
+            }
+        }
+        for (tile, _) in touched.into_iter().enumerate().filter(|it| it.1) {
+            self.bounds[0][tile] = self.measured(tile % tiles, tile / tiles, step);
+        }
+        self.join_bounds();
+    }
+
+    /// The bounds of one of the finest tiles.
+    fn measured(&self, tile_x: usize, tile_z: usize, step: usize) -> (f32, f32) {
+        let mut bounds = (f32::MAX, f32::MIN);
+        for z in tile_z * step..=(tile_z + 1) * step {
+            for &height in &self.heights[z * self.resolution + tile_x * step..][..=step] {
+                bounds = (bounds.0.min(height), bounds.1.max(height));
+            }
+        }
+        bounds
     }
 
     /// Adjusts the bounds after heights in an area have changed.
@@ -100,13 +203,7 @@ impl HeightField {
         };
         for tile_z in range(1) {
             for tile_x in range(0) {
-                let mut bounds = (f32::MAX, f32::MIN);
-                for z in tile_z * step..=(tile_z + 1) * step {
-                    for &height in &self.heights[z * self.resolution + tile_x * step..][..=step] {
-                        bounds = (bounds.0.min(height), bounds.1.max(height));
-                    }
-                }
-                self.bounds[0][tile_z * tiles + tile_x] = bounds;
+                self.bounds[0][tile_z * tiles + tile_x] = self.measured(tile_x, tile_z, step);
             }
         }
         self.join_bounds();
@@ -312,6 +409,21 @@ mod tests {
         assert_eq!(field.bounds(0, 0, 0), (0.0, 6.0));
         // The north-east quarter.
         assert_eq!(field.bounds(6, 1, 0), (128.0, 512.0));
+    }
+
+    #[test]
+    fn levelled_ground_finds_back_to_what_it_was() {
+        let field = incline();
+        let row = field.resolution as u32;
+        let levelled = field.levelled(&[(0, -5.0), (3 * row + 7, 900.0)]);
+        assert_eq!(levelled.range(), (-5.0, 900.0));
+        assert_eq!((levelled.heights()[0], levelled.heights()[1]), (-5.0, 1.0));
+        assert!(levelled.origin() == field.origin() && !levelled.is(&field));
+        // Levelled once more, only the new places are different.
+        let again = levelled.levelled(&[(5, 40.0)]);
+        assert_eq!((again.heights()[0], again.heights()[5]), (0.0, 40.0));
+        assert_eq!(again.natural().heights(), field.heights());
+        assert_eq!(again.natural().range(), field.range());
     }
 
     #[test]

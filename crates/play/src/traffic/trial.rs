@@ -6,6 +6,9 @@ use glam::{Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::prelude::*;
 
+use super::SHOTS;
+use super::fright::Flight;
+use super::shaken::Mind;
 use super::vehicle::Vehicle;
 use crate::Play;
 use crate::car::Car;
@@ -51,6 +54,30 @@ impl Play {
         body.set_angvel(to_physics(Vec3::ZERO), true);
         self.forget_speed();
         Some(key)
+    }
+
+    /// For looking at how drivers panic: somebody shoots at that place.
+    pub fn alarm(&mut self, at: Vec3) {
+        if let Some(streets) = &mut self.streets {
+            streets.hears_shots(&self.around, at, at);
+        }
+        self.scares_drivers(at, SHOTS);
+    }
+
+    /// How many race off right now, want to turn round, and are about to leave what they drive, how many of the traffic
+    /// the physics has besides them, and how many of those nobody drives any more.
+    pub fn panics(&self) -> [usize; 5] {
+        let Some(traffic) = &self.traffic else { return [0; 5] };
+        let does = |what: Flight| traffic.vehicles.iter().filter(|it| it.flight() == Some(what)).count();
+        let gone = traffic.shaken.iter().filter(|it| it.mind == Mind::Gone).count();
+        [does(Flight::Races), does(Flight::Turns), does(Flight::Leaves), traffic.shaken.len(), gone]
+    }
+
+    /// The numbers of everything that drives within so many metres of a place.
+    #[cfg(test)]
+    pub(crate) fn near_traffic(&self, at: Vec3, metres: f32) -> Vec<u32> {
+        let vehicles = self.traffic.iter().flat_map(|it| &it.vehicles);
+        vehicles.filter(|it| it.place().distance(at) < metres).map(|it| it.key).collect()
     }
 
     /// The number of whatever drives closest by, and is called like that at the end of its name.
@@ -118,8 +145,32 @@ impl Play {
         let way = crate::math::way_of(facing) * if stands { away } else { -away };
         self.driving = None;
         self.boarding = None;
-        self.person.put(at + way + Vec3::Y * 0.05, facing + if stands { std::f32::consts::PI } else { 0.0 });
+        let towards = facing + if stands { std::f32::consts::PI } else { 0.0 };
+        self.person.put(at + way + Vec3::Y * 0.05, towards);
+        // The camera is behind him, and sees them as well.
+        self.follow.face(towards);
         Some(number)
+    }
+
+    /// Puts the player on foot beside the way of the closest person who walks: so many metres
+    /// ahead of them and to their right, turned to them. They come past him. Who that is.
+    pub fn await_walker(&mut self, ahead: f32, aside: f32) -> Option<u32> {
+        let near = self.focus().0;
+        let streets = self.streets.as_mut()?;
+        let (number, at, facing) = streets.someone(near, false)?;
+        streets.watch(number);
+        let way = crate::math::way_of(facing);
+        let towards = facing + std::f32::consts::PI;
+        self.driving = None;
+        self.boarding = None;
+        self.person.put(at + way * ahead + way.cross(Vec3::Y) * aside + Vec3::Y * 0.05, towards);
+        self.follow.face(towards);
+        Some(number)
+    }
+
+    /// Lets somebody in the streets feel like that about him: see [`Streets::dispose`].
+    pub fn dispose(&mut self, number: u32, how: &str) -> bool {
+        self.streets.as_mut().is_some_and(|it| it.dispose(number, how))
     }
 
     /// The same in front of a guest of the night club, if one is within so many metres.
@@ -158,11 +209,40 @@ impl Play {
     }
 
     /// The numbers of all makes, for pictures of each: boats come last, because the player
-    /// goes to sea with them.
+    /// goes to sea with them. What flies is not among them.
     pub fn fleet(&self) -> Vec<usize> {
-        let mut all: Vec<usize> = (0..self.makes.len()).collect();
+        let mut all: Vec<usize> = (0..self.makes.len()).filter(|&it| self.makes[it].kind.class != studio_assets::cars::Class::Aircraft).collect();
         all.sort_by_key(|&it| self.makes[it].kind.hull.is_some());
         all
+    }
+
+    /// Where the first car stands on the ground, and which way it points: a place for
+    /// pictures of cars.
+    pub fn parking(&self) -> Option<(Vec3, f32)> {
+        let car = self.cars.first()?;
+        Some((car.now.0 - Vec3::Y * car.kind.ride(), car.heading()))
+    }
+
+    /// Leaves nothing there but one of a make, in its first colour or in another, with nobody
+    /// in it, for a picture of it alone. Returns what it is called and half the size of its
+    /// body. Boats and the police stay out of it.
+    pub fn stand_alone(&mut self, number: usize, paint: Option<[u8; 3]>, (place, heading): (Vec3, f32)) -> Option<(&'static str, Vec3)> {
+        let kind = self.makes.get(number)?.kind;
+        if kind.hull.is_some() || kind.police {
+            return None;
+        }
+        self.clear_cars();
+        let ground = self.surface_below(place + Vec3::Y * 2.5).unwrap_or(place);
+        self.put(number, ground, heading, paint.unwrap_or(kind.paints[0]));
+        Some((kind.name, kind.body))
+    }
+
+    /// No car stands or drives anywhere any more.
+    pub fn clear_cars(&mut self) {
+        self.traffic = None;
+        for key in self.cars.iter().map(|it| it.key).collect::<Vec<_>>() {
+            self.take_away(key);
+        }
     }
 
     /// Puts one of another make in the place of the car that is driven, for pictures, and
@@ -216,7 +296,7 @@ impl Play {
     pub fn is_open(&self, from: Vec3, to: Vec3) -> bool {
         let way = to - from;
         let far = way.length().max(1e-3);
-        let stands = |_: ColliderHandle, it: &Collider| [kind::HOUSES, kind::POST, kind::PLANT].contains(&it.user_data);
+        let stands = |_: ColliderHandle, it: &Collider| [kind::HOUSES, kind::POST, kind::PLANT, kind::SAPLING].contains(&it.user_data);
         let filter = QueryFilter::only_fixed().exclude_sensors().predicate(&stands);
         let queries = self.around.world.query_pipeline_with_filter(filter);
         let options = ShapeCastOptions { max_time_of_impact: far, stop_at_penetration: false, ..ShapeCastOptions::default() };
@@ -326,7 +406,7 @@ impl Play {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -337,7 +417,9 @@ mod tests {
     use studio_core::{HeightField, Id, Network, Road, RoadKind, RoadPoint, Swell};
     use studio_town::Settled;
 
+    use super::super::path::Map;
     use super::super::shaken::Mind;
+    use super::super::{NEAR, SHOTS};
     use super::*;
     use crate::car::tests::{Faults, all, makes};
     use crate::body::elbow_inside;
@@ -623,7 +705,7 @@ mod tests {
     }
 
     /// Scooters with riders, or cars as well, on the block.
-    fn riders(cars: bool) -> Option<Play> {
+    pub(crate) fn riders(cars: bool) -> Option<Play> {
         let mut few = all(&[Class::Scooter]);
         few.truncate(1);
         few.extend(makes().into_iter().take(if cars { 3 } else { 0 }));
@@ -634,6 +716,39 @@ mod tests {
         assert!(play.embody(0, people[0].rig.clone()));
         run(&mut play, 3.0, |_| ());
         Some(play)
+    }
+
+    #[test]
+    fn rydego_passes_with_and_without_a_passenger() {
+        let Some(mut play) = riders(false) else { return };
+        let mut seen = [false; 2];
+        // The same few bikes can circle the block indefinitely. Sample fresh traffic.
+        for seed in 1..=12 {
+            let streets = play.streets.as_ref().unwrap();
+            for bike in &play.traffic.as_ref().unwrap().vehicles {
+                let Some(saddle) = bike.saddle(1.0) else { continue };
+                let Some(ride) = saddle.passing else { continue };
+                if !streets.is_seated(bike.key) {
+                    continue;
+                }
+                assert!(bike.hired.is_none());
+                assert_eq!(bike.paint, ride.paint());
+                let helmets: Vec<_> = streets.helmets().filter(|(key, _, _)| *key == bike.key || *key == bike.key | (1 << 29)).collect();
+                assert_eq!(helmets.len(), 1 + usize::from(ride.passenger));
+                assert!(helmets.iter().all(|(_, head, colour)| head.is_finite() && *colour == crate::ride::helmet::ORANGE));
+                if ride.passenger {
+                    let back = helmets[1].1.w_axis.truncate() - helmets[0].1.w_axis.truncate();
+                    assert!(saddle.now.inverse().transform_vector3(back).z < -0.22, "{back:?}");
+                }
+                seen[usize::from(ride.passenger)] = true;
+            }
+            if seen == [true, true] {
+                return;
+            }
+            play.shuffle_traffic(seed);
+            run(&mut play, 0.5, |_| ());
+        }
+        panic!("RydeGo sightings [solo, shared]: {seen:?}");
     }
 
     #[test]
@@ -870,5 +985,182 @@ mod tests {
         play.person.put(play.person.feet + Vec3::Y * 0.1 + vec3(0.0, 0.0, 9.0), 0.0);
         run(&mut play, 2.0, |_| ());
         assert!(calm(&play), "it does not drive on");
+    }
+
+    /// Whoever turns round does that on the road, in a bend that their wheels can follow, and is on the other side then.
+    #[test]
+    fn whoever_turns_round_stays_on_the_road() {
+        let mut play = block(Vec::new(), Vec::new());
+        run(&mut play, 6.0, |_| ());
+        let (land, traffic) = (play.around.land.clone(), play.traffic.as_ref().unwrap());
+        let map = Map { roads: &land.roads, junctions: &traffic.junctions };
+        let (mut faults, mut turns) = (Faults::default(), 0);
+        for it in &traffic.vehicles {
+            let (mut path, needs) = (it.path.clone(), it.needs());
+            let start = path.at(it.at);
+            if !path.turn_back(&map, it.at, needs) {
+                continue;
+            }
+            turns += 1;
+            let spots: Vec<_> = path.between(it.at, it.at + 80.0).copied().collect();
+            let (mut leaps, mut tightest) = (0.0_f32, f32::MAX);
+            for three in spots.windows(3).skip(1) {
+                let (a, b) = (three[1].place - three[0].place, three[2].place - three[1].place);
+                leaps = leaps.max(a.length());
+                tightest = tightest.min(0.5 * (a.length() + b.length()) / a.angle_to(b).abs().max(1e-4));
+            }
+            let over = spots.iter().filter_map(|it| land.roads.at(it.place)).map(|it| it.edge).fold(f32::MIN, f32::max);
+            let last = spots.last().unwrap();
+            println!("{:.1} m from the start: bends of {tightest:.2} m of {:.2} m, {over:.2} m over the edge, ends {:.1} m aside", it.at, needs.0, last.aside);
+            faults.unless(leaps < 1.0 && tightest > 0.93 * needs.0, || format!("{leaps:.2} m apart, and a bend of {tightest:.2} m"));
+            faults.unless(over < 0.0 - needs.1 + 0.7, || format!("{over:.2} m over the edge"));
+            faults.unless(last.ahead.dot(start.ahead) < -0.99 && start.aside < 0.0 && last.aside < 0.0, || format!("{start:?} becomes {last:?}"));
+        }
+        faults.unless(turns > 2, || format!("only {turns} could turn round"));
+    }
+
+    /// Whoever hears shots gets away from there, on along the road or back, and much faster than otherwise.
+    #[test]
+    fn whoever_hears_shots_drives_for_their_life() {
+        let mut play = block(Vec::new(), Vec::new());
+        run(&mut play, 6.0, |_| ());
+        let mut faults = Faults::default();
+        let (mut all, mut away, mut turned, mut left, mut speeds) = (0, 0, 0, 0, Vec::new());
+        for round in 0..8 {
+            // At the kerb, in the middle of one of the streets.
+            let at = Vec2::from_angle(0.25 * TAU * round as f32) * 104.0;
+            let near: Vec<(u32, Vec2, Vec2)> = (play.traffic.as_ref().unwrap().vehicles.iter())
+                .filter(|it| it.flat().distance(at) < 45.0)
+                .map(|it| (it.key, it.flat(), it.ahead()))
+                .collect();
+            let scared = play.traffic.as_mut().unwrap().frighten(at, SHOTS);
+            faults.unless(near.iter().all(|it| scared.contains(&it.0)), || "somebody close by does not hear it".into());
+            let mut most = std::collections::HashMap::<u32, f32>::new();
+            run(&mut play, 8.0, |play| {
+                for it in &play.traffic.as_ref().unwrap().vehicles {
+                    let own = most.entry(it.key).or_default();
+                    *own = own.max(it.speed);
+                }
+            });
+            for (key, was, faced) in near {
+                all += 1;
+                let Some((place, turn, _)) = play.find(key) else { continue };
+                let (now, faces) = (vec2(place.x, place.z), turn * Vec3::Z);
+                let over = play.cars.iter().any(|it| it.key == key);
+                let fastest = most.get(&key).copied().unwrap_or(0.0);
+                println!("round {round}: from {:.0} m to {:.0} m, {fastest:.1} m/s, left there: {over}", was.distance(at), now.distance(at));
+                left += u32::from(over);
+                away += u32::from(!over && now.distance(at) > was.distance(at).max(26.0));
+                turned += u32::from(!over && vec2(faces.x, faces.z).dot(faced) < -0.8);
+                if !over {
+                    speeds.push(fastest);
+                }
+            }
+            // Until all have calmed down and others have come.
+            for it in &mut play.traffic.as_mut().unwrap().vehicles {
+                (it.fright, it.path.shuns) = (None, None);
+            }
+            run(&mut play, 5.0, |_| ());
+        }
+        speeds.sort_by(f32::total_cmp);
+        println!("{all} were close: {away} got away, {turned} of them the other way, {left} left what they drove; {speeds:.1?} m/s");
+        faults.unless(all > 8, || format!("only {all} came by"));
+        faults.unless(away + left >= all - all / 8, || format!("only {away} of {all} got away, and {left} on foot"));
+        faults.unless(away > 2 * left, || format!("{left} of {all} left what they drove"));
+        faults.unless(turned > 0, || "nobody turned round".into());
+        faults.unless(speeds.get(speeds.len() / 2).is_some_and(|it| *it > 12.0), || format!("they are no faster than otherwise: {speeds:.1?}"));
+    }
+
+    /// Whoever can neither get on nor back leaves the car there and runs.
+    #[test]
+    fn whoever_cannot_get_away_in_the_car_runs() {
+        let all = makes();
+        let Some(make) = all.iter().find(|it| it.kind.name.ends_with("Hibari")).or(all.last()) else { return };
+        let Some(mut play) = lively(make) else { return };
+        let key = stop_one(&mut play);
+        let it = play.traffic.as_ref().unwrap().vehicles.iter().find(|it| it.key == key).unwrap();
+        let (place, turn, long, middle) = (it.place(), it.going().turn, it.kind.body.z, -it.path.at(it.at).aside);
+        let there = |right: f32, ahead: f32| (place + turn * vec3(-right, 0.0, ahead)).with_y(0.0);
+        play.driving = None;
+        play.person.put(there(-6.0, 0.0), 0.0);
+        // Cars stand right across the road, before it and behind it.
+        let across = crate::math::heading_of(turn * Vec3::Z) + 0.25 * TAU;
+        for (side, far) in [(-1.0, 8.0), (1.0, 8.0), (-1.0, -8.0), (1.0, -8.0)] {
+            play.put(0, there(middle + side * (long + 0.08), far), across, [200; 3]);
+        }
+        let danger = there(-3.0, 20.0);
+        let it = play.traffic.as_mut().unwrap().vehicles.iter_mut().find(|it| it.key == key).unwrap();
+        it.takes_fright(vec2(danger.x, danger.z), 18.0);
+        let (mut seen, mut far, mut after) = (Vec::new(), 0.0_f32, None);
+        let mut time = 0.0;
+        run(&mut play, 16.0, |play| {
+            time += STEP;
+            let Some((what, bones)) = play.streets.as_ref().unwrap().whereabouts(key) else { return };
+            if seen.last() != Some(&what) {
+                seen.push(what);
+            }
+            if what == "stands" {
+                after = after.or(Some(time));
+                far = far.max(bones[0].place.distance(place));
+            }
+        });
+        println!("they {seen:?}, are out after {after:.1?} s, and {far:.1} m away in the end");
+        assert!(after.is_some_and(|it| it < 10.0) && far > 8.0, "they {seen:?} and come {far} m far, out after {after:?} s");
+    }
+
+    /// What he has taken from somebody waits for him, also while he does not see it.
+    #[test]
+    fn a_stolen_car_stays_where_he_leaves_it() {
+        let all = makes();
+        let Some(make) = all.last() else { return };
+        let Some(mut play) = lively(make) else { return };
+        let key = stop_one(&mut play);
+        assert!(play.steal(""));
+        let mut waits = 0;
+        while play.driving.is_none() && waits < 12 {
+            run(&mut play, 1.0, |_| ());
+            waits += 1;
+        }
+        let car = play.driving.map(|it| (play.cars[it].key, play.cars[it].now.0));
+        assert_eq!(car.map(|it| it.0), Some(key), "he does not get in");
+        play.driving = None;
+        play.boarding = None;
+        play.person.put(car.unwrap().1 + vec3(1.6 * NEAR, 0.1, 0.0), 0.25 * TAU);
+        play.face(0.25 * TAU);
+        run(&mut play, 2.0, |_| ());
+        assert!(play.cars.iter().any(|it| it.key == key), "it is gone while he looks the other way");
+    }
+
+    /// Whoever drives a car waits as long as he stands on its bonnet, and goes on without him.
+    #[test]
+    fn nobody_drives_on_with_him_on_the_bonnet() {
+        let all = makes();
+        let Some(make) = all.iter().find(|it| it.kind.name.ends_with("Hibari")).or(all.last()) else { return };
+        let Some(mut play) = lively(make) else { return };
+        let key = stop_one(&mut play);
+        let car = play.traffic.as_ref().unwrap().vehicles.iter().find(|it| it.key == key).unwrap();
+        let (from, turn, half) = (car.place(), car.going().turn, car.kind.body);
+        let feet = from + turn * vec3(-half.x - 0.5, -car.kind.ride(), 0.62 * half.z);
+        let heading = crate::math::heading_of(turn * Vec3::X);
+        play.driving = None;
+        play.person.put(feet, heading);
+        play.follow.aim.x = heading;
+        for step in 0..480 {
+            play.time += STEP;
+            play.update(STEP, &Controls { jump: step == 0, ..Controls::default() });
+            if step > 120 {
+                assert_eq!(play.is_on(), Some(key), "after {step} steps he is at {:.1}", play.person.feet);
+                assert!(play.person.feet.y > feet.y + 0.5);
+            }
+        }
+        let car = play.cars.iter().find(|it| it.key == key).unwrap();
+        let waited = car.now.0.distance(from);
+        play.person.put(feet + turn * vec3(-6.0, 0.1, 0.0), heading);
+        run(&mut play, 8.0, |_| ());
+        let calm = play.traffic.as_ref().unwrap().vehicles.iter().find(|it| it.key == key).map(|it| it.place());
+        let gone = calm.or_else(|| play.cars.iter().find(|it| it.key == key).map(|it| it.now.0)).map_or(f32::MAX, |it| it.distance(from));
+        println!("it moved {waited:.2} m while he was on it, and is {gone:.1} m on 8 s later");
+        assert!(waited < 0.5, "it drives {waited} m with him on it");
+        assert!(gone > 8.0, "it does not go on without him: {gone} m");
     }
 }

@@ -1,0 +1,11 @@
+{
+ "about": "Packets of tissues.",
+ "made": "by hand",
+ "script": "wares",
+ "side": 512,
+ "boxes": 0,
+ "beside": 0.022,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [2, 2, 2], "apart": [0.212, 0.112, 0.099], "loose": 0.002, "turn": 2.5, "seed": 25, "gone": [[0, 0, 1]]}
+}

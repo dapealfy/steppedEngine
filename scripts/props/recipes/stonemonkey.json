@@ -1,0 +1,18 @@
+{
+ "about": "The same monkey as monkeysits, carved out of white stone: a few of them sit on the arches over the pond.",
+ "like": "monkeysits",
+ "high": 0.48,
+ "triangles": 4000,
+ "side": 512,
+ "boxes": 0,
+ "stone": {
+  "colour": [
+   208,
+   203,
+   190
+  ],
+  "dirt": 0.55,
+  "moss": 0.15,
+  "keeps": 0.0
+ }
+}

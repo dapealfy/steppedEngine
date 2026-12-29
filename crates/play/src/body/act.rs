@@ -5,6 +5,7 @@ use studio_assets::people::{Joint, Posture};
 
 use super::Body;
 use crate::crowd::{Looks, look_at};
+use crate::water::Limb;
 
 /// So close to the middle of his head a hand is held to it, and so far away it is not, in metres.
 const AT_FACE: (f32, f32) = (0.24, 0.32);
@@ -71,10 +72,38 @@ impl Body {
         moved.collect()
     }
 
+    /// His shins, thighs, forearms with their hands, upper arms, trunk, head and feet, while his bones
+    /// are there. Those of the left come first. They are as thick as the water feels them, which
+    /// takes some of itself along with a thin one.
+    pub(crate) fn limbs(&self, placed: &[Joint]) -> Vec<Limb> {
+        let Some(upper) = self.upper.as_ref().filter(|_| !placed.is_empty()) else { return Vec::new() };
+        let at = |bone: usize| placed[bone].place;
+        let limb = |from: Vec3, to: Vec3, half: f32| Limb { from, to, half };
+        // So much further than the joint at its end.
+        let beyond = |from: Vec3, to: Vec3, far: f32| to + (to - from).normalize_or_zero() * far;
+        let legs = [0, 1].map(|side| self.feet[side].leg().map(at));
+        let arms = upper.arms.map(|it| it.map(at));
+        let [_, _, _, neck, head] = upper.spine.map(at);
+        let mut limbs = legs.map(|[_, knee, ankle]| limb(knee, ankle, 0.085)).to_vec();
+        limbs.extend(legs.map(|[hip, knee, _]| limb(hip, knee, 0.10)));
+        limbs.extend(arms.map(|[_, elbow, wrist]| limb(elbow, beyond(elbow, wrist, 0.15), 0.06)));
+        limbs.extend(arms.map(|[shoulder, elbow, _]| limb(shoulder, elbow, 0.06)));
+        limbs.push(limb(0.5 * (legs[0][0] + legs[1][0]), neck, 0.14));
+        limbs.push(limb(neck, beyond(neck, head, 0.17), 0.085));
+        // From the heel to the tip of the toes, as high as the soles are thick.
+        limbs.extend([0, 1].map(|side| {
+            let (ankle, ball) = (legs[side][2], at(self.feet[side].ball()));
+            let heel = ankle.with_y(ankle.y.min(ball.y + 0.06));
+            limb(heel, beyond(heel, ball, 0.06), 0.04)
+        }));
+        limbs
+    }
+
     /// Holds him like that in the frame `now`. Until `blend` is 1, something is left of how
     /// he was on his feet, where his frame was `standing`.
-    pub(crate) fn acts(&self, pose: Posture, now: Mat4, standing: Mat4, blend: f32) -> Acted {
-        let (now, bones) = self.finished(pose, now, standing, blend);
+    pub(crate) fn acts(&self, mut pose: Posture, now: Mat4, standing: Mat4, blend: f32) -> Acted {
+        self.blend(&mut pose, now, standing, blend);
+        let (now, bones) = self.drawn(pose, now);
         Acted { now, bones }
     }
 

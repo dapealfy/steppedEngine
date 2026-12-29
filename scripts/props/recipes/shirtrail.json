@@ -1,0 +1,13 @@
+{
+ "about": "A chrome rail on wheels, packed from end to end with T-shirts and tank tops in plain colours, 1.55 m high.",
+ "high": 1.55,
+ "triangles": 8000,
+ "side": 1024,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-2975-7131-9ab8-413f7aa3a61d",
+  "textured": "01a2bb17-f19b-7190-954a-68f0637ebdb1",
+  "prompt": "A chrome clothes rail on four small wheels as it stands at a street market, 1.5 m wide and 1.6 m tall, packed tightly from end to end with about forty T-shirts and tank tops on hangers in many bright plain colours: white, black, red, navy, yellow, green, sky blue, orange, grey and pink. Plain cotton with soft folds, no writing, no logos. A single object."
+ }
+}

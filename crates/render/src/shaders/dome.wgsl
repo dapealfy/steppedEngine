@@ -4,7 +4,7 @@
 // that shows or mirrors the sky looks it up (`softened_sky` in light.wgsl). It is taken
 // from one place at one time. Clouds are so far away that shifting it by how far the
 // camera and the wind have come since then is enough until the next one is finished.
-// Follows frame.wgsl and clouds.wgsl. Matches dome.rs.
+// Follows frame.wgsl, wind.wgsl and clouds.wgsl. Matches dome.rs.
 
 struct Taking {
     eye: vec3f,
@@ -76,7 +76,7 @@ fn fill_bulges(@builtin(global_invocation_id) id: vec3u) {
 // What the map says of the clouds at a place. The wind is stronger higher up, so their
 // tops lean.
 fn heap_at(p: vec3f, high: f32) -> vec2f {
-    let was = p.xz + vec2f(6.0, 2.0) * (75.0 * high - taking.late);
+    let was = p.xz - ALOFT * TRADE * (75.0 * high - taking.late);
     return textureSampleLevel(weather_map, weather_sampler, was / SKY_CLOUD_SIDE + 0.5, 0.0).gb;
 }
 
@@ -225,7 +225,7 @@ fn fill_dome(@builtin(global_invocation_id) id: vec3u) {
         }
         let covered = 1.0 - left;
         if covered > 0.0 {
-            let clear = exp(-max(far / covered - 4000.0, 0.0) / 30000.0) * smoothstep(0.006, 0.030, way.y);
+            let clear = exp(-max(far / covered - 4000.0, 0.0) / 12000.0) * smoothstep(0.006, 0.030, way.y);
             result = vec4f(sunny, pale, 0.0, covered) * clear;
         }
         // A thin veil of ice, high above.

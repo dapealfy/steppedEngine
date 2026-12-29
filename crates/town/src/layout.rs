@@ -12,6 +12,7 @@ use studio_core::{
 
 use crate::alleys::{ALLEY, Alleys, Strip, footing};
 use crate::dice::Dice;
+use crate::site::Site;
 
 /// A rectangle on the ground.
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +60,8 @@ pub struct Lot {
     /// The lowest ground below it, and how high the street is in front of it.
     pub low: f32,
     pub street: f32,
+    /// How much higher the street gets for every metre to the right.
+    pub tilt: f32,
     /// Which way the mountains are, where the gods live. Homes and temples are
     /// laid out by it.
     pub uphill: Vec2,
@@ -70,7 +73,7 @@ pub struct Lot {
     /// How far it is from its front to the edge of the road, in metres.
     pub verge: f32,
     /// Counts the signs along its street, so that each lot gets others than those
-    /// next to it.
+    /// next to it. For a clothes shop it says which chain that belongs to.
     pub hand: u32,
 }
 
@@ -100,6 +103,11 @@ impl Lot {
         self.at(0.0, 0.5 * self.depth)
     }
 
+    /// How much higher than its yard the street is, so far to the right of its middle.
+    pub fn rise(&self, across: f32) -> f32 {
+        self.street + self.tilt * across - self.level
+    }
+
     pub fn corners(&self) -> [Vec2; 4] {
         let half = 0.5 * self.width;
         [
@@ -116,6 +124,11 @@ impl Lot {
         let q = vec2(offset.dot(self.right()), offset.dot(self.into)).abs()
             - 0.5 * vec2(self.width, self.depth);
         q.max(Vec2::ZERO).length() + q.max_element().min(0.0)
+    }
+
+    /// How far whoever is at a place is from the way in, or from the closest paving of a site that is too large for that.
+    pub fn away(&self, place: Vec2) -> f32 {
+        Site::of(self.kind).map_or_else(|| self.front.distance(place), |it| (it.distance)(self, place).max(0.0))
     }
 
     pub fn block(&self) -> Block {
@@ -272,6 +285,7 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             level: 0.0,
             low: 0.0,
             street: 0.0,
+            tilt: 0.0,
             uphill: (land.summit - building.place).normalize_or(Vec2::NEG_Y),
             manner: Manner { tradition: 0.6, floors: 3.0, urban: 0.5, mess: 0.4, signs: 0.5 },
             inner: false,
@@ -292,10 +306,15 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             // It stands on what a car park is paved with.
             (lot.level, lot.street, lot.low) = (yard.level, yard.level, yard.low);
         }
-        if building.kind == BuildingKind::Harbour {
-            // Its plan counts heights from the sea, on ground that was dug for it.
+        let gate = match building.kind {
+            BuildingKind::Harbour => Some(studio_core::harbour::TOP),
+            BuildingKind::CliffTemple => Some(studio_core::cliff_temple::BASE),
+            _ => None,
+        };
+        if let Some(gate) = gate {
+            // Its plan counts heights from the sea, on ground that was shaped for it.
             lot.level = land.sea.unwrap_or(0.0);
-            lot.street = lot.level + studio_core::harbour::TOP;
+            lot.street = lot.level + gate;
             lot.low = lot.level - 2.0;
         }
         if building.kind == BuildingKind::TollGate
@@ -353,6 +372,39 @@ pub fn lots(scene: &Scene, land: &Land<'_>) -> Taken {
             stations.push(lot.middle());
         }
     }
+    // In every town with enough shops one of them sells clothes: the one closest to its middle that has the room.
+    // Along the list of towns the chains take turns.
+    let mut middles: HashMap<Id, (f32, usize)> = HashMap::new();
+    for (index, lot) in taken.lots.iter().enumerate().skip(scene.buildings.len()) {
+        let sells = matches!(lot.kind, BuildingKind::MiniMart | BuildingKind::Cafe) && !lot.inner;
+        let fits = (14.0..20.0).contains(&lot.width) && lot.depth >= 18.0 && lot.level - lot.street <= 0.42;
+        if let Some((town, share)) = town_at(&scene.towns, lot.middle()).filter(|it| sells && fits && it.0.shops >= 0.3) {
+            let best = middles.entry(town.id).or_insert((share, index));
+            if share < best.0 {
+                *best = (share, index);
+            }
+        }
+    }
+    let shops = scene.towns.iter().filter_map(|it| middles.get(&it.id));
+    for (turn, &(_, index)) in shops.enumerate() {
+        (taken.lots[index].kind, taken.lots[index].hand) = (BuildingKind::ClothesShop, turn as u32);
+    }
+    // The chain Kilat has a restaurant in every larger town, and in the capital more than one, but never two close to each
+    // other, and none where people hold on to their ways. Those at the widest streets are first in this list.
+    let mut diners: Vec<(Id, Vec2)> = Vec::new();
+    for lot in &mut taken.lots[scene.buildings.len()..] {
+        let sells = matches!(lot.kind, BuildingKind::MiniMart | BuildingKind::Cafe) && !lot.inner;
+        let fits = (14.0..20.0).contains(&lot.width) && lot.depth >= 21.0 && lot.level - lot.street <= 0.42;
+        let Some((town, _)) = town_at(&scene.towns, lot.middle()).filter(|_| sells && fits) else {
+            continue;
+        };
+        let most = if town.tradition < 0.7 && (town.shops >= 0.5 || town.floors >= 3.0) { (town.radius / 300.0) as usize } else { 0 };
+        let alone = diners.iter().all(|it| it.1.distance(lot.middle()) > 420.0);
+        if alone && diners.iter().filter(|it| it.0 == town.id).count() < most {
+            diners.push((town.id, lot.middle()));
+            lot.kind = BuildingKind::FastFood;
+        }
+    }
     // Then row after row behind them, all streets in turn, so that the rows from
     // opposite streets meet in the middle.
     let mut offsets: Vec<f32> = sides.iter().map(|side| side.depth).collect();
@@ -407,6 +459,7 @@ impl Side {
             level: 0.0,
             low: 0.0,
             street: 0.0,
+            tilt: 0.0,
             uphill: Vec2::NEG_Y,
             manner: Manner { tradition: 0.5, floors: 2.0, urban: 0.5, mess: 0.5, signs: 0.5 },
             inner: false,

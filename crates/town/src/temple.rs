@@ -11,6 +11,7 @@ use crate::mesh::{Kit, Outline, Paint, Step, look};
 use crate::parts::{Fill, Opening, Shade, Wall};
 use crate::roof::{Crown, Roof, Under};
 use crate::style::Style;
+use crate::toll;
 
 impl Kit<'_> {
     /// The roofed gate of a temple: a tower with a door in it, wings that step
@@ -38,10 +39,7 @@ impl Kit<'_> {
                 self.pillar(vec3(x, 0.0, 0.0), vec2(w, hd * (0.8 - 0.15 * index as f32)), head * share * 1.35, masonry, head * 0.35 * share);
             }
             // Guardians on pedestals, wrapped in cloth of black and white squares.
-            if self.sees(0.4) {
-                let mut kit = self.at(vec3(side * (hw * 0.95), 0.0, -hd - 0.095 * tall), 0.0);
-                kit.guardian(0.2 * tall, masonry);
-            }
+            self.at(vec3(side * (hw * 0.95), 0.0, -hd - 0.095 * tall), 0.0).guardian(0.2 * tall, masonry);
         }
         self.block_shaded(vec3(-0.5 * passage - 0.02, head * 0.86, -hd * 0.94), vec3(0.5 * passage + 0.02, head + 0.05 * tall, hd * 0.94), body, [0.75, 1.0], door.is_none());
         if let Some(door) = door {
@@ -55,10 +53,12 @@ impl Kit<'_> {
             let count = (sill / 0.17).round().max(2.0);
             let run = count * 0.3;
             self.steps(0.0, passage * 1.5, -hd * 0.98, [0.0, sill], trim);
-            if self.sees(0.3) {
-                for side in [-1.0, 1.0] {
-                    let x = side * (passage * 0.75 + 0.13);
-                    self.block(vec3(x - 0.12, -0.4, -hd - run), vec3(x + 0.12, sill * 0.75, -hd), trim);
+            for side in [-1.0, 1.0] {
+                let x = side * (passage * 0.75 + 0.13);
+                let (low, high) = (vec3(x - 0.12, -0.4, -hd - run), vec3(x + 0.12, sill * 0.75, -hd));
+                self.solid(low, high, true);
+                if self.sees(0.3) {
+                    self.block(low, high, trim);
                 }
             }
         }
@@ -66,7 +66,8 @@ impl Kit<'_> {
         if self.near() {
             let (w, z) = (passage * 0.95, -hd * 0.94 - 0.02);
             let gold = Paint::new(look::PANEL, trim.colour).aged(trim.age);
-            self.panel(vec2(-w, z - 0.05), vec2(w, z - 0.05), head * 0.86, head + 0.06 * tall, gold);
+            let front = (z - 0.05).min(-hd - 0.014);
+            self.panel(vec2(-w, front), vec2(w, front), head * 0.86, head + 0.06 * tall, gold);
             for side in [-1.0, 1.0] {
                 let mut kit = self.little();
                 kit.leaf(vec3(side * w * 0.9, head, z), vec2(side, -0.3).normalize(), 0.07 * tall, trim);
@@ -135,6 +136,7 @@ impl Kit<'_> {
         let base = 0.38 * tall;
         let half = Vec2::splat(0.17 * tall);
         self.pedestal(half, base, masonry);
+        self.firm_post(Vec3::Y * base, [0.3 * tall, 0.56 * tall]);
         if !self.sees(0.3 * tall) {
             return;
         }
@@ -172,6 +174,7 @@ impl Kit<'_> {
     pub fn giant(&mut self, tall: f32, masonry: &Masonry) {
         let base = 0.32 * tall;
         self.pedestal(Vec2::splat(0.27 * tall), base, masonry);
+        self.firm_post(Vec3::Y * base, [0.4 * tall, 0.6 * tall]);
         if !self.sees(0.4 * tall) {
             return;
         }
@@ -273,9 +276,28 @@ impl Kit<'_> {
         });
     }
 
+    /// A narrow leaf that goes out from a place and bends down under its own weight.
+    fn strip(&mut self, from: Vec3, out: Vec2, drop: f32, wide: f32, paint: Paint) {
+        let reach = vec3(out.x, 0.0, out.y);
+        let aside = vec3(-out.y, 0.0, out.x).normalize_or(Vec3::X) * 0.5 * wide;
+        let line = [(0.0, 0.0, 0.5), (0.45, -0.06, 1.0), (0.86, 0.34, 0.9), (1.0, 1.0, 0.0)];
+        let line = line.map(|(ahead, down, share)| (from + reach * ahead - Vec3::Y * drop * down, aside * share));
+        let up = Vec3::Y + 0.6 * reach.normalize_or(Vec3::X);
+        let mut kit = self.hanging(from.y);
+        for pair in line.windows(2) {
+            let ((a, ha), (b, hb)) = (pair[0], pair[1]);
+            if hb == Vec3::ZERO {
+                kit.tri([a - ha, a + ha, b], up, 0.9, paint);
+            } else {
+                kit.face([a - ha, a + ha, b + hb, b - hb], up, 0.9, paint);
+            }
+        }
+    }
+
     /// A pole of bamboo that bows over the street, with leaves and an offering
     /// at its tip, as at every house for the great feast.
     pub fn festive_pole(&mut self, foot: Vec3, tall: f32, dice: &mut Dice) {
+        self.firm_post(foot, [0.14, 0.4 * tall]);
         if !self.sees(0.9) {
             return;
         }
@@ -293,31 +315,50 @@ impl Kit<'_> {
             .collect();
         let radii: Vec<f32> = (0..=steps).map(|step| 0.055 * (1.0 - 0.85 * step as f32 / steps as f32)).collect();
         let mut kit = self.little();
+        let mut kit = kit.on_bamboo(foot, foot.y + 0.71 * tall);
         let sides = if kit.near() { 6 } else { 3 };
         kit.tube(&line, &radii, sides, bamboo);
-        let leaves = [[206, 190, 110], [224, 214, 150], [150, 160, 70], [236, 226, 180]];
-        let count = if kit.near() { 26 } else { 8 };
-        for leaf in 0..count {
-            let t = 0.24 + 0.72 * leaf as f32 / count as f32;
+        // Strips of young palm leaf hang from it on both sides, pale while they are fresh, and in a few places bunches of them
+        // with green ones in between.
+        let place = |t: f32| {
             let at = t * steps as f32;
             let index = (at as usize).min(steps - 1);
-            let place = line[index].lerp(line[index + 1], at - index as f32);
-            let out = Vec2::from_angle(dice.range(0.0, std::f32::consts::TAU)) * dice.range(0.28, 0.5);
-            let drop = dice.range(0.4, 0.75);
-            let paint = Paint::new(look::LEAF, dice.pick(&leaves));
-            let wide = 0.07;
-            let aside = vec3(-out.y, 0.0, out.x).normalize() * wide;
-            let mid = place + vec3(out.x, -0.05, out.y);
-            let tip = place + vec3(out.x * 1.5, -drop, out.y * 1.5);
-            for way in [1.0, -1.0] {
-                kit.face([place - aside * 0.4, place + aside * 0.4, mid + aside, mid - aside], Vec3::Y * way, 0.9, paint);
-                kit.tri([mid - aside, mid + aside, tip], vec3(out.x, 0.3, out.y) * way, 0.9, paint);
+            line[index].lerp(line[index + 1], at - index as f32)
+        };
+        let count = if kit.near() { 64 } else { 9 };
+        let wide = if kit.near() { 0.030 } else { 0.085 };
+        for leaf in 0..count {
+            let t = 0.20 + 0.77 * leaf as f32 / count as f32;
+            let side = if leaf % 2 == 0 { 1.0 } else { -1.0 };
+            let out = vec2(side, dice.range(-0.5, 0.5)).normalize() * dice.range(0.16, 0.34);
+            let paint = Paint::new(look::LEAF, dice.pick(&[[214, 200, 122], [226, 216, 156], [234, 226, 184], [196, 176, 104]]));
+            kit.strip(place(t), out, dice.range(0.35, 0.72), wide * dice.range(0.8, 1.3), paint);
+        }
+        for bunch in 0..if kit.near() { 6 } else { 3 } {
+            let middle = place(0.30 + 0.10 * bunch as f32 + dice.range(0.0, 0.03));
+            let count = if kit.near() { 11 } else { 4 };
+            for leaf in 0..count {
+                let out = Vec2::from_angle(std::f32::consts::TAU * (leaf as f32 + dice.range(-0.3, 0.3)) / count as f32) * dice.range(0.26, 0.46);
+                let paint = Paint::new(look::LEAF, dice.pick(&[[112, 138, 58], [136, 152, 66], [222, 210, 146], [204, 188, 108]]));
+                kit.strip(middle + Vec3::Y * dice.range(-0.06, 0.06), out, dice.range(0.10, 0.42), 1.5 * wide, paint);
             }
         }
-        // The offering that swings from its tip, and the little altar at its foot.
+        // White and yellow cloth around its lower part.
+        for (turn, colour) in [[236, 232, 220], [226, 178, 44], [236, 232, 220], [226, 178, 44]].into_iter().enumerate() {
+            let low = place(0.10 + 0.055 * turn as f32);
+            kit.tube(&[low, low + Vec3::Y * 0.30], &[0.066, 0.064], sides, Paint::new(look::CLOTH, colour));
+        }
+        // What swings from its tip is woven of the same leaves, and at its foot is a little altar.
         let tip = line[steps];
-        let gold = Paint::new(look::LEAF, [232, 210, 120]);
-        kit.lathe(tip - Vec3::Y * 1.15, &[(0.0, 0.0), (0.10, 0.18), (0.20, 0.42), (0.06, 0.50), (0.14, 0.72), (0.02, 1.1)], 6, gold);
+        let gold = Paint::new(look::LEAF, [226, 206, 122]);
+        let mut swings = kit.hanging(tip.y);
+        swings.tube(&[tip, tip - Vec3::Y * 0.42], &[0.006, 0.006], 3, gold);
+        let woven = [(0.0, 0.0), (0.09, 0.05), (0.17, 0.16), (0.10, 0.25), (0.15, 0.34), (0.04, 0.42), (0.0, 0.44)];
+        swings.lathe(tip - Vec3::Y * 0.84, &woven, 8, gold);
+        for leaf in 0..if swings.near() { 16 } else { 5 } {
+            let out = Vec2::from_angle(0.4 * leaf as f32) * dice.range(0.10, 0.24);
+            swings.strip(tip - Vec3::Y * dice.range(0.62, 0.80), out, dice.range(0.45, 0.95), 1.2 * wide, Paint::new(look::LEAF, dice.pick(&[[230, 220, 168], [214, 198, 120]])));
+        }
         let mat = Paint::new(look::BAMBOO, [196, 170, 110]);
         kit.block_shaded(foot + vec3(-0.18, 1.0, 0.08), foot + vec3(0.18, 1.42, 0.38), mat, [0.8, 1.0], true);
     }
@@ -340,19 +381,20 @@ pub fn temple(kit: &mut Kit<'_>, lot: &Lot) {
     let (half, depth) = (0.5 * lot.width, lot.depth);
     let grass = Paint::new(look::LAWN, [104, 126, 66]);
     kit.yard(lot, grass);
-    let stone = Paint::new(look::PAVERS, [142, 136, 126]).aged(0.7);
+    let stone = Paint::new(look::PAVERS, [122, 116, 107]).aged(0.7);
     let high = 2.0;
     let front = 0.7;
     let court = 0.36 * depth;
     let tall = plan.range(7.0, 8.6);
     let passage = 2.0;
     let wing = 0.5 * passage + tall * 0.34 + 0.3;
-    kit.compound_wall(vec2(-half + 0.2, front), vec2(-wing, front), high, &masonry, true);
-    kit.compound_wall(vec2(wing, front), vec2(half - 0.2, front), high, &masonry, true);
+    kit.compound_wall(vec2(-half + 0.21, front), vec2(-wing, front), high, &masonry, true);
+    kit.compound_wall(vec2(wing, front), vec2(half - 0.21, front), high, &masonry, true);
     kit.at(vec3(0.0, 0.0, front + 0.3), 0.0).split_gate(passage, tall, &masonry);
     kit.ramp(lot, -1.2, 1.2);
-    let edge = half - 0.2;
-    for (from, to) in [(vec2(edge, front), vec2(edge, depth - 0.2)), (vec2(edge, depth - 0.2), vec2(-edge, depth - 0.2)), (vec2(-edge, depth - 0.2), vec2(-edge, front))] {
+    // The feet of its pillars stay inside of the wall that holds the land.
+    let edge = half - 0.21;
+    for (from, to) in [(vec2(edge, front), vec2(edge, depth - 0.21)), (vec2(edge, depth - 0.21), vec2(-edge, depth - 0.21)), (vec2(-edge, depth - 0.21), vec2(-edge, front))] {
         kit.compound_wall(from, to, high, &masonry, true);
     }
     kit.level([-1.4, front, 1.4, court], 0.03, 0.95, stone);
@@ -370,8 +412,8 @@ pub fn temple(kit: &mut Kit<'_>, lot: &Lot) {
     // The wall between the courts, with the tower gate and two small doors.
     let gate_tall = plan.range(8.2, 10.0);
     let gate = 0.34 * gate_tall;
-    kit.compound_wall(vec2(-edge, court), vec2(-gate, court), high + 0.2, &masonry, true);
-    kit.compound_wall(vec2(gate, court), vec2(edge, court), high + 0.2, &masonry, true);
+    kit.compound_wall(vec2(0.015 - edge, court), vec2(-gate, court), high + 0.2, &masonry, true);
+    kit.compound_wall(vec2(gate, court), vec2(edge - 0.015, court), high + 0.2, &masonry, true);
     let mut door = style.door;
     door.colour = plan.pick(&[[140, 44, 34], [120, 74, 40]]);
     kit.at(vec3(0.0, 0.0, court), 0.0).tower_gate(gate_tall, &masonry, door);
@@ -441,13 +483,13 @@ pub fn hall(kit: &mut Kit<'_>, lot: &Lot) {
     let style = Style::new(&dice.fork(1), &lot.manner, true);
     let masonry = &style.masonry;
     let (half, depth) = (0.5 * lot.width, lot.depth);
-    kit.yard(lot, Paint::new(look::PAVERS, [154, 146, 134]).aged(0.5));
+    kit.yard(lot, Paint::new(look::PAVERS, [126, 118, 107]).aged(0.5));
     let front = 0.35;
     let gate = 1.6;
     if !lot.in_park {
         kit.fence_in(lot, 1.8, masonry);
-        kit.compound_wall(vec2(-half + 0.1, front), vec2(-gate - 1.5, front), 1.1, masonry, true);
-        kit.compound_wall(vec2(gate + 1.5, front), vec2(half - 0.1, front), 1.1, masonry, true);
+        kit.compound_wall(vec2(-half + 0.1, front), vec2(-gate - 1.5, front), 1.13, masonry, true);
+        kit.compound_wall(vec2(gate + 1.5, front), vec2(half - 0.1, front), 1.13, masonry, true);
     }
     kit.at(vec3(0.0, 0.0, front + 0.2), 0.0).split_gate(gate * 2.0, 4.2, masonry);
     kit.ramp(lot, -1.6, 1.6);
@@ -529,10 +571,8 @@ pub fn toll_gate(kit: &mut Kit<'_>, lot: &Lot) {
     let paras = Paint::new(look::PARAS, [150, 146, 136]).aged(0.3);
     let masonry = Masonry { body: Paint::new(look::BRICK, [172, 90, 62]).aged(0.3), trim: paras, foot: paras };
     let white = Paint::new(look::PLASTER, [222, 218, 208]).aged(0.2);
-    // The road lies at the height of the lot, and the islands stand on it. It
-    // may rise or fall a little on the way through.
-    let grade = ((lot.level - lot.street) / middle).clamp(-0.1, 0.1);
-    let road = |z: f32| (z - middle) * grade;
+    // The road lies at the height of the lot, and the islands stand on it.
+    let road = |z: f32| toll::rise(lot, z);
     let clear = 5.6;
     let lanes = 4;
     let lane = 3.6;
@@ -556,6 +596,11 @@ pub fn toll_gate(kit: &mut Kit<'_>, lot: &Lot) {
             kit.glows(Lamp { haze: 0.0, ..Lamp::new(vec3(x + 0.5 * (lane + 1.3), clear - 0.2, middle), Lamp::WHITE * 9.0, 13.0) });
         }
         let outer = island == 0 || island == lanes;
+        if !outer {
+            kit.solid(vec3(x - 0.6, 0.0, middle - 1.2), vec3(x + 0.6, 2.8, middle + 1.2), false);
+        }
+        // What keeps cars from the head of the island.
+        kit.solid(vec3(x - 0.45, road(middle - 5.8), middle - 6.0), vec3(x + 0.45, road(middle - 5.8) + 1.08, middle - 5.7), true);
         if !outer && kit.sees(0.5) {
             // A booth with windows all around.
             let frame = Paint::new(look::JOINERY, [210, 208, 200]);
@@ -573,18 +618,9 @@ pub fn toll_gate(kit: &mut Kit<'_>, lot: &Lot) {
                 let paint = if ring % 2 == 0 { yellow } else { black };
                 kit.block(vec3(x - 0.45, rise + 0.2 + 0.22 * ring as f32, z - 0.2), vec3(x + 0.45, rise + 0.42 + 0.22 * ring as f32, z + 0.1), paint);
             }
-            if island < lanes {
-                // A barrier over the lane.
-                let pivot = vec3(x + 0.5, 1.05, middle - 2.2);
-                kit.post(vec3(x + 0.45, 0.2, middle - 2.2), vec3(0.3, 1.0, 0.3), yellow);
-                for part in 0..6 {
-                    let from = pivot + Vec3::X * (0.5 * part as f32);
-                    let paint = if part % 2 == 0 { Paint::new(look::PAINT, [200, 36, 32]).with([90, 0, 0]) } else { white };
-                    kit.beam(from, from + Vec3::X * 0.5, 0.05, 0.1, paint);
-                }
-            }
         }
     }
+    toll::boxes(kit, lot);
     let walls = vec2(half - 0.8, 4.2);
     let low = clear;
     kit.block_shaded(vec3(-walls.x, low, middle - walls.y), vec3(walls.x, low + 0.9, middle + walls.y), white, [0.5, 0.9], true);

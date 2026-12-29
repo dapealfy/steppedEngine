@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Downloads the recordings listed in assets/sounds.json from the Internet Archive
-and Wikimedia Commons. All of them are in the public domain. Files that are
+"""Downloads the recordings listed in assets/sounds.json from the Internet Archive,
+Wikimedia Commons and Freesound. All of them are in the public domain but the chant
+of the kecak, whose makers have to be named wherever it is used. Files that are
 already here and intact are left alone, and what arrives has to match the list.
 Run it from anywhere: scripts/fetch-sounds.py [ID...]"""
 
@@ -13,7 +14,7 @@ from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 DOWNLOADS = ROOT / "assets" / "downloads" / "sounds"
-HOSTS = {"archive.org", "upload.wikimedia.org"}
+HOSTS = {"archive.org", "upload.wikimedia.org", "cdn.freesound.org"}
 AGENT = "asset-fetch/1.0 (command line)"
 # More than this at once needs the user's word first.
 LIMIT = 500_000_000
@@ -52,7 +53,7 @@ def main():
     for path, it in missing:
         path.parent.mkdir(parents=True, exist_ok=True)
         lines.append(f'url = "{it["url"]}"\noutput = "{path}"\n')
-    # Both sites are run on donations, so one file after the other.
+    # The sites are run on donations, so one file after the other.
     command = ["curl", "-sS", "--fail", "--location", "--proto-redir", "=https"]
     command += ["--retry", "3", "--max-time", "600", "-A", AGENT, "--config", "-"]
     subprocess.run(command, input="".join(lines), text=True, check=True)

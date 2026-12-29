@@ -1,0 +1,13 @@
+{
+ "about": "Pipes of bamboo that hang below half a coconut, with a wooden sail at the end of their cord: 0.85 m from top to bottom.",
+ "high": 0.85,
+ "triangles": 2000,
+ "side": 512,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bac2-1a29-73ee-afdd-b22cb4b6a490",
+  "textured": "01a2bac4-f6d6-77f1-b140-900c9a27980b",
+  "prompt": "A bamboo wind chime from Bali: half a brown coconut shell on top with a short cord loop, six bamboo tubes of different lengths between 30 and 60 cm hanging below it in a circle on thin cords, a round wooden clapper in the middle and a flat carved wooden sail hanging at the bottom. Natural light tan bamboo with darker nodes."
+ }
+}

@@ -1,6 +1,6 @@
-//! What reflections are traced with: the closest solid things on the screen, in
-//! squares that get larger and larger, and the picture itself, softer and softer.
-//! See nearest.wgsl.
+//! What reflections are traced with, and the ways of light below water: the closest solid
+//! things on the screen, in squares that get larger and larger, and the picture itself,
+//! softer and softer. See nearest.wgsl.
 
 use glam::UVec2;
 use studio_core::Gpu;
@@ -55,8 +55,9 @@ impl Nearest {
         }
     }
 
-    /// For a picture `size` pixels large, whose depth has several samples.
-    pub fn of(&self, gpu: &Gpu, picture: &wgpu::TextureView, depth: &wgpu::TextureView, size: UVec2) -> Closest {
+    /// For a picture `size` pixels large, whose depth has several samples. The alpha of `bare`
+    /// says how much of a pixel is ground.
+    pub fn of(&self, gpu: &Gpu, [picture, bare]: [&wgpu::TextureView; 2], depth: &wgpu::TextureView, size: UVec2) -> Closest {
         let device = &gpu.device;
         let (soft, softer) = self.softer(device, picture, size);
         // Every square of a level has four of the one before it.
@@ -68,7 +69,7 @@ impl Nearest {
             mip_level_count: LEVELS,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R32Float,
+            format: wgpu::TextureFormat::Rg32Float,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -83,7 +84,7 @@ impl Nearest {
             .map(|index| {
                 let written = level(index);
                 let finer = level(index.saturating_sub(1));
-                let (pipeline, from) = if index == 0 { (&self.gather, (0, depth)) } else { (&self.widen, (2, &finer)) };
+                let (pipeline, from) = if index == 0 { (&self.gather, vec![(0, depth), (6, bare)]) } else { (&self.widen, vec![(2, &finer)]) };
                 let entry = |(binding, view)| wgpu::BindGroupEntry {
                     binding,
                     resource: wgpu::BindingResource::TextureView(view),
@@ -91,7 +92,7 @@ impl Nearest {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("closest things"),
                     layout: &pipeline.get_bind_group_layout(0),
-                    entries: &[entry(from), entry((1, &written))],
+                    entries: &from.into_iter().chain([(1, &written)]).map(entry).collect::<Vec<_>>(),
                 })
             })
             .collect();

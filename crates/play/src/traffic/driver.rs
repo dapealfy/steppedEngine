@@ -3,9 +3,10 @@
 //! where roads meet.
 
 use glam::Vec2;
-use studio_core::{Light, right_of};
+use studio_core::{Light, RoadKind, right_of};
 
-use super::path::{Gate, Map, Path, makes_room};
+use super::fright::Flight;
+use super::path::{Gate, Map, Path, Spot, makes_room};
 use super::vehicle::Vehicle;
 
 /// How soon a driver gets faster and slows down when nothing hurries them, and how hard
@@ -19,6 +20,8 @@ const BEHIND: f32 = 1.9;
 const CLEAR: f32 = 5.2;
 /// How much room they leave beside something, in metres.
 const BESIDE: f32 = 0.24;
+/// Where everybody waits for everybody, somebody goes first after so many seconds.
+const STUCK: f32 = 2.0;
 /// Whoever brings somebody stops behind something that stands less than so many metres before
 /// the end of their way, and not beside it: the passenger could not get out there.
 const LAST: f32 = 15.0;
@@ -33,6 +36,18 @@ const GAP: f32 = 3.4;
 /// Whoever stands on the road for longer than so many seconds does not go on by themselves. Those
 /// who have a passenger see that sooner.
 const SEES: [f32; 2] = [3.5, 1.6];
+/// Whoever drives for their life: how soon they get faster and slower and how hard they brake, how close they stay behind
+/// others in metres and in seconds, and how soon they see that something does not go on by itself.
+const RACES: Temper = Temper { quick: 4.6, easy: 4.0, hard: 9.0, behind: 1.2, apart: 0.35, sees: 0.4 };
+/// How much faster than others they go on a road, and in the bends of a junction.
+const FASTER: [f32; 2] = [1.55, 1.35];
+/// They turn round in the road once they are as slow as this, and are so fast in that bend, in metres a second.
+const TURNS: f32 = 4.5;
+const ROUND: f32 = 3.6;
+/// For so many seconds they wait until nobody comes. After that they only mind who is in their way on the first metres: the
+/// others will brake.
+const WAITS: f32 = 1.3;
+const DARES: f32 = 6.0;
 
 /// Something on the road, as drivers see it.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +65,27 @@ pub struct Thing {
     pub crosses: bool,
     /// Whoever has called somebody who drives for others, and stands at the kerb for them.
     pub guest: bool,
+}
+
+/// How somebody drives: how soon they get faster and slower, and how hard they brake at most, in metres a second, every
+/// second, how far they stay behind others, in metres and in seconds, and how soon they see that somebody stands there for
+/// longer.
+struct Temper {
+    quick: f32,
+    easy: f32,
+    hard: f32,
+    behind: f32,
+    apart: f32,
+    sees: f32,
+}
+
+impl Temper {
+    fn of(it: &Vehicle) -> Self {
+        if it.flight().is_some() {
+            return RACES;
+        }
+        Self { quick: QUICK, easy: EASY, hard: HARD, behind: BEHIND, apart: it.apart, sees: if it.hired.is_some() { SEES[1] } else { SEES[0] } }
+    }
 }
 
 impl Thing {
@@ -87,11 +123,17 @@ pub struct Plan {
     /// Which of the junctions ahead they no longer stop for.
     pub goes: Option<usize>,
     pub swerve: Option<Swerve>,
+    /// Now is the moment to turn round in the road.
+    pub turns: bool,
     /// 1 for right and -1 for left.
     pub blinks: f32,
-    /// They wait before a junction, and whether that is because of a red light.
+    /// They wait before a junction, and whether that is because of a red light, or because there
+    /// is no room behind it.
     pub held: bool,
     pub red: bool,
+    pub full: bool,
+    /// Who of the traffic keeps them from getting faster.
+    pub whom: Option<u32>,
     /// What they mind most right now, for finding faults.
     pub why: &'static str,
 }
@@ -99,8 +141,13 @@ pub struct Plan {
 impl Plan {
     /// Something that lets them get faster only so much, or not at all.
     fn mind(&mut self, push: f32, why: &'static str) {
+        self.mind_them(push, why, None);
+    }
+
+    /// The same for somebody of the traffic.
+    fn mind_them(&mut self, push: f32, why: &'static str, whom: Option<u32>) {
         if push < self.push {
-            (self.push, self.why) = (push, why);
+            (self.push, self.why, self.whom) = (push, why, whom);
         }
     }
 }
@@ -120,20 +167,30 @@ struct Touch {
 /// Decides for one of them what to do next.
 pub fn decide(sight: &Sight<'_>, index: usize) -> Plan {
     let me = &sight.vehicles[index];
-    let (speed, front) = (me.speed, me.front());
-    let brakes = speed * speed / (2.0 * EASY);
-    let mut plan = Plan { push: 0.0, goes: None, swerve: None, blinks: 0.0, held: false, red: false, why: "road" };
+    let (speed, front, temper) = (me.speed, me.front(), Temper::of(me));
+    let brakes = speed * speed / (2.0 * temper.easy);
+    let mut plan =
+        Plan { push: 0.0, goes: None, swerve: None, turns: false, blinks: 0.0, held: false, red: false, full: false, whom: None, why: "road" };
     if me.parks() {
         return Plan { push: -EASY, red: true, why: "parks", ..plan };
     }
+    match me.flight() {
+        Some(Flight::Leaves) => return Plan { push: -temper.hard, red: true, why: "leaves", ..plan },
+        Some(Flight::Turns) => {
+            let turns = speed < TURNS && is_free_to_turn(sight, index);
+            return Plan { push: if turns { 0.0 } else { -temper.hard }, turns, red: true, why: "turns", ..plan };
+        }
+        Some(Flight::Races) | None => {}
+    }
+    let races = me.flight().is_some();
 
     // As fast as the road and its bends allow.
     let mut free = f32::MAX;
     for it in me.path.between(me.at, me.at + brakes + 12.0) {
-        let most = it.most * if it.way.is_some() { me.haste } else { 1.0 };
-        free = free.min((most * most + 2.0 * EASY * (it.at - me.at).max(0.0)).sqrt());
+        let most = it.most * if races { faster(sight.map, me, it) } else if it.way.is_some() { me.haste } else { 1.0 };
+        free = free.min((most * most + 2.0 * temper.easy * (it.at - me.at).max(0.0)).sqrt());
     }
-    plan.push = if speed > free { ((free - speed) * 1.8).max(-3.6) } else { QUICK * me.haste * (1.0 - (speed / free).powi(4)) };
+    plan.push = if speed > free { ((free - speed) * 1.8).max(-1.8 * temper.easy) } else { temper.quick * me.haste * (1.0 - (speed / free).powi(4)) };
     let left = me.path.length() - front - 1.0;
     if me.path.ends && me.hired.is_some() {
         plan.mind(draw_up(speed, left), "stops");
@@ -164,14 +221,15 @@ pub fn decide(sight: &Sight<'_>, index: usize) -> Plan {
         }
         let waits = waits_at(sight, index, gate, left);
         if let Some(why) = waits {
-            plan.mind(halt(speed, left), match why {
-                Why::Red => "red",
-                Why::Full => "full",
-                Why::Others => "others",
-            });
+            let (why, whom) = match why {
+                Why::Red => ("red", None),
+                Why::Full(whom) => ("full", whom),
+                Why::Others(whom) => ("others", Some(whom)),
+            };
+            plan.mind_them(halt(speed, left), why, whom);
             line = gate.at;
             plan.held = left < 6.0 || speed < 1.0;
-            plan.red = why == Why::Red;
+            (plan.red, plan.full) = (why == "red", why == "full");
             break;
         }
         // From here on it is too late to stop.
@@ -196,13 +254,20 @@ pub fn decide(sight: &Sight<'_>, index: usize) -> Plan {
         if thing.guest && me.hired.is_some() && thing.place.distance(me.path.at(me.path.nearest(thing.place, me.at, look)).place) > width + 0.2 {
             continue;
         }
-        // Whoever stands on the pavement is no reason to stop short of the kerb.
-        let beside = if me.hired.is_some() && thing.person && is_off_the_road(sight.map, me, thing) { 0.0 } else { BESIDE };
+        let still = thing.velocity.length() < 0.3;
+        let beside = if thing.person && me.hired.is_some() && is_off_the_road(sight.map, me, thing) {
+            // Whoever stands on the pavement is no reason to stop short of the kerb.
+            0.0
+        } else if still && !thing.person {
+            me.beside(BESIDE)
+        } else {
+            BESIDE
+        };
         if let Some(it) = touch(&me.path, thing, thing.place, me.at - 1.0, look, width + beside)
             && it.at > front - 0.8
         {
             let gap = it.at - front;
-            let still = thing.velocity.length() < 0.3;
+            let whom = sight.vehicles.get(number).map(|it| it.key);
             if it.along < -0.4 && thing.half.x > 0.4 {
                 // Somebody comes the other way on a road where there is only room for both
                 // if both make some.
@@ -210,16 +275,16 @@ pub fn decide(sight: &Sight<'_>, index: usize) -> Plan {
                     plan.swerve = Some(swerve);
                     plan.mind(((4.0 - speed) * 1.2).max(-3.0), "narrow");
                 } else {
-                    plan.mind(follow(me, gap * 0.55, 0.0, BEHIND), "oncoming");
+                    plan.mind_them(follow(me, gap * 0.55, 0.0, temper.behind), "oncoming", whom);
                 }
                 continue;
             }
             let rests = thing.rests && still;
-            let stay = if rests && !thing.person { CLEAR } else if thing.person { 2.6 } else { BEHIND };
+            let stay = if rests && !thing.person { CLEAR } else if thing.person { 2.6 } else { temper.behind };
             if still && gap > 1.0 {
-                plan.mind(halt(speed, gap - stay), "stands");
+                plan.mind_them(halt(speed, gap - stay), "stands", whom);
             } else {
-                plan.mind(follow(me, gap, it.along.max(0.0), stay), "follows");
+                plan.mind_them(follow(me, gap, it.along.max(0.0), stay), "follows", whom);
             }
             if thing.stays() && around.is_none_or(|(other, _)| it.at < other.at) {
                 around = Some((it, number));
@@ -259,11 +324,29 @@ pub fn decide(sight: &Sight<'_>, index: usize) -> Plan {
             && other.ahead().dot(me.ahead()) > 0.9
             && let Some(push) = lets_in(me, other)
         {
-            plan.mind(push, "merges");
+            plan.mind_them(push, "merges", Some(other.key));
         }
     }
-    plan.push = plan.push.clamp(-HARD, QUICK * 1.2);
+    plan.push = plan.push.clamp(-temper.hard, temper.quick * 1.2);
+    if races {
+        plan.blinks = 0.0;
+    }
     plan
+}
+
+/// How many times as fast as usual somebody drives for their life at a place on their path. Between the islands of a toll
+/// gate they are no faster than others: its barrier would not be open yet.
+fn faster(map: &Map<'_>, me: &Vehicle, spot: &Spot) -> f32 {
+    let Some(way) = spot.way else { return FASTER[1] };
+    if map.junctions.is_at_toll(map.roads, way, spot.place) { 1.0 } else { FASTER[0] * (0.5 + 0.5 * me.haste) }
+}
+
+/// Whether nobody would be in the way of somebody who turned round in the road right now.
+fn is_free_to_turn(sight: &Sight<'_>, index: usize) -> bool {
+    let me = &sight.vehicles[index];
+    let (mut path, needs) = (me.path.clone(), me.needs());
+    let far = if me.fright.is_some_and(|it| it.since > WAITS) { DARES } else { 5.0 * needs.0 };
+    path.turn_back(sight.map, me.at, needs) && runs_into(sight, index, &path, me.at + far, ROUND, &[]).is_none()
 }
 
 /// Whether something is beside the road on which one gets there, and not on it.
@@ -318,9 +401,9 @@ fn is_passed(sight: &Sight<'_>, index: usize) -> bool {
 /// How to keep behind somebody who goes `lead` metres a second, `gap` metres ahead: the
 /// intelligent driver model (Treiber, Hennecke and Helbing 2000).
 fn follow(me: &Vehicle, gap: f32, lead: f32, stay: f32) -> f32 {
-    let speed = me.speed;
-    let wanted = stay + (speed * me.apart + speed * (speed - lead) / (2.0 * (QUICK * EASY).sqrt())).max(0.0);
-    QUICK * (1.0 - (wanted / gap.max(0.2)).powi(2))
+    let (speed, Temper { quick, easy, apart, .. }) = (me.speed, Temper::of(me));
+    let wanted = stay + (speed * apart + speed * (speed - lead) / (2.0 * (quick * easy).sqrt())).max(0.0);
+    quick * (1.0 - (wanted / gap.max(0.2)).powi(2))
 }
 
 /// How to get slower so that somebody who drives beside them gets in front, where there is
@@ -395,17 +478,37 @@ fn touch(path: &Path, thing: &Thing, place: Vec2, from: f32, to: f32, wide: f32)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Why {
     Red,
-    /// There is no room behind the junction.
-    Full,
+    /// There is no room behind the junction, because of somebody of the traffic.
+    Full(Option<u32>),
     /// Somebody else goes first.
-    Others,
+    Others(u32),
+}
+
+/// Whether somebody cannot go on before one goes on oneself: they stand because of somebody who
+/// stands because of somebody else, and so on, who waits for one.
+fn waits_for(sight: &Sight<'_>, me: &Vehicle, other: &Vehicle) -> bool {
+    let mut them = other;
+    for _ in 0..16 {
+        if them.speed > 0.3 {
+            return false;
+        }
+        let Some(whom) = them.whom else { return false };
+        if whom == me.key {
+            return true;
+        }
+        let Some(next) = sight.vehicles.iter().find(|it| it.key == whom) else { return false };
+        them = next;
+    }
+    false
 }
 
 /// Whether somebody has to wait before a junction whose line is `left` metres ahead.
 fn waits_at(sight: &Sight<'_>, index: usize, gate: &Gate, left: f32) -> Option<Why> {
     let me = &sight.vehicles[index];
     let speed = me.speed;
-    if let Some(light) = gate.light {
+    // Whoever drives for their life only minds who is in the middle of it already.
+    let races = me.flight().is_some();
+    if let Some(light) = gate.light.filter(|_| !races) {
         match light.at(sight.time).0 {
             Light::Red => return Some(Why::Red),
             Light::Yellow if left > speed * speed / (2.0 * 3.3) => return Some(Why::Red),
@@ -416,22 +519,24 @@ fn waits_at(sight: &Sight<'_>, index: usize, gate: &Gate, left: f32) -> Option<W
     // Nobody stops in the middle of it because the road behind it is full. What has been left
     // there will not move on: one has to get around it.
     let room = gate.to + me.nose() + me.tail() + 1.2;
-    if sight.map.junctions.nodes[gate.node].arms.len() > 2 && me.waits < 25.0 {
-        let full = sight.things.iter().enumerate().any(|(number, thing)| {
+    let stuck = |other: &Vehicle| me.waits > STUCK && waits_for(sight, me, other);
+    if !races && sight.map.junctions.nodes[gate.node].arms.len() > 2 && me.waits < 25.0 {
+        let full = sight.things.iter().enumerate().position(|(number, thing)| {
             number != index
                 && !thing.person
                 && !thing.rests
                 && thing.velocity.length() < 1.2
                 && thing.place.distance(me.flat()) < room - me.at + 6.0
-                && touch(&me.path, thing, thing.place, gate.from + 1.0, room, me.kind.body.x).is_some_and(|it| it.at > gate.from)
+                && touch(&me.path, thing, thing.place, gate.from + 1.0, room, me.kind.body.x + me.beside(BESIDE)).is_some_and(|it| it.at > gate.from)
+                && !sight.vehicles.get(number).is_some_and(stuck)
         });
-        if full {
-            return Some(Why::Full);
+        if let Some(number) = full {
+            return Some(Why::Full(sight.vehicles.get(number).map(|it| it.key)));
         }
     }
     // The longer somebody waits, the smaller the gap that will do.
     let patience = (1.0 - me.waits / 16.0).clamp(0.15, 1.0);
-    let mine = |far: f32| reaches(me, far, 1.8, 8.0);
+    let mine = |far: f32| if races { reaches(me, far, RACES.quick, 14.0) } else { reaches(me, far, 1.8, 8.0) };
     for (number, other) in sight.vehicles.iter().enumerate() {
         if number == index || other.place().distance(me.place()) > 90.0 {
             continue;
@@ -441,7 +546,7 @@ fn waits_at(sight: &Sight<'_>, index: usize, gate: &Gate, left: f32) -> Option<W
         let begins = other.front();
         let inside = theirs.going && begins > theirs.at - 1.0;
         let red = theirs.light.is_some_and(|it| it.at(sight.time).0 == Light::Red);
-        if !inside && red {
+        if !inside && red && other.flight().is_none() {
             continue;
         }
         let pace = other.speed;
@@ -461,11 +566,14 @@ fn waits_at(sight: &Sight<'_>, index: usize, gate: &Gate, left: f32) -> Option<W
             mine(meets.mine[1] + me.nose() + me.tail() - front)
         };
         // Behind them there is room again by the time that one gets there.
-        if enters > gone + 0.5 {
+        if enters > gone + 0.5 || stuck(other) {
             continue;
         }
         if inside || theirs.going {
-            return Some(Why::Others);
+            return Some(Why::Others(other.key));
+        }
+        if races {
+            continue;
         }
         let away = theirs.at - begins;
         let first = if other.hired.is_some() != me.hired.is_some() {
@@ -479,11 +587,12 @@ fn waits_at(sight: &Sight<'_>, index: usize, gate: &Gate, left: f32) -> Option<W
             if (a - b).abs() > 0.35 { b < a } else { other.key < me.key }
         };
         // Those who stand there because of something else do not count.
-        if !first || (other.held && pace < 0.3 && other.waits > 1.2 && theirs.rank == gate.rank && me.waits > other.waits) {
+        let stands = other.held && pace < 0.3 && other.waits > 1.2;
+        if !first || stands && (other.full || theirs.rank == gate.rank && me.waits > other.waits) {
             continue;
         }
         if to < leaves + 1.1 * patience {
-            return Some(Why::Others);
+            return Some(Why::Others(other.key));
         }
     }
     None
@@ -566,7 +675,7 @@ fn make_room(sight: &Sight<'_>, me: &Vehicle, touch: &Touch) -> Option<Swerve> {
 fn get_around(sight: &Sight<'_>, index: usize, touched: &Touch, thing: usize, line: f32) -> Option<Swerve> {
     let me = &sight.vehicles[index];
     // One first has to see that it does not move on.
-    let sees = if me.hired.is_some() { SEES[1] } else { SEES[0] };
+    let sees = Temper::of(me).sees;
     if touched.at - me.front() > 30.0 || (sight.things[thing].person && me.waits < sees) || touched.at > line {
         return None;
     }
@@ -576,10 +685,21 @@ fn get_around(sight: &Sight<'_>, index: usize, touched: &Touch, thing: usize, li
     let spot = me.path.at(touched.at);
     // In a bend through a junction there is at least as much room as on the road before it.
     let before = || me.path.gates.iter().find(|it| touched.at < it.to + AROUND).map(|it| it.way);
-    let road = &sight.map.roads.ways[spot.way.or_else(before)?];
+    let way = spot.way.or_else(before)?;
+    if sight.map.junctions.is_at_toll(sight.map.roads, way, spot.place) {
+        return None;
+    }
+    let road = &sight.map.roads.ways[way];
     let wide = me.kind.body.x;
     let edge = road.half - wide - 0.12;
-    let middle = if road.median > 0.0 { -road.median - 0.4 - wide } else { edge };
+    let middle = if road.median > 0.0 {
+        -road.median - 0.4 - wide
+    } else if road.kind == RoadKind::Highway && !road.one_way {
+        // Nobody gets over the barrier in its middle.
+        -0.6 - wide
+    } else {
+        edge
+    };
     let long = |it: &Thing| 2.0 * it.half.y.max(it.half.x);
     let mut known = vec![thing];
     let (mut from, mut to) = (touched.at, touched.at + long(&sight.things[thing]));
@@ -617,9 +737,13 @@ fn in_the_way(sight: &Sight<'_>, index: usize, swerve: &Swerve, except: &[usize]
     let me = &sight.vehicles[index];
     let mut path = me.path.clone();
     path.swerve(swerve.by, (swerve.from, swerve.to), (swerve.before, swerve.behind));
-    let (first, last) = (me.at, swerve.to + swerve.behind);
-    let pace = me.speed.max(4.0);
-    let ahead = me.ahead();
+    runs_into(sight, index, &path, swerve.to + swerve.behind, me.speed.max(4.0), except)
+}
+
+/// The same for another path, up to a place on it, for somebody who is as fast as `pace`.
+fn runs_into(sight: &Sight<'_>, index: usize, path: &Path, last: f32, pace: f32, except: &[usize]) -> Option<usize> {
+    let me = &sight.vehicles[index];
+    let (first, ahead) = (me.at, me.ahead());
     sight.things.iter().enumerate().position(|(number, thing)| {
         if number == index || except.contains(&number) || (thing.level - me.place().y + me.kind.ride()).abs() > 2.6 {
             return false;
@@ -638,7 +762,7 @@ fn in_the_way(sight: &Sight<'_>, index: usize, swerve: &Swerve, except: &[usize]
             let there = thing.place + thing.velocity * time;
             let own = me.at + pace * time;
             let long = me.kind.body.z;
-            touch(&path, thing, there, own - long - 2.0, own + long + 2.5, me.kind.body.x + 0.2).is_some()
+            touch(path, thing, there, own - long - 2.0, own + long + 2.5, me.kind.body.x + 0.2).is_some()
         })
     })
 }

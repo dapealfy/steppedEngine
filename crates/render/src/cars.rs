@@ -18,8 +18,10 @@ use studio_core::{Gpu, Lamp};
 use wgpu::util::DeviceExt;
 
 use crate::actors::Mover;
-use crate::frame::Volume;
+use crate::below::Stood;
+use crate::frame::{Map, Volume};
 use crate::heavens::share;
+use crate::lamps::Shade;
 use crate::plants::Targets;
 
 /// So many bent cars can be shown at once, each with a grid of its own. Matches
@@ -27,6 +29,8 @@ use crate::plants::Targets;
 const GRIDS: usize = 32;
 /// A simpler version may be off by so much of a pixel.
 const UNSEEN: f32 = 0.6;
+/// What the blue lights of the police shed.
+const BLUE: Vec3 = Vec3::new(0.2, 6.0, 34.0);
 /// So many models are made simpler at the same time. Each of them takes a lot of memory.
 const HANDS: usize = 4;
 
@@ -41,8 +45,8 @@ struct CarData {
     parts: u32,
     paint: Vec4,
     lamps: Vec4,
-    feet: [Vec4; 4],
-    below: Vec4,
+    road: Vec4,
+    siren: Vec4,
 }
 
 /// Matches `CarPart` in cars.wgsl.
@@ -60,6 +64,7 @@ struct Held {
     indices: wgpu::Buffer,
     parts: Vec<HeldPart>,
     bulbs: Vec<Bulb>,
+    beacons: Vec<Beacon>,
     off: [f32; VERSIONS + 1],
 }
 
@@ -83,6 +88,11 @@ fn bulbs_of(model: &Model) -> Vec<Bulb> {
             let (low, high) = places.fold((Vec3::MAX, Vec3::MIN), |(low, high), at| (low.min(at), high.max(at)));
             // Just in front of the glass.
             let place = (0.5 * (low + high)).with_z(if ahead { high.z + 0.05 } else { low.z - 0.05 });
+            // The search light of a helicopter looks down. The game aims what that one sheds.
+            let looks: Vec3 = model.corners.iter().filter(own).map(|it| Vec3::from_slice(&it.normal.map(f32::from))).sum();
+            if ahead && looks.normalize_or_zero().y < -0.45 {
+                continue;
+            }
             // A scooter has one in the middle.
             if !found.iter().any(|it| it.ahead == ahead && it.place.distance(place) < 0.35) {
                 found.push(Bulb { part: usize::from(one.look[1]), place, ahead });
@@ -138,9 +148,45 @@ fn with_bulbs(model: &Model) -> Vec<Corner> {
     corners
 }
 
+/// A blue light of the police.
+#[derive(Clone, Copy)]
+struct Beacon {
+    /// The part that holds it.
+    part: usize,
+    place: Vec3,
+    /// Whether it flashes in the turn of those on the left, of those on the right, or in both.
+    turn: u8,
+}
+
+/// The blue lights of a model that light what is around it: one for each turn, or only the one
+/// that flashes in both.
+fn beacons_of(model: &Model) -> Vec<Beacon> {
+    let all = stuff::TURNS.iter().filter_map(|&turn| {
+        let own = |it: &&Corner| it.look[0] == stuff::SIREN && it.look[2] == turn;
+        let part = usize::from(model.corners.iter().find(own)?.look[1]);
+        let places = model.corners.iter().filter(own).map(|it| Vec3::from(it.position));
+        let (low, high) = places.fold((Vec3::MAX, Vec3::MIN), |(low, high), at| (low.min(at), high.max(at)));
+        Some(Beacon { part, place: 0.5 * (low + high) + Vec3::Y * 0.12, turn })
+    });
+    let all: Vec<Beacon> = all.collect();
+    all.iter().find(|it| it.turn == stuff::TURNS[2]).map_or_else(|| all.clone(), |it| vec![*it])
+}
+
+/// How bright a blue light is at a time, from 0 to 1, if it is on: two short flashes on the left,
+/// and then two on the right. `later` tells one car from another. Matches cars.wgsl.
+fn flash(time: f32, later: f32, turn: u8) -> f32 {
+    let at = (time / ROUND + later).fract();
+    let half = if turn == stuff::TURNS[2] { (2.0 * at).fract() } else { 2.0 * (at + 0.5 * f32::from(turn)).fract() };
+    f32::from(half < 0.24 || (0.38..0.62).contains(&half))
+}
+
+/// How long it takes until it is the turn of the same side again, in seconds.
+const ROUND: f32 = 0.86;
+
 struct HeldPart {
     /// Its indices in every version, beginning with the finest.
     ranges: [Range<u32>; VERSIONS + 1],
+    /// Or a rotor that turns: one sees through both.
     glass: bool,
     /// Nobody sees it: it closes a boat, so that no sea is drawn inside.
     lid: bool,
@@ -161,7 +207,7 @@ fn shines(bulb: &Bulb, pose: &CarPose) -> Option<Lamp> {
     let way = |ahead: f32, up: f32| to_world.transform_vector3(Vec3::new(0.0, up, ahead)).normalize_or(Vec3::NEG_Y);
     let lamp = if bulb.ahead {
         // It lights some 45 m of road. Further on the light of the night outshines it.
-        Lamp { cone: Some((way(1.0, -0.06), 0.52)), haze: 1.0, ..Lamp::new(place, Vec3::new(1.0, 0.92, 0.78) * 7.0 * power, 90.0) }
+        Lamp { cone: Some((way(1.0, -0.06), 0.52)), haze: 0.0, ..Lamp::new(place, Vec3::new(1.0, 0.92, 0.78) * 7.0 * power, 90.0) }
     } else {
         Lamp { cone: Some((way(-1.0, -0.15), 1.35)), haze: 0.25, ..Lamp::new(place, Vec3::new(1.0, 0.045, 0.02) * 5.0 * power, 6.5) }
     };
@@ -186,10 +232,9 @@ struct Drawn {
     bent: bool,
     /// Which version of it is shown.
     version: usize,
-    /// And which one casts its shadow, in the two finest maps of the sun and in all others.
+    /// And which one casts its shadow, in the two finest maps of the sun and those of lamps,
+    /// and in all others.
     shade: [usize; 2],
-    /// It stands on the ground, and shades it.
-    stands: bool,
     /// A box around it in the world.
     low: Vec3,
     high: Vec3,
@@ -253,7 +298,6 @@ pub struct Cars {
     shadow: wgpu::RenderPipeline,
     pane: wgpu::RenderPipeline,
     lid: wgpu::RenderPipeline,
-    below: wgpu::RenderPipeline,
     models: Vec<Held>,
     pictures: Pictures,
     grid_map: wgpu::Texture,
@@ -265,8 +309,12 @@ pub struct Cars {
     group: wgpu::BindGroup,
     drawn: Vec<Drawn>,
     movers: Vec<Mover>,
+    /// Those that stand on their wheels, and so darken the ground below them.
+    stood: Vec<Stood>,
     /// The lamps of each car that are on, and all that they shed, as the camera sees it.
     burning: Vec<Vec<Lamp>>,
+    /// Their blue lights, by how much later than others each flashes, and in whose turn.
+    flashing: Vec<(Lamp, f32, u8)>,
     pub lamps: Vec<Lamp>,
     frame: u64,
 }
@@ -307,7 +355,6 @@ impl Cars {
         })];
         let pipeline = |label, layout, vertex, fragment: Option<(&str, wgpu::ColorTargetState)>, depth, samples| {
             let colours = fragment.map(|(entry, target)| (entry, [Some(target)]));
-            let corners = if vertex == "lie_below" { &[][..] } else { &corners[..] };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -315,7 +362,7 @@ impl Cars {
                     module: &module,
                     entry_point: Some(vertex),
                     compilation_options: Default::default(),
-                    buffers: corners,
+                    buffers: &corners,
                 },
                 // One sees many parts from behind, through windows and once they are off.
                 primitive: Default::default(),
@@ -355,8 +402,6 @@ impl Cars {
             blend: Some(over),
             write_mask: wgpu::ColorWrites::ALL,
         };
-        // The ground only gets its colour later, and then its alpha says how much of it.
-        let dimmed = wgpu::ColorTargetState { blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), ..glazed.clone() };
         let plain = |label, format, texel: [u8; 4]| {
             let texture = device.create_texture_with_data(
                 &gpu.queue,
@@ -426,7 +471,7 @@ impl Cars {
                 "windows of cars",
                 &scene,
                 "drive",
-                Some(("shade_pane", glazed.clone())),
+                Some(("shade_pane", glazed)),
                 depth(false, Greater, Default::default()),
                 1,
             ),
@@ -438,14 +483,6 @@ impl Cars {
                 Some(("shade_lid", wgpu::ColorTargetState { write_mask: wgpu::ColorWrites::empty(), ..targets.light.into() })),
                 depth(true, Greater, Default::default()),
                 1,
-            ),
-            below: pipeline(
-                "ground below cars",
-                &scene,
-                "lie_below",
-                Some(("shade_below", dimmed)),
-                depth(false, Greater, Default::default()),
-                targets.samples,
             ),
             layout,
             models: Vec::new(),
@@ -459,7 +496,9 @@ impl Cars {
             group,
             drawn: Vec::new(),
             movers: Vec::new(),
+            stood: Vec::new(),
             burning: Vec::new(),
+            flashing: Vec::new(),
             lamps: Vec::new(),
             frame: 0,
         }
@@ -524,6 +563,7 @@ impl Cars {
             indices: buffer("car", bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
             off: std::array::from_fn(|version| if version == 0 { 0.0 } else { versions[version - 1].off }),
             bulbs: bulbs_of(model),
+            beacons: beacons_of(model),
             parts: model
                 .parts
                 .iter()
@@ -536,7 +576,7 @@ impl Cars {
                             firsts[version - 1] + own.start..firsts[version - 1] + own.end
                         }
                     }),
-                    glass: made_of(it.first) == stuff::GLASS,
+                    glass: matches!(made_of(it.first), stuff::GLASS | stuff::WHIRL),
                     lid: it.role == Role::Lid,
                     wheel: if let Role::Wheel(which) = it.role { Some(usize::from(which).min(3)) } else { None },
                     low: it.low,
@@ -556,25 +596,37 @@ impl Cars {
             let Some(model) = self.models.get(pose.model) else { continue };
             let first = parts.len() as u32;
             let mut own = (Vec3::MAX, Vec3::MIN);
+            // The same with its doors shut.
+            let mut shut = own;
             let (mut solid, mut panes, mut lids): (Vec<usize>, Vec<_>, Vec<usize>) = Default::default();
-            let mut feet = [None; 4];
+            let (mut feet, mut new) = ([None; 4], [None; 4]);
+            // A wheel that lies in the street has no car above it.
+            let whole = pose.parts.iter().zip(&model.parts).any(|(it, part)| it.is_some() && part.wheel.is_none());
             for (number, (it, part)) in pose.parts.iter().zip(&model.parts).enumerate() {
+                if let Some(wheel) = part.wheel {
+                    new[wheel] = Some(foot(&Mat4::IDENTITY, part));
+                }
                 let Some(it) = it else {
                     parts.push(PartData::default());
                     continue;
                 };
                 let [x, y, z] = [0, 1, 2].map(|row| it.moved.row(row));
+                // A wheel says where its middle is and how large it is, if it turns below a car.
+                let span = match part.wheel {
+                    Some(_) if whole => it.moved.transform_point3(0.5 * (part.low + part.high)).extend(0.5 * (part.high.y - part.low.y)),
+                    Some(_) => Vec4::ZERO,
+                    None => Vec4::new(part.low.z, (part.high.z - part.low.z).max(0.01), 0.0, 0.0),
+                };
                 parts.push(PartData {
                     rows: [x, y, z],
                     state: Vec4::new(it.broken, it.fold, f32::from(part.wheel.is_none()), pose.clear),
-                    span: Vec4::new(part.low.z, (part.high.z - part.low.z).max(0.01), 0.0, 0.0),
+                    span,
                 });
                 let (low, high) = around(&it.moved, part.low, part.high);
                 own = (own.0.min(low), own.1.max(high));
+                shut = (shut.0.min(part.low), shut.1.max(part.high));
                 if let Some(wheel) = part.wheel {
-                    let middle = it.moved.transform_point3(0.5 * (part.low + part.high));
-                    let size = part.high - part.low;
-                    feet[wheel] = Some((middle - Vec3::Y * 0.5 * size.y).extend(size.x));
+                    feet[wheel] = Some(foot(&it.moved, part));
                 }
                 if part.lid {
                     lids.push(number);
@@ -589,24 +641,26 @@ impl Cars {
                 continue;
             }
             self.burning.push(model.bulbs.iter().filter_map(|it| shines(it, pose)).collect());
+            // No two of them flash at the same moment.
+            let later = (pose.key as f32 * 0.618).fract();
+            let burns = |it: &&Beacon| pose.siren > 0.0 && pose.parts.get(it.part).is_some_and(|it| it.is_some_and(|it| it.broken < 0.9));
+            self.flashing.extend(model.beacons.iter().filter(burns).map(|it| {
+                let lamp = Lamp::new(pose.now.transform_point3(it.place), BLUE * pose.siren, 26.0);
+                (Lamp { starts: Lamp::FLASHES, haze: 0.7, ..lamp }, later, it.turn)
+            }));
             let [r, g, b] = pose.paint.map(|it| (f32::from(it) / 255.0).powf(2.2));
             // Only grey paint has flakes of metal in it.
             let spread = pose.paint.iter().max().unwrap_or(&0) - pose.paint.iter().min().unwrap_or(&0);
             let grey = spread < 14 && (60..215).contains(&pose.paint[1]);
             let grid = self.grid_of(gpu, pose);
-            let feet = match feet {
-                [Some(a), Some(b), Some(c), Some(d)] => Some([a, b, c, d]),
-                // A scooter leans, but the ground does not lean with it: two wheels are on
-                // a level line across it, close to each of its own.
-                [Some(front), None, Some(rear), None] => {
-                    let across = pose.now.inverse().transform_vector3(Vec3::Y.cross(pose.now.z_axis.truncate()));
-                    let beside = (0.04 * across.normalize_or(Vec3::X)).extend(0.0);
-                    Some([front + beside, front - beside, rear + beside, rear - beside])
-                }
-                _ => None,
-            };
-            let shades = if feet.is_some() { pose.shades } else { 0.0 };
-            let (from, to) = (own.0, own.1);
+            let level = pose.now.inverse().transform_vector3(Vec3::Y.cross(pose.now.z_axis.truncate()));
+            let wheels = on_the_ground(feet, new, level.normalize_or(Vec3::X)).filter(|_| whole && pose.shades > 0.0);
+            if let Some((feet, gone)) = wheels {
+                self.stood.push(Stood::on_wheels(pose.now, feet, gone, shut, pose.shades));
+            }
+            // How high the road is below its wheels, in its own frame, and how firmly it stands on it.
+            let (high, firm) = wheels.map_or((0.0, 0.0), |(feet, _)| (feet.iter().map(|it| it.y).sum::<f32>() / 4.0, pose.shades));
+            let road = Vec4::new(high, firm, pose.burnt.x, pose.burnt.y);
             cars.push(CarData {
                 place: pose.now,
                 low: pose.dents.low,
@@ -615,13 +669,12 @@ impl Cars {
                 parts: first,
                 paint: Vec4::new(r, g, b, f32::from(grey)),
                 lamps: pose.lamps.into(),
-                feet: feet.unwrap_or_default(),
-                // Mirrors stick out, but shade nothing.
-                below: Vec4::new(0.5 * (to.x - from.x) - 0.09, 0.5 * (to.z - from.z), 0.5 * (from.z + to.z), shades),
+                road,
+                siren: Vec4::new(pose.siren, later, 0.0, 0.0),
             });
             let (low, high) = around(&pose.now, own.0, own.1);
             let bent = grid.is_some();
-            self.drawn.push(Drawn { model: pose.model, solid, panes, lids, bent, version: 0, shade: [0; 2], stands: shades > 0.0, low, high });
+            self.drawn.push(Drawn { model: pose.model, solid, panes, lids, bent, version: 0, shade: [0; 2], low, high });
             // A little higher than the road, which does not move along.
             let (low, high) = (own.0 - 0.06 + Vec3::Y * 0.08, own.1 + 0.06);
             self.movers.push(Mover { now: pose.now, before: pose.before, low, high });
@@ -644,13 +697,15 @@ impl Cars {
     pub fn clear(&mut self) {
         self.drawn.clear();
         self.movers.clear();
+        self.stood.clear();
         self.burning.clear();
+        self.flashing.clear();
         self.lamps.clear();
     }
 
     /// Picks a version of every car for a camera to which a metre that is a metre away is
-    /// so many pixels large.
-    pub fn follow(&mut self, eye: Vec3, pixels: f32) {
+    /// so many pixels large, and lets their blue lights flash.
+    pub fn follow(&mut self, eye: Vec3, pixels: f32, time: f32) {
         for it in &mut self.drawn {
             let away = (it.low - eye).max(eye - it.high).max(Vec3::ZERO).length().max(0.5);
             let off = &self.models[it.model].off;
@@ -663,9 +718,11 @@ impl Cars {
         for own in &self.burning {
             let away = own.iter().map(|it| it.place.distance(eye)).fold(f32::MAX, f32::min);
             // Only whoever drives a car sees how far its lamps reach. The others share the road
-            // with many, so theirs reach less far, and are as bright all the same.
-            let less = 0.3 * share(8.0, 14.0, away);
-            let kept = own.iter().map(|it| if it.reach < 50.0 { *it } else { shorter(it, less) });
+            // with many, so theirs reach less far, and are as bright all the same. The single one
+            // of a scooter reaches even less far: in town there are dozens of them on one road.
+            let ahead = |it: &&Lamp| it.reach >= 50.0;
+            let less = if own.iter().filter(ahead).count() == 1 { 0.55 } else { 0.3 } * share(8.0, 14.0, away);
+            let kept = own.iter().map(|it| if ahead(&it) { shorter(it, less) } else { *it });
             // From further away nobody can tell the light of two lamps from that of one.
             if away < 14.0 {
                 self.lamps.extend(kept);
@@ -678,6 +735,7 @@ impl Cars {
                 self.lamps.push(Lamp { place, colour: pair[0].colour * count, haze: 0.0, ..pair[0] });
             }
         }
+        self.lamps.extend(self.flashing.iter().filter(|it| flash(time, it.1, it.2) > 0.0).map(|it| it.0));
     }
 
     /// Brings the grid of a bent car to the GPU, unless it is there already.
@@ -721,26 +779,38 @@ impl Cars {
 
     /// Draws everything but glass, with the other groups of the pass bound. It puts
     /// its own group in the place of the plants'. Returns whether it did.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, seen: &Volume, cascade: Option<u32>) -> bool {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, seen: &Volume, map: Option<Map>) -> bool {
+        /// Where a car is hardly wider than a texel, its shadow would jump along with it, in metres.
+        const COARSEST: f32 = 1.0;
+        !map.is_some_and(|it| it.texel > COARSEST)
+            && self.draw_those(pass, map, |index| seen.touches(self.drawn[index].low, self.drawn[index].high))
+    }
+
+    /// Draws them into the map of a lamp, but for the car that carries this lamp: its own
+    /// lamps shine on nothing of it, and their map may look from a little beside where they are.
+    pub fn draw_lamp_shadow(&self, pass: &mut wgpu::RenderPass<'_>, shade: &Shade) -> bool {
+        const AROUND: f32 = 0.25;
+        self.draw_those(pass, Some(Map::of(0, &shade.cascade)), |index| {
+            let (it, mover) = (&self.drawn[index], &self.movers[index]);
+            let from = mover.now.inverse().transform_point3(shade.looks_from());
+            let within = from.cmpge(mover.low - AROUND).all() && from.cmple(mover.high + AROUND).all();
+            shade.volume().touches(it.low, it.high) && !within
+        })
+    }
+
+    fn draw_those(&self, pass: &mut wgpu::RenderPass<'_>, map: Option<Map>, wanted: impl Fn(usize) -> bool) -> bool {
         if self.drawn.is_empty() {
             return false;
         }
         pass.set_bind_group(3, &self.group, &[]);
-        if cascade.is_none() {
-            // The ground is there already, and the cars come on top.
-            pass.set_pipeline(&self.below);
-            for (index, _) in self.drawn.iter().enumerate().filter(|(_, it)| it.stands && seen.touches(it.low, it.high)) {
-                let instance = (index as u32) << 3;
-                pass.draw(0..6, instance..instance + 1);
-            }
-        }
-        pass.set_pipeline(if cascade.is_some() { &self.shadow } else { &self.scene });
-        for (index, it) in self.drawn.iter().enumerate().filter(|(_, it)| seen.touches(it.low, it.high)) {
+        pass.set_pipeline(if map.is_some() { &self.shadow } else { &self.scene });
+        for (index, it) in self.drawn.iter().enumerate().filter(|(index, _)| wanted(*index)) {
             let model = &self.models[it.model];
             pass.set_vertex_buffer(0, model.corners.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-            let instance = (index as u32) << 3 | cascade.unwrap_or(0);
-            let version = cascade.map_or(it.version, |map| it.shade[usize::from(map > 1)]);
+            let instance = (index as u32) << 3 | map.map_or(0, |it| it.index);
+            // Close by the car that is seen shades itself, further away a simpler one does.
+            let version = map.map_or(it.version, |map| it.shade[usize::from(map.texel > 0.08)]);
             for range in joined(it.solid.iter().map(|&part| &model.parts[part].ranges[version])) {
                 pass.draw_indexed(range, 0, instance..instance + 1);
             }
@@ -797,6 +867,42 @@ impl Cars {
 
     pub fn movers(&self) -> &[Mover] {
         &self.movers
+    }
+
+    /// Those that stand on their wheels.
+    pub fn stood(&self) -> &[Stood] {
+        &self.stood
+    }
+}
+
+/// The lowest place of a wheel that was moved, and how thick it is.
+fn foot(moved: &Mat4, wheel: &HeldPart) -> Vec4 {
+    let size = wheel.high - wheel.low;
+    (moved.transform_point3(0.5 * (wheel.low + wheel.high)) - Vec3::Y * 0.5 * size.y).extend(size.x)
+}
+
+/// Where the wheels of a car or a scooter are on the ground, front left first, and which of
+/// them are gone. `feet` are those that it still has, and `new` where each was when it was
+/// built. `level` points across it, along the ground.
+fn on_the_ground(feet: [Option<Vec4>; 4], new: [Option<Vec4>; 4], level: Vec3) -> Option<([Vec4; 4], [bool; 4])> {
+    match (feet, new) {
+        // A scooter leans, but the ground does not lean with it: two wheels are on a level
+        // line across it, close to each of its own.
+        ([Some(front), None, Some(rear), None], [_, None, _, None]) => {
+            let beside = (0.04 * level).extend(0.0);
+            Some(([front + beside, front - beside, rear + beside, rear - beside], [false; 4]))
+        }
+        (_, [Some(a), Some(b), Some(c), Some(d)]) if feet.iter().flatten().count() >= 2 => {
+            let gone = feet.map(|it| it.is_none());
+            let new = [a, b, c, d];
+            let mut all: [Vec4; 4] = std::array::from_fn(|wheel| feet[wheel].unwrap_or(new[wheel]));
+            // Where one is gone, the ground is as high as the other three say.
+            if let Some(lost) = gone.iter().position(|it| *it).filter(|_| feet.iter().flatten().count() == 3) {
+                all[lost].y = all[lost ^ 1].y + all[lost ^ 2].y - all[lost ^ 3].y;
+            }
+            Some((all, gone))
+        }
+        _ => None,
     }
 }
 

@@ -130,10 +130,16 @@ fn sky_uv(altitude: f32, rise: f32, side: f32) -> vec2f {
     return (vec2f(u, v) * (SKY_SIZE - 1.0) + 0.5) / SKY_SIZE;
 }
 
+// How much the light of the sky depends on where the sun stands. A closed layer of clouds spreads it, and nothing is left of
+// the glow around the sun: then the sky is as bright on its side as it is across from it.
+fn one_sided() -> f32 {
+    return 1.0 - smoothstep(0.3, 0.8, frame.weather.x);
+}
+
 // Light from the sky in a direction, without the discs of sun and moon.
 fn sky_light(map: texture_2d<f32>, smooth_sampler: sampler, direction: vec3f) -> vec3f {
     let level = max(length(direction.xz) * length(frame.day.xz), 1e-5);
-    let side = clamp(dot(direction.xz, frame.day.xz) / level, -1.0, 1.0);
+    let side = clamp(dot(direction.xz, frame.day.xz) / level, -1.0, 1.0) * one_sided();
     let light = textureSampleLevel(map, smooth_sampler, sky_uv(camera_altitude(), direction.y, side), 0.0).rgb;
     if frame.moon.w > 0.0 {
         return light + moonshine(direction);
@@ -144,8 +150,9 @@ fn sky_light(map: texture_2d<f32>, smooth_sampler: sampler, direction: vec3f) ->
 // The exposure does not rise any more once the sun is down (fill_light in sky_maps.wgsl), so
 // what shines at night is measured by the screen: this much light is white there.
 const NIGHT_WHITE = 1.0 / 160.0;
-// What the moon gives something that faces it.
-const MOONLIGHT = vec3f(0.32, 0.48, 0.74);
+// What the moon gives something that faces it. A road in its light looks half as bright on
+// the screen as it did until 28 December 2026, and what is in the shade of it is all but black.
+const MOONLIGHT = vec3f(0.147, 0.219, 0.340);
 
 // The air shines around the moon, most of all close to it.
 fn moonshine(direction: vec3f) -> vec3f {
@@ -153,6 +160,37 @@ fn moonshine(direction: vec3f) -> vec3f {
     let low = 1.0 - 0.75 * smoothstep(0.0, 0.35, direction.y);
     let halo = 0.013 * pow(toward, 5.0) + 0.05 * pow(toward, 60.0) + 0.16 * pow(toward, 900.0);
     return MOONLIGHT * NIGHT_WHITE * frame.moon.w * (halo + 0.006 * low) * smoothstep(-0.12, 0.02, direction.y);
+}
+
+// The blue of the sky gets deep above the horizon, as behind the polarising filter of a
+// camera, and stays bright around the sun.
+fn deepened(base: vec3f, ray: vec3f) -> vec3f {
+    let up = smoothstep(0.015, 0.52, ray.y);
+    let toward = smoothstep(0.30, 0.98, dot(ray, frame.day.xyz));
+    let deep = mix(vec3f(0.15, 0.22, 0.35), vec3f(0.42, 0.52, 0.72), frame.day.w);
+    let dusk = mix(vec3f(1.0), deep, up * mix(1.0, mix(0.42, 0.75, evening()), toward));
+    // Leave more blue overhead and carry it down to the pale horizon.
+    // Looking into the evening sun the same stretch of sky turns honey gold.
+    let blue = mix(vec3f(1.02, 1.32, 2.05), vec3f(0.30, 0.55, 1.06), smoothstep(0.085, 0.50, ray.y));
+    let low = low_sun();
+    let warm = mix(vec3f(1.04, 0.98, 1.34), vec3f(1.17, 1.06, 0.72), low);
+    // Between gold and midday white, keep a blush on the sunward side
+    // while the opposite side is still blue.
+    let blush = mix(warm, vec3f(1.18, 0.72, 1.52), 4.0 * low * (1.0 - low));
+    let sunny = mix(blue, blush, mix(toward * toward, toward, low));
+    return base * mix(dusk, sunny, clear_day());
+}
+
+// How far clouds have closed the sky of a day, from 0 to 1.
+fn closed_sky() -> f32 {
+    return frame.weather.x * smoothstep(0.0, 0.12, frame.day.y);
+}
+
+// Heavy clouds leave nothing of the blue: what the sky shows, and what it gives to the shade and to the haze, turns into a cold
+// grey with a touch of green. At night there is less to take away.
+fn under_clouds(light: vec3f) -> vec3f {
+    let grey = dot(light, vec3f(0.2126, 0.7152, 0.0722));
+    return mix(mix(light, grey * vec3f(0.92, 1.01, 1.04), 0.45 * frame.weather.x), grey * vec3f(0.83, 1.03, 1.02), 0.9 * closed_sky());
 }
 
 fn camera_altitude() -> f32 {

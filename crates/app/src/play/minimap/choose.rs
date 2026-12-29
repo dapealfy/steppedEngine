@@ -1,7 +1,7 @@
 //! The large map as RydeGo opens it, to go anywhere: he puts his mark on it with the arrow keys or
 //! the mouse, sees where they stop and what the way there costs, and orders.
 
-use egui::{Align2, Color32, CursorIcon, Painter, Rect, Sense, Shape, Stroke, StrokeKind, Ui, vec2};
+use egui::{Align2, Color32, CursorIcon, Painter, Rect, Sense, Shape, Stroke, Ui, vec2};
 use glam::Vec2;
 use studio_play::Play;
 use studio_play::phone::{App, Press, far, price};
@@ -9,6 +9,8 @@ use studio_play::purse::written;
 
 use super::mobile::Ways;
 use super::{GREY, INK, MapView, Projection, card, guidance};
+use crate::play::hint;
+use crate::play::pad::caps::{Hands, hands};
 use crate::play::phone::{Pen, RYDE, Sign, icon, pin, vehicle};
 
 /// How large the card is that says what is below his mark, and how far above the lower edge.
@@ -112,19 +114,20 @@ impl Choice {
                 // The road that is closest to his mark may be the one beside him.
                 let moved = play.pocket.mark().distance(play.status().place) > MOVED;
                 let (asks, says) = match moved {
-                    false => ("Where do you want to go?", "Click anywhere, or move the mark with the arrow keys."),
+                    false => ("Where do you want to go?", if hands() == Hands::Keys { "[Click] anywhere, or move the mark with the [Arrow keys]." } else { "Move the mark with the [Arrow keys]." }),
                     true => ("You are already there", "No road leads closer to your mark than this one."),
                 };
                 pen.text(at(left, 27.0), Align2::LEFT_CENTER, asks, pen.heavy(18.0), INK);
-                pen.text(at(left, 51.0), Align2::LEFT_CENTER, says, pen.plain(14.0), GREY);
+                let says = painter.layout_job(hint::keyed(says, &pen.plain(14.0), GREY));
+                painter.galley(at(left, 51.0) - vec2(0.0, 0.5 * says.size().y), says, GREY);
             }
         }
         let back = 158.0;
         let orange = if spot.is_some() { RYDE } else { Color32::from_rgb(74, 79, 90) };
         let go = Rect::from_min_max(at(14.0, 74.0), at(rect.width() - 24.0 - back, 112.0));
-        for (rect, words, key, colour, press) in [
-            (go, "Go here", "Enter", orange, Press::Choose),
-            (Rect::from_min_size(go.right_top() + vec2(10.0, 0.0), vec2(back, 38.0)), "Back", "Backspace", Color32::from_rgb(52, 57, 69), Press::Back),
+        for (rect, words, colour, press) in [
+            (go, "Go here  [Enter]", orange, Press::Choose),
+            (Rect::from_min_size(go.right_top() + vec2(10.0, 0.0), vec2(back, 38.0)), "Back  [Backspace]", Color32::from_rgb(52, 57, 69), Press::Back),
         ] {
             let touched = ui.interact(rect, ui.scope_id().with(words), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             pen.fill(rect, 11.0, colour);
@@ -134,15 +137,7 @@ impl Choice {
             if touched.clicked() {
                 self.press = Some(press);
             }
-            // The word and its key stand in the middle together.
-            let name = painter.layout_no_wrap(words.into(), pen.heavy(16.0), Color32::WHITE);
-            let cap = painter.layout_no_wrap(key.into(), pen.heavy(11.0), Color32::WHITE);
-            let long = name.size().x + 10.0 + cap.size().x + 12.0;
-            let from = rect.center() - vec2(0.5 * long, 0.0);
-            let box_ = Rect::from_min_size(from + vec2(name.size().x + 10.0, -9.0), vec2(cap.size().x + 12.0, 18.0));
-            painter.galley(from - vec2(0.0, 0.5 * name.size().y), name, Color32::WHITE);
-            painter.rect(box_, 5.0, Color32::from_black_alpha(52), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
-            painter.galley(box_.center() - 0.5 * cap.size(), cap, Color32::WHITE);
+            hint::centred(painter, rect.center(), hint::keyed(words, &pen.heavy(16.0), Color32::WHITE));
         }
     }
 }

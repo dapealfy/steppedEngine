@@ -5,7 +5,7 @@
 @group(1) @binding(14) var town_normals: texture_2d_array<f32>;
 // For every look: the layer of its picture, how many metres that covers, its
 // roughness, and how strong its relief is. A layer below 0 stands for none.
-@group(1) @binding(16) var<uniform> skins: array<vec4f, 32>;
+@group(1) @binding(16) var<uniform> skins: array<vec4f, 39>;
 
 // These numbers match `look` in mesh.rs.
 const PLASTERED = 0u;
@@ -40,6 +40,19 @@ const COPPER = 28u;
 const SIGNAL = 29u;
 const NEON = 30u;
 const GLAZED = 31u;
+const PEELED = 32u;
+const BARE = 33u;
+const WASHED = 34u;
+const CORAL = 35u;
+const SETTS = 36u;
+const MOSSY_STONES = 37u;
+const CLADDING = 38u;
+// These match `cladding` in mesh.rs.
+const PANELS = 0u;
+const SLATS = 1u;
+const BATTENS = 2u;
+const BLOCKS = 3u;
+const RIBS = 4u;
 // The third extra number of a tube that is a flame instead, and that of paint on the
 // kitchen door of Merak, which turns around its hinge.
 const FLAME = 2u;
@@ -50,7 +63,7 @@ const SWINGS = 1u;
 const SIGNAL_YELLOW = 3.0;
 const SIGNAL_PAUSE = 2.0;
 
-const SIGNS_LAYER = 16u;
+const SIGNS_LAYER = 21u;
 
 struct TownCorner {
     @location(0) position: vec3f,
@@ -86,6 +99,11 @@ fn flickering(corner: TownCorner) -> vec3f {
     return corner.position + vec3f(sway.x, tall * up * (leap * burns - 1.0), sway.y);
 }
 
+// Whether the wind moves it: cloth and leaves that say how they are held.
+fn is_hung(look: vec4u) -> bool {
+    return (look.x == CLOTH || look.x == LEAF) && look.w != 0u;
+}
+
 // On the plan, as far around as that door has turned.
 fn swung(way: vec2f) -> vec2f {
     let turned = frame.hinge.zw;
@@ -107,6 +125,10 @@ fn town(corner: TownCorner) -> TownVaryings {
         let out = swung(normal.xz);
         place = vec3f(at.x, place.y, at.y);
         normal = vec4f(out.x, normal.y, out.y, normal.w);
+    } else if is_hung(corner.look) {
+        let it = hung(place, normal.xyz, normal.w, corner.look.zw, corner.look.x == CLOTH);
+        place = it.place;
+        normal = vec4f(it.normal, normal.w);
     }
     var clip = frame.view_projection * vec4f(place, 1.0);
     // The two sides of a mat, a cloth or a sheet lie in the same place. The one that looks
@@ -130,6 +152,8 @@ fn town_shadow(corner: TownCorner, @builtin(instance_index) cascade: u32) -> @bu
     if swings(corner) {
         let at = frame.hinge.xy + swung(place.xz - frame.hinge.xy);
         place = vec3f(at.x, place.y, at.y);
+    } else if is_hung(corner.look) {
+        place = hung(place, corner.normal.xyz, corner.normal.w, corner.look.zw, corner.look.x == CLOTH).place;
     }
     return frame.cascades[cascade].matrix * vec4f(place, 1.0);
 }
@@ -277,9 +301,44 @@ fn cloth_of(at: vec2f, look: vec4u, tint: vec3f, pixel: f32) -> Finish {
         let centre = 1.0 - smoothstep(0.04, 0.04 + width, radius);
         let ink = mix(0.28 * dye + 0.51 * outline + centre, 0.10, smoothstep(0.008, 0.045, pixel));
         colour = mix(tint, vec3f(0.59, 0.51, 0.36), ink * (0.38 + phase * 0.57));
+    } else if look.y == 4u {
+        // Narrow stripes around a shirt.
+        let white = mix(band_of(fract(at.y / 0.042) * 0.042, 0.0, 0.017, max(pixel, 0.001)), 0.4, smoothstep(0.01, 0.03, pixel));
+        colour = mix(tint, vec3f(0.62, 0.60, 0.55), white);
+    } else if look.y == 5u {
+        // Gold thread: a net of diamonds, in each of them a flower, and small stars where its lines cross.
+        const REPEAT = 0.075;
+        let net = vec2f(at.x + at.y, at.x - at.y) / REPEAT;
+        let q = fract(net) - 0.5;
+        let blur = clamp(pixel / REPEAT, 0.02, 0.5);
+        let line = smoothstep(0.455 - blur, 0.455 + blur, max(abs(q.x), abs(q.y)));
+        let round = length(q);
+        let petals = 0.20 + 0.085 * cos(8.0 * atan2(q.y, q.x + 0.00001));
+        let flower = (1.0 - smoothstep(petals - blur, petals + blur, round)) * smoothstep(0.05 - blur, 0.05 + blur, round);
+        let corner = length(0.5 - abs(q));
+        let star = 1.0 - smoothstep(0.10 - blur, 0.10 + blur, corner);
+        let gold = mix(max(max(0.75 * line, flower), star), 0.36, smoothstep(0.012, 0.045, pixel));
+        colour = mix(tint, vec3f(0.44, 0.285, 0.085), 0.80 * gold);
     }
     let folds = patches(vec2f(at.x * 6.0, at.y * 0.8)) - 0.5;
+    // Its threads, of which some are thicker than others.
+    let threads = 0.6 * patches(at * vec2f(520.0, 46.0)) + 0.4 * patches(at * vec2f(60.0, 640.0) + 7.0) - 0.5;
+    colour *= 1.0 + 0.22 * threads * (1.0 - smoothstep(0.0007, 0.0032, pixel));
     return Finish(colour * (1.0 + 0.25 * folds), 0.9, vec2f(folds * 0.3, 0.0), 0.0, vec3f(0.0));
+}
+
+// Where the paint of an old wall has come off: how much of it is gone, and how much there is of the step at the edge of
+// such a place. `p` counts metres along the wall and downwards, and `high` is how far above the ground that is.
+fn flaked(p: vec2f, high: f32, age: f32, pixel: f32) -> vec2f {
+    // Some parts of a wall dry sooner than others, and damp rises from the ground.
+    let whole = patches(p / 4.7 + 61.0);
+    let wet = 1.0 - smoothstep(0.10, 1.30, high);
+    let ragged = 0.52 * patches(p / vec2f(1.15, 0.85) + 13.0) + 0.28 * patches(p / 0.36 + 29.0)
+        + 0.13 * patches(p / 0.11 + 47.0) + 0.07 * patches(p / 0.036 + 53.0);
+    let over = ragged - (0.83 - 0.10 * age - 0.18 * whole - 0.10 * wet);
+    let blur = 0.008 + 0.30 * pixel;
+    let edge = 1.0 - smoothstep(0.003, 0.020, abs(over));
+    return vec2f(smoothstep(-blur, blur, over), edge / (1.0 + 90.0 * pixel));
 }
 
 // Rain and time: streaks below edges, dirt near the ground, moss where it stays wet.
@@ -292,8 +351,15 @@ fn weathered(base: vec3f, world: vec3f, normal: vec3f, open: f32, age: f32, heig
     var colour = base * (0.86 + 0.28 * broad);
     let soot = age * (wall * smoothstep(0.45, 0.85, streaks + 0.25 * broad) * 0.62 + 0.35 * dirt * wall + (1.0 - wall) * 0.35 * broad);
     colour = mix(colour, colour * vec3f(0.30, 0.29, 0.26), clamp(soot, 0.0, 0.85));
+    // Algae turn old paving black in blotches, first along its joints. Feet keep the rest of it pale.
+    if normal.y > 0.7 && (look == ASHLAR || look == PAVERS) && age > 0.55 {
+        let blotches = 0.50 * patches(world.xz / 3.1 + 4.1) + 0.32 * patches(world.xz / 0.62 + 7.7) + 0.18 * patches(world.xz / 0.17 + 1.3);
+        let black = smoothstep(0.55, 0.85, age) * smoothstep(0.44, 0.64, blotches + 0.12 * (0.6 - height));
+        colour *= mix(vec3f(1.0), vec3f(0.44, 0.44, 0.41), 0.85 * black);
+    }
     // Stone, brick and tiles grow green and black. Plaster only near the ground.
-    let porous = f32(look == PARAS || look == BRICKS || look == CARVED || look == RUBBLE || look == CARVED_PANEL);
+    let porous = f32(look == PARAS || look == BRICKS || look == CARVED || look == RUBBLE || look == CARVED_PANEL
+        || look == CORAL || look == SETTS || look == MOSSY_STONES || look == BARE);
     let roof = f32(look == ROOF_TILES || look == FINE_TILES);
     let damp = porous * (0.35 + 0.65 * max(normal.y, dirt)) + roof * 0.5 + (1.0 - porous) * (1.0 - roof) * 0.4 * dirt * wall;
     let moss = damp * age * smoothstep(0.52, 0.80, broad + 0.35 * (1.0 - height) - 0.1);
@@ -1061,6 +1127,185 @@ fn scales_of(uv: vec2f, look: vec4u, tint: vec3f, pixel: f32) -> Finish {
     return it;
 }
 
+// How much of a period a part of it covers that ends at `share`, as soft as the pixels are wide.
+fn part_of(t: f32, share: f32, blur: f32) -> f32 {
+    return smoothstep(0.0, blur, t) * (1.0 - smoothstep(share, share + blur, t));
+}
+
+// What is fixed in front of a wall. Where its parts are smaller than the pixels it is as
+// bright as all of them together.
+fn clad_of(uv: vec2f, look: vec4u, tint: vec3f, pixel: f32) -> Finish {
+    var it = Finish(tint, 0.42, vec2f(0.0), 0.0, vec3f(0.0));
+    if look.y == PANELS {
+        let size = max(vec2f(f32(look.z), f32(look.w)) * 0.05, vec2f(0.1));
+        let cell = floor(uv / size);
+        let own = hash(vec2i(cell) + vec2i(31, 7));
+        let to_edge = min(uv - cell * size, (cell + 1.0) * size - uv);
+        let joint = (1.0 - smoothstep(0.005, 0.008 + pixel, min(to_edge.x, to_edge.y))) / (1.0 + 45.0 * pixel);
+        it.colour = tint * (0.93 + 0.11 * own) * (0.94 + 0.12 * patches(uv * 0.9)) * (1.0 - 0.74 * joint);
+        // No sheet of metal is quite flat.
+        let bulge = vec2f(patches(uv * 1.1 + own * 40.0), patches(uv * 1.1 + own * 40.0 + 17.0)) - 0.5;
+        it.lean = bulge * 0.09 * (1.0 - smoothstep(0.02, 0.2, pixel));
+        it.roughness = 0.33 + 0.3 * joint;
+        return it;
+    }
+    let period = max(f32(look.z) * 0.01, 0.03);
+    let blur = clamp(pixel / period, 0.02, 1.0);
+    let lost = smoothstep(0.25, 0.7, blur);
+    if look.y == SLATS {
+        // Each leans out at its foot, so its face sees the sky, and it is dark behind the gap above it.
+        let t = fract(-uv.y / period);
+        let slat = part_of(t, 0.62, blur);
+        let face = 0.80 + 0.30 * t;
+        it.colour = tint * mix(mix(0.07, face, slat), 0.60, lost);
+        it.lean = vec2f(0.0, 0.42 * slat * (1.0 - lost));
+        return it;
+    }
+    if look.y == BATTENS {
+        let number = floor(uv.x / period);
+        let t = uv.x / period - number;
+        let batten = part_of(t, 0.46, blur);
+        var tone = 1.0;
+        if look.w == 1u {
+            let luck = hash(vec2i(i32(number), 211));
+            let fibre = patches(vec2f(uv.x * 70.0, uv.y * 1.6 + luck * 31.0)) * 0.6 + patches(vec2f(uv.x * 190.0, uv.y * 4.0)) * 0.4;
+            tone = (0.72 + 0.5 * luck) * mix(0.72 + 0.56 * fibre, 1.0, smoothstep(0.004, 0.02, pixel));
+            it.roughness = 0.62;
+        }
+        it.colour = tint * mix(mix(0.05, tone, batten), 0.50, lost);
+        it.lean = vec2f((t / 0.46 - 0.5) * 0.35 * batten * (1.0 - lost), 0.0);
+        return it;
+    }
+    if look.y == BLOCKS {
+        let cell = floor(uv / period);
+        let f = (uv / period - cell) * 2.0 - 1.0;
+        // How deep in a hole a place lies, in halves of a block.
+        var deep = 0.76 - length(f);
+        if look.w == 1u {
+            deep = 0.62 - 0.7071 * (abs(f.x) + abs(f.y));
+        } else if look.w == 2u {
+            let slot = (fract((f.x + 1.0) * 1.5) - 0.5) / 1.5;
+            deep = min(0.17 - abs(slot), 0.78 - abs(f.y));
+        }
+        let hole = smoothstep(-2.0 * blur, 2.0 * blur, deep);
+        // The light falls on the lower side of a hole, and the upper one is dark.
+        let lip = (1.0 - smoothstep(0.0, 0.20, deep)) * smoothstep(-0.2, 0.5, f.y);
+        let luck = hash(vec2i(cell) + vec2i(5, 83));
+        let block = 0.86 + 0.26 * luck;
+        let seam = 1.0 - smoothstep(0.03, 0.05 + 2.0 * blur, 1.0 - max(abs(f.x), abs(f.y)));
+        let near = mix(block * (1.0 - 0.45 * seam), 0.05 + 0.42 * lip, hole);
+        it.colour = tint * mix(near, 0.62, lost);
+        it.roughness = 0.9;
+        return it;
+    }
+    // Ribs of steel: flat, up a flank, flat again and down.
+    let t = fract(uv.x / period);
+    let flanks = part_of(t - 0.40, 0.12, blur) - part_of(t - 0.88, 0.10, blur);
+    it.colour = tint * (1.0 - 0.16 * abs(flanks) * (1.0 - lost));
+    it.lean = vec2f(0.75 * flanks * (1.0 - lost), 0.0);
+    it.roughness = 0.38;
+    return it;
+}
+
+// Concrete that was poured slab by slab, as it lies in yards and on flat roofs. Dirt fills the joints and the cracks,
+// water leaves stains where it stands, and moss comes where nobody walks.
+fn poured_of(at: Spot, tint: vec3f, world: vec3f, age: f32, away: f32, pixel: f32) -> Grain {
+    const LONG = 3.2;
+    const MOSS = vec3f(0.050, 0.056, 0.026);
+    var it = grain(CONCRETE, at, away);
+    let p = world.xz;
+    let broad = patches(p / 3.1 + 5.3) * 0.6 + patches(p / 0.93 + 9.1) * 0.4;
+    let fine = patches(p / 0.45 + 2.9) * 0.6 + patches(p / 0.13 + 7.7) * 0.4;
+    let slab = hash(vec2i(floor(at.p / LONG)));
+    // The scan lay under trees. Of its leaves and twigs a yard that is swept shows a trace.
+    let told = clamp(dot(it.colour, BRIGHTNESS) / dot(materials[CONCRETE].colour, BRIGHTNESS), 0.55, 1.25);
+    it.colour = tint * mix(1.0, told, 0.62) * (0.80 + 0.34 * broad) * (0.93 + 0.14 * slab);
+    it.lean *= 0.6;
+    let stain = smoothstep(0.50, 0.76, 0.7 * patches(p / 2.1 + 41.0) + 0.3 * fine);
+    it.colour *= 1.0 - 0.24 * stain;
+    let damp = smoothstep(0.55, 0.78, 0.6 * patches(p / 1.3 + 57.0) + 0.4 * fine);
+    it.colour = mix(it.colour, MOSS * (0.7 + 0.6 * broad), 0.7 * age * damp);
+
+    let joint = max(on_lines(at.p.x, LONG, 0.012, pixel), on_lines(at.p.y, LONG, 0.012, pixel));
+    // It cracks where the ground gave way, along lines on which some noise has the same value.
+    let long = patches_and_slope(p / 1.9 + 17.0);
+    let short = patches_and_slope(p / 0.37 + 71.0);
+    let off = abs(0.82 * long.x + 0.18 * short.x - 0.5) / max(length(0.82 * long.yz / 1.9 + 0.18 * short.yz / 0.37), 0.12);
+    let gave = smoothstep(0.55, 0.68, patches(p / 5.3 + 29.0) + 0.2 * age);
+    let crack = (1.0 - smoothstep(0.002, 0.003 + pixel, off)) * min(0.005 / max(pixel, 0.005), 1.0) * gave;
+    let dirt = max(joint, crack);
+    it.colour *= 1.0 - 0.68 * dirt;
+    it.height -= 0.4 * dirt;
+    return it;
+}
+
+// Concrete in a wall, a post or a tank. It is as smooth as the boards that it was poured between, with the clouds of its
+// cement and the pores of its bubbles. Nothing of what lies about on the ground sticks to it.
+fn cast_of(at: Spot, tint: vec3f, pixel: f32) -> Grain {
+    const WIDE = 2.6;
+    let texel = textureSampleGrad(town_colours, scan_sampler, at.p / WIDE, 0u, at.dx / WIDE, at.dy / WIDE);
+    let relief = textureSampleGrad(town_normals, scan_sampler, at.p / WIDE, 0u, at.dx / WIDE, at.dy / WIDE).xy * 2.0 - 1.0;
+    let clouds = 0.6 * patches(at.p / 1.7 + 19.0) + 0.4 * patches(at.p / 0.43 + 37.0);
+    let joint = on_lines(at.p.y, 1.22, 0.005, pixel);
+    let colour = tint * mix(1.0, 2.0 * dot(texel.rgb, vec3f(0.333)), 0.75) * (0.80 + 0.40 * clouds) * (1.0 - 0.28 * joint);
+    return Grain(colour, texel.a, 0.6 * relief);
+}
+
+// Slabs of old limestone, as they lie in the courts of a temple: in rows, each as long as its mason found it. No two have the
+// same tone. Moss grows in their joints, and where water stands they have turned black.
+fn flags_of(at: Spot, tint: vec3f, world: vec3f, age: f32, away: f32, pixel: f32) -> Grain {
+    const LONG = 0.94;
+    const DEEP = 0.58;
+    const SOIL = vec3f(0.058, 0.056, 0.038);
+    let row = floor(at.p.y / DEEP);
+    let along = at.p.x / LONG + 11.0 * hash(vec2i(i32(row), 71));
+    // The joints of a row lie a little off their places.
+    let nearest = floor(along + 0.5);
+    let joint = nearest + 0.5 * (hash(vec2i(i32(nearest), i32(row) + 313)) - 0.5);
+    let cell = vec2i(i32(nearest) - i32(along < joint), i32(row));
+    let up = at.p.y / DEEP - row - 0.5;
+    let p = world.xz;
+    let off = vec2f(abs(along - joint) * LONG, (0.5 - abs(up)) * DEEP) - 0.010 * (patches(p / 0.09 + 3.0) - 0.5);
+    let gap = min(off.x, off.y);
+    let wide = 0.005 + 0.007 * patches(p / 0.31 + 17.0);
+    let open = (1.0 - smoothstep(wide - 0.5 * pixel, wide + 0.5 * pixel + 0.003, gap)) * min(2.0 * wide / max(pixel, 2.0 * wide), 1.0);
+
+    let lot = hash(vec2i(cell.x * 7 + 5, cell.y * 13 + 97));
+    let other = hash(vec2i(cell.x + 211, cell.y + 17));
+    // Each of them shows another part of the scan.
+    var it = grain(CONCRETE, Spot(at.p + 9.0 * vec2f(lot, other), at.dx, at.dy), away);
+    let told = clamp(dot(it.colour, BRIGHTNESS) / dot(materials[CONCRETE].colour, BRIGHTNESS), 0.5, 1.3);
+    let broad = 0.6 * patches(p / 4.3 + 5.3) + 0.4 * patches(p / 1.2 + 9.1);
+    let fine = 0.6 * patches(p / 0.34 + 2.9) + 0.4 * patches(p / 0.09 + 7.7);
+    it.colour = tint * mix(1.0, told, 0.8) * (0.76 + 0.36 * broad) * (0.78 + 0.38 * lot)
+        * mix(vec3f(1.05, 1.0, 0.90), vec3f(0.96, 1.0, 1.04), other);
+    let damp = 0.50 * patches(p / 3.3 + 41.0) + 0.27 * patches(p / 0.71 + 13.0) + 0.23 * fine;
+    let rim = 1.0 - smoothstep(0.0, 0.14, gap);
+    let black = age * smoothstep(0.45, 0.66, damp + 0.08 * rim + 0.17 * (other - 0.5));
+    it.colour *= mix(vec3f(1.0), vec3f(0.36, 0.36, 0.33), 0.86 * black);
+    it.colour = mix(it.colour, SOIL * (0.6 + 0.9 * broad), 0.88 * open);
+    // Their edges are worn round, and none lies quite level.
+    let seen = 1.0 - smoothstep(0.006, 0.028, pixel);
+    let edge = vec2f(select(-1.0, 1.0, along < joint) * f32(off.x <= off.y), sign(up) * f32(off.x > off.y));
+    it.lean = 0.7 * it.lean + 0.055 * (vec2f(lot, other) - 0.5) + 0.42 * seen * (1.0 - smoothstep(0.0, 0.034, gap)) * edge;
+    it.height -= 0.4 * open;
+    return it;
+}
+
+// Paving blocks of concrete in a yard, which lie across each other like the bones of a herring. The
+// scan is that of the red bricks in the streets, and `tint` says what these are coloured with.
+fn blocks_of(at: Spot, tint: vec3f, world: vec3f) -> Grain {
+    let paving = materials[RED_PAVING];
+    var it = scattered_by(paving.scans.x, paving.scans.y, at, vec2f(5.0));
+    let tone = dot(it.colour, BRIGHTNESS) / max(dot(paving.colour, BRIGHTNESS), 0.01);
+    let broad = patches(world.xz / 7.0);
+    let fine = patches(world.xz / 0.9 + 13.0);
+    // Oil drips from whatever parks there.
+    let oil = smoothstep(0.70, 0.86, 0.62 * patches(world.xz / 1.3 + 41.0) + 0.38 * patches(world.xz / 0.31));
+    it.colour = tint * tone * (0.74 + 0.30 * broad + 0.18 * fine) * (1.0 - 0.45 * oil);
+    return it;
+}
+
 @fragment
 fn shade_town(in: TownVaryings) -> @location(0) vec4f {
     let dx = dpdx(in.world);
@@ -1135,10 +1380,27 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
             // Airport pavement variants use the first extra byte.
             kind = select(CONCRETE, ASPHALT, in.look.y == 1u || in.look.y == 2u);
         }
-        let ground = grain(kind, Spot(in.uv, ux, uy), away);
+        let blocks = look == CEMENT && in.look.y == 4u;
+        let flags = look == CEMENT && in.look.y == 5u;
+        let poured = look == CEMENT && in.look.y == 0u && normal.y > 0.7;
+        let upright = look == CEMENT && in.look.y == 0u && !poured;
+        var ground: Grain;
+        if upright {
+            ground = cast_of(Spot(in.uv, ux, uy), tint, pixel);
+        } else if blocks {
+            ground = blocks_of(Spot(in.uv, ux, uy), tint, in.world);
+        } else if flags {
+            ground = flags_of(Spot(in.uv, ux, uy), tint, in.world, age, away, pixel);
+        } else if poured {
+            ground = poured_of(Spot(in.uv, ux, uy), tint, in.world, age, away, pixel);
+        } else {
+            ground = grain(kind, Spot(in.uv, ux, uy), away);
+        }
         let usual = materials[kind].colour;
         it.colour = ground.colour * mix(vec3f(1.0), tint / max(usual, vec3f(0.01)), 0.75);
-        if look == CEMENT && in.look.y > 0u {
+        if blocks || poured || upright || flags {
+            it.colour = ground.colour;
+        } else if look == CEMENT && in.look.y > 0u {
             let p = in.uv;
             let fleck = patches(p * 0.34);
             let weather = patches(p / 19.0);
@@ -1157,13 +1419,7 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
                 let joint = 1.0 - smoothstep(0.012, 0.04 + pixel, min(edge.x, edge.y));
                 it.colour *= (0.91 + 0.18 * hash(vec2i(floor(slab)))) *
                     (1.0 - 0.52 * joint / (1.0 + pixel * 6.0));
-                if in.look.z == 2u {
-            // Dust and fine grit caught in the reflective sheeting.
-            let grit = patches(in.world.xz * 17.0 + in.world.y * 11.0);
-            let dirt = smoothstep(0.48, 0.79, patches(in.world.xz * 3.8 + in.world.y * 2.7)) * 0.24;
-            it.colour = mix(tint * (0.91 + 0.12 * grit), vec3f(0.30, 0.25, 0.17), dirt);
-            it.roughness = 0.28 + dirt * 1.2;
-        } else if in.look.z == 1u {
+                if in.look.z == 1u {
                     // Fuel lanes, wheel wear and faded safety paint around the islands.
                     let lane = abs(p.x);
                     let tyre = abs(abs(lane - 1.25) - 0.76);
@@ -1191,12 +1447,28 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
     } else if skin.x >= 0.0 {
         let paper = u32(skin.x);
         var uv = in.uv / skin.y;
+        var begins = vec2f(0.0);
         if look != CARVED && look != CARVED_PANEL && look != SHELVES {
             // Every house begins somewhere else in the picture.
             let own = vec2i(round(in.tint.rg * 255.0)) + vec2i(i32(round(in.tint.b * 255.0)) * 3, 0);
-            uv += vec2f(hash(own), hash(own + 31));
+            begins = vec2f(hash(own), hash(own + 31));
+            uv += begins;
         }
-        let brick = look == BRICKS || look == ASHLAR || look == RUBBLE;
+        var other = vec4f(0.5);
+        var steady = 1.0;
+        if look == WASHED || look == BARE || look == PARAS {
+            // Copies of the picture take turns along slow waves, so that none of its stains comes back at regular distances.
+            let turn = 7.0 * patches(in.uv / 3.1 + uv * 0.7);
+            let number = i32(floor(turn));
+            let here = vec2f(hash(vec2i(number, 5)), hash(vec2i(number, 19)));
+            let next = vec2f(hash(vec2i(number + 1, 5)), hash(vec2i(number + 1, 19)));
+            let share = smoothstep(0.30, 0.70, fract(turn));
+            other = textureSampleGrad(town_colours, scan_sampler, uv + select(next, here, share > 0.5), paper, ux / skin.y, uy / skin.y);
+            uv += select(here, next, share > 0.5);
+            steady = abs(2.0 * share - 1.0);
+        }
+        let brick = look == BRICKS || look == ASHLAR || look == RUBBLE || look == BARE || look == CORAL
+            || look == SETTS || look == MOSSY_STONES;
         let roof = look == ROOF_TILES || look == FINE_TILES;
         let relief_map = sky_engine() && (brick || roof) && pixel < 0.045;
         var texel = textureSampleGrad(town_colours, scan_sampler, uv, paper, ux / skin.y, uy / skin.y);
@@ -1220,27 +1492,55 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
                 occlusion = smoothstep(0.02, 0.28, toward.a - texel.a - facing * 0.44);
             }
         }
+        texel = mix(other, texel, 0.5 + 0.5 * steady);
+        if look == BARE {
+            // Most of the plaster still sticks. It came off where water runs down and near the ground.
+            let place = in.uv + 83.0 * begins;
+            let low = 1.0 - smoothstep(0.2, 2.6, -in.uv.y);
+            let off = smoothstep(0.55, 0.61, 0.62 * patches(place / vec2f(4.6, 3.4) + 3.0) + 0.38 * patches(place / 1.1 + 23.0) + 0.10 * low);
+            let sound = textureSampleGrad(town_colours, scan_sampler, uv, 0u, ux / skin.y, uy / skin.y);
+            texel = mix(vec4f(vec3f(1.12 * dot(sound.rgb, vec3f(0.333))), sound.a), texel, off);
+        }
         height = texel.a;
-        let rubbed = select(1.0, 0.55 + 0.45 * age, look == PLASTERED || look == PARAS);
+        let painted = look == PLASTERED || look == PEELED || look == WASHED;
+        let rubbed = select(1.0, 0.55 + 0.45 * age, painted || look == PARAS);
         var pattern = texel.rgb * 2.0;
-        if look == FLOOR_TILES {
-            // Tiles come in other colours than those that were scanned.
+        if look == FLOOR_TILES || look == PEELED || look == WASHED {
+            // They come in other colours than those that were scanned.
             pattern = vec3f(dot(pattern, vec3f(0.33)));
         }
         it.colour = tint * mix(vec3f(1.0), pattern, rubbed);
+        if look == PEELED {
+            // Below the paint is the grey plaster, a little deeper.
+            const MORTAR = vec3f(0.285, 0.262, 0.226);
+            let place = in.uv + 83.0 * begins;
+            let gone = flaked(place, -in.uv.y, age, pixel);
+            it.colour = mix(it.colour, MORTAR * (0.66 + 0.68 * patches(place / 0.7)) * pattern, 0.86 * gone.x);
+            it.colour *= 1.0 - 0.45 * gone.y;
+            height -= 0.3 * gone.x;
+        }
+        // Fired clay throws back more light than the paints of roofs and brick walls say:
+        // tiles about a fifth of it, bricks a little less and not quite as red.
+        if roof {
+            it.colour *= 1.4;
+        } else if look == BRICKS {
+            it.colour *= vec3f(1.25, 1.4, 1.4);
+        }
         if sky_engine() && close > 0.0 {
             if brick || roof {
                 // Preserve the mortar and course boundaries even in shade.
                 let contrast = 1.0 + close * 0.34 * (dot(pattern, vec3f(0.333)) - 1.0);
                 it.colour *= contrast * (1.0 - 0.56 * occlusion);
-            } else if look == PLASTERED || look == PARAS {
+            } else if painted || look == PARAS {
                 // A second scale of worn render breaks up the repeating scan.
                 // Rain follows porous streaks, especially under sheltered ledges.
+                // Paint keeps its colour, and shows far less of that than bare stone.
                 let weather_uv = in.uv * vec2f(0.31, 0.19) + uv * 0.16;
                 let weather = textureSampleGrad(town_colours, scan_sampler, weather_uv, 1u,
                     ux * vec2f(0.39, 0.27), uy * vec2f(0.39, 0.27));
-                let worn = close * clamp(0.06 + 0.49 * age + 0.27 * (1.0 - open), 0.0, 0.86);
-                let grain = clamp(2.0 * weather.rgb, vec3f(0.25), vec3f(1.5));
+                let worn = close * select(1.0, 0.60, painted) * clamp(0.06 + 0.49 * age + 0.27 * (1.0 - open), 0.0, 0.86);
+                let seen = select(weather.rgb, vec3f(dot(weather.rgb, vec3f(0.333))), painted);
+                let grain = clamp(2.0 * seen, vec3f(0.25), vec3f(1.5));
                 it.colour *= mix(vec3f(1.0), grain, worn);
                 let damp = worn * (1.0 - smoothstep(0.18, 0.55, weather.a));
                 it.colour *= 1.0 - vec3f(0.45, 0.39, 0.49) * damp;
@@ -1258,7 +1558,7 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
         }
         if close > 0.0 && skin.w > 0.0 {
             let relief = textureSampleGrad(town_normals, scan_sampler, uv, paper, ux / skin.y, uy / skin.y).xy * 2.0 - 1.0;
-            it.lean = relief * skin.w * close;
+            it.lean = relief * skin.w * close * steady;
         }
     } else if look == PAINT {
         it.roughness = 0.9 - 0.75 * f32(in.look.y) / 255.0;
@@ -1275,6 +1575,29 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
             it.colour = mix(it.colour, vec3f(0.058, 0.064, 0.07), base);
             it.colour *= (0.91 + 0.12 * patches(in.uv * 3.0)) * (1.0 - 0.68 * joints);
             it.roughness = 0.32 + 0.18 * patches(in.uv * 6.0);
+        } else if in.look.z == 2u {
+            // Dust and fine grit caught in the reflective sheeting.
+            let grit = patches(in.world.xz * 17.0 + in.world.y * 11.0);
+            let dirt = smoothstep(0.48, 0.79, patches(in.world.xz * 3.8 + in.world.y * 2.7)) * 0.24;
+            it.colour = mix(tint * (0.91 + 0.12 * grit), vec3f(0.30, 0.25, 0.17), dirt);
+            it.roughness = 0.28 + dirt * 1.2;
+        } else if in.look.z == 3u {
+            // A line on paving blocks: wheels have rubbed some of it off, and none lies in the joints.
+            let blocks = blocks_of(Spot(in.uv, ux, uy), vec3f(0.21), in.world);
+            let rubbed = 0.5 * patches(in.world.xz / 0.21) + 0.5 * patches(in.world.xz / 1.7 + 7.0) + 0.30 * (0.5 - blocks.height);
+            let bare = smoothstep(0.44, 0.66, rubbed + 0.22 * age);
+            it.colour = mix(tint * (0.66 + 1.4 * dot(blocks.colour, BRIGHTNESS)), blocks.colour, 0.9 * bare);
+            it.lean = blocks.lean * close;
+            height = blocks.height;
+        } else if in.look.z >= ROLLED && in.look.z <= GROOVED {
+            // The walls and the ceiling of a room: see rooms.wgsl.
+            var made: Surface;
+            if in.look.z == ROLLED {
+                made = rolled_wall(in.uv, tint, it.roughness, in.look.w, pixel);
+            } else {
+                made = grooved_panels(in.uv, tint, it.roughness, pixel);
+            }
+            it = Finish(made.colour, made.roughness, made.lean * close, 0.0, vec3f(0.0));
         }
     } else if look == COPPER {
         it = copper_of(in.world, in.uv, in.look, tint, normal, pixel, close);
@@ -1289,27 +1612,43 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
         it = tube_of(in.look, in.uv, tint, abs(dot(normal, view)));
     } else if look == GLAZED {
         it = scales_of(in.uv, in.look, tint, pixel);
+    } else if look == CLADDING {
+        it = clad_of(in.uv, in.look, tint, pixel);
     }
-    let washed = look != JOINERY && look != SIGN && look != POOL && look != SHELVES && look != LAMP && look != SIGNAL
+    let inside = look == PAINT && in.look.z >= ROLLED && in.look.z <= GROOVED;
+    let washed = !inside && look != JOINERY && look != SIGN && look != POOL && look != SHELVES && look != LAMP && look != SIGNAL
         && look != NEON && look != GLAZED && look != INSIDE && look != LEAF && look != CLOTH && look != LAWN;
     if washed && close > 0.0 {
-        let old = weathered(it.colour, in.world, normal, max(open, lamplit), age, height, look);
+        // It never rains into a room, however little light its corners get.
+        let old = weathered(it.colour, in.world, normal, select(open, 1.0, lamplit > 0.0), age, height, look);
         it.colour = mix(it.colour * (1.0 - 0.18 * age), old, close);
     } else if washed {
         it.colour *= 1.0 - 0.18 * age;
     }
 
-    // The clean floor of a shop shines.
-    let polished = look == FLOOR_TILES && lamplit > 0.0;
+    // The floor of a room shines where it is clean.
+    let polished = look == FLOOR_TILES && (lamplit > 0.0 || (in.look.y & 8u) != 0u);
+    var mirrors = 0.0;
     if polished {
-        it = Finish(shop_tiles(in.uv, tint, pixel), 0.2, vec2f(0.0), 0.0, vec3f(0.0));
+        var made: Surface;
+        if in.look.y >> 4u == PLANKS {
+            made = plank_floor(in.uv, tint, pixel);
+        } else {
+            // Tiles on a wall are smaller than those on a floor.
+            let size = select(1.0, 0.4, abs(normal.y) < 0.5);
+            made = shop_floor(in.uv / size, in.look.y >> 4u, tint, pixel / size);
+        }
+        it = Finish(made.colour, made.roughness, made.lean, 0.0, vec3f(0.0));
+        // Whatever stands next to it hides the lamps from it.
+        mirrors = made.mirrors * select(smoothstep(0.05, 0.5, open), smoothstep(0.15, 0.85, lamplit), lamplit > 0.0);
     }
 
     if sky_engine() && close > 0.0 {
         // Rain darkens recesses and leaves the exposed grains brighter.
         // Keep the engraved panels, bricks and roof tiles legible in shade.
         let porous = look == PLASTERED || look == PARAS || look == BRICKS || look == CARVED
-            || look == CARVED_PANEL || look == ROOF_TILES || look == FINE_TILES || look == ASHLAR;
+            || look == CARVED_PANEL || look == ROOF_TILES || look == FINE_TILES || look == ASHLAR
+            || (look >= PEELED && look <= MOSSY_STONES);
         if porous {
             let recess = 1.0 - smoothstep(0.18, 0.58, height);
             let micro = close * (1.0 - smoothstep(0.04, 0.19, pixel));
@@ -1317,6 +1656,22 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
             it.lean *= 1.0 + micro * 0.5;
             it.roughness = clamp(it.roughness + micro * (0.18 * recess - 0.08), 0.32, 1.0);
         }
+    }
+
+    // Rain turns roofs and yards darker, and water fills their pores. What sees less of the sky lies below a roof and stays
+    // dry, and so do tiled floors, because most of them belong to terraces with a roof.
+    var film = 0.0;
+    let soaks = look <= RUBBLE || look == ASHLAR || look == BAMBOO || look == PAVERS || look == EARTH || look == CEMENT
+        || (look >= PEELED && look <= MOSSY_STONES);
+    if soaks && open > 0.55 {
+        var water = water_of_rain(in.world, normal) * smoothstep(0.55, 0.78, open);
+        // It stands only on yards.
+        water.y *= f32(look == CEMENT || look == PAVERS || look == SETTS || look == EARTH) * smoothstep(0.80, 0.90, open);
+        film = max(water.x, water.y);
+        it.colour *= 1.0 - 0.42 * water.x - 0.16 * water.y;
+        it.roughness = mix(mix(it.roughness, min(it.roughness, 0.26), 0.9 * water.x), 0.07, water.y);
+        it.lean *= (1.0 - 0.45 * water.x) * (1.0 - water.y);
+        it.mirror = max(it.mirror, water.y);
     }
 
     // The normal with the relief. The directions in which the picture runs
@@ -1353,8 +1708,9 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
     let gloss = min(a * a / (PI * spread * spread) * bounced * 0.5 / max(hidden, 0.01), 30.0);
     // The tiny pores on mineral surfaces trap much of the broad highlight.
     // Keep the clean specular response of metal and window glass.
-    let mineral = look <= FINE_TILES || look == RUBBLE || look == ASHLAR || look == CEMENT;
-    let sheen = select(1.0, 0.36, sky_engine() && mineral);
+    let mineral = look <= FINE_TILES || look == RUBBLE || look == ASHLAR || look == CEMENT
+        || (look >= PEELED && look <= MOSSY_STONES);
+    let sheen = max(select(1.0, 0.36, sky_engine() && mineral), film);
     if lamplit == 0.0 {
         under_lamps(in.world, normal);
     }
@@ -1406,8 +1762,9 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
             // From the world into the directions of its picture.
             let pixels = vec2f(ray.x * dy.z - ray.z * dy.x, dx.x * ray.z - dx.z * ray.x) / (dx.x * dy.z - dx.z * dy.x);
             let along = ux * pixels.x + uy * pixels.y;
-            let share = 0.045 + 0.955 * pow(1.0 - toward_eye, 5.0);
-            seen += ceiling_mirrored(in.uv, vec3f(along.x, ray.y, along.y), in.look.yzw) * share;
+            let share = (0.045 + 0.955 * pow(1.0 - toward_eye, 5.0)) * mirrors;
+            let room = vec3u(in.look.y & 15u, in.look.zw);
+            seen += ceiling_mirrored(in.uv, vec3f(along.x, ray.y, along.y), room, it.roughness) * share;
         } else {
             seen += room_mirrored(ray) * grazing;
         }
@@ -1418,7 +1775,7 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
     }
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
-    // Below one marks upright glass. Above one marks horizontal water.
+    // Below zero it is upright glass, above that something flat such as water.
     var reflection = 0.0;
     if sky_engine() {
         if look == JOINERY && abs(normal.y) < 0.1 {
@@ -1428,10 +1785,12 @@ fn shade_town(in: TownVaryings) -> @location(0) vec4f {
         } else if look == GLAZED && normal.y > 0.9 {
             reflection = 0.7 * it.mirror;
         } else if polished {
-            reflection = 0.6;
+            reflection = 0.7 * mirrors;
+        } else if film > 0.0 {
+            reflection = film * wet_reflection(it.roughness, normal, view);
         }
     }
-    return vec4f(through_air(seen, screen, away) * light.exposure, 1.0 + reflection);
+    return vec4f(through_air(seen, screen, away) * light.exposure, select(has_gloss(reflection), LOOSE, is_hung(in.look)));
 }
 
 // A sheet of glass, seen from both sides. Its colour is already multiplied with how much it
@@ -1502,8 +1861,10 @@ fn cable(@builtin(vertex_index) index: u32, it: Cable) -> CableVaryings {
     let hang = 4.0 * t * (1.0 - t);
     var world = it.from_.xyz + span * t;
     world.y -= sag * hang;
-    let swing = sin(frame.time * 0.9 + it.look.y * 6.28 + world.x * 0.02) * 0.05 * sag * hang;
-    world += vec3f(0.86, 0.0, 0.5) * swing;
+    // The wind holds it a little to one side, where it swings, the slower the more it sags.
+    let air = wind_at(0.5 * (it.from_.xz + it.to_.xz)) / USUAL;
+    let swing = 0.05 * air * air + 0.05 * air * sin(frame.time * 3.1 / sqrt(max(sag, 0.1)) + it.look.y * 6.28);
+    world += vec3f(frame.wind.x, 0.0, frame.wind.y) * (swing * sag * hang);
     var along = span;
     along.y -= sag * 4.0 * (1.0 - 2.0 * t);
     let offset = frame.eye - world;

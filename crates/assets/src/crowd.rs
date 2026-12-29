@@ -26,8 +26,12 @@ pub use hand::{InHand, phone_in_hand};
 
 pub const FILE: &str = "npcs.pack";
 /// Who can be seen in the story, by the names that it calls them. The guard opens the kitchen
-/// door behind the club.
-pub const CAST: [&str; 11] = ["bobby", "udin", "tini", "nyoman", "togar", "gede", "guard", "komang", "kadek", "rusli", "lex"];
+/// door behind the club, the officers are the police in the streets, and all behind them are in the
+/// fire dance at the temple on the cliff.
+pub const CAST: [&str; 25] = [
+    "bobby", "udin", "tini", "nyoman", "togar", "gede", "guard", "komang", "kadek", "rusli", "lex", "alvaro", "officer", "officer2", "officer3",
+    "hanoman", "ravana", "rama", "sita", "singer", "singer2", "singer3", "singer4", "singer5", "singer6",
+];
 /// Pixels along each side of a picture.
 pub const SIDE: u32 = 1024;
 /// How many versions of each part there are, each coarser than the one before.
@@ -137,6 +141,8 @@ pub enum Feet {
     Thong,
     Strap,
     Bare,
+    /// Those of a costume that covers everything.
+    Own,
 }
 
 /// The ribs that hold a skirt. They hang from the hips all around, the first one in
@@ -314,9 +320,9 @@ pub struct Wardrobe {
 pub struct Look {
     pub name: String,
     pub sex: Sex,
-    /// Who of the story this is, one of [`CAST`]. Nobody else ever looks like them (only the
-    /// guard has a head that is seen in the streets, too), so whoever picks people at random
-    /// leaves these out.
+    /// Who of the story this is, or of the police, one of [`CAST`]. Nobody else ever looks like
+    /// them (only the guard and the officers have faces that are seen in the streets, too), so
+    /// whoever picks people at random leaves these out.
     pub cast: Option<String>,
     /// The clothes that somebody of the story always wears.
     pub own: Clothes,
@@ -415,6 +421,8 @@ pub struct Walker {
     pub lies: bool,
     /// They sit in a car, which shades them and moves them along.
     pub rides: bool,
+    /// They are in a room, where no wind gets to their clothes.
+    pub sheltered: bool,
     /// In which hand they hold a phone: the left one (0) or the right one (1).
     pub phone: Option<usize>,
 }

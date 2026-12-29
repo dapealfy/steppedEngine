@@ -1,31 +1,38 @@
-// The closest solid thing in squares of two pixels, then of four, eight and so
-// on. Reflections are traced with it. Depth is reversed: closer is more.
+// The closest solid thing in squares of two pixels, then of four, eight and so on, and beside it
+// the closest one that is not the ground. Reflections are traced with the first, and what is to be
+// seen below water with the second. Depth is reversed: closer is more, and nothing is zero.
 
 @group(0) @binding(0) var depth: texture_depth_multisampled_2d;
-@group(0) @binding(1) var closest: texture_storage_2d<r32float, write>;
+@group(0) @binding(1) var closest: texture_storage_2d<rg32float, write>;
 @group(0) @binding(2) var finer: texture_2d<f32>;
+// The scene without the colour of the ground: its alpha says how much of a pixel is ground.
+@group(0) @binding(6) var bare: texture_2d<f32>;
+
+// A little more than what the ground leaves there. Matches BARE in bare.wgsl.
+const ALL_GROUND = -31.9;
 
 @compute @workgroup_size(8, 8)
 fn gather(@builtin(global_invocation_id) id: vec3u) {
     let last = vec2i(textureDimensions(depth)) - 1;
     let first = vec2i(id.xy) * 2;
-    var most = 0.0;
+    var most = vec2f(0.0);
     for (var i = 0; i < 4; i++) {
         let at = min(first + vec2i(i & 1, i >> 1u), last);
         // Two samples on opposite sides are enough to find thin things.
-        most = max(most, max(textureLoad(depth, at, 0), textureLoad(depth, at, 3)));
+        let here = max(textureLoad(depth, at, 0), textureLoad(depth, at, 3));
+        most = max(most, vec2f(here, select(0.0, here, textureLoad(bare, at, 0).a > ALL_GROUND)));
     }
-    textureStore(closest, id.xy, vec4f(most, 0.0, 0.0, 0.0));
+    textureStore(closest, id.xy, vec4f(most, 0.0, 0.0));
 }
 
 @compute @workgroup_size(8, 8)
 fn widen(@builtin(global_invocation_id) id: vec3u) {
     let first = vec2i(id.xy) * 2;
-    var most = 0.0;
+    var most = vec2f(0.0);
     for (var i = 0; i < 4; i++) {
-        most = max(most, textureLoad(finer, first + vec2i(i & 1, i >> 1u), 0).r);
+        most = max(most, textureLoad(finer, first + vec2i(i & 1, i >> 1u), 0).rg);
     }
-    textureStore(closest, id.xy, vec4f(most, 0.0, 0.0, 0.0));
+    textureStore(closest, id.xy, vec4f(most, 0.0, 0.0));
 }
 
 // The same picture, softer and softer, for rough water to mirror.

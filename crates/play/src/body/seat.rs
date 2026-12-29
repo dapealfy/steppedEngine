@@ -4,20 +4,30 @@
 
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4, vec3};
 use studio_assets::cars::Part;
+use studio_assets::people::moves::Kind;
 use studio_assets::people::{Joint, Posture, Rig};
 
 use super::Body;
+use super::feet::BALL;
 use crate::car::Car;
-use crate::crowd::{Seat, bent, seat_of};
+use crate::crowd::{Seat, bent, elbow, seat_of};
 use crate::damage::Hold;
 use crate::door::{Boarding, Haul, ease};
+use crate::limits::{Limits, arm_turned, leg_turned, within};
 use crate::math::turn_between;
 
 pub(super) struct UpperBody {
     rest: Vec<Joint>,
+    pub(super) limits: Limits,
+    /// The axis of each elbow, and what makes the lower arm bend around that alone.
+    elbows: [(Vec3, Quat); 2],
     pub(super) spine: [usize; 5],
+    collars: [usize; 2],
     pub(super) arms: [[usize; 3]; 2],
     pub(super) knuckles: [Option<usize>; 2],
+    /// Where each wrist is from its shoulder while he stands there, and how that hand has turned
+    /// since it was at rest.
+    loose: [(Vec3, Quat); 2],
 }
 
 impl UpperBody {
@@ -25,64 +35,118 @@ impl UpperBody {
         let arm = |side: &str| {
             Some([rig.bone(&format!("{side}Arm"))?, rig.bone(&format!("{side}ForeArm"))?, rig.bone(&format!("{side}Hand"))?])
         };
+        let arms = [arm("Left")?, arm("Right")?];
+        let stands = rig.moves.takes.iter().position(|it| it.kind == Kind::Stand).map(|take| rig.standing(&rig.moves.at(take, 0.0)));
+        let loose = arms.map(|[shoulder, _, wrist]| match &stands {
+            Some(placed) => (placed[wrist].place - placed[shoulder].place, placed[wrist].turn * rest[wrist].turn.inverse()),
+            None => (vec3(0.0, -0.5, 0.05), Quat::IDENTITY),
+        });
         Some(Self {
             rest: rest.to_vec(),
+            limits: Limits::of(rig),
+            collars: [rig.bone("LeftShoulder")?, rig.bone("RightShoulder")?],
+            elbows: arms.map(|arm| elbow(arm.map(|it| rest[it].place))),
             spine: [rig.bone("Spine")?, rig.bone("Spine1")?, rig.bone("Spine2")?, rig.bone("Neck")?, rig.bone("Head")?],
-            arms: [arm("Left")?, arm("Right")?],
+            arms,
             knuckles: [rig.bone("LeftHandMiddle1"), rig.bone("RightHandMiddle1")],
+            loose,
         })
+    }
+
+    /// Where a wrist hangs below its shoulder, which is there, and how that hand is turned, for
+    /// somebody who faces as `yaw` says: as while he stands, however far he bends down.
+    pub(super) fn hangs(&self, side: usize, shoulder: Vec3, yaw: Quat) -> (Vec3, Quat) {
+        let (below, turn) = self.loose[side];
+        (shoulder + yaw * below, yaw * turn)
     }
 
     pub(super) fn rest(&self, bone: usize) -> Joint {
         self.rest[bone]
     }
 
+    /// Brings a shoulder along for a hand that reaches for something further away than its arm is long.
+    /// Returns where all bones are then.
+    pub(super) fn shrugs(&self, pose: &mut Posture, placed: &[Joint], arm: usize, target: Vec3) -> Vec<Joint> {
+        let (collar, [a, b, c]) = (self.collars[arm], self.arms[arm]);
+        let mut placed = placed.to_vec();
+        let (goes, long) = (target - placed[a].place, placed[a].place - placed[collar].place);
+        let lacks = goes.length() - 0.985 * (self.rest[a].place.distance(self.rest[b].place) + self.rest[b].place.distance(self.rest[c].place));
+        let axis = long.cross(goes.normalize_or_zero());
+        if lacks > 0.0 && axis.length() > 0.01 {
+            let shrugs = Quat::from_axis_angle(axis.normalize(), (lacks / axis.length()).min(SHRUGS));
+            let before = placed[collar].turn * pose.turns[collar].inverse();
+            pose.turns[collar] = self.limits.held(collar, before.inverse() * shrugs * placed[collar].turn);
+            let moved = before * pose.turns[collar] * placed[collar].turn.inverse();
+            placed[a] = Joint { turn: moved * placed[a].turn, place: placed[collar].place + moved * long };
+            placed[collar].turn = moved * placed[collar].turn;
+        }
+        placed
+    }
+
     /// Bend a leg or arm toward a target. The wrist follows the forearm. The
     /// ankle instead follows the floor and the pedals.
     pub(super) fn reach(&self, pose: &mut Posture, placed: &[Joint], limb: [usize; 3], target: Vec3, pole: Vec3, foot: Option<Quat>) {
-        let [_, _, second] = self.bend(pose, placed, limb, target, pole, |_, second| [second, second]);
-        if let Some(foot) = foot {
-            let [_, b, c] = limb;
-            pose.turns[c] = (second * self.rest[b].turn).inverse() * foot * self.rest[c].turn;
-        }
+        let Some(foot) = foot else { return self.bend(pose, placed, limb, target, pole, |straight| straight) };
+        let [hip, knee, ankle] = limb.map(|it| self.rest[it].place);
+        let shin = |at: Vec3| {
+            let (joint, tip) = bent(placed[limb[0]].place, at, [hip.distance(knee), knee.distance(ankle)], pole);
+            leg_turned(ankle - knee, tip - joint, tip - placed[limb[0]].place, pole) * self.rest[limb[1]].turn
+        };
+        let ball = vec3(0.0, -ankle.y, BALL);
+        let (target, foot) = self.limits.heel(limb[2], (target, foot), ([ball; 2], 0.0), |at, foot| shin(at).inverse() * foot * self.rest[limb[2]].turn);
+        self.bend(pose, placed, limb, target, pole, |_| foot);
     }
 
     /// The same for a hand that lies on something and is turned like `turn`, as far as
-    /// `share` says. The forearm takes on most of how the hand is turned around it.
+    /// `share` says.
     pub(super) fn lay(&self, pose: &mut Posture, placed: &[Joint], limb: [usize; 3], target: Vec3, pole: Vec3, (turn, share): (Quat, f32)) {
-        self.bend(pose, placed, limb, target, pole, |lower, second| {
-            let hand = second.slerp(turn, share);
-            let off = second.inverse() * hand;
-            let twist = turn_between(0.0, 2.0 * off.xyz().dot(lower).atan2(off.w)).clamp(-1.7, 1.7);
-            [second * Quat::from_axis_angle(lower, 0.65 * twist), hand]
-        });
+        self.bend(pose, placed, limb, target, pole, |straight| straight.slerp(turn, share));
     }
 
-    /// Bends an arm or a leg, whose forearm or shin and whose hand or foot are turned as `turns`
-    /// says, which knows the direction of the former at rest and how the straight way there has
-    /// turned it. Returns how all three have turned since they were at rest.
-    fn bend(
-        &self,
-        pose: &mut Posture,
-        placed: &[Joint],
-        limb: [usize; 3],
-        target: Vec3,
-        pole: Vec3,
-        turns: impl Fn(Vec3, Quat) -> [Quat; 2],
-    ) -> [Quat; 3] {
+    /// How far the hips of somebody who stands like `placed` have to tip back for his thighs, in
+    /// radians, if each ankle shall be there and each knee points there: a thigh swings no further up
+    /// than to the belly, and the back bends for the rest.
+    pub(super) fn tips(&self, placed: &[Joint], legs: [([usize; 3], Vec3, Vec3); 2]) -> f32 {
+        let back = legs.map(|([a, b, c], ankle, pole)| {
+            let [hip, knee, end] = [a, b, c].map(|it| self.rest[it].place);
+            let (joint, tip) = bent(placed[a].place, ankle, [hip.distance(knee), knee.distance(end)], pole);
+            let thigh = leg_turned(knee - hip, joint - placed[a].place, tip - placed[a].place, pole) * self.rest[a].turn;
+            self.limits.tips(a, placed[0].turn.inverse() * thigh)
+        });
+        back[0].max(back[1])
+    }
+
+    /// Bends an arm or a leg around the axis that its elbow or its knee has, as far as its joints
+    /// go. `end` says how the hand or the foot has turned since it was at rest, and knows how the
+    /// straight way there turns the forearm or the shin.
+    fn bend(&self, pose: &mut Posture, placed: &[Joint], limb: [usize; 3], target: Vec3, pole: Vec3, end: impl Fn(Quat) -> Quat) {
         let [a, b, c] = limb;
-        let root = placed[a].place;
         let upper = self.rest[b].place - self.rest[a].place;
         let lower = self.rest[c].place - self.rest[b].place;
-        let (joint, end) = bent(root, target, [upper.length(), lower.length()], pole);
-        let swing = |v: Vec3, to: Vec3| Quat::from_rotation_arc(v.normalize(), to.normalize());
-        let parent = placed[a].turn * pose.turns[a].inverse();
-        let first = swing(upper, joint - root);
-        let [second, third] = turns(lower.normalize(), swing(lower, end - joint));
-        pose.turns[a] = parent.inverse() * first * self.rest[a].turn;
-        pose.turns[b] = (first * self.rest[a].turn).inverse() * second * self.rest[b].turn;
-        pose.turns[c] = (second * self.rest[b].turn).inverse() * third * self.rest[c].turn;
-        [first, third, second]
+        let (root, parent) = (placed[a].place, placed[a].turn * pose.turns[a].inverse());
+        let arm = self.arms.iter().position(|it| *it == limb);
+        let turns = |pole: Vec3| {
+            let (joint, tip) = bent(root, target, [upper.length(), lower.length()], pole);
+            let (first, straight) = (joint - root, tip - joint);
+            let third = end(Quat::from_rotation_arc(lower.normalize(), straight.normalize()));
+            let [first, second] = if let Some(arm) = arm {
+                let [first, folded] = arm_turned([upper, lower], self.elbows[arm], [first, straight], pole);
+                // The forearm takes on most of how the hand is turned around it.
+                let off = (first * folded).inverse() * third;
+                let twist = within(turn_between(0.0, 2.0 * off.xyz().dot(lower.normalize()).atan2(off.w)), 1.7);
+                [first, first * folded * Quat::from_axis_angle(lower.normalize(), 0.65 * twist)]
+            } else {
+                [(upper, first), (lower, straight)].map(|(rest, now)| leg_turned(rest, now, tip - root, pole))
+            };
+            [
+                (a, parent.inverse() * first * self.rest[a].turn),
+                (b, (first * self.rest[a].turn).inverse() * second * self.rest[b].turn),
+                (c, (second * self.rest[b].turn).inverse() * third * self.rest[c].turn),
+            ]
+        };
+        for (bone, turn) in turns(self.limits.steered(pole, target - root, turns)) {
+            pose.turns[bone] = self.limits.held(bone, turn);
+        }
     }
 }
 
@@ -96,6 +160,8 @@ pub(crate) struct Doorway<'a> {
     pub panel: Option<(&'a Part, Option<Mat4>)>,
     /// He drags somebody out through it first.
     pub haul: Option<Haul>,
+    /// He gets in through it, not out.
+    pub enters: bool,
 }
 
 /// Where somebody looks while others drive, and how bends and brakes move them.
@@ -118,12 +184,35 @@ impl Riding {
     }
 }
 
+/// So far a shoulder comes along with a hand that reaches for something, in radians.
+const SHRUGS: f32 = 0.42;
+/// How high the handles of the doors of a helicopter are above the middle of its body.
+const HANDLES: f32 = -0.23;
 /// So much room he needs above his hips beside a driver, so that his hair stays below the roof.
 const ROOM: f32 = 0.885;
 /// How high the hips of somebody are who stands at a door, with their legs almost straight.
 const STANDING: f32 = 0.962;
 /// So far their feet point to the car while they stand there, in radians.
 const STANCE: f32 = 0.62;
+/// So much closer to the car the foot that goes in last steps before he sits down, in metres.
+const CLOSER: f32 = 0.30;
+/// His hips go first. His chest follows them so much of the way later, and his head so much:
+/// all of him at the same moment is a doll that is put into the seat.
+const FOLLOWS: [f32; 2] = [0.022, 0.05];
+
+/// How he is bent at a moment of the way in or out.
+struct Bent {
+    sit: f32,
+    turn: f32,
+    duck: f32,
+    reach: f32,
+    pull: f32,
+    faces: f32,
+    yaw: Quat,
+    pelvis: Quat,
+    chest: Quat,
+    head: Quat,
+}
 
 /// How somebody sits in a car, one of two sides first where there are two: the left one. All
 /// but the hips are counted from the hips.
@@ -139,8 +228,9 @@ struct Sitting {
     /// How their chest and their head are turned on top of that.
     chest: Quat,
     head: Quat,
-    /// How high the door's handles are.
+    /// How high the door's handles are, and the roof.
     handles: f32,
+    roof: f32,
 }
 
 impl Body {
@@ -166,10 +256,54 @@ impl Body {
             chest: riding.sway() * Quat::from_rotation_y(0.16 * riding.looks.x),
             head: riding.head(),
             handles: car.kind.body.y - 0.065,
+            roof: seat.roof,
         };
         let doorway = door.map(|(it, haul)| {
             let moved = |part: usize| (car.damage.states[part].hold != Hold::Off).then(|| it.panel(car, part, phase));
-            Doorway { side: it.side, outside: it.outside, panel: it.part.map(|part| (&car.damage.parts[part], moved(part))), haul }
+            Doorway { side: it.side, outside: it.outside, panel: it.part.map(|part| (&car.damage.parts[part], moved(part))), haul, enters: it.enters() }
+        });
+        self.within(now, &sitting, doorway.as_ref(), phase, standing)
+    }
+
+    /// Whoever flies a helicopter: the stick between his knees in his right hand, the lever beside his seat
+    /// in the left one, and his feet on the pedals.
+    pub(crate) fn pilot(
+        &self,
+        car: &Car,
+        now: Mat4,
+        riding: &Riding,
+        door: Option<&Boarding>,
+        phase: f32,
+        standing: Mat4,
+    ) -> Option<(Mat4, Vec<[Vec4; 2]>)> {
+        let [seated, feet] = car.kind.seat;
+        let [stick, lever] = car.held()?;
+        let seat = Seat { key: car.key, now, wheel: stick, axis: Vec3::Z, radius: 0.0, roof: car.kind.cabin_at.y - car.kind.cabin.y, floor: feet.y, turned: 0.0, crushed: 0.0 };
+        let [below, ahead, toes] = seat.pedals(seated.y, [0.21, 0.66, 0.39], self.leg_bones()?);
+        // Which way the fingers point from the wrist, and what the palm faces: the lever from above, and
+        // the stick from its right side.
+        let holds = [(lever, vec3(-0.50, -0.30, 0.80), vec3(-0.40, -0.90, -0.10)), (stick, vec3(0.30, 0.10, 0.95), vec3(0.95, 0.0, -0.30))];
+        let hands = [0, 1].map(|index| {
+            let (grip, points, faces) = holds[index];
+            let (points, faces) = (points.normalize(), faces.normalize());
+            (grip - points * 0.085 - faces * 0.035 - seated, Some(self.palm(index, points, faces)))
+        });
+        let sitting = Sitting {
+            side: -1.0,
+            hips: seated,
+            lies: 0.0,
+            ankles: [1.0, -1.0].map(|left| vec3(left * 0.125, -below, ahead)),
+            toes,
+            hands,
+            // He bends a little after the stick as he pushes it ahead.
+            chest: riding.sway() * Quat::from_rotation_x(0.10 * car.flight.stick.y.max(0.0)) * Quat::from_rotation_y(0.16 * riding.looks.x),
+            head: riding.head(),
+            handles: HANDLES,
+            roof: seat.roof,
+        };
+        let doorway = door.map(|it| {
+            let moved = |part: usize| (car.damage.states[part].hold != Hold::Off).then(|| it.panel(car, part, phase));
+            Doorway { side: it.side, outside: it.outside, panel: it.part.map(|part| (&car.damage.parts[part], moved(part))), haul: None, enters: it.enters() }
         });
         self.within(now, &sitting, doorway.as_ref(), phase, standing)
     }
@@ -207,6 +341,7 @@ impl Body {
             chest: riding.sway() * Quat::from_rotation_y(0.22 * riding.looks.x),
             head: riding.head(),
             handles,
+            roof: seat.roof,
         };
         self.within(seat.now, &sitting, doorway, phase, standing)
     }
@@ -249,21 +384,39 @@ impl Body {
         let upper = self.upper.as_ref()?;
         let side = door.map_or(sitting.side, |it| it.side);
         let outside = door.map_or(Vec3::ZERO, |it| it.outside);
-        let sit = ease(0.39, 0.72, phase);
-        let turn = ease(0.20, 0.48, phase);
-        let duck = ease(0.33, 0.55, phase) * (1.0 - ease(0.58, 0.78, phase));
-        let reach = ease(0.01, 0.135, phase) * (1.0 - ease(0.22, 0.38, phase));
-        let pull = ease(0.66, 0.78, phase) * (1.0 - ease(0.92, 1.0, phase));
         let haul = door.and_then(|it| it.haul);
         let [holds, dives, drags, throws] = haul.map_or([0.0; 4], |it| [it.holds, it.dives, it.drags, it.throws]);
-        let faces = -side * (0.9 * (1.0 - turn) - 0.38 * duck - 0.20 * pull + 0.60 * holds * (1.0 - throws) - 0.75 * throws);
-        let yaw = Quat::from_rotation_y(faces);
         let (seated, lies) = (sitting.hips, sitting.lies);
-        let [turned, looks] = [sitting.chest, sitting.head].map(|it| Quat::IDENTITY.slerp(it, ease(0.60, 1.0, phase)));
-        let lean = 0.10 + 0.30 * reach + 0.63 * duck - (0.21 + lies) * sit + 0.42 * dives - 0.12 * drags;
-        let chest = yaw * turned * Quat::from_rotation_x(lean) * Quat::from_rotation_z(-side * 0.18 * pull);
-        let pelvis = yaw * Quat::from_rotation_x(0.18 * duck - (0.28 + lies) * sit + 0.16 * dives - 0.10 * drags);
-        let head = yaw * looks * Quat::from_rotation_x(0.21 * reach + 0.33 * duck + 0.025 + 0.22 * dives.max(throws));
+        // He ducks only as far as the roof asks for: halfway in, his head has to be below it.
+        let crown = outside.y + STANDING + 0.3 * (sitting.hips.y - outside.y - STANDING) + ROOM;
+        let ducks = ((crown - sitting.roof + 0.06) / 0.36).clamp(0.45, 1.0);
+        let bent = |phase: f32| {
+            let sit = ease(0.39, 0.72, phase);
+            let turn = ease(0.20, 0.48, phase);
+            let duck = ducks * ease(0.33, 0.55, phase) * (1.0 - ease(0.58, 0.78, phase));
+            let reach = ease(0.01, 0.135, phase) * (1.0 - ease(0.22, 0.38, phase));
+            let pull = ease(0.66, 0.78, phase) * (1.0 - ease(0.92, 1.0, phase));
+            let faces = -side * (0.9 * (1.0 - turn) - 0.38 * duck - 0.20 * pull + 0.60 * holds * (1.0 - throws) - 0.75 * throws);
+            let yaw = Quat::from_rotation_y(faces);
+            let [turned, looks] = [sitting.chest, sitting.head].map(|it| Quat::IDENTITY.slerp(it, ease(0.60, 1.0, phase)));
+            let lean = 0.10 + 0.30 * reach + 0.63 * duck - (0.21 + lies) * sit + 0.42 * dives - 0.12 * drags;
+            Bent {
+                sit,
+                turn,
+                duck,
+                reach,
+                pull,
+                faces,
+                yaw,
+                pelvis: yaw * Quat::from_rotation_x(0.18 * duck - (0.28 + lies) * sit + 0.16 * dives - 0.10 * drags),
+                chest: yaw * turned * Quat::from_rotation_x(lean) * Quat::from_rotation_z(-side * 0.18 * pull),
+                head: yaw * looks * Quat::from_rotation_x(0.21 * reach + 0.33 * duck + 0.025 + 0.22 * dives.max(throws)),
+            }
+        };
+        // On the way out the way goes backwards, and what follows is ahead on it.
+        let later = |by: f32| if door.is_some_and(|it| it.enters) { (phase - by).max(0.0) } else { (phase + by).min(1.0) };
+        let Bent { sit, turn, duck, reach, pull, faces, yaw, pelvis, .. } = bent(phase);
+        let (chest, head) = (bent(later(FOLLOWS[0])).chest, bent(later(FOLLOWS[1])).head);
         // Take a short step forward behind the open panel, duck below the
         // roof rail, and settle back into the seat.
         let standing_hips = outside + vec3(0.0, STANDING - 0.035 * reach, 0.32 * turn);
@@ -299,6 +452,9 @@ impl Body {
             placed = self.rig.standing(&pose);
         }
         let sill = door.and_then(|it| it.panel).map_or(0.0, |it| it.0.low.y);
+        // Where he stood on the road before, and will stand after, seen from the car.
+        let from = now.inverse() * standing;
+        let mut legs = [(Vec3::ZERO, Vec3::ZERO, Quat::IDENTITY); 2];
         for (i, left) in [1.0, -1.0].into_iter().enumerate() {
             let outer = left == side;
             let step = if outer { ease(0.57, 0.81, phase) } else { ease(0.34, 0.61, phase) };
@@ -309,25 +465,40 @@ impl Body {
             let leg = self.feet[i].leg();
             let ankle = upper.rest[leg[2]].place.y;
             let plant = outside + toward(0.0) * vec3(0.115 * left, ankle, if outer { 0.04 } else { -0.03 });
+            // Each foot gets there from where it stood with a step of its own, the one next
+            // to the car first, and none of them slides or turns on the road.
+            let comes = if outer { ease(0.06, 0.14, phase) } else { ease(0.0, 0.085, phase) };
+            let stood = self.shown[1][leg[2]];
+            let plant = from.transform_point3(stood.place).lerp(plant, comes) + Vec3::Y * 0.05 * 4.0 * comes * (1.0 - comes);
             let mut foot = plant.lerp(cushion + sitting.ankles[i], step);
             // Follow a curved path over the sill, with the trailing shoe
             // clear of the door before it starts to close.
             let lift = 4.0 * step * (1.0 - step);
-            foot.y += lift * (0.18 + (sill - plant.y).max(0.0) * 0.75);
-            foot.z += 0.20 * shift * (1.0 - step);
+            foot.y += lift * (0.14 + (sill - plant.y).max(0.0) * 0.75);
+            // That one steps up to the sill first, so that it has not far to go once he sits.
+            foot += vec3(-side * CLOSER, 0.0, 0.20) * shift * (1.0 - step);
             foot.y += 0.055 * 4.0 * shift * (1.0 - shift);
             let back = haul.map_or(0.0, |it| it.back[usize::from(outer)]);
             foot += vec3(0.0, 0.07 * 4.0 * back * (1.0 - back), -0.32 * back);
             let foot_turn = points * Quat::from_rotation_y(left * (0.12 + 0.32 * lift)) * Quat::from_rotation_x(-sitting.toes * step);
+            let stood = Quat::from_mat4(&from) * stood.turn * upper.rest[leg[2]].turn.inverse();
+            let foot_turn = stood.slerp(foot_turn, comes);
             let knee = points * vec3(left * (0.15 + lift * 0.48), 0.72, 1.0);
             upper.reach(&mut pose, &placed, leg, foot, knee, Some(foot_turn));
+            legs[i] = (foot, knee, foot_turn);
 
             let arm = upper.arms[i];
             let shoulder = placed[arm[0]].place;
-            let ready = shoulder + twist * yaw * vec3(0.09 * left, -0.42 + 0.16 * duck, 0.10 + 0.17 * duck);
+            // An arm that has nothing to do hangs down, and comes a little ahead while he ducks.
+            let (hangs, loose) = upper.hangs(i, shoulder, twist * yaw);
+            let ready = hangs + twist * yaw * vec3(0.0, 0.10 * duck, 0.14 * duck);
             let steers = ease(if outer { 0.71 } else { 0.42 }, if outer { 0.99 } else { 0.68 }, phase);
             let mut hand = ready.lerp(sitting.hands[i].0 + cushion, steers);
-            let mut held = sitting.hands[i].1.map(|turn| (turn, steers));
+            let mut held = (loose, 1.0 - steers);
+            if let Some(turn) = sitting.hands[i].1 {
+                held = over(held, (turn, steers));
+            }
+            let mut busy = steers;
             if outer
                 && let Some((panel, Some(moved))) = door.and_then(|it| it.panel)
             {
@@ -344,7 +515,8 @@ impl Body {
                 };
                 let grips = grasp.max(pull);
                 hand = hand.lerp(moved.transform_point3(wrist), grips);
-                held = Some(over(held, (Quat::from_mat4(&moved) * self.palm(i, fingers, palm), grips)));
+                held = over(held, (Quat::from_mat4(&moved) * self.palm(i, fingers, palm), grips));
+                busy = busy.max(grips);
             }
             // One hand on their shoulder, and the one closer to their knees around their arm.
             if let Some(Haul { grips: Some(grips), .. }) = haul
@@ -353,15 +525,25 @@ impl Body {
                 let grip = grips[usize::from(outer)];
                 let way = (grip - shoulder).normalize_or(Vec3::Z);
                 hand = hand.lerp(grip - way * 0.09 + Vec3::Y * 0.035, holds);
-                held = Some(over(held, (self.palm(i, way - Vec3::Y * 0.3, Vec3::NEG_Y), holds)));
+                held = over(held, (self.palm(i, way - Vec3::Y * 0.3, Vec3::NEG_Y), holds));
+                busy = busy.max(holds);
             }
-            let pole = twist * yaw * vec3(0.65 * left, -0.9, -0.65);
-            match held {
-                Some(turned) => upper.lay(&mut pose, &placed, arm, hand, pole, turned),
-                None => upper.reach(&mut pose, &placed, arm, hand, pole, None),
+            // The elbow of an arm that hangs points back, that of one that holds on to something
+            // out and down.
+            let pole = twist * yaw * vec3(0.25 * left, -0.35, -1.0).lerp(vec3(0.65 * left, -0.9, -0.65), busy);
+            upper.lay(&mut pose, &placed, arm, hand, pole, held);
+        }
+        let blend = ease(0.0, 0.14, phase);
+        if blend < 1.0 {
+            // The rest of him comes from how he stood, and his feet go where they were just told.
+            self.blend(&mut pose, now, standing, blend);
+            let placed = self.rig.standing(&pose);
+            for (i, (foot, knee, turn)) in legs.into_iter().enumerate() {
+                upper.reach(&mut pose, &placed, self.feet[i].leg(), foot, knee, Some(turn));
             }
         }
-        Some(self.finished(pose, now, standing, ease(0.0, 0.14, phase)))
+        self.limits.hold(&mut pose.turns);
+        Some(self.drawn(pose, now))
     }
 
     /// Somebody who stands still, but with their hips there, and with their hips, their chest
@@ -371,9 +553,10 @@ impl Body {
         pose.hips = hips;
         pose.turns[0] = pelvis * upper.rest[0].turn;
         let mut parent = pelvis * upper.rest[0].turn;
-        for (bone, facing) in
-            upper.spine.into_iter().zip([pelvis.slerp(chest, 0.45), pelvis.slerp(chest, 0.8), chest, chest.slerp(head, 0.5), head])
-        {
+        // The lower back does most of it, until it has to bend so far that every part does the same.
+        let even = ((pelvis.angle_between(chest) - 0.9) / 0.6).clamp(0.0, 1.0);
+        let shares = [0.45 - 0.117 * even, 0.8 - 0.133 * even].map(|it| pelvis.slerp(chest, it));
+        for (bone, facing) in upper.spine.into_iter().zip([shares[0], shares[1], chest, chest.slerp(head, 0.5), head]) {
             let turn = facing * upper.rest[bone].turn;
             pose.turns[bone] = parent.inverse() * turn;
             parent = turn;
@@ -405,6 +588,14 @@ impl Body {
     /// A posture in the frame `now` for the renderer. Until `blend` is 1, it still comes from
     /// the last one on foot, which was drawn at `standing`.
     pub(super) fn finished(&self, mut pose: Posture, now: Mat4, standing: Mat4, blend: f32) -> (Mat4, Vec<[Vec4; 2]>) {
+        self.blend(&mut pose, now, standing, blend);
+        self.limits.hold(&mut pose.turns);
+        self.drawn(pose, now)
+    }
+
+    /// Lets a posture in the frame `now` come from the last one on foot, which was drawn at
+    /// `standing`, until `blend` is 1.
+    pub(super) fn blend(&self, pose: &mut Posture, now: Mat4, standing: Mat4, blend: f32) {
         if blend < 1.0 {
             let from = now.inverse() * standing;
             let placed = &self.shown[1];
@@ -417,6 +608,10 @@ impl Body {
                 *turn = old.slerp(*turn, blend);
             }
         }
+    }
+
+    /// A posture in the frame `now`, as the renderer wants it.
+    pub(super) fn drawn(&self, mut pose: Posture, now: Mat4) -> (Mat4, Vec<[Vec4; 2]>) {
         // Keep the renderer's culling bounds around him as he crosses the sill.
         let origin = pose.hips - Vec3::Y * 0.94;
         pose.hips -= origin;
@@ -427,8 +622,7 @@ impl Body {
 
 /// How a hand is turned that already is turned like the first one, as far as that says, and on
 /// top of that like the second one.
-fn over(first: Option<(Quat, f32)>, (turn, share): (Quat, f32)) -> (Quat, f32) {
-    let Some((other, own)) = first else { return (turn, share) };
+fn over((other, own): (Quat, f32), (turn, share): (Quat, f32)) -> (Quat, f32) {
     let both = own + share - own * share;
     if both > 0.0 { (other.slerp(turn, share / both), both) } else { (turn, 0.0) }
 }
@@ -443,8 +637,11 @@ pub(super) fn rim(seat: &Seat, left: f32) -> Vec3 {
 
 #[cfg(test)]
 mod tests {
+    use glam::vec2;
+    use studio_assets::cars::Class;
+
     use super::*;
-    use crate::car::tests::{Faults, makes, thrown};
+    use crate::car::tests::{Faults, all, makes, thrown};
 
     #[test]
     fn the_player_fits_into_every_car() {
@@ -477,6 +674,46 @@ mod tests {
             faults.unless(sole > -0.03, || format!("{name}: a sole {sole:.2} m above the floor"));
             faults.unless(crown < 0.05, || format!("{name}: his head {crown:.2} m above the roof"));
             faults.unless(off < 0.04, || format!("{name}: a hand {off:.2} m off the wheel"));
+        }
+    }
+
+    #[test]
+    fn whoever_flies_sits_below_the_roof_and_holds_stick_and_lever() {
+        let Ok(people) = studio_assets::people::open(&studio_assets::library_folder().join("people.pack")) else { return };
+        let body = Body::new(0, people[0].rig.clone()).unwrap();
+        let upper = body.upper.as_ref().unwrap();
+        let mut faults = Faults::default();
+        for make in all(&[Class::Aircraft]).into_iter().filter(|it| !it.kind.police) {
+            let (_, mut car) = thrown(&make, 0.0);
+            let name = make.kind.name;
+            // On the ground, climbing with the stick ahead, and to both sides.
+            for (stick, lever) in [(Vec2::ZERO, 0.0), (vec2(0.0, 1.0), 1.0), (vec2(1.0, 0.0), 0.35), (vec2(-1.0, -1.0), 0.35)] {
+                (car.flight.stick, car.flight.lever) = (stick, lever);
+                let Some((now, bones)) = body.pilot(&car, Mat4::IDENTITY, &Riding::default(), None, 1.0, Mat4::IDENTITY) else {
+                    faults.unless(false, || format!("nobody flies {name}"));
+                    continue;
+                };
+                let place = |bone: usize, at: Vec3| {
+                    let [real, dual] = bones[bone];
+                    let shift = 2.0 * (real.w * dual.truncate() - dual.w * real.truncate() + real.truncate().cross(dual.truncate()));
+                    now.transform_point3(Quat::from_vec4(real) * at + shift)
+                };
+                let feet = body.feet.each_ref().map(|it| it.leg()[2]);
+                let soles = feet.iter().flat_map(|&it| [-0.07, 0.0, 0.13].map(|z| place(it, (upper.rest(it).place + Vec3::Z * z).with_y(0.0))));
+                let soles: Vec<Vec3> = soles.collect();
+                let sole = soles.iter().map(|it| it.y).fold(f32::MAX, f32::min) - car.kind.seat[1].y;
+                let ahead = soles.iter().map(|it| it.z).fold(f32::MIN, f32::max);
+                let head = upper.spine[4];
+                let crown = place(head, upper.rest(head).place + Vec3::Y * 0.2);
+                let held = car.held().unwrap();
+                let wrists = [0, 1].map(|it| place(upper.arms[it][2], upper.rest(upper.arms[it][2]).place));
+                // The left hand holds the lever, the right one the stick.
+                let off = [wrists[0].distance(held[1]), wrists[1].distance(held[0])];
+                println!("{name}, stick {stick:.1}, lever {lever}: hips {:.2}, soles {sole:.2} m above the floor up to {ahead:.2} ahead, crown at {crown:.2}, wrists {off:.2?} m from what they hold, at {wrists:.2?}", place(0, upper.rest(0).place));
+                faults.unless((-0.03..0.10).contains(&sole), || format!("{name}: a sole {sole:.2} m above the floor"));
+                faults.unless(crown.y < car.kind.body.y - 0.04, || format!("{name}: his head is at {crown}"));
+                faults.unless(off.iter().all(|it| *it < 0.13), || format!("{name}: his hands are {off:?} m from what they hold"));
+            }
         }
     }
 }

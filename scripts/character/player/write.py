@@ -20,7 +20,7 @@ from mathutils.bvhtree import BVHTree
 
 from glb import Glb
 from hairline import THINS_OUT, edge, soft
-from places import WORK
+from places import BODY, WORK
 from whole import F, K, L, M, SHAPES, SHIFT, W, clothes, colour, eyes, luv, moves, mouth, near, part, t, v, whole, wpart
 
 t0 = time.time()
@@ -300,7 +300,8 @@ def put_hairs(kind, hairs, radii, op, ways=None):
     )
 
 
-# The old character's real hairs of beard and brows, where the fit takes them.
+# The old character's real hairs of beard and brows, where the fit takes them. Meshy's body has its own beard and
+# brows in its picture, and they lie elsewhere: its hairs grow where they are painted, see below.
 P = np.load(WORK + '/laid_fine.npz')['P'].astype('f8')
 OV, OT = (K['body_v'].astype('f8'), K['body_t'])
 old = OV[OT].mean(1)[:, 2] > 1.42
@@ -326,7 +327,7 @@ def carried(place, triangle):
     return np.tensordot(far[:, drawn[triangle]], np.array([1 - s.sum(), *s]), (1, 0))
 
 
-for kind in ('brows', 'beard'):
+for kind in () if BODY == 'meshy' else ('brows', 'beard'):
     p, r, st = (K[kind + '_p'].astype('f8'), K[kind + '_r'], K[kind + '_s'])
     roots = p[st[:-1]]
     hairs, radii, ways = [], [], []
@@ -346,11 +347,20 @@ for kind in ('brows', 'beard'):
     print(kind, 'kept', round(len(hairs) / (len(st) - 1), 3))
     put_hairs(kind, hairs, radii, np.full(sum(map(len, hairs)), 0.85), ways)
 
+if BODY == 'meshy':
+    from ownhairs import grown
+
+    for kind, (hairs, radii, stands) in grown(v, drawn, luv[part > 0], new).items():
+        ways = [np.repeat(carried(on, triangle)[:, None], len(hair), 1) for hair, (on, triangle) in zip(hairs, stands)]
+        print(kind, len(hairs), 'hairs of his own')
+        put_hairs(kind, hairs, radii, np.full(sum(map(len, hairs)), 0.85), ways)
+
 # His lashes are so few that they count as brows.
-st = F['lash_s'][1:-1]
-put_hairs(
-    'brows', np.split(F['lash_p'], st), np.split(F['lash_r'], st), np.full(len(F['lash_p']), 0.7), np.split(F['lash_moves'], st, 1)
-)
+if len(F['lash_p']):
+    st = F['lash_s'][1:-1]
+    put_hairs(
+        'brows', np.split(F['lash_p'], st), np.split(F['lash_r'], st), np.full(len(F['lash_p']), 0.7), np.split(F['lash_moves'], st, 1)
+    )
 
 
 # Hairs along the modelled curls.

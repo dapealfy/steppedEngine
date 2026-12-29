@@ -233,19 +233,52 @@ pub(crate) mod ways {
     impl Ways {
         /// `mesh` is a building at [`crate::Detail::Far`], as people run into it. They are `body`
         /// thick from their middle, begin at `from` and stay between `low` and `high`.
-        pub fn new(mesh: &Mesh, [low, high]: [Vec2; 2], from: Vec2, body: f32) -> Self {
-            let [across, along] = [high.x - low.x, high.y - low.y].map(|it| (it / CELL).ceil() as usize);
-            let mut free = vec![true; across * along];
-            let mut stop = |a: Vec3, b: Vec3, near: &dyn Fn(Vec2) -> bool| {
-                if b.y < KNEE || a.y > HEAD {
-                    return;
+        pub fn new(mesh: &Mesh, land: [Vec2; 2], from: Vec2, body: f32) -> Self {
+            let (mut ways, stands) = Self::of(mesh, land, body);
+            let free = |index: usize| !stands[index].iter().any(|it| it[1] > KNEE && it[0] < HEAD);
+            let mut next = vec![ways.index(from)];
+            while let Some(index) = next.pop() {
+                if free(index) && !std::mem::replace(&mut ways.reached[index], true) {
+                    next.extend(ways.beside(index));
                 }
+            }
+            ways
+        }
+
+        /// The same where floors are not all at one height: they begin on the ground at 0, and climb onto whatever is not
+        /// more than a step higher than where they stand.
+        pub fn over_steps(mesh: &Mesh, land: [Vec2; 2], from: Vec2, body: f32) -> Self {
+            /// A little less than in studio-play, and the height of a person.
+            const STEP: f32 = 0.33;
+            const TALL: f32 = 1.75;
+            let (mut ways, stands) = Self::of(mesh, land, body);
+            let mut seen = std::collections::HashSet::new();
+            let mut next = vec![(ways.index(from), 0.0_f32)];
+            while let Some((index, feet)) = next.pop() {
+                let there = &stands[index];
+                let feet = there.iter().map(|it| it[1]).filter(|it| *it <= feet + STEP).fold(0.0, f32::max);
+                if there.iter().any(|it| it[1] > feet + STEP && it[0] < feet + TALL) || !seen.insert((index, (feet * 50.0) as i32)) {
+                    continue;
+                }
+                ways.reached[index] = true;
+                next.extend(ways.beside(index).map(|it| (it, feet)));
+            }
+            ways
+        }
+
+        /// Nothing is reached yet, but each cell knows from which height to which something is there or right beside it.
+        fn of(mesh: &Mesh, [low, high]: [Vec2; 2], body: f32) -> (Self, Vec<Vec<[f32; 2]>>) {
+            let [across, along] = [high.x - low.x, high.y - low.y].map(|it| (it / CELL).ceil() as usize);
+            let mut stands = vec![Vec::new(); across * along];
+            let mut stop = |a: Vec3, b: Vec3, near: &dyn Fn(Vec2) -> bool| {
                 let cell = |at: f32, from: f32, count: usize| (((at - from) / CELL).max(0.0) as usize).min(count);
                 let (x0, x1) = (cell(a.x - body, low.x, across), cell(b.x + body + CELL, low.x, across));
                 let (z0, z1) = (cell(a.z - body, low.y, along), cell(b.z + body + CELL, low.y, along));
                 for z in z0..z1 {
                     for x in x0..x1 {
-                        free[z * across + x] &= !near(low + vec2(x as f32 + 0.5, z as f32 + 0.5) * CELL);
+                        if near(low + vec2(x as f32 + 0.5, z as f32 + 0.5) * CELL) {
+                            stands[z * across + x].push([a.y, b.y]);
+                        }
                     }
                 }
             };
@@ -253,22 +286,19 @@ pub(crate) mod ways {
                 let (a, b) = (firm.places.into_iter().fold(Vec3::MAX, Vec3::min), firm.places.into_iter().fold(Vec3::MIN, Vec3::max));
                 stop(a, b, &|at| at.distance(at.clamp(vec2(a.x, a.z), vec2(b.x, b.z))) < body);
             }
-            for three in mesh.indices.chunks_exact(3) {
-                let places: [Vec3; 3] = std::array::from_fn(|it| Vec3::from(mesh.corners[three[it] as usize].position));
+            for three in mesh.standing() {
+                let places: [Vec3; 3] = three.map(|it| Vec3::from(mesh.corners[it as usize].position));
                 let (a, b) = (places.into_iter().fold(Vec3::MAX, Vec3::min), places.into_iter().fold(Vec3::MIN, Vec3::max));
                 stop(a, b, &|at| away(at, places.map(|it| vec2(it.x, it.z))) < body);
             }
-            let mut ways = Self { low, across, reached: vec![false; across * along] };
-            let mut next = vec![ways.index(from)];
-            while let Some(index) = next.pop() {
-                if !free[index] || std::mem::replace(&mut ways.reached[index], true) {
-                    continue;
-                }
-                let (x, z) = (index % across, index / across);
-                next.extend([(x > 0).then(|| index - 1), (x + 1 < across).then_some(index + 1)].into_iter().flatten());
-                next.extend([(z > 0).then(|| index - across), (z + 1 < along).then_some(index + across)].into_iter().flatten());
-            }
-            ways
+            (Self { low, across, reached: vec![false; across * along] }, stands)
+        }
+
+        /// The four cells around one.
+        fn beside(&self, index: usize) -> impl Iterator<Item = usize> + use<> {
+            let (x, across) = (index % self.across, self.across);
+            let sides = [(x > 0).then(|| index - 1), (x + 1 < across).then_some(index + 1), index.checked_sub(across), Some(index + across).filter(|it| *it < self.reached.len())];
+            sides.into_iter().flatten()
         }
 
         fn index(&self, at: Vec2) -> usize {
@@ -301,6 +331,20 @@ pub(crate) mod ways {
             at.distance(from + way * t)
         };
         sides.map(to_line).into_iter().fold(f32::MAX, f32::min)
+    }
+
+    #[test]
+    fn one_climbs_steps_but_no_walls() {
+        use crate::Detail;
+        use crate::mesh::Kit;
+        let mut mesh = Mesh::default();
+        let mut kit = Kit::new(&mut mesh, Detail::Far, Vec3::ZERO, vec2(0.0, 1.0));
+        // Two floors of the same height, and a step before one of them.
+        kit.solid(vec3(-3.0, 0.0, 3.0), vec3(-0.5, 0.6, 6.0), true);
+        kit.solid(vec3(0.5, 0.0, 3.0), vec3(3.0, 0.6, 6.0), true);
+        kit.solid(vec3(1.0, 0.0, 2.5), vec3(2.0, 0.3, 3.0), true);
+        let ways = Ways::over_steps(&mesh, [vec2(-3.0, 0.0), vec2(3.0, 8.0)], vec2(0.0, 1.0), 0.28);
+        assert!(ways.get_to(vec2(-1.5, 4.5)) && !ways.get_to(vec2(1.5, 4.5)), "{}", ways.plan());
     }
 
     #[test]

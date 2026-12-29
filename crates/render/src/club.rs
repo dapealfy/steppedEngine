@@ -140,6 +140,7 @@ impl Club {
         let (scene, shadows) = (groups("club", light), groups("shadows of the club", nothing));
         let source = wgsl!(
             "shaders/frame.wgsl",
+            "shaders/marks.wgsl",
             "shaders/atmosphere.wgsl",
             "shaders/clouds.wgsl",
             "shaders/light.wgsl",
@@ -458,8 +459,10 @@ impl Club {
 
     /// What stands in the garden and on the roof throws shadows close to the camera.
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, cascade: &Cascade, index: u32) -> bool {
+        /// It is only seen from close by, in the maps with texels up to so many metres.
+        const COARSEST: f32 = 0.3;
         let (Some(stand), Some(held)) = (&self.stand, &self.held) else { return false };
-        if index > 1 {
+        if cascade.texel > COARSEST {
             return false;
         }
         let volume = Volume::new(cascade.matrix * stand.matrix());

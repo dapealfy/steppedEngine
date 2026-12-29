@@ -14,8 +14,10 @@ use crate::math::{heading_of, pose, to_physics, turn_between};
 
 /// It lies as long as its up points no higher than this.
 const LIES: f32 = 0.75;
-/// How far from the line on which it will stand he bends down to it, in metres.
+/// How far from the line on which it will stand he bends down to it, in metres, and how far
+/// beside what lies there: the flatter it lies, the further out its handlebar is.
 const AWAY: f32 = 1.14;
+const BESIDE: f32 = 0.40;
 /// He has hold of it after so many seconds, and has put it on its wheels after so many.
 const HEAVES: [f32; 2] = [0.62, 1.66];
 
@@ -144,7 +146,9 @@ impl Play {
     /// Lets the way in begin with that, if there is room for him on this side.
     pub(super) fn bends_down(&self, car: &Car, mut lift: Lift, door: &mut Boarding) -> Option<()> {
         let (place, turn) = lift.stands;
-        let feet = self.free_spot(place + turn * vec3(door.side * AWAY, 0.0, door.outside.z), car.body)?;
+        let flat = (1.0 - (car.now.1 * Vec3::Y).y.powi(2)).max(0.0).sqrt();
+        let away = AWAY.max((car.kind.ride() + car.kind.body.y) * flat + BESIDE);
+        let feet = self.free_spot(place + turn * vec3(door.side * away, 0.0, door.outside.z), car.body)?;
         lift.from = turn.inverse() * (feet - place);
         door.pause = Some(Pause::Lifts(lift));
         Some(())
@@ -182,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_scooter_on_its_side_is_picked_up_by_hand() {
-        let Some(make) = all(&[Class::Scooter]).pop() else { return };
+        let Some(make) = all(&[Class::Scooter]).into_iter().next() else { return };
         let mut faults = Faults::default();
         // It has fallen to its left or to its right, and he comes from there or from behind it.
         for (fell, comes) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
@@ -206,7 +210,7 @@ mod tests {
             let lay = line(&play);
 
             let mut last: Option<(Vec<Joint>, (Vec3, Quat))> = None;
-            let (mut leaps, mut scooter, mut low, mut held) = ((0.0_f32, 0, 0.0), 0.0_f32, (f32::MAX, 0, 0.0), 0.0_f32);
+            let (mut leaps, mut scooter, mut low, mut held) = ((0.0_f32, 0, 0.0), 0.0_f32, (f32::MAX, 0, 0.0), (0.0_f32, 0.0));
             let (mut lifted, mut rode, mut elbow) = (None, None, (0.0_f32, 0.0));
             for step in 0..900 {
                 play.update(STEP, &Controls { enter: step == 0, ..Controls::default() });
@@ -242,7 +246,9 @@ mod tests {
                         // Where the wrist is of whoever holds its handle.
                         let wide = play.cars[0].damage.parts.iter().map(|it| it.high.x).fold(0.0, f32::max);
                         let grip = vec3(heave.side * (wide - 0.115), make.kind.fork.y + 0.075, make.kind.fork.z - 0.125);
-                        held = held.max(at.distance(grip));
+                        if at.distance(grip) > held.0 {
+                            held = (at.distance(grip), heave.time);
+                        }
                         if (0.99..1.007).contains(&heave.time) {
                             println!("{case}: hand at {at:.2} of the scooter, handle at {grip:.2}");
                         }
@@ -258,8 +264,8 @@ mod tests {
             let moved = (line(&play) - lay).with_y(0.0).length();
             let bone = |index: usize| play.body.as_ref().unwrap().name_of(index);
             println!(
-                "{case}: begins after {:.1?} s, rides after {:.1?} s; leaps {:.3} m (bone {} at {:.2} s), scooter {scooter:.3} m, lowest bone {:.3} m (bone {} at {:.2} s), hand off {held:.2} m, its wheels moved by {moved:.2} m",
-                lifted, rode, leaps.0, bone(leaps.1), leaps.2, low.0, bone(low.1), low.2
+                "{case}: begins after {:.1?} s, rides after {:.1?} s; leaps {:.3} m (bone {} at {:.2} s), scooter {scooter:.3} m, lowest bone {:.3} m (bone {} at {:.2} s), hand off {:.3} m at {:.2} s, its wheels moved by {moved:.2} m",
+                lifted, rode, leaps.0, bone(leaps.1), leaps.2, low.0, bone(low.1), low.2, held.0, held.1
             );
             faults.unless(rode.is_some(), || format!("{case}: he does not ride it after 15 s"));
             faults.unless(up(&play) > 0.95, || format!("{case}: it does not stand, its up is {:.2}", up(&play)));
@@ -268,7 +274,7 @@ mod tests {
             faults.unless(low.0 > -0.03, || format!("{case}: {} is {:.2} m below the road", bone(low.1), -low.0));
             println!("{case}: an elbow {:.2} m inside his chest at {:.2} s", elbow.0, elbow.1);
             faults.unless(elbow.0 < 0.03, || format!("{case}: an elbow is {:.2} m inside his chest at {:.2} s", elbow.0, elbow.1));
-            faults.unless(held < 0.10, || format!("{case}: his hand is {held:.2} m off the handle"));
+            faults.unless(held.0 < 0.10, || format!("{case}: his hand is {:.3} m off the handle after {:.2} s", held.0, held.1));
             faults.unless(moved < 0.6, || format!("{case}: its wheels are {moved:.2} m from where they were"));
         }
     }

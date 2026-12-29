@@ -1,0 +1,33 @@
+{
+  "about": "What Alvaro, who sells guns out of his pickup, and Rafael say to each other: on the phone, and beside the pickup. It is written like prologue-lines.json, which explains the words, and spoken by scripts/voices/eleven.py. The word in the middle of an id says what a line is for: crates/play/src/dealer.rs takes one of each kind.",
+  "who": {
+    "rafael": "Rafael",
+    "alvaro": "Alvaro"
+  },
+  "lines": [
+    { "id": "dealer_yes_1", "who": "alvaro", "how": "calm", "line": "phone", "feel": "wary, on the phone", "text": "Yeah. Who's this?" },
+    { "id": "dealer_first_1", "who": "rafael", "how": "calm", "feel": "nervous, on the phone", "text": "My name is Rafael. A friend gave me your number. I need something to protect myself." },
+    { "id": "dealer_comes_1", "who": "alvaro", "how": "calm", "line": "phone", "feel": "dry, sure of himself", "text": "Stay where you are. Look for a pickup with mangoes on the back." },
+    { "id": "dealer_comes_2", "who": "alvaro", "how": "calm", "line": "phone", "feel": "dry, amused", "text": "I'm close by. Don't go anywhere." },
+    { "id": "dealer_coming_1", "who": "alvaro", "how": "calm", "line": "phone", "feel": "warm, short", "text": "Alright Rafael, I'm coming to you. Hang on." },
+    { "id": "dealer_already_1", "who": "alvaro", "how": "calm", "line": "phone", "feel": "impatient", "text": "I'm on my way. Relax." },
+    { "id": "dealer_here_1", "who": "alvaro", "how": "calm", "line": "phone", "feel": "dry, a little annoyed", "text": "I'm standing right here. Come over." },
+    { "id": "dealer_police_1", "who": "alvaro", "how": "calm", "line": "phone", "feel": "quick, wary", "text": "I hear sirens. Lose them first, then call me." },
+    { "id": "dealer_road_1", "who": "alvaro", "how": "calm", "line": "phone", "feel": "impatient", "text": "I can't drive there. Go to a street and call me again." },
+    { "id": "dealer_hello_1", "who": "alvaro", "how": "calm", "feel": "low voice, sure of himself", "text": "No names out here. Come, have a look." },
+    { "id": "dealer_hello_2", "who": "alvaro", "how": "calm", "feel": "relaxed, amused", "text": "There you are. Fresh mangoes today." },
+    { "id": "dealer_sold_1", "who": "alvaro", "how": "calm", "feel": "content, dry", "text": "Good choice. Keep it out of sight." },
+    { "id": "dealer_sold_2", "who": "alvaro", "how": "calm", "feel": "dry, a warning", "text": "Pleasure. You didn't get it from me." },
+    { "id": "dealer_thanks_1", "who": "rafael", "how": "calm", "feel": "relieved, sincere", "text": "Thanks, Alvaro. I appreciate it." },
+    { "id": "dealer_thanks_2", "who": "rafael", "how": "calm", "feel": "relaxed", "text": "Thanks, man." },
+    { "id": "dealer_welcome_1", "who": "alvaro", "how": "calm", "feel": "dry, content", "text": "Any time. Stay safe out there." },
+    { "id": "dealer_welcome_2", "who": "alvaro", "how": "calm", "feel": "with half a smile", "text": "You know where to find me." },
+    { "id": "dealer_bye_1", "who": "rafael", "how": "calm", "feel": "polite", "text": "That's all for today. See you." },
+    { "id": "dealer_bye_2", "who": "rafael", "how": "calm", "feel": "relaxed", "text": "I'm good for now. Take care, Alvaro." },
+    { "id": "dealer_parts_1", "who": "alvaro", "how": "calm", "feel": "dry", "text": "Alright. Call me when you need me." },
+    { "id": "dealer_none_1", "who": "alvaro", "how": "calm", "feel": "dry, disappointed", "text": "Not today? You know my number." },
+    { "id": "dealer_careful_1", "who": "alvaro", "how": "calm", "feel": "tense, serious", "text": "Hey. Don't point that at me." },
+    { "id": "dealer_shots_1", "who": "alvaro", "how": "upset", "feel": "angry, shouting", "text": "Are you crazy? Not here!" },
+    { "id": "dealer_sirens_1", "who": "alvaro", "how": "upset", "feel": "alarmed, quick", "text": "Police! I was never here." }
+  ]
+}

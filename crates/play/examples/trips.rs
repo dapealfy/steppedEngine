@@ -149,7 +149,7 @@ fn main() {
     let looks = studio_assets::crowd::wardrobe(&library.join(studio_assets::crowd::FILE)).map_or_else(|_| Vec::new(), |it| it.looks(1));
     let rig = studio_assets::people::open(&library.join("people.pack")).ok().and_then(|it| Some(it.first()?.rig.clone()));
     let settled = Arc::new(Settled::new(&scene, &network, &heights, &[]));
-    let (roads, heights) = (settled.roads.clone(), Arc::new(heights));
+    let (roads, heights) = (settled.roads.clone(), Arc::new(settled.ground(&heights)));
     println!("ready after {:.1} s", started.elapsed().as_secs_f32());
 
     let trip = |ride: Ride, seed: u64| -> (String, String) {
@@ -181,7 +181,8 @@ fn main() {
         for spot in told("PARK").split(';').filter_map(&place) {
             // A new one comes some metres ahead of him, and he looks north.
             play.put_down(spot + vec2(0.0, 4.5), 0.0);
-            play.update(STEP, &Controls { new_car: true, ..Controls::default() });
+            play.cheat("spawnVehicle");
+            play.update(STEP, &Controls::default());
             play.put_down(vec2(from.x, from.z), 0.0);
         }
         // The streets fill first.

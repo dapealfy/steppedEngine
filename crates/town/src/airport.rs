@@ -1,6 +1,7 @@
 //! Ngurah Rai in miniature. Local x runs west, z south from the drop-off.
 use crate::{
     dice::Dice,
+    heliport,
     layout::Lot,
     mesh::{Kit, Paint, joinery, look},
     style::Style,
@@ -33,11 +34,13 @@ pub fn distance(lot: &Lot, place: Vec2) -> f32 {
         let q = (p - vec2(x, z)).abs() - vec2(w, d);
         q.max(Vec2::ZERO).length() + q.max_element().min(0.) - 8.
     };
+    let [x, z, w, d] = heliport::CLEAR;
     scale
         * area(0., 200., 508., 55.)
             .min(area(-35., 100., 363., 58.))
             .min(area(-48., 26., 260., 26.))
             .min(area(0., 274., 161., 26.))
+            .min(area(x, z, w, d))
 }
 
 pub fn airport(kit: &mut Kit<'_>, lot: &Lot) {
@@ -48,6 +51,7 @@ pub fn airport(kit: &mut Kit<'_>, lot: &Lot) {
     apron(k);
     terminal(k, lot);
     tower(&mut k.at(vec3(202., 0., 36.), 0.));
+    heliport::heliport(k);
     // Cargo sheds and maintenance stands on the opposite side of the strip.
     k.level([-159., 254., 159., 299.], 0.03, 1., SLAB);
     for x in [-147., 147.] {
@@ -334,13 +338,10 @@ fn terminal(k: &mut Kit<'_>, lot: &Lot) {
                 &masonry,
                 0.,
             );
-            if k.sees(1.) {
-                for offset in [-0.86, 0.86] {
-                    k.post(
-                        vec3(u + offset, 0., front - 0.3),
-                        vec3(0.14, high, 0.22),
-                        style.wood,
-                    );
+            for foot in [-0.86, 0.86].map(|offset| vec3(u + offset, 0., front - 0.3)) {
+                k.firm_post(foot, [0.2, high]);
+                if k.sees(1.) {
+                    k.post(foot, vec3(0.14, high, 0.22), style.wood);
                 }
             }
         }

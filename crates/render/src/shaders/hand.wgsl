@@ -36,6 +36,15 @@ const GLASS = 2u;
 const HALF = vec2f(0.0357, 0.0772);
 const MIDDLE = -0.0045;
 const SHEET = vec2f(0.03405, 0.0681);
+// The sun on the glass: how much of a wide sheen the grease of his thumb adds to the streak in
+// which it mirrors, how much of it the layers below the glass throw back in all directions, how
+// bright that veil is when the page behind it has faded as far as it does, and how far that is.
+const SMEARED = 0.30;
+const VEILED = 0.20;
+const FULL_VEIL = 0.16;
+const FADES = 0.45;
+// How much brighter that veil is at the edge of the glass that is closest to the sun.
+const SLANTS = 0.35;
 
 struct HeldCorner {
     @location(0) place: vec3f,
@@ -215,7 +224,7 @@ fn page_at(uv: vec2f) -> vec3f {
 fn taken(seen: vec3f, uv: vec2f) -> vec3f {
     var it = seen * light.exposure;
     if frame.weather.x > 0.0 {
-        it = mix(it, dot(it, vec3f(0.21, 0.72, 0.07)) * vec3f(0.90, 0.98, 1.04), 0.48 * frame.weather.x);
+        it = mix(it, dot(it, vec3f(0.21, 0.72, 0.07)) * vec3f(0.95, 1.0, 0.99), 0.48 * frame.weather.x);
     }
     // It is held closer than the corners of the picture, and stays a little brighter there.
     it *= eye.exposure * exp2(frame.film.x) * mix(1.0, gathered(uv), 0.6);
@@ -237,10 +246,19 @@ fn hold(in: HeldVaryings, @builtin(front_facing) front: bool) -> @location(0) ve
         let ray = reflect(-view, n);
         let share = fresnel(vec3f(0.035), max(dot(n, view), 0.03)).x;
         let halfway = max(dot(view, normalize(view + frame.sun)), 0.0);
-        let mirrors = share * seen_in(ray, in.world, 0.08) + light.sun * sun * min(sun_gloss(n, view, 0.12), 20.0) * fresnel(vec3f(0.035), halfway);
+        let glints = min(sun_gloss(n, view, 0.12), 20.0) + SMEARED * min(sun_gloss(n, view, 0.5), 3.0);
+        let mirrors = share * seen_in(ray, in.world, 0.08) + light.sun * sun * glints * fresnel(vec3f(0.035), halfway);
         // One reads on it, so it gives back less than such glass does.
         let shine = stock(taken(0.6 * mirrors, uv));
-        return vec4f(srgb(clamp(into_light(page_at(in.uv)) + shine, vec3f(0.0), vec3f(1.0))), 1.0);
+        // In the sun a pale veil lies on it, and the page is hard to read behind that. In the shade,
+        // or with the sun behind the phone, there is none. It is brighter towards where the sun
+        // stands, and has little colour of its own.
+        let own_sun = frame.sun * turn;
+        let leans = 1.0 + SLANTS * dot(normalize(own_sun.xy + vec2f(1e-4, 0.0)), in.own.xy / HALF);
+        let warm = stock(taken(VEILED / PI * light.sun * sun * max(dot(n, frame.sun), 0.0) * leans, uv));
+        let veil = mix(vec3f(dot(warm, BRIGHT)), warm, 0.3);
+        let faded = 1.0 - FADES * clamp(dot(veil, BRIGHT) / FULL_VEIL, 0.0, 1.0);
+        return vec4f(srgb(clamp(faded * into_light(page_at(in.uv)) + shine + veil, vec3f(0.0), vec3f(1.0))), 1.0);
     }
     let own_sun = frame.sun * turn;
     let lit = sun * past_the_phone(in.own, own_sun);

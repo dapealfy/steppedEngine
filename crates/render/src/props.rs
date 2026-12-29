@@ -12,7 +12,7 @@ use glam::{Mat4, Quat, Vec3, Vec4, vec3};
 use studio_assets::Format;
 use studio_assets::props::{Corner, LEVELS, Model, Props as Library, SIDE, Version};
 use studio_core::Gpu;
-use studio_town::{Placed, Prop};
+use studio_town::{Dye, Placed, Prop};
 use wgpu::util::DeviceExt;
 
 use crate::actors::Mover;
@@ -30,12 +30,17 @@ const BLUR: f32 = 1.2;
 const TINY: f32 = 1.5;
 /// Further away than this nobody sees a boat rock, in metres.
 const CALM: f32 = 160.0;
+/// Animals whose heads turn, in the order in which props.wgsl knows their necks, and up to how far away.
+const LOOK_AROUND: [Prop; 2] = [Prop::MonkeySits, Prop::MonkeyWalks];
+const NOTICED: f32 = 45.0;
 /// The lists of copies: one for the picture, one for each cascade, one for the lids of boats,
-/// and one for each lamp that throws shadows.
-const LISTS: usize = CASCADES + 2 + SHADES;
+/// and two for each lamp that throws shadows.
+const LISTS: usize = CASCADES + 2 + 2 * SHADES;
 const PICTURE: usize = 0;
 const LIDS: usize = CASCADES + 1;
 const LAMPS: usize = CASCADES + 2;
+/// Those that move come after those that stand, for each lamp.
+const MOVING: usize = LAMPS + SHADES;
 
 /// A copy to draw. Matches `PropThing` in props.wgsl.
 #[repr(C)]
@@ -259,7 +264,8 @@ impl Props {
         let before = std::mem::replace(&mut self.before, time);
         let shades: Vec<_> = cascades.iter().map(|it| (Volume::new(it.matrix), sunward(it), it.texel)).collect();
         let mut lists: [Vec<(u32, Thing)>; LISTS] = Default::default();
-        for it in stand.copied().chain(self.carried.iter().copied()) {
+        let all = stand.map(|it| (*it, false)).chain(self.carried.iter().map(|it| (*it, true)));
+        for (it, mut moving) in all {
             let Some(model) = &self.models[it.prop as usize] else { continue };
             let (mut now, mut then) = (it.now, it.before);
             let (low, high) = around(&now, model.low, model.high);
@@ -272,6 +278,7 @@ impl Props {
             if it.prop.shape().floats && away < CALM && now.w_axis.y < 0.4 {
                 let size = model.high - model.low;
                 (now, then) = (now * rocking(size, time, luck), then * rocking(size, before, luck));
+                moving = true;
             }
             let scale = now.x_axis.length();
             // Shadows have no pictures that could be too coarse.
@@ -279,9 +286,16 @@ impl Props {
                 let fine = |it: &Version| it.off * scale < UNSEEN * pixel && it.texel * scale < blur * pixel;
                 model.versions.iter().rposition(fine).unwrap_or(0) as u32
             };
-            // As a whole number that an `f32` holds exactly.
-            let dye = it.dye.map_or(0.0, |[r, g, b]| 1.0 + u32::from_le_bytes([r, g, b, 0]) as f32);
-            let thing = |cascade: usize| Thing { rows: [0, 1, 2].map(|row| now.row(row)), look: [it.open, luck, cascade as f32, dye] };
+            // A colour as a whole number that an `f32` holds exactly, and a turn as a negative one.
+            let dye = match it.dye {
+                None => 0.0,
+                Some(Dye::Colour([r, g, b])) => 1.0 + u32::from_le_bytes([r, g, b, 0]) as f32,
+                Some(Dye::Turned(share)) => -share,
+            };
+            let head = LOOK_AROUND.iter().position(|prop| *prop == it.prop).filter(|_| away < NOTICED);
+            let head = head.map_or(0.0, |kind| 8.0 * (kind + 1) as f32 + looking(time, luck));
+            moving |= head != 0.0;
+            let thing = |cascade: usize| Thing { rows: [0, 1, 2].map(|row| now.row(row)), look: [it.open, luck, cascade as f32 + head, dye] };
             let key = |version: u32| (it.prop as u32) << 3 | version;
             if seen.touches(low, high) {
                 lists[PICTURE].push((key(version(away / pixels, BLUR)), thing(0)));
@@ -296,7 +310,9 @@ impl Props {
             if it.open < 0.0 {
                 continue;
             }
-            for (cascade, (volume, side, texel)) in shades.iter().enumerate().filter(|(index, _)| casts[*index]) {
+            // What is smaller than a texel would throw a shadow as wide as that, or none, by chance.
+            let size = (high - low).max_element();
+            for (cascade, (volume, side, texel)) in shades.iter().enumerate().filter(|(index, it)| casts[*index] && size > 0.7 * it.2) {
                 // What stands further towards the sun throws its shadow somewhere else.
                 let furthest = Vec3::select(side.truncate().cmpgt(Vec3::ZERO), high, low);
                 if side.dot(furthest.extend(1.0)) >= 0.0 && volume.touches(low, high) {
@@ -304,7 +320,8 @@ impl Props {
                 }
             }
             for (lamp, shade) in lamps.iter().enumerate().filter(|(_, it)| it.touches(low, high)) {
-                lists[LAMPS + lamp].push((key(version(shade.cascade.texel, f32::INFINITY)), thing(0)));
+                let list = if moving { MOVING } else { LAMPS } + lamp;
+                lists[list].push((key(version(shade.cascade.texel, f32::INFINITY)), thing(0)));
             }
         }
         let mut things = Vec::new();
@@ -348,9 +365,9 @@ impl Props {
     }
 
     /// Draws those in the light of a lamp into the map of its shadows, with its view bound in
-    /// place of the sun's.
-    pub fn draw_lamp_shadow(&self, pass: &mut wgpu::RenderPass<'_>, lamp: usize) -> bool {
-        self.draw_list(pass, &self.shadow, LAMPS + lamp)
+    /// place of the sun's: those that stand where they were put, or those that are `moving`.
+    pub fn draw_lamp_shadow(&self, pass: &mut wgpu::RenderPass<'_>, lamp: usize, moving: bool) -> bool {
+        self.draw_list(pass, &self.shadow, if moving { MOVING } else { LAMPS } + lamp)
     }
 
     /// Closes every open boat, in the pass of the water and before that. Returns whether its
@@ -399,6 +416,20 @@ fn rocking(size: Vec3, time: f32, luck: f32) -> Mat4 {
     Mat4::from_rotation_translation(Quat::from_rotation_z(roll) * Quat::from_rotation_x(pitch), Vec3::Y * rise)
 }
 
+/// Where an animal looks at a time, in half circles: for a few seconds it watches something, then its head goes on to the next
+/// at once.
+fn looking(time: f32, luck: f32) -> f32 {
+    let beat = time / (1.6 + 2.2 * luck) + 50.0 * luck;
+    let way = |count: f32| {
+        let it = ((count * 12.9898 + luck * 78.233).sin() * 43758.547).rem_euclid(1.0) * 2.0 - 1.0;
+        // Mostly ahead.
+        0.36 * it * it.abs().sqrt()
+    };
+    let gone = (beat.fract() / 0.13).min(1.0);
+    let share = gone * gone * (3.0 - 2.0 * gone);
+    way(beat.floor() - 1.0) * (1.0 - share) + way(beat.floor()) * share
+}
+
 fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
     let texture = wgpu::BindingType::Texture {
@@ -419,6 +450,17 @@ fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_monkey_looks_around_without_breaking_its_neck() {
+        for luck in [0.0, 0.31, 0.77, 1.0] {
+            let looks: Vec<f32> = (0..9000).map(|step| looking(step as f32 / 60.0, luck)).collect();
+            assert!(looks.iter().all(|it| it.abs() < 0.37), "further than its neck allows");
+            assert!(looks.windows(2).all(|it| (it[1] - it[0]).abs() < 0.09), "its head jumps");
+            let still = looks.windows(2).filter(|it| it[0] == it[1]).count();
+            assert!(still > 7000, "it only rests for {still} frames");
+        }
+    }
 
     #[test]
     fn a_moored_boat_stays_where_it_is_and_never_leans_far() {

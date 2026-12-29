@@ -19,6 +19,7 @@ pub(crate) mod tail;
 mod walls;
 
 pub use field::{field_bank, horizon};
+pub(crate) use fore::fire;
 
 /// The house reaches from here to there, with the passage to its right.
 const LEFT: f32 = -21.0;

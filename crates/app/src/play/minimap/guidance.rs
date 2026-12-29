@@ -164,7 +164,7 @@ fn rounded(line: &[Vec2], radius: f32) -> Vec<Vec2> {
 
 /// The way on foot to or from the road.
 pub(super) fn dotted(painter: &Painter, map: &Projection, from: Vec2, to: Vec2) {
-    let ends = [map.at(from), map.at(to)];
+    let Some(ends) = map.clip(from, to).map(|it| it.map(|end| map.at(end))) else { return };
     painter.extend(Shape::dashed_line(&ends, Stroke::new(3., map.inks.dotted), 3., 4.));
 }
 

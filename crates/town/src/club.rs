@@ -15,6 +15,8 @@ use crate::mesh::{Firm, Kit, Paint, look};
 
 /// How far its walls lie inside of what is drawn up close, in metres.
 const INSET: f32 = 0.02;
+/// How much further a side lies inside for every body that it yields to in its plane.
+const YIELDS: f32 = 0.002;
 
 /// Its rooms, by the numbers that scripts/club/pieces.py gives them.
 pub const ROOMS: usize = 11;
@@ -35,6 +37,9 @@ pub struct Solid {
     paint: Option<Paint>,
     /// It is too small to be in the way of a camera.
     pub soft: bool,
+    /// For its sides at the low and the high end of x, y and z: how many bodies of another
+    /// colour it yields to there, see [`layered`].
+    behind: [[u8; 2]; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -410,10 +415,12 @@ impl From<Made> for Plan {
                 _ => look::PLASTER,
             };
             let paint = it.colour.map(|colour| Paint::new(which, colour.map(srgb)).aged(0.45));
-            Solid { places: it.places.map(turned), paint, soft: it.soft }
+            Solid { places: it.places.map(turned), paint, soft: it.soft, behind: [[0; 2]; 3] }
         };
+        let mut solids: Vec<Solid> = made.solids.into_iter().map(solid).collect();
+        layered(&mut solids);
         Self {
-            solids: made.solids.into_iter().map(solid).collect(),
+            solids,
             lamps: (made.lamps.into_iter())
                 .map(|it| Lamp { at: turned(it.at), colour: it.colour.into(), power: it.power, room: it.room, way: it.way.map(|way| (turned(way), it.cone)) })
                 .collect(),
@@ -447,6 +454,33 @@ impl From<Made> for Plan {
     }
 }
 
+/// Walls, floors and roofs of different colours end in the same planes where they meet, and
+/// there the GPU would draw now one of them and now the other. So every such plane belongs to the
+/// body that is thinnest across it, as the face of a wall does to the wall and not to the floor
+/// that ends in it, and the others end a little behind it.
+fn layered(solids: &mut [Solid]) {
+    let boxes: Vec<Option<(Vec3, Vec3)>> = solids.iter().map(|it| it.paint.and(it.straight())).collect();
+    for axis in 0..3 {
+        let thick = |index: &usize| boxes[*index].map_or(0.0, |(low, high)| (high - low)[axis]);
+        let mut order: Vec<usize> = (0..solids.len()).filter(|&it| boxes[it].is_some()).collect();
+        order.sort_by(|a, b| thick(a).total_cmp(&thick(b)));
+        let ends = |index: usize, end: usize| boxes[index].map(|(low, high)| ([low, high][end][axis], low, high));
+        for end in 0..2 {
+            for (place, &index) in order.iter().enumerate() {
+                let Some((at, low, high)) = ends(index, end) else { continue };
+                let before = order[..place].iter().filter_map(|&other| {
+                    let (there, other_low, other_high) = ends(other, end)?;
+                    let shared = high.min(other_high) - low.max(other_low);
+                    let meets = (0..3).all(|it| it == axis || shared[it] > 0.001);
+                    ((there - at).abs() < 0.001 && meets && solids[other].paint != solids[index].paint).then_some(solids[other].behind[axis][end] + 1)
+                });
+                let level = before.max().unwrap_or(0);
+                solids[index].behind[axis][end] = level;
+            }
+        }
+    }
+}
+
 impl Solid {
     /// Its corners, each moved a little towards its neighbours.
     fn shrunk(&self) -> [Vec3; 8] {
@@ -456,10 +490,20 @@ impl Solid {
             let at = self.places[corner];
             let toward = |other: usize| {
                 let way = self.places[other] - at;
-                way.normalize_or_zero() * INSET.min(0.3 * way.length())
+                // The side that this takes inwards: the one across the longest part of the way.
+                let axis = (0..3).max_by(|&a, &b| way[a].abs().total_cmp(&way[b].abs())).unwrap_or(0);
+                let inset = INSET + YIELDS * f32::from(self.behind[axis][usize::from(way[axis] < 0.0)]);
+                way.normalize_or_zero() * inset.min(0.3 * way.length())
             };
             at + near.into_iter().map(toward).sum::<Vec3>()
         })
+    }
+
+    /// Two corners of it, if its sides lie along x, y and z.
+    fn straight(&self) -> Option<(Vec3, Vec3)> {
+        let (low, high) = self.bounds();
+        let on_a_side = |it: &Vec3| (0..3).all(|axis| (it[axis] - low[axis]).abs().min((it[axis] - high[axis]).abs()) < 1e-4);
+        self.places.iter().all(on_a_side).then_some((low, high))
     }
 
     fn bounds(&self) -> (Vec3, Vec3) {

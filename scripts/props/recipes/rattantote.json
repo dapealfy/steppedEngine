@@ -1,0 +1,13 @@
+{
+ "about": "A handbag of woven rattan with a lid, two handles and a leather clasp, 0.28 m wide.",
+ "wide": 0.28,
+ "triangles": 1500,
+ "side": 512,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bac1-e72d-7482-b0a5-18c5fdd2fa05",
+  "textured": "01a2bac4-bb28-769f-aeac-b11377b769d2",
+  "prompt": "A handwoven rattan handbag from Bali: a box-shaped basket 28 cm wide, 20 cm high and 12 cm deep with a hinged lid, tight natural honey-coloured ata weave with a diamond pattern, two arched woven handles standing upright on top and a small leather clasp on the front. Single object."
+ }
+}

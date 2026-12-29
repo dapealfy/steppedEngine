@@ -1,5 +1,6 @@
-//! What people in the streets say: short lines in several voices, and how far the mouth stands
-//! open while one hears them. `scripts/voices/speak.py` speaks them.
+//! What people in the streets say: short lines in several voices, each of which has words of its
+//! own, and how far the mouth stands open while one hears them. `scripts/voices/street.py` has
+//! them spoken.
 
 use std::f32::consts::TAU;
 use std::fs;
@@ -27,9 +28,10 @@ pub struct VoiceIndex {
 pub struct Voice {
     pub name: String,
     pub woman: bool,
-    /// Whom it suits best: how the names of their heads begin. Nothing if it suits everybody.
+    /// Whom it suits best: how the names of their heads begin, and the names of those who always
+    /// look the same, like the officers of the police.
     #[serde(default)]
-    pub people: String,
+    pub suits: Vec<String>,
     /// How much higher or lower it is played than it was recorded.
     #[serde(default = "as_recorded")]
     pub pitch: f32,
@@ -42,9 +44,9 @@ fn as_recorded() -> f32 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Line {
     pub voice: usize,
-    /// What it is for, and which sentence it is, which is the same number in every voice.
+    /// What it is for, and the words, for whoever reads along.
     pub cue: String,
-    pub text: usize,
+    pub words: String,
     /// Where its samples lie in the pack: numbers of 16 bits, the low byte first.
     pub block: usize,
     pub frames: usize,
@@ -70,7 +72,7 @@ struct Script {
 struct Spoken {
     voice: usize,
     cue: String,
-    text: usize,
+    words: String,
     file: String,
 }
 
@@ -107,7 +109,7 @@ pub fn prepare(from: &Path, to: &Path, mut tell: impl FnMut(&str)) -> Result<(),
         about.lines.push(Line {
             voice: spoken.voice,
             cue: spoken.cue,
-            text: spoken.text,
+            words: spoken.words,
             block: pack.add(bytemuck::cast_slice(&numbers))?,
             frames: samples.len(),
             gain: 10_f32.powf((LOUDNESS - level) / 20.0) / full,
@@ -217,7 +219,7 @@ mod tests {
         write_wav(&folder.join("ann/hello-0.wav"), rate, 1, &samples).unwrap();
         fs::write(
             folder.join("index.json"),
-            r#"{"voices":[{"name":"ann","woman":true}],"lines":[{"voice":0,"cue":"hello","text":3,"file":"ann/hello-0.wav"}]}"#,
+            r#"{"voices":[{"name":"ann","woman":true}],"lines":[{"voice":0,"cue":"hello","words":"Hi!","file":"ann/hello-0.wav"}]}"#,
         ).unwrap();
         let file = folder.join(FILE);
         prepare(&folder, &file, |_| {}).unwrap();
@@ -225,7 +227,7 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
 
         let line = &about.lines[0];
-        assert_eq!((about.rate, line.cue.as_str(), line.text), (rate, "hello", 3));
+        assert_eq!((about.rate, line.cue.as_str(), line.words.as_str()), (rate, "hello", "Hi!"));
         let seconds = line.frames as f32 / rate as f32;
         assert!((0.9..1.05).contains(&seconds), "{seconds} s are left of 0.9");
         let open = |time: f32| line.mouth[(time * MOUTH) as usize];

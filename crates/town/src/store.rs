@@ -1,8 +1,9 @@
-//! Mini markets and gas stations. Each has a shop that one walks into, with shelves, fridges
-//! and a counter behind a front of glass. What is printed on their signs and hangs on their
-//! walls comes from scripts/make-stores.py, and what stands in them from scripts/props.
+//! Mini markets, gas stations and restaurants of chains. Each has a room that one walks into behind a front of glass:
+//! shops with shelves, fridges and a counter, and restaurants with tables, see diner.rs. What is printed on their signs
+//! and hangs on their walls comes from scripts/make-stores.py, and what stands in them from scripts/props.
 
 mod chest;
+mod diner;
 mod letters;
 mod room;
 mod station;
@@ -14,11 +15,14 @@ use studio_core::BuildingKind;
 
 use crate::Lot;
 use crate::dice::Dice;
+use crate::forecourt::LIP;
 use crate::mesh::{Detail, Kit, Paint, look};
 use crate::props::Prop;
 
+pub use diner::restaurant;
 use letters::Board;
 use room::Shop;
+pub(crate) use room::smokes;
 
 /// Pixels along each side of a page of pictures.
 const PAGE: f32 = 1024.0;
@@ -37,13 +41,11 @@ struct Brand {
     dark: [u8; 3],
     /// What whoever works there wears.
     shirt: [u8; 3],
-    /// Its posters, what sticks to its door, the menu over the counter, and what hangs over
-    /// the counter, over the fridges and in the aisles, as parts of its page in pixels.
+    /// Its posters, what sticks to its door, the menu over the counter, and what hangs in the
+    /// aisles, as parts of its page in pixels.
     posters: &'static [[f32; 4]],
     door: [f32; 4],
     menu: Option<[f32; 4]>,
-    till: [f32; 4],
-    drinks: [f32; 4],
     aisles: Option<Aisles>,
 }
 
@@ -73,8 +75,6 @@ const fn chain(sign: &'static str, page: u8, [main, trim, dark]: [[u8; 3]; 3]) -
         posters: &POSTERS,
         door: [256.0, 544.0, 512.0, 800.0],
         menu: Some([512.0, 544.0, 1024.0, 800.0]),
-        till: plank(4),
-        drinks: plank(0),
         aisles: Some(AISLES),
     }
 }
@@ -93,8 +93,6 @@ const KIOSK: Brand = Brand {
     posters: &[[512.0, 320.0, 768.0, 704.0], [768.0, 320.0, 1024.0, 704.0]],
     door: [512.0, 832.0, 768.0, 1024.0],
     menu: None,
-    till: [768.0, 832.0, 1024.0, 896.0],
-    drinks: [768.0, 896.0, 1024.0, 960.0],
     aisles: None,
 };
 
@@ -113,7 +111,7 @@ impl Brand {
     }
 }
 
-const WHITE: Paint = Paint::new(look::PAINT, [232, 233, 230]).aged(0.05).with([70, 0, 0]);
+const WHITE: Paint = Paint::new(look::PAINT, [212, 210, 202]).aged(0.05).with([70, 0, 0]);
 const FRAME: Paint = Paint::new(look::PAINT, [38, 40, 44]).aged(0.05).with([120, 0, 0]);
 const STEEL: Paint = Paint::new(look::PAINT, [176, 180, 184]).aged(0.15).with([150, 0, 0]);
 const LINES: Paint = Paint::new(look::PAINT, [226, 224, 214]).aged(0.75).with([20, 0, 0]);
@@ -169,14 +167,15 @@ impl Kit<'_> {
 }
 
 /// The way up from the street, and the yard behind it. Returns where it is level.
-fn yard(kit: &mut Kit<'_>, lot: &Lot, floor: Paint) -> f32 {
+pub(crate) fn yard(kit: &mut Kit<'_>, lot: &Lot, floor: Paint) -> f32 {
     let half = 0.5 * lot.width;
     // Cars drive up here, so Play needs the slope as well.
-    let level = (lot.level - lot.street).mul_add(4.0, 0.6).clamp(0.8, 3.0);
-    let drop = lot.street - lot.level;
+    let [left, right] = [-half, half].map(|x| lot.rise(x));
+    let level = left.abs().max(right.abs()).mul_add(4.0, 0.6).clamp(0.8, 3.0);
     kit.way_in(-half + 0.6, half - 0.6);
-    let slope = [vec3(-half, drop, -0.55), vec3(half, drop, -0.55), vec3(half, 0.0, level), vec3(-half, 0.0, level)];
-    kit.face(slope, Vec3::Y, 0.95, Paint::new(look::CONCRETE, [157, 155, 149]).with([3, 0, 0]));
+    let (ends, concrete) = ([vec3(-half, left, -LIP), vec3(half, right, -LIP)], Paint::new(look::CONCRETE, [124, 122, 117]).with([3, 0, 0]));
+    kit.lip(ends, concrete);
+    kit.face([ends[0], ends[1], vec3(half, 0.0, level), vec3(-half, 0.0, level)], Vec3::Y, 0.95, concrete);
     kit.level([-half, level, half, lot.depth], 0.0, 0.95, floor);
     if kit.sees(1.0) {
         // Where the land falls away on the sides and behind.
@@ -196,7 +195,7 @@ pub fn mini_mart(kit: &mut Kit<'_>, lot: &Lot) {
         return;
     }
     let brand = if dice.fork(1).chance(0.5) { &CICAK } else { &NYALA };
-    let level = yard(kit, lot, Paint::new(look::PAVERS, [150, 147, 140]).aged(0.5));
+    let level = yard(kit, lot, Paint::new(look::PAVERS, [122, 119, 113]).aged(0.5));
     let front = (lot.depth - 13.5).clamp(5.0, 9.5);
     let shop = Shop {
         brand,
@@ -252,7 +251,7 @@ fn parking(kit: &mut Kit<'_>, lot: &Lot, level: f32, front: f32, shop: &Shop<'_>
         let x = edge + 2.5 * bay as f32;
         kit.stripe(vec2(x, near), vec2(x, far), 0.1, LINES);
         if bay < bays && kit.sees(0.15) {
-            let stop = Paint::new(look::CONCRETE, [176, 172, 160]).aged(0.5);
+            let stop = Paint::new(look::CONCRETE, [150, 146, 136]).aged(0.5);
             kit.little().block(vec3(x + 0.45, 0.0, far - 0.55), vec3(x + 2.05, 0.11, far - 0.4), stop);
         }
     }
@@ -291,6 +290,7 @@ mod tests {
             level: 0.0,
             low: -0.4,
             street: 0.0,
+            tilt: 0.0,
             uphill: Vec2::Y,
             manner: Manner { tradition: 0.5, floors: 1.0, urban: 0.5, mess: 0.5, signs: 1.0 },
             inner: false,
@@ -311,6 +311,7 @@ mod tests {
         }
     }
 
+    /// What stands on the floor and on the counter. Goods on a rack may touch each other, and bags lie in heaps.
     #[test]
     fn nothing_in_a_shop_stands_in_something_else() {
         every_shop(|name, kind, size| {
@@ -320,9 +321,9 @@ mod tests {
                 (it.prop, ends[0].min(ends[1]), ends[0].max(ends[1]))
             });
             let around: Vec<_> = around.collect();
-            assert!(around.len() > 20, "{name} is empty");
-            for (index, (prop, low, high)) in around.iter().enumerate() {
-                for (other, from, to) in &around[..index] {
+            assert!(around.len() > 200, "{name} is empty");
+            for (prop, low, high) in around.iter().filter(|it| !it.0.shape().firm.is_empty()) {
+                for (other, from, to) in around.iter().filter(|it| (it.0, it.1) != (*prop, *low)) {
                     let shared = (high.min(*to) - low.max(*from)).min_element();
                     assert!(shared < 0.03, "{name}: {prop:?} at {low} stands {shared} m deep in {other:?} at {from}");
                 }
@@ -364,11 +365,17 @@ mod tests {
             }
             let gets_to = |at: Vec3| {
                 let (x, z) = (((at.x + 0.5 * size[0]) / CELL) as usize, (at.z / CELL) as usize);
-                reached[z * across + x]
+                reached.get(z * across + x).copied().unwrap_or(false)
             };
-            for it in built(kind, size, Detail::Near).props {
-                let front = it.now.transform_point3(vec3(0.0, 0.0, it.prop.shape().high.z + BODY + 0.15));
-                assert!(gets_to(front), "{name}: nobody gets to {:?} at {front}", it.prop);
+            let plan = || reached.chunks(across).map(|row| row.iter().map(|it| if *it { '.' } else { '#' }).chain(['\n']).collect::<String>()).collect::<String>();
+            // Only those who work there get to what is behind the counter, and bags lie in heaps on top of the racks.
+            for it in built(kind, size, Detail::Near).props.into_iter().filter(|it| it.prop != Prop::Cigarettes && it.now.w_axis.y < STEP + 1.6) {
+                // Somebody reaches for it from there, some of it over the edge of a rack or from half a step beside it.
+                let before = |step: usize| {
+                    let out = it.prop.shape().high.z + BODY + 0.15 + CELL * (step / 3) as f32;
+                    it.now.transform_point3(vec3([0.0, 0.25, -0.25][step % 3], 0.0, out))
+                };
+                assert!((0..18).any(|step| gets_to(before(step))), "{name}: nobody gets to {:?} at {}\n{}", it.prop, before(0), plan());
             }
             assert_eq!(solid.facts.customers.len(), 3);
             for (place, _) in solid.facts.customers {

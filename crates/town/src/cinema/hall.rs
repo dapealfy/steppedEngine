@@ -80,13 +80,14 @@ fn pillars(kit: &mut Kit<'_>) {
                 shell(&mut kit.at(vec3(face, 3.05, z), side * FRAC_PI_2));
             }
         }
-        kit.block_shaded(vec3(-ROOM, HALL_TOP - 0.36, z - 0.17), vec3(ROOM, HALL_TOP, z + 0.17), HIGH.shaded(0.8), [0.26, 0.26], true);
+        // Beams and the frame of the stage end above the ceiling, each at a height of its own, where nobody sees their tops.
+        kit.block_shaded(vec3(-ROOM, HALL_TOP - 0.36, z - 0.17), vec3(ROOM, HALL_TOP + 0.02, z + 0.17), HIGH.shaded(0.8), [0.26, 0.26], true);
     }
     let [near, deep, head] = FRAME;
     let [left, _, right, _] = STAGE;
     let gold = CREAM.shaded(0.85).aged(0.28);
     for (from, to) in [(left - 0.62, left - 0.04), (right + 0.02, right + 0.60)] {
-        kit.block_shaded(vec3(from, FLOOR, near - 0.10), vec3(to, HALL_TOP, near + deep - 0.12), gold, [0.27, 0.29], false);
+        kit.block_shaded(vec3(from, FLOOR, near - 0.10), vec3(to, HALL_TOP + 0.01, near + deep - 0.12), gold, [0.27, 0.29], false);
         if kit.near() {
             for groove in 1..4 {
                 let x = from + (to - from) * groove as f32 / 4.0;
@@ -94,7 +95,7 @@ fn pillars(kit: &mut Kit<'_>) {
             }
         }
     }
-    kit.block_shaded(vec3(left - 0.62, head, near - 0.02), vec3(right + 0.60, HALL_TOP, near + deep), gold, [0.27, 0.27], true);
+    kit.block_shaded(vec3(left - 0.62, head, near - 0.02), vec3(right + 0.60, HALL_TOP + 0.01, near + deep), gold, [0.27, 0.27], true);
     if kit.sees(0.2) {
         for y in [head + 0.10, head + 0.26, head + 0.42] {
             kit.little().block_shaded(vec3(left - 0.62, y, near - 0.05), vec3(right + 0.60, y + 0.07, near - 0.02), CORAL, [0.28; 2], true);

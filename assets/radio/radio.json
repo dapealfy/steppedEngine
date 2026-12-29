@@ -1,0 +1,54 @@
+{
+  "stations": [
+    {
+      "id": "ombak",
+      "name": "Ombak FM",
+      "plays": "Indie, surf & salty guitars",
+      "hosts": "With Kadek & June"
+    },
+    {
+      "id": "kopi",
+      "name": "Kopi Pagi",
+      "plays": "Acoustic, folk & slow mornings",
+      "hosts": "With Sari & Tomas"
+    },
+    {
+      "id": "nirwana",
+      "name": "Nirwana 101",
+      "plays": "Pop hits & island news",
+      "hosts": "With Putri & Dale"
+    },
+    {
+      "id": "tokek",
+      "name": "Tokek Malam",
+      "plays": "House, hip hop & night drives",
+      "hosts": "With Bimo"
+    }
+  ],
+  "songs": [
+    {
+      "file": "JoshWoodward-AThousandYears.mp3",
+      "title": "A Thousand Years",
+      "artist": "Josh Woodward",
+      "credit": "joshwoodward.com · CC BY 4.0",
+      "source": "https://www.joshwoodward.com/song/AThousandYears",
+      "stations": ["ombak"]
+    },
+    {
+      "file": "JoshWoodward-Ashes-02-Cherubs.mp3",
+      "title": "Cherubs",
+      "artist": "Josh Woodward",
+      "credit": "joshwoodward.com · CC BY 4.0",
+      "source": "https://www.joshwoodward.com/song/Cherubs",
+      "stations": ["kopi"]
+    },
+    {
+      "file": "JoshWoodward-TheSimpleLife-107-ImLettingGo.mp3",
+      "title": "I'm Letting Go",
+      "artist": "Josh Woodward",
+      "credit": "joshwoodward.com · CC BY 4.0",
+      "source": "https://www.joshwoodward.com/song/ImLettingGo",
+      "stations": ["nirwana"]
+    }
+  ]
+}

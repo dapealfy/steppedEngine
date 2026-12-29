@@ -51,6 +51,11 @@ impl Car {
         -self.falls.signum()
     }
 
+    /// The same, but something pushes it over to its left, or else to its right.
+    pub fn topple_to(&mut self, left: bool) {
+        self.falls = if left { -FALLS } else { FALLS };
+    }
+
     /// Somebody holds it in their hands there, and turned like that.
     pub fn hold_at(&mut self, around: &mut Surroundings, now: (Vec3, Quat)) {
         if let Some(body) = around.world.bodies.get_mut(self.body) {
@@ -100,7 +105,7 @@ mod tests {
 
     #[test]
     fn it_leans_into_bends_and_onto_its_stand() {
-        let Some(make) = all(&[Class::Scooter]).pop() else { return };
+        let Some(make) = all(&[Class::Scooter]).into_iter().next() else { return };
         let mut faults = Faults::default();
         let mut around = flat();
         let mut it = Car::new(&mut around, &make, Vec3::ZERO, 0.0, [200; 3]);

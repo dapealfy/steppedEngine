@@ -39,10 +39,11 @@ struct Raised {
 }
 
 /// The trade wind blows from the east-south-east, as the clouds drift, and a long
-/// swell comes in from the Indian Ocean.
+/// swell comes in from the ocean. So high they are on the open sea: behind the island and where one
+/// can surf there is less of them. See `open` in surf.rs of studio-core.
 const SEA: [Raised; 2] = [
-    Raised { height: 0.42, period: 3.4, way: vec2(-0.93, -0.37), narrow: 9.0, peaked: 3.3 },
-    Raised { height: 0.38, period: 9.0, way: vec2(0.45, -0.89), narrow: 40.0, peaked: 5.0 },
+    Raised { height: 0.66, period: 4.2, way: vec2(-0.93, -0.37), narrow: 9.0, peaked: 3.3 },
+    Raised { height: 1.35, period: 9.0, way: vec2(0.45, -0.89), narrow: 40.0, peaked: 5.0 },
 ];
 
 impl Raised {
@@ -146,7 +147,7 @@ pub fn swell() -> Swell {
         .collect();
     waves.sort_by(|a, b| b.height.length_squared().total_cmp(&a.height.length_squared()));
     waves.truncate(MOST);
-    Swell { waves }
+    Swell { waves, coasts: true }
 }
 
 /// Matches `Now` in waves.wgsl.
@@ -365,8 +366,9 @@ mod tests {
         let some: f32 = swell.waves.iter().map(|it| 0.5 * it.height.length_squared()).sum();
         println!("{} of {all}", some / all);
         assert!(some > 0.85 * all, "{} of the power", some / all);
-        assert!((swell.height(vec2(30.0, 40.0), 20.0, 5.0)).abs() < 1.5);
-        assert_eq!(swell.height(vec2(30.0, 40.0), 0.05, 5.0), 0.0);
+        let open = vec2(-3000.0, 3000.0);
+        assert!((swell.height(open, 20.0, 5.0)).abs() < 2.5);
+        assert_eq!(swell.height(open, 0.05, 5.0), 0.0);
     }
 
     /// The waves have to be as high together as the winds that raised them say,

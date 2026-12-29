@@ -8,6 +8,7 @@ use studio_play::notice::{About, Notice};
 use studio_play::phone::App;
 use studio_play::purse::written;
 
+use super::hint;
 use super::phone::{Pen, RED, Sign, icon};
 
 const WHITE: Color32 = Color32::WHITE;
@@ -72,6 +73,13 @@ pub fn unit(high: f32) -> f32 {
     (high / 900.0).clamp(0.62, 2.2)
 }
 
+/// What is behind a part of the window, blurred and as dark as that colour, if there is a picture of it.
+pub fn behind(painter: &Painter, rect: Rect, dark: Color32, blurred: Option<Blurred>) {
+    let Some(picture) = blurred else { return };
+    let share = |at: Pos2| ((at - picture.rect.min) / picture.rect.size()).to_pos2();
+    painter.add(Shape::Rect(RectShape::filled(rect, 0.0, dark).with_texture(picture.texture, Rect::from_min_max(share(rect.min), share(rect.max)))));
+}
+
 /// How wide a card is in units.
 pub const fn wide() -> f32 {
     WIDE
@@ -102,12 +110,8 @@ impl Banners {
         self.0.retain(|it| it.share > 0.0 || !it.goes);
     }
 
-    /// How much of the lower right corner they need by now, from 0 to 1.
-    pub fn share(&self) -> f32 {
-        self.0.iter().map(|it| it.share).fold(0.0, f32::max)
-    }
-
-    pub fn draw(&mut self, painter: &Painter, notices: Vec<Notice>, way: Way, seconds: f32) {
+    /// Draws them, and tells how much of the room they take from the edge at which they begin.
+    pub fn draw(&mut self, painter: &Painter, notices: Vec<Notice>, way: Way, seconds: f32) -> f32 {
         self.follow(notices, seconds);
         let Way { side, room, unit, keys, blurred, clock } = way;
         // How far they are from that edge of the room at which they begin.
@@ -129,6 +133,7 @@ impl Banners {
             Face { painter: &fades, unit, clock }.draw(rect, &card.notice, keys, blurred);
             away += (high + APART) * unit * eased;
         }
+        away
     }
 }
 
@@ -189,7 +194,7 @@ impl Face<'_> {
                     pen.sign(Sign::Receiver, button, 23.0, WHITE);
                 }
                 if notice.asks && keys {
-                    self.hints(&pen, rect, &[("Backspace", "hang up")]);
+                    self.hints(&pen, rect, "[Backspace|←] hang up");
                 }
             }
             About::Order => {
@@ -205,7 +210,7 @@ impl Face<'_> {
                 let left = (notice.left / whole.max(1e-3)).clamp(0.0, 1.0);
                 pen.fill(Rect::from_min_size(bar.min, vec2(bar.width() * left, bar.height())), 1.5, rgb(255, 138, 40));
                 if notice.asks && keys {
-                    self.hints(&pen, rect, &[("Enter", "take it"), ("Backspace", "leave it")]);
+                    self.hints(&pen, rect, "[Enter|→] take it   [Backspace|←] leave it");
                 }
             }
             About::Text => {
@@ -251,16 +256,10 @@ impl Face<'_> {
     }
 
     /// Which keys do something, at the lower edge.
-    fn hints(&self, pen: &Pen, rect: Rect, keys: &[(&str, &str)]) {
-        let mut at = rect.left_bottom() + vec2(WORDS, -21.0) * self.unit;
-        for (key, does) in keys {
-            let galley = self.painter.layout_no_wrap((*key).into(), pen.heavy(12.0), WHITE);
-            let cap = Rect::from_min_size(at - vec2(0.0, 9.0) * self.unit, vec2(galley.size().x + 12.0 * self.unit, 18.0 * self.unit));
-            pen.fill(cap, 5.0, WHITE.gamma_multiply(0.20));
-            self.painter.galley(cap.center() - 0.5 * galley.size(), galley, WHITE);
-            let words = pen.text(cap.right_center() + vec2(6.0, 0.0) * self.unit, Align2::LEFT_CENTER, does, pen.plain(13.5), WHITE.gamma_multiply(0.86));
-            at.x = words.right() + 16.0 * self.unit;
-        }
+    fn hints(&self, pen: &Pen, rect: Rect, words: &str) {
+        let galley = self.painter.layout_job(hint::keyed(words, &pen.plain(14.5), WHITE.gamma_multiply(0.86)));
+        let at = rect.left_bottom() + vec2(WORDS, -21.0) * self.unit;
+        self.painter.galley(at - vec2(0.0, 0.5 * galley.size().y), galley, WHITE);
     }
 }
 
@@ -313,9 +312,9 @@ mod tests {
     fn all_of_them_can_be_drawn() {
         let ctx = egui::Context::default();
         crate::ui::set_style(&ctx);
-        let order = Notice { about: About::Order, title: "Bakso for Bu Wati".into(), rusos: Some(11_000), asks: true, ..Notice::of(App::Driver, "Warung Sari → Jalan Melati, 1.8 km".into(), 25.0) };
+        let order = Notice { about: About::Order, title: "Bakso for Wati".into(), rusos: Some(11_000), asks: true, ..Notice::of(App::Driver, "Warung Sari → Jalan Melati, 1.8 km".into(), 25.0) };
         let long = "Bro sorry!! Busy busy. ".repeat(12);
-        let all = vec![Notice { asks: true, ..Notice::call("Mister Bobby", "Calling…", 9.0) }, order, Notice::from("Mister Bobby", None, long, 6.0)];
+        let all = vec![Notice { asks: true, ..Notice::call("Bobby", "Calling…", 9.0) }, order, Notice::from("Bobby", None, long, 6.0)];
         for side in [Side::Corner, Side::Top] {
             let mut banners = Banners::default();
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {

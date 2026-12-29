@@ -14,6 +14,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from places import WORK
+from marks import eyeball
 
 # how far the upper and the lower lid move at the middle, in metres
 up, low = (0.0023, 0.0017)
@@ -23,7 +24,6 @@ K = np.load(WORK + '/old.npz')
 H = dict(np.load(WORK + '/hide.npz'))
 v = H['v'].astype('f8')
 t = R['t']
-EYE = np.array([0.0352, -0.0415, 1.6355])
 shift = np.array([0.002, 0.057, 0.0])
 part = L['part']
 face = BVHTree.FromPolygons(
@@ -47,11 +47,8 @@ def opening(c, r, xs, ev, et):
     return np.array(out)
 
 
-for side, s in (('L', 1), ('R', -1)):
-    ev = K[f'eye{side}_v'].astype('f8')
-    r = (ev.max(0) - ev.min(0)).max() / 2
-    c = EYE * [s, 1, 1] - shift
-    ev = ev - (ev.min(0) + ev.max(0)) / 2 + c
+for side in 'LR':
+    ev, c, r = eyeball(K, side)
     et = K[f'eye{side}_t']
     xs = c[0] + np.arange(-0.018, 0.0181, 0.0006)
     z = opening(c, r, xs, ev, et)

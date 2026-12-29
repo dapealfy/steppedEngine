@@ -5,6 +5,7 @@
 //! the middle of its body.
 
 mod drives;
+mod relief;
 
 use std::sync::Arc;
 
@@ -14,12 +15,14 @@ use studio_assets::garage::Size;
 
 use crate::stand_in::STAND_IN;
 pub use drives::Hull;
+pub use relief::{Relief, SLIM, WIDE};
 use drives::{DRIVES, HULLS};
 
 /// How far the springs are pressed together under the weight of a car at rest,
 /// counted from where the wheels hang down to their middles, in metres.
 pub const SETTLED: f32 = 0.209;
 
+#[derive(Clone)]
 pub struct Kind {
     pub name: &'static str,
     pub class: Class,
@@ -65,6 +68,9 @@ pub struct Kind {
     pub fork: Vec3,
     /// How it lies in the water, if it is a boat.
     pub hull: Option<&'static Hull>,
+    /// Only the police has it: it is neither for sale nor parked anywhere, and nobody else
+    /// drives one.
+    pub police: bool,
 }
 
 /// A small hatchback with front-wheel drive, made of plain boxes. It stands in for all
@@ -93,6 +99,7 @@ pub static HATCH: Kind = Kind {
     behind: [Vec3::ZERO; 2],
     fork: Vec3::ZERO,
     hull: None,
+    police: false,
 };
 
 /// A kind of car together with what it looks like.
@@ -102,11 +109,13 @@ pub struct Make {
     /// Which model it is, in the order in which the renderer has them.
     pub model: usize,
     pub parts: Arc<[Part]>,
+    /// What one can stand on of it.
+    pub relief: Arc<Relief>,
 }
 
 impl Make {
     pub fn stand_in() -> Self {
-        Self { kind: &HATCH, model: 0, parts: STAND_IN.parts.clone().into() }
+        Self { kind: &HATCH, model: 0, parts: STAND_IN.parts.clone().into(), relief: Relief::of(&STAND_IN, false).into() }
     }
 
     /// How far its nose is ahead of its middle.
@@ -116,6 +125,11 @@ impl Make {
 
     /// The cars of the library, in the order in which it has them.
     pub fn all(cars: &[(Model, Size)]) -> Vec<Self> {
+        // Each of them has a great many triangles, so all are looked at at once.
+        let reliefs: Vec<Arc<Relief>> = std::thread::scope(|scope| {
+            let all: Vec<_> = cars.iter().map(|(model, size)| scope.spawn(move || Arc::new(Relief::of(model, Kind::of(&model.name, size).class == Class::Boat)))).collect();
+            all.into_iter().map(|it| it.join().unwrap_or_default()).collect()
+        });
         let make = |(number, (model, size)): (usize, &(Model, Size))| Self {
             kind: Kind::of(&model.name, size),
             model: number,
@@ -133,6 +147,7 @@ impl Make {
                 }
                 parts.into()
             },
+            relief: reliefs[number].clone(),
         };
         cars.iter().enumerate().map(make).collect()
     }
@@ -149,6 +164,12 @@ const fn axles(ahead: [f32; 2], aside: f32, height: f32) -> [Vec3; 4] {
 }
 
 impl Kind {
+    /// A scooter like this one, but with a stronger engine and better tyres, for races. There are none in the streets.
+    pub(crate) fn tuned(&self) -> &'static Self {
+        let name = "Suryaka Lebah Sport";
+        Box::leak(Box::new(Self { name, mass: 0.95 * self.mass, power: 16_000.0, push: 1_050.0, top: 33.0, grip: [1.42, 1.58], often: 0.0, ..self.clone() }))
+    }
+
     /// A car of this name and size.
     fn of(name: &str, size: &Size) -> &'static Self {
         let drive = DRIVES.iter().find(|it| it.name == name).unwrap_or(&DRIVES[0]);
@@ -181,8 +202,13 @@ impl Kind {
             behind: BEHIND.map(|it| size.seat[0] + it),
             fork: size.fork,
             hull: HULLS.iter().find(|it| it.name == drive.name).filter(|_| size.class == Class::Boat),
+            police: drive.police,
         };
         kind.balance.y -= kind.ride();
+        if size.class == Class::Aircraft {
+            // It hangs from its rotor and never tips over, wherever its parts weigh how much.
+            kind.balance = vec3(0.0, 0.05, 0.0);
+        }
         // There are only a few of them, and they are needed as long as the app runs.
         Box::leak(Box::new(kind))
     }

@@ -282,6 +282,10 @@ pub enum KindName {
     Crater,
     /// Turns slopes into steps. It changes the layers below it.
     Terraces,
+    /// Cuts ravines that run down from a summit into the layers below it, with steps and knobs of rock.
+    Ravines,
+    /// Breaks steep ground of the layers below it into walls of rock with ledges between them.
+    Cliffs,
     /// Evens out small features. It changes the layers below it.
     Smoothing,
     /// Rain wears down the layers below it: streams carve valleys, sediment
@@ -896,6 +900,8 @@ fn name_of(kind: &LayerKind) -> Option<KindName> {
         LayerKind::Plateau(_) => KindName::Plateau,
         LayerKind::Crater(_) => KindName::Crater,
         LayerKind::Terraces(_) => KindName::Terraces,
+        LayerKind::Ravines(_) => KindName::Ravines,
+        LayerKind::Cliffs(_) => KindName::Cliffs,
         LayerKind::Smoothing(_) => KindName::Smoothing,
         LayerKind::Erosion(_) => KindName::Erosion,
         LayerKind::Sculpt(_) => KindName::Sculpt,
@@ -1162,7 +1168,7 @@ mod tests {
     fn schemas_promise_what_the_app_accepts() {
         let schema = serde_json::to_value(settings_schema()).unwrap();
         let kinds = schema["anyOf"].as_array().unwrap();
-        assert_eq!(kinds.len(), 10);
+        assert_eq!(kinds.len(), 12);
         for kind in kinds {
             let name = kind["title"].as_str().unwrap();
             for (key, setting) in kind["properties"].as_object().unwrap() {

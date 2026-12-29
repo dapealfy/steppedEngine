@@ -291,7 +291,9 @@ mod tests {
         sizes.sort_by(|a, b| b.cmp(a));
         let all: usize = sizes.iter().map(|it| it.0).sum();
         // Milestone 3 added set_materials and erosion, some 5,000 characters. Towns,
-        // buildings, parks and the looks of roads add 8,000, the places of the story 1,000.
-        assert!(all < 63_400, "{all} characters: {sizes:?}");
+        // buildings, parks and the looks of roads add 8,000, the places of the story 1,000,
+        // the ravines of mountains 1,000, the clothes shops 200, the cliffs 700, the traffic of
+        // towns 100, the temple on the cliff and other single buildings 500.
+        assert!(all < 65_900, "{all} characters: {sizes:?}");
     }
 }

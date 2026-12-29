@@ -1,9 +1,11 @@
-"""One of the garments from Tripo as plain arrays: corners at the same place joined, and its colours.
+"""One of the garments from a model generator as plain arrays: corners at the same place joined, and its
+colours. Whatever made it, it leaves here as Tripo's did: as large as 1 along its longest side, a shirt
+and shorts facing +x, a shoe with its toe towards +x.
 
     garment.py -- shirt|shorts|shoe
 
-Reads assets/downloads/tripo/player-NAME.glb, or for the blue shirt one of those that the people in the
-streets wear, writes clothes/NAME/mesh.npz and colour.npy.
+Reads assets/downloads/CLOTHES/player-NAME.glb (see places.py), or for the blue shirt one of those that
+the people in the streets wear, writes clothes/NAME/mesh.npz and colour.npy.
 """
 
 import os
@@ -16,13 +18,13 @@ import bpy
 import numpy as np
 
 import show
-from places import ROOT, SHIRT, WORK
+from places import CLOTHES, ROOT, SHIRT, WORK
 
 name = sys.argv[-1]
 t0 = time.time()
 os.makedirs(f'{WORK}/clothes/{name}', exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
-file = 'npcs/outfits/m-batik-shirt.glb' if (name, SHIRT) == ('shirt', 'blue') else f'tripo/player-{name}.glb'
+file = 'npcs/outfits/m-batik-shirt.glb' if (name, SHIRT) == ('shirt', 'blue') else f'{CLOTHES}/player-{name}.glb'
 bpy.ops.import_scene.gltf(filepath=f'{ROOT}/assets/downloads/{file}')
 o = [o for o in bpy.data.objects if o.type == 'MESH']
 print(name, len(o), 'objects', [len(x.data.polygons) for x in o])
@@ -35,6 +37,18 @@ me.calc_loop_triangles()
 co = np.empty(len(me.vertices) * 3, 'f')
 me.vertices.foreach_get('co', co)
 co = co.reshape(-1, 3)
+if CLOTHES != 'tripo' and file.startswith(CLOTHES):
+    # Others face -y, as glTF wants it, and are as large as they like.
+    if name != 'shoe':
+        co = np.stack([-co[:, 1], co[:, 0], co[:, 2]], 1)
+    co = (co - [*((co.min(0) + co.max(0)) / 2)[:2], co[:, 2].min()]) / np.ptp(co, 0).max()
+    if name == 'shoe':
+        # Its toe is the low end. That goes towards +x, by half a turn and not as in a mirror: it stays a
+        # shoe for the same foot.
+        ends = [np.percentile(co[m, 2], 95) for m in (co[:, 0] < -0.3, co[:, 0] > 0.3)]
+        if ends[0] < ends[1]:
+            co = co * [-1, -1, 1]
+        print('toe at', '-x, turned round' if ends[0] < ends[1] else '+x', 'ends as high as', np.round(ends, 3))
 lt = np.empty(len(me.loop_triangles) * 3, 'i4')
 me.loop_triangles.foreach_get('loops', lt)
 lv = np.empty(len(me.loops), 'i4')
@@ -56,7 +70,12 @@ print(
     'corners', len(co), '->', len(V), 'triangles', len(T), 'size', size.round(3), 'from', V.min(0).round(3),
     f'{time.time() - t0:.0f}s'
 )
-i = next((i for i in bpy.data.images if i.size[0]))
+# The picture of its colours: the one that its material shows, where it has several.
+shown = [
+    link.from_node.image for m in me.materials if m and m.use_nodes for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'
+    for link in n.inputs['Base Color'].links if getattr(link.from_node, 'image', None)
+]
+i = next(iter(shown), None) or next((i for i in bpy.data.images if i.size[0]))
 a = np.empty(i.size[0] * i.size[1] * 4, 'f')
 i.pixels.foreach_get(a)
 a = a.reshape(i.size[1], i.size[0], 4)

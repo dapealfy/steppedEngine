@@ -50,6 +50,8 @@ pub struct Actors {
     corners: Option<wgpu::Buffer>,
     indices: Option<wgpu::Buffer>,
     count: u32,
+    /// So many more after them are glass that one looks through.
+    panes: u32,
     movers: Vec<Mover>,
 }
 
@@ -57,8 +59,9 @@ impl Actors {
     /// Replaces what is drawn. An empty mesh draws nothing.
     pub fn set(&mut self, gpu: &Gpu, mesh: &Mesh, movers: &[Mover]) {
         self.movers = movers.to_vec();
-        let indices: Vec<u32> = mesh.indices.iter().chain(&mesh.small).copied().collect();
-        self.count = indices.len() as u32;
+        let indices: Vec<u32> = mesh.indices.iter().chain(&mesh.small).chain(&mesh.panes).copied().collect();
+        self.panes = mesh.panes.len() as u32;
+        self.count = indices.len() as u32 - self.panes;
         if indices.is_empty() {
             return;
         }
@@ -83,7 +86,7 @@ impl Actors {
     }
 
     pub fn clear(&mut self) {
-        self.count = 0;
+        (self.count, self.panes) = (0, 0);
         self.movers.clear();
     }
 
@@ -98,6 +101,18 @@ impl Actors {
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         let instance = cascade.unwrap_or(0);
         pass.draw_indexed(0..self.count, 0, instance..instance + 1);
+    }
+
+    /// Its glass comes after what is solid behind it, with the pipeline that draws the glass of towns.
+    pub fn draw_panes(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
+        let (Some(corners), Some(indices)) = (&self.corners, &self.indices) else { return };
+        if self.panes == 0 {
+            return;
+        }
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, corners.slice(..));
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(self.count..self.count + self.panes, 0, 0..1);
     }
 
     pub fn movers(&self) -> &[Mover] {
@@ -119,14 +134,24 @@ pub struct Moving {
     tiles: [[u32; MOVERS / 32]; TILES[0] * TILES[1]],
 }
 
+/// Bodies and parts of them. Of what is in their boxes only bodies go along: a hand that writes leaves the
+/// paper where it is, and whoever walks the grass around their feet.
+pub fn bodies(movers: &[Mover]) -> impl Iterator<Item = (&Mover, bool)> {
+    movers.iter().map(|it| (it, true))
+}
+
+/// Everything else. All that is in its box goes along.
+pub fn things(movers: &[Mover]) -> impl Iterator<Item = (&Mover, bool)> {
+    movers.iter().map(|it| (it, false))
+}
+
 /// Puts together what moves, as seen through a camera that turns the world into its
 /// picture by `view`. What stands still is found where it was without that. If there
-/// are too many, the last ones are left out. Of what is around `limbs` only bodies go along:
-/// a hand that writes leaves the paper where it is.
-pub fn blend<'a>(limbs: impl Iterator<Item = &'a Mover>, movers: impl Iterator<Item = &'a Mover>, view: Mat4) -> Moving {
+/// are too many, the last ones are left out.
+pub fn blend<'a>(movers: impl Iterator<Item = (&'a Mover, bool)>, view: Mat4) -> Moving {
     let mut moving = Moving::zeroed();
     let mut count = 0;
-    for (mover, limb) in limbs.map(|it| (it, true)).chain(movers.map(|it| (it, false))).filter(|it| it.0.moves()) {
+    for (mover, body) in movers.filter(|it| it.0.moves()) {
         if count == MOVERS {
             break;
         }
@@ -135,7 +160,7 @@ pub fn blend<'a>(limbs: impl Iterator<Item = &'a Mover>, movers: impl Iterator<I
             back: mover.now.inverse(),
             then: mover.before,
             low: mover.low.extend(far),
-            high: mover.high.extend(if limb { -near } else { near }),
+            high: mover.high.extend(if body { -near } else { near }),
         };
         for row in from[1]..=to[1] {
             for tile in &mut moving.tiles[row * TILES[0]..][from[0]..=to[0]] {
@@ -210,7 +235,7 @@ mod tests {
         let behind = someone(vec3(0.0, 0.0, 40.0));
         let close = someone(vec3(-0.3, 0.0, -0.2));
         let still = Mover { before: far.now, ..far };
-        let moving = blend([].into_iter(), [&still, &behind, &far, &close].into_iter(), view);
+        let moving = blend(things(&[still, behind, far, close]), view);
         let middle = (TILES[1] / 2) * TILES[0] + TILES[0] / 2;
         assert_eq!(moving.tiles[middle][0], 0b11, "who stands still is not in the list, nor who is behind the camera");
         assert_eq!(moving.tiles[0][0] & 1, 0, "somebody far away is not in the corner");
@@ -222,11 +247,11 @@ mod tests {
         let [low, high] = [moving.movers[0].low.w, moving.movers[0].high.w];
         assert!(low < depth(40.5) && depth(39.5) < high, "{low} to {high}");
         assert!(depth(43.0) < low && high < depth(37.0), "{low} to {high}");
-        let head = blend([&far].into_iter(), [&far].into_iter(), view);
+        let head = blend(bodies(&[far]).chain(things(&[far])), view);
         assert_eq!([head.movers[0].high.w, head.movers[1].high.w], [-high, high], "a limb comes first and says that it is one");
         // Everybody that fits is there, and the others do no harm.
         let many: Vec<Mover> = (0..100).map(|it| someone(vec3(it as f32 * 0.1 - 5.0, 0.0, -20.0))).collect();
-        let moving = blend([].into_iter(), many.iter(), view);
+        let moving = blend(things(&many), view);
         let known = moving.tiles.iter().fold([0; 2], |sum, it| [sum[0] | it[0], sum[1] | it[1]]);
         assert_eq!(known, [u32::MAX; 2]);
     }

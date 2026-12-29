@@ -33,7 +33,7 @@ pub fn frangipani(seed: u32, detail: Detail) -> Mesh {
     let trunk = tall * dice.range(0.20, 0.27);
     let thick = 0.034 * tall;
     let first = lean * trunk;
-    let sides = detail.pick(9, 6, 4);
+    let sides = detail.pick(9, 7, 4);
     mesh.tube(&[ring(Vec3::Y * -0.3, thick * 1.35), ring(Vec3::Y * 0.05, thick * 1.1), ring(first * 0.6, thick * 0.92), ring(first, thick)], sides, vec2(0.9, 0.9), bark);
     let mut tips = vec![Twig { at: first, way: lean, radius: thick }];
     let levels = 5;
@@ -87,7 +87,8 @@ fn star(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Dice)
     let sway = vec3(0.35 * high * high, 0.25, 0.4);
     let phase = dice.unit();
     let (dark, bright) = (vec3(0.028, 0.062, 0.014), vec3(0.108, 0.190, 0.036));
-    let count = detail.pick(14, 8, 7);
+    // What one sees has the same leaves from afar. For shadows a few wide ones will do.
+    let count = detail.pick(14, 14, 7);
     let around = tip.way.any_orthonormal_vector();
     for leaf in 0..count {
         let turn = Quat::from_axis_angle(tip.way, leaf as f32 * GOLDEN_ANGLE + dice.around(0.0, 0.25));
@@ -97,7 +98,7 @@ fn star(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Dice)
         let rise = mix(-0.15, 0.95, t) + dice.around(0.0, 0.2);
         let way = (out + tip.way * rise).normalize();
         let long = dice.range(0.26, 0.38) * mix(1.0, 0.7, t);
-        let wide = long * detail.pick(0.27, 0.36, 0.44);
+        let wide = long * detail.pick(0.27, 0.27, 0.44);
         let aside = way.cross(tip.way).normalize_or(Vec3::X);
         let top = aside.cross(way).normalize();
         let top = if top.dot(Vec3::Y) < 0.0 { -top } else { top };
@@ -122,6 +123,12 @@ fn star(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Dice)
             mesh.solid.extend([a, b, c, a, c, d]);
             continue;
         }
+        if detail == Detail::Medium {
+            let [start, _, _, end] = rows.map(|(along, _, drop)| mesh.add(corner(along, 0.0, drop)));
+            let [[a, b], [c, d]] = [rows[1], rows[2]].map(|(along, width, drop)| [-width, width].map(|across| mesh.add(corner(along, across, drop))));
+            mesh.solid.extend([start, b, a, a, b, d, a, d, c, c, d, end]);
+            continue;
+        }
         let mut last: Option<[u32; 3]> = None;
         for (along, width, drop) in rows {
             let ring = [mesh.add(corner(along, -width, drop)), mesh.add(corner(along, 0.0, drop)), mesh.add(corner(along, width, drop))];
@@ -139,10 +146,10 @@ fn flowers(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Di
     let high = (tip.at.y / tall).clamp(0.0, 1.0);
     let phase = dice.unit();
     let (left, top) = quarter(0);
-    for index in 0..detail.pick(2, 1, 1) {
+    for index in 0..detail.pick(2, 2, 1) {
         let loose = vec3(dice.around(0.0, 0.8), 0.0, dice.around(0.0, 0.8));
         let out = (tip.way + Vec3::Y * 0.4 + loose * (1.0 + index as f32)).normalize();
-        let size = detail.pick(0.24, 0.28, 0.30) * dice.range(0.8, 1.15);
+        let size = 0.24 * dice.range(0.8, 1.15);
         let centre = tip.at + tip.way * 0.10 + out * dice.range(0.05, 0.10);
         let right = Quat::from_axis_angle(out, dice.range(0.0, TAU)) * out.any_orthonormal_vector();
         let up = out.cross(right);
@@ -156,7 +163,13 @@ fn flowers(mesh: &mut Mesh, tip: &Twig, tall: f32, detail: Detail, dice: &mut Di
             phase,
             skin: Skin { layer: BLOOMS, glow: 0.3, roughness: 0.6 },
         };
-        let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| mesh.add(corner(x, y, 0.0)));
+        let flat = detail.pick(0.0, 0.0, 0.07);
+        let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| mesh.add(corner(x, y, flat)));
+        if detail == Detail::Low {
+            let [a, b, c, d] = edge;
+            mesh.cutout.extend([a, b, c, a, c, d]);
+            continue;
+        }
         let middle = mesh.add(corner(0.0, 0.0, 0.22));
         for side in 0..4 {
             mesh.cutout.extend([edge[side], edge[(side + 1) % 4], middle]);

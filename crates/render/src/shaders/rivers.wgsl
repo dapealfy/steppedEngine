@@ -80,6 +80,7 @@ fn shade_river(in: River) -> @location(0) vec4f {
     let calm = smoothstep(0.0, 0.5, bed);
     let share = vec3f(0.0, 0.16 + 0.55 * rapid, (0.36 + 0.75 * rapid) * mix(0.4, 1.0, calm));
     let bank = smoothstep(0.86, 1.0, abs(in.across)) * smoothstep(0.35, 0.0, bed);
+    let view = normalize(frame.eye - in.world);
     let made = rippled(p, dx, dy);
     var froth = in.foam;
     var swell = vec2f(0.0);
@@ -116,7 +117,7 @@ fn shade_river(in: River) -> @location(0) vec4f {
     let face = cross(dpdy(in.world), dpdx(in.world));
     let incline = clamp(-face.xz / select(face.y, 1e-6, abs(face.y) < 1e-6), vec2f(-1.5), vec2f(1.5));
     var look: Look;
-    look.slope = moving.slope + made.yz + incline;
+    look.slope = moving.slope + faced(made.yz, view) + rained(p, distance(in.world, frame.eye)) + incline;
     look.rough = moving.rough + 0.0001;
     look.absorbed = MURK_OF_RIVERS.absorbed;
     // Bubbles below its surface make fast water pale.
@@ -124,8 +125,9 @@ fn shade_river(in: River) -> @location(0) vec4f {
     look.bed = bed;
     look.share = share;
     look.shine = smoothstep(0.0, 0.05, bed);
+    look.skyline = 1e3;
     look.foam = moving.foam.x;
-    let view = normalize(frame.eye - in.world);
+    look.heap = vec3f(0.0, 0.0, 0.85);
     let seen = below(in.position, in.world, view, look.slope, bed);
     return finished(in.position, in.world, look, seen);
 }

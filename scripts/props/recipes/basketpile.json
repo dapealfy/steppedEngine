@@ -1,0 +1,13 @@
+{
+ "about": "A low wooden bench heaped with baskets, bags, trays and boxes of woven rattan, 1.35 m wide.",
+ "wide": 1.35,
+ "triangles": 9000,
+ "side": 2048,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-4837-77e4-866c-22ec43206ec0",
+  "textured": "01a2bb18-120d-7046-80a0-119fb97b4825",
+  "prompt": "A big heap of handwoven rattan goods of a market stall in Bali on a low wooden bench, 1.6 m wide and 1.2 m high: round bags, square handbags with handles, lidded baskets, trays, stacks of placemats and boxes, stacked and piled up closely, in natural tan, honey and brown. A single object."
+ }
+}

@@ -1,23 +1,24 @@
-//! How people in the street walk and stand. Nothing of it was recorded: the feet stay
-//! where they touch the ground until it is time to lift them, and roll from the heel
-//! over the ball to the toes. Hips, back, arms and head follow them the way that
-//! measured walks do. So nobody slides, whatever their speed and however they turn.
+//! How people in the street walk, run and stand. How they hold themselves was recorded with the
+//! player, see [`Strides`](super::strides::Strides). Where their feet go is found out with every step:
+//! they stay where they touch the ground until it is time to lift them, and come down where the
+//! body will need them. So nobody slides, whatever their speed and however they turn.
 //!
 //! The gait goes round once for every two steps. It begins as the left heel touches
 //! the ground; the right one does so half a round later.
 
 use std::f32::consts::{PI, TAU};
 
-use glam::{Quat, Vec2, Vec3, vec2, vec3};
+use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use studio_assets::people::Joint;
 
 use super::bones::*;
 use super::gesture::{Arm, Gesture};
+use super::rise::{End, Held};
+use super::strides::{Cycle, Moment};
+use crate::door::ease;
+use crate::limits::leg_turned;
 use crate::math::{smoothing, turn_between, way_of};
 
-/// The share of a round that a foot is on the ground for, walking and running. Whoever
-/// runs has both feet in the air in between.
-const STANCE: [f32; 2] = [0.62, 0.36];
 /// People begin to run at about this many metres a second, and do nothing else a little
 /// above that.
 const TROT: f32 = 2.05;
@@ -25,38 +26,12 @@ const RUN: f32 = 2.9;
 /// The furthest that hips sink for both feet to reach the ground, in metres. A foot that
 /// is further away has to make a step.
 const DEEPEST: f32 = 0.075;
-/// How far a foot is tilted as it goes round, in degrees with the toes up. It begins
-/// as the heel touches the ground.
-const TILT: [(f32, f32); 13] = [
-    (0.0, 19.0),
-    (0.045, 9.0),
-    (0.09, 0.0),
-    (0.36, 0.0),
-    (0.43, -5.0),
-    (0.52, -24.0),
-    (0.59, -48.0),
-    (0.64, -58.0),
-    (0.71, -46.0),
-    (0.80, -14.0),
-    (0.88, 10.0),
-    (0.95, 20.0),
-    (1.0, 19.0),
-];
-/// The same for running. The heel comes up almost to the seat.
-const KICK: [(f32, f32); 12] = [
-    (0.0, 7.0),
-    (0.05, 0.0),
-    (0.17, 0.0),
-    (0.24, -14.0),
-    (0.31, -40.0),
-    (0.36, -58.0),
-    (0.46, -88.0),
-    (0.58, -96.0),
-    (0.70, -66.0),
-    (0.82, -20.0),
-    (0.93, 7.0),
-    (1.0, 7.0),
-];
+/// Radians that a heel on the ground comes up further than it was recorded, for a leg that would be too
+/// short otherwise.
+const RISES: f32 = 0.45;
+/// Degrees that the back of whoever was recorded leans forwards as they walk, compared to somebody
+/// who does that upright.
+const LEANS: f32 = 2.5;
 
 /// What makes the walk of one person differ from that of another.
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +50,13 @@ pub struct Manner {
     pub toes: f32,
     /// Where in their own slow movements they are, so that no two are alike.
     pub seed: f32,
+}
+
+impl Manner {
+    /// Half of them do with the left side what the others do with the right one.
+    fn is_mirrored(&self) -> bool {
+        (self.seed * 53.0).fract() < 0.5
+    }
 }
 
 impl Default for Manner {
@@ -111,24 +93,31 @@ impl Steering {
 struct Foot {
     place: Vec3,
     heading: f32,
-    /// While it is in the air: where it left the ground, and since how much of its way.
+    /// While it is in the air: where it left the ground, and where the body was then.
     from: Vec3,
     from_heading: f32,
+    left: Vec2,
     lifted: bool,
     /// The share of a step that is only there to stand better.
     shuffle: f32,
-    /// Radians, with the toes up.
+    /// Radians, with the toes up, and how far those are bent up themselves.
     tilt: f32,
+    toes: f32,
     /// How high the ball of the foot is.
     high: f32,
+    /// 1 while they push themselves off with it and it leaves the ground, and 0 when it carries them.
+    pushes: f32,
+    /// How much further its heel is up than it was recorded, in radians, because the leg would be too short.
+    rises: f32,
 }
 
 #[derive(Clone, Debug)]
 pub struct Gait {
     pub manner: Manner,
     feet: [Foot; 2],
-    /// How far round they are, from 0 to 1.
+    /// How far round they are, from 0 to 1, and how often they have been.
     pub round: f32,
+    rounds: i32,
     /// 1 while they walk, 0 while they stand, and in between shortly.
     walks: f32,
     walking: bool,
@@ -141,8 +130,6 @@ pub struct Gait {
     gaze: Vec2,
     /// Seconds since they came here.
     time: f32,
-    /// On which leg they rest while they stand, from -1 on the right to 1 on the left.
-    rests: f32,
     pub posture: Posture,
 }
 
@@ -152,40 +139,55 @@ impl Gait {
             manner,
             feet: Default::default(),
             round: manner.seed.fract(),
+            rounds: (manner.seed * 311.0) as i32,
             walks: f32::from(steering.speed > 0.2),
             walking: steering.speed > 0.2,
             runs: running(steering.speed),
             ground: ground(steering.place),
             sunk: 0.0,
             gaze: Vec2::ZERO,
-            time: manner.seed * 37.0,
-            rests: 0.0,
+            time: manner.seed * 370.0,
             posture: bones.relaxed(),
         };
+        let step = gait.step(steering.speed, bones);
+        let stance = gait.stance(bones, step);
         for side in 0..2 {
             let own = (gait.round + 0.5 * side as f32).fract();
-            let step = gait.step(steering.speed, bones);
             // As if they had been walking all along.
-            let ahead = if gait.walking { step * (gait.stance() - 0.12 - 2.0 * own.min(gait.stance())) } else { 0.0 };
+            let ahead = if gait.walking { gait.lands(bones, step, side) - 2.0 * step * own.min(stance) } else { 0.0 };
             let (place, heading) = gait.home(bones, side, steering, ahead);
             let place = vec3(place.x, ground(place), place.y);
-            gait.feet[side] = Foot { place, heading, from: place, from_heading: heading, ..Foot::default() };
-            gait.feet[side].lifted = gait.walking && own > gait.stance();
+            gait.feet[side] = Foot { place, heading, from: place, from_heading: heading, left: steering.place, ..Foot::default() };
+            gait.feet[side].lifted = gait.walking && own > stance;
         }
         gait
     }
 
-    /// The share of a round that a foot is on the ground for right now.
-    fn stance(&self) -> f32 {
-        STANCE[0] + (STANCE[1] - STANCE[0]) * self.runs
+    /// What lies between walking and running as they go right now.
+    fn between(&self, walk: f32, run: f32) -> f32 {
+        walk + (run - walk) * self.runs
+    }
+
+    /// The share of a round that a foot is on the ground for right now, with steps of that length. It lifts
+    /// the earlier the longer they are for somebody's legs: those reach no further.
+    fn stance(&self, bones: &Bones, step: f32) -> f32 {
+        let of = |cycle: &Cycle| cycle.stance / (step / (cycle.step * size(bones))).max(1.0);
+        self.between(of(&bones.strides.walk), of(&bones.strides.run))
+    }
+
+    /// How far ahead of the body a foot comes down.
+    fn lands(&self, bones: &Bones, step: f32, side: usize) -> f32 {
+        let [walk, run] = [&bones.strides.walk, &bones.strides.run].map(|it| it.lands(side, self.manner.is_mirrored()));
+        self.between(walk, run) * step + bones.at[HIPS].z
     }
 
     /// How long a step is at a speed. People take longer and quicker steps alike, and
-    /// whoever runs takes mostly longer ones.
+    /// whoever runs takes mostly longer ones. Short legs take shorter and quicker ones.
     fn step(&self, speed: f32, bones: &Bones) -> f32 {
         let speed = speed.max(0.0);
-        let (walk, run) = ((0.39 * speed).sqrt(), speed / (2.6 + 0.1 * speed));
-        ((walk + (run - walk) * self.runs) * self.manner.steps * bones.measures.scale.sqrt()).max(0.22)
+        let (walk, run) = (&bones.strides.walk, &bones.strides.run);
+        let runs = speed / (run.speed / run.step + 0.1 * (speed - run.speed));
+        (self.between(walk.step * (speed / walk.speed).sqrt(), runs) * self.manner.steps * size(bones).powf(0.75)).max(0.22)
     }
 
     /// Where the ankle belongs, so far ahead of the body.
@@ -225,7 +227,7 @@ impl Gait {
             let way = steering.velocity();
             let ahead = |foot: &Foot| (vec2(foot.place.x, foot.place.z) - steering.place).dot(way);
             let first = usize::from(ahead(&self.feet[1]) < ahead(&self.feet[0]));
-            self.round = (self.stance() - 0.5 * first as f32).rem_euclid(1.0);
+            self.round = (self.stance(bones, step) - 0.5 * first as f32).rem_euclid(1.0);
             self.feet.iter_mut().for_each(|it| it.shuffle = 0.0);
             self.walking = true;
         }
@@ -236,7 +238,8 @@ impl Gait {
             let far = self.feet.iter().filter(|it| !it.lifted).map(|it| vec2(it.place.x, it.place.z).distance(steering.place));
             let far = far.fold(0.0, f32::max) / (0.62 * step + 0.12);
             rate *= far.clamp(1.0, 2.2);
-            self.round = (self.round + rate * seconds).fract();
+            let round = self.round + rate * seconds;
+            (self.round, self.rounds) = (round.fract(), self.rounds.wrapping_add(round as i32));
             self.walk(bones, steering, step, rate, &ground);
             if !walking && self.feet.iter().all(|it| !it.lifted) {
                 self.walking = false;
@@ -251,55 +254,52 @@ impl Gait {
         let below = low.max(mean - 0.12);
         self.ground += (below - self.ground).clamp(-0.6, 0.6) * smoothing(seconds, 0.12);
         self.gaze += (steering.gaze - self.gaze) * smoothing(seconds, 0.25);
-        let rests = (self.time * 0.11 + self.manner.seed * 9.0).sin();
-        self.rests = (rests * 2.6).clamp(-1.0, 1.0) * (1.0 - self.walks);
-        self.pose(bones, steering, speed, step, gesture, seconds, placed);
+        self.pose(bones, step, gesture, placed);
+        self.stand(bones, steering, seconds, placed);
     }
 
     /// Feet go round while their owner walks.
     fn walk(&mut self, bones: &Bones, steering: &Steering, step: f32, rate: f32, ground: &impl Fn(Vec2) -> f32) {
-        let (strong, stance, runs) = (self.strong(step), self.stance(), self.runs);
+        let strides = &bones.strides;
+        let (stance, mirrored) = (self.stance(bones, step), self.manner.is_mirrored());
         let velocity = steering.velocity();
         let goes = velocity.length() > 0.12;
         for side in 0..2 {
             let own = (self.round + 0.5 * side as f32).fract();
             let up = own > stance;
+            // How often it has come down, and how much of its time there or in the air is over.
+            let steps = self.rounds - i32::from(side == 1 && self.round < 0.5);
+            let share = if up { (own - stance) / (1.0 - stance) } else { own / stance };
+            let sole = |share: f32| {
+                let of = |cycle: &Cycle| cycle.sole(side, (steps, share), up, mirrored).times(much(bones, cycle, step));
+                of(&strides.walk).toward(&of(&strides.run), self.runs)
+            };
+            let seen = sole(share);
             let mut foot = self.feet[side];
             if up && !foot.lifted {
                 foot.lifted = true;
                 (foot.from, foot.from_heading) = (foot.place, foot.heading);
+                foot.left = steering.place - velocity * (own - stance) / rate;
             }
             if up {
-                // It will come down where the body needs it then.
+                // It goes along with the body, and comes down where that needs it.
                 let left = (1.0 - own) / rate;
-                let half_way = way_of(steering.heading + 0.5 * steering.turning * left);
-                let there = Steering {
-                    place: steering.place + (vec2(half_way.x, half_way.z) * steering.speed + steering.drift) * left,
-                    heading: steering.heading + steering.turning * left,
-                    ..*steering
-                };
-                let ahead = if goes { (stance - 0.12) * step + 0.02 } else { 0.0 };
-                let (to, heading) = self.home(bones, side, &there, ahead);
-                let share = (own - stance) / (1.0 - stance);
-                let moved = share * share * (3.0 - 2.0 * share);
-                let from = vec2(foot.from.x, foot.from.z);
-                let at = from.lerp(to, moved);
-                let high = ground(to);
-                foot.place = vec3(at.x, foot.from.y + (high - foot.from.y) * (moved * 1.4).min(1.0), at.y);
+                let there = Steering { heading: steering.heading + steering.turning * left, ..*steering };
+                let (to, heading) = self.home(bones, side, &there, if goes { self.lands(bones, step, side) } else { 0.0 });
+                let from = vec2(foot.from.x, foot.from.z) + steering.place - foot.left;
+                let moved = ease(0.0, 1.0, share);
+                // How far it is from the way between both, like the foot of whoever was recorded.
+                let [first, last] = [0.0, 1.0].map(|it| sole(it).ahead);
+                let off = (seen.ahead - first - (last - first) * moved) * size(bones);
+                let at = from.lerp(to, moved) + velocity.normalize_or_zero() * off;
+                foot.place = vec3(at.x, foot.from.y + (ground(to) - foot.from.y) * (moved * 1.4).min(1.0), at.y);
                 foot.heading = foot.from_heading + turn_between(foot.from_heading, heading) * moved;
-                // The ball swings through low, and is up as the heel comes down.
-                let swings = strong * 0.058 * (PI * share).sin().max(0.0).powf(0.8);
-                let kicks = 0.10 * step.min(1.7) * (PI * share.powf(0.85)).sin().max(0.0);
-                foot.high = swings + (kicks - swings) * runs;
             } else {
                 foot.lifted = false;
-                foot.high = 0.0;
             }
-            // One curve belongs to the walk and one to the run, whatever is in between.
-            let (stands, other) = (own / stance, (own - stance) / (1.0 - stance));
-            let on = |own: f32| if up { own + other * (1.0 - own) } else { stands * own };
-            let (tilt, kick) = (along(&TILT, on(STANCE[0])) * strong, along(&KICK, on(STANCE[1])));
-            foot.tilt = (tilt + (kick - tilt) * runs).to_radians();
+            foot.high = seen.high * size(bones);
+            foot.pushes = if up { 1.0 - ease(0.6, 0.95, share) } else { ease(0.55, 1.0, share) };
+            (foot.tilt, foot.toes) = (seen.tilt, seen.toes);
             self.feet[side] = foot;
         }
     }
@@ -325,6 +325,7 @@ impl Gait {
                 foot.heading = foot.from_heading + turn_between(foot.from_heading, heading) * moved;
                 foot.high = 0.035 * (PI * share).sin();
                 foot.tilt = -0.42 * (PI * share).sin() * (1.0 - share);
+                foot.toes = -foot.tilt;
                 if share >= 1.0 {
                     foot.shuffle = 0.0;
                 }
@@ -332,147 +333,170 @@ impl Gait {
                 let settled = smoothing(seconds, 0.08);
                 foot.high -= foot.high * settled;
                 foot.tilt -= foot.tilt * settled;
+                foot.toes -= foot.toes * settled;
             }
         }
     }
 
-    /// How large all movements are for steps of a length: 1 for those of a brisk walk.
-    fn strong(&self, step: f32) -> f32 {
-        (step / 0.70).clamp(0.25, 1.15)
+    /// How the player would hold himself in their place, who takes steps of that length.
+    fn learned(&self, bones: &Bones, step: f32) -> Moment {
+        let strides = &bones.strides;
+        let (round, mirrored, arms) = ((self.rounds, self.round), self.manner.is_mirrored(), self.manner.arms);
+        let of = |cycle: &Cycle, arms: f32| cycle.at(round, mirrored, [much(bones, cycle, step), arms]);
+        let stands = strides.stand((self.manner.seed * 29.0).fract(), self.time, mirrored);
+        if self.walks < 1e-3 {
+            return stands;
+        }
+        let mut goes = of(&strides.walk, arms);
+        if self.runs > 1e-3 {
+            goes = goes.toward(&of(&strides.run, arms.clamp(0.8, 1.15)), self.runs);
+        }
+        // Whoever strolls holds themselves almost like somebody who stands.
+        stands.toward(&goes, self.walks * much(bones, &strides.walk, step).min(1.0).sqrt())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn pose(
-        &mut self,
-        bones: &Bones,
-        steering: &Steering,
-        speed: f32,
-        step: f32,
-        gesture: &Gesture,
-        seconds: f32,
-        placed: &mut Vec<Joint>,
-    ) {
-        let manner = self.manner;
-        let walks = self.walks;
-        let runs = self.runs * walks;
-        let strong = self.strong(step) * walks;
-        let wave = |round: f32| (TAU * (self.round - round)).cos();
+    /// Turns all bones but those of the legs.
+    fn pose(&mut self, bones: &Bones, step: f32, gesture: &Gesture, placed: &mut Vec<Joint>) {
+        let (manner, walks, runs) = (self.manner, self.walks, self.runs * self.walks);
+        let it = self.learned(bones, step);
         let degrees = |x: f32, y: f32, z: f32| {
             Quat::from_rotation_y(y.to_radians()) * Quat::from_rotation_x(x.to_radians()) * Quat::from_rotation_z(z.to_radians())
         };
         let slow = |speed: f32, seed: f32| (self.time * speed + manner.seed * seed).sin();
 
-        // The pelvis: ahead on the side of the leg that is, lower on the side of the one
-        // that swings, and over the one that stands.
-        let rests = self.rests;
-        let yaw = -4.5 * strong * manner.hips.sqrt() * wave(0.0);
-        let roll = 3.2 * strong * manner.hips * wave(0.17) + 3.6 * rests;
-        let hips = &mut self.posture.hips;
-        hips.x = (0.019 * strong * wave(0.30) + 0.034 * rests) * bones.measures.scale;
-        hips.z = 0.010 * strong * (2.0 * TAU * (self.round - 0.10)).cos() + 0.008 * slow(0.37, 3.0) * (1.0 - walks);
-        // Highest over a straight leg, lowest with both feet on the ground. Whoever runs
-        // is highest in the air, and lowest over a leg that bends.
-        let walked = 0.021 * strong * strong * (2.0 * TAU * (self.round - 0.30)).cos();
-        let ran = (0.034 * (2.0 * TAU * (self.round - 0.43)).cos() - 0.034) * bones.measures.scale;
-        let bob = walked + (ran - walked) * runs;
-        hips.y = bob - 0.016 * strong * (1.0 - runs) - 0.010 * rests.abs() + self.ground - self.sunk;
-        // They lean into the run, further the faster they get.
-        let into = runs * (4.0 + 1.3 * speed.min(6.0));
-        let tilt = 1.5 * walks + 0.55 * into;
+        // Some sway their hips more than he does. What is above them does not go along.
+        let sways = 0.55 + 0.45 * manner.hips;
+        let sway = vec3(1.0, sways, sways);
+        let pelvis = Quat::from_scaled_axis(it.trunk[HIPS].to_scaled_axis() * sway);
+        self.posture.hips = it.hips * vec3(sways, 1.0, 1.0) * size(bones) + Vec3::Y * (self.ground - self.sunk - gesture.knees);
+
+        let turn = gesture.turn.to_degrees();
+        let bend = (manner.lean - LEANS) * walks + manner.slouch + gesture.bend.to_degrees();
         let turns = &mut self.posture.turns;
-        turns[HIPS] = degrees(tilt, yaw, roll);
-
-        // The chest turns against it, stays upright, and breathes.
-        let breath = slow(1.45, 1.0);
-        let swings = (4.6 + 4.0 * runs) * strong * manner.arms.sqrt() * wave(0.02);
-        let against = -yaw + swings + gesture.turn.to_degrees();
-        let upright = -roll * 1.12 - 1.4 * rests;
-        let bend = manner.lean * walks + manner.slouch + gesture.bend.to_degrees() + into - tilt;
-        turns[SPINE] = degrees(0.40 * bend, 0.30 * against, 0.42 * upright);
-        turns[SPINE1] = degrees(0.35 * bend - 0.3 * breath, 0.35 * against, 0.34 * upright);
-        turns[SPINE2] = degrees(0.25 * bend - 0.6 * breath, 0.35 * against, 0.24 * upright);
-        // The head stays level, and looks where it wants to.
+        turns[HIPS] = pelvis;
+        turns[SPINE] = pelvis.inverse() * it.trunk[HIPS] * it.trunk[SPINE] * degrees(0.40 * bend, 0.30 * turn, 0.0);
+        turns[SPINE1] = it.trunk[SPINE1] * degrees(0.35 * bend, 0.35 * turn, 0.0);
+        turns[SPINE2] = it.trunk[SPINE2] * degrees(0.25 * bend, 0.35 * turn, 0.0);
+        // The head looks where it wants to.
         let gaze = self.gaze + gesture.gaze + vec2(0.02 * slow(0.71, 5.0), 0.015 * slow(0.53, 7.0));
-        let aside = gaze.x.clamp(-1.25, 1.25).to_degrees() - swings - gesture.turn.to_degrees();
-        let nod = -gaze.y.clamp(-0.9, 0.7).to_degrees() - 0.55 * bend - 0.75 * runs * tilt - 0.6 * walked * (1.0 - runs) * 40.0;
-        turns[NECK] = degrees(0.45 * nod, 0.40 * aside, -0.4 * gesture.tilt.to_degrees());
-        turns[HEAD] = degrees(0.55 * nod, 0.60 * aside, -0.6 * gesture.tilt.to_degrees());
+        let aside = gaze.x.clamp(-1.25, 1.25).to_degrees() - turn;
+        let nod = -gaze.y.clamp(-0.9, 0.7).to_degrees() - 0.55 * bend;
+        let tilt = gesture.tilt.to_degrees();
+        turns[NECK] = it.trunk[NECK] * degrees(0.45 * nod, 0.40 * aside, -0.4 * tilt);
+        turns[HEAD] = it.trunk[HEAD] * degrees(0.55 * nod, 0.60 * aside, -0.6 * tilt);
 
-        // Arms swing against the legs, a little late, and bend more as they come forward.
         for side in 0..2 {
-            let left = SIDES[side];
-            let swing = -left * wave(0.03);
-            let much = strong * manner.arms;
-            let hang = Arm {
-                ahead: (-1.5 + 16.0 * much * swing - 1.5 * much).to_radians() + 0.02 * slow(0.61, 2.0 + side as f32),
-                out: (1.0 * slow(0.43, 4.0 + side as f32) + 1.5 * much).to_radians(),
-                twist: 0.10,
-                elbow: (-2.0 + 7.0 * walks + 10.0 * much * -left * wave(0.08)).to_radians(),
-                roll: 0.35,
-                wrist: 0.02 - 0.10 * much * -left * wave(0.16),
-                curl: 0.05 + 0.05 * slow(0.29, 6.0 + side as f32),
-            };
-            // Bent at a right angle, from the hip to the height of the chest.
-            let pumps = Arm {
-                ahead: 0.02 + 0.66 * swing * manner.arms.clamp(0.8, 1.15),
-                out: 0.16,
-                twist: 0.30 + 0.16 * swing,
-                elbow: 1.50 + 0.26 * swing,
-                roll: 0.10,
-                wrist: 0.05,
-                curl: 0.80,
-            };
-            let hang = hang.toward(&pumps, runs);
+            let (seen, hanging) = (it.arms[side], bones.arms[side]);
+            // Hands hang loosely, and whoever runs makes fists.
+            let curl = 0.16 + 0.10 * walks + 0.54 * runs + 0.05 * slow(0.29, 6.0 + side as f32);
+            let hang = Arm { ahead: seen.ahead - hanging.ahead, elbow: seen.elbow - hanging.bends, curl, ..seen };
             let (own, share) = gesture.arms[side];
-            let arm = hang.toward(&own, share);
-            arm.pose(bones, side, turns);
-            // Shoulders go along.
-            let lift = 0.05 * (arm.out + 0.2).max(0.0) + 0.10 * (arm.ahead - 0.9).max(0.0);
-            let reach = 0.05 * swing * much;
-            turns[SHOULDER[side]] =
-                Quat::from_rotation_y(-left * reach) * Quat::from_rotation_z(left * (lift - 0.010 * (1.0 + breath)));
+            hang.toward(&own, share).pose(bones, side, turns);
+            if side == 1 {
+                turns[SHOULDER[side] + HAND] *= Quat::from_rotation_x(gesture.tips);
+            }
+            // Shoulders go along with an arm that is raised.
+            let lift = share * (0.05 * (own.out + 0.2).max(0.0) + 0.10 * (own.ahead - 0.9).max(0.0));
+            turns[SHOULDER[side]] = it.collars[side].slerp(Quat::IDENTITY, share) * Quat::from_rotation_z(SIDES[side] * lift);
         }
         turns[SWING..].fill(Quat::IDENTITY);
+        bones.limits.hold(turns);
         bones.placed(&self.posture, placed);
-        self.stand(bones, steering, seconds, placed);
+        if gesture.aims > 0.0 {
+            // Nobody holds it quite still.
+            let shakes = vec2(0.004 * (TAU * self.round).cos() + 0.005 * slow(1.7, 1.0), 0.006 * slow(1.3, 3.0) + 0.003 * slow(1.45, 1.0));
+            self.aim(bones, gesture.aims, gaze + shakes, placed);
+        }
+    }
+
+    /// Lays both hands around a pistol in front of the eyes, however long somebody's arms are, and points it
+    /// where they look.
+    fn aim(&mut self, bones: &Bones, much: f32, gaze: Vec2, placed: &mut [Joint]) {
+        let size = bones.measures.scale;
+        let look = Quat::from_rotation_y(gaze.x) * Quat::from_rotation_x(-gaze.y);
+        let shoulders = SHOULDER.map(|it| placed[it + ARM].place);
+        // The sights are that much above the fist, and as high as the eyes.
+        let eyes = placed[HEAD].place + placed[HEAD].turn * vec3(0.0, 0.095, 0.0) * size;
+        let middle = (0.5 * (shoulders[0] + shoulders[1])).with_y(eyes.y) - look * vec3(0.010, 0.080, 0.0) * size;
+        // Thumbs are up and palms look at each other. The left hand lies around the fingers of the right one.
+        let palm = |side: usize| Quat::from_mat3(&Mat3::from_cols(Vec3::Z * SIDES[side], Vec3::Y, Vec3::NEG_X * SIDES[side]));
+        let right = bones.hand_of(1, Joint { turn: look * palm(1), place: middle });
+        // As far ahead as the right arm reaches with a little bend in it: with more of one its wrist would
+        // have to bend further down than it can, and the muzzle would point above what they look at.
+        let (way, off) = (look * Vec3::Z, right.place - shoulders[1]);
+        let long = 0.985 * (bones.at[SHOULDER[1] + ARM].distance(bones.at[SHOULDER[1] + FOREARM]) + bones.at[SHOULDER[1] + FOREARM].distance(bones.at[SHOULDER[1] + HAND]));
+        let ahead = way * ((off.dot(way).powi(2) - off.length_squared() + long * long).max(0.0).sqrt() - off.dot(way));
+        let around = look * Quat::from_rotation_y(-0.50) * Quat::from_rotation_x(0.45) * palm(0);
+        let left = bones.hand_of(0, Joint { turn: around, place: middle + look * vec3(0.018, -0.018, 0.012) * size });
+        let mut held = Held::of(bones, placed, 0.0);
+        held.hands = [left, right].map(|it| End { at: it.place + ahead, turn: it.turn, bends: Vec3::ZERO });
+        for side in 0..2 {
+            held.hands[side].bends = look * vec3(0.55 * SIDES[side], -1.0, -0.10);
+            for (bone, turn) in held.grips(bones, side, 0.0, placed) {
+                // Those of others hang from shoulders that are not raised.
+                let raised = if bone == SHOULDER[side] + ARM { placed[SHOULDER[side]].turn.inverse() * placed[SPINE2].turn } else { Quat::IDENTITY };
+                self.posture.turns[bone] = self.posture.turns[bone].slerp(raised * turn, much);
+            }
+        }
+        bones.place_again(SHOULDER[0], &self.posture, placed);
     }
 
     /// Bends the legs so that each foot is where it should be.
     fn stand(&mut self, bones: &Bones, steering: &Steering, seconds: f32, placed: &mut [Joint]) {
         let measures = &bones.measures;
         let back = Quat::from_rotation_y(steering.heading - PI);
-        let mut lacks = 0.0_f32;
-        for (side, foot) in self.feet.iter().enumerate() {
+        let mut lacks = f32::MIN;
+        for (side, foot) in self.feet.iter_mut().enumerate() {
             let left = SIDES[side];
             let [thigh, shin, ankle, toes] = [0, SHIN, FOOT, TOES].map(|it| THIGH[side] + it);
             // The foot in the person's frame, flat on the ground.
             let flat = back * (foot.place - vec3(steering.place.x, 0.0, steering.place.y));
             let level = Quat::from_rotation_y(-turn_between(steering.heading, foot.heading));
-            // It rolls over the heel with the toes up, and over the ball with the heel up.
-            let pivot = if foot.tilt > 0.0 { vec3(0.0, 0.0, -measures.heel) } else { vec3(0.0, 0.0, measures.ball) };
-            let tilted = Quat::from_rotation_x(-foot.tilt);
-            let up = vec3(0.0, measures.ankle, 0.0);
-            let target = flat + level * (pivot + tilted * (up - pivot)) + Vec3::Y * foot.high;
             let hip = placed[thigh].place;
             let longest = 0.997 * (measures.thigh + measures.shin);
+            let ankle_at = |tilt: f32| flat + level * measures.rolled(tilt) + Vec3::Y * foot.high;
+            // Whoever pushes themselves off has the leg almost straight, but no knee snaps.
+            let away = ankle_at(foot.tilt).distance(hip);
+            let reach = away.min(longest) + (stretched(away, longest) - away.min(longest)) * foot.pushes;
+            if foot.lifted {
+                foot.rises -= foot.rises * smoothing(seconds, 0.05);
+            } else {
+                // The heel of a leg that is too short comes up further.
+                foot.rises = 0.0;
+                for _ in 0..3 {
+                    let far = |rises: f32| ankle_at(foot.tilt - rises).distance(hip);
+                    let (over, nearer) = (far(foot.rises) - reach, (far(foot.rises) - far(foot.rises + 0.02)) / 0.02);
+                    if over <= 1e-4 || nearer <= 0.02 || foot.tilt > 0.0 {
+                        break;
+                    }
+                    foot.rises = (foot.rises + over / nearer.max(0.04)).min(RISES);
+                }
+            }
+            let tilt = foot.tilt - foot.rises;
+            let tilted = Quat::from_rotation_x(-tilt);
+            let mut target = ankle_at(tilt);
+            if foot.lifted {
+                target = hip + (target - hip).clamp_length_max(reach);
+            }
             let (across, down) = (vec2(target.x - hip.x, target.z - hip.z).length(), hip.y - target.y);
             let deepest = (longest * longest - across * across).max(0.01).sqrt();
             // A leg that swings may be a little too short, one that stands may not.
-            lacks = lacks.max((down - deepest) * if foot.lifted { 0.6 * (1.0 - self.runs) } else { 1.0 });
+            if !foot.lifted {
+                lacks = lacks.max(down - deepest);
+            }
             // Knees point where the feet do, and hips a little less so.
             let facing = level * Quat::from_rotation_y(left * (-0.02 + 0.05 * (1.0 - self.walks))) * Vec3::Z;
             let (knee, target) = bent(hip, target, [measures.thigh, measures.shin], facing);
             let turns = &mut self.posture.turns;
             let rest = [bones.at[shin] - bones.at[thigh], bones.at[ankle] - bones.at[shin]];
             // From how the leg hangs at rest to how it is now, with the knee kept ahead.
-            let upper = frame_of(knee - hip, facing) * frame_of(rest[0], Vec3::Z).inverse();
-            let lower = frame_of(target - knee, facing) * frame_of(rest[1], Vec3::Z).inverse();
+            let [upper, lower] = [(rest[0], knee - hip), (rest[1], target - knee)].map(|(rest, now)| leg_turned(rest, now, target - hip, facing));
             let sole = level * tilted * turned_out(bones, side).inverse();
-            turns[thigh] = placed[HIPS].turn.inverse() * upper;
-            turns[shin] = upper.inverse() * lower;
-            turns[ankle] = lower.inverse() * sole;
-            // Toes stay on the ground while the heel is up.
-            turns[toes] = Quat::from_rotation_x(-(-foot.tilt - 0.05).clamp(0.0, 0.75) * if foot.lifted { 0.6 } else { 1.0 });
+            for (bone, turn) in [(thigh, placed[HIPS].turn.inverse() * upper), (shin, upper.inverse() * lower), (ankle, lower.inverse() * sole)] {
+                turns[bone] = bones.limits.held(bone, turn);
+            }
+            // Toes stay on the ground however far the heel comes up.
+            turns[toes] = Quat::from_rotation_x(-(foot.toes + foot.rises).clamp(-0.3, 0.9));
         }
         bones.place_again(THIGH[0], &self.posture, placed);
         // What was missing this time will not be missing the next.
@@ -511,18 +535,29 @@ fn running(speed: f32) -> f32 {
     share * share * (3.0 - 2.0 * share)
 }
 
+/// How large everything is that belongs to a cycle for somebody who takes steps of a length: 1 for as
+/// large as it was recorded.
+fn much(bones: &Bones, cycle: &Cycle, step: f32) -> f32 {
+    (step / (cycle.step * size(bones))).clamp(0.25, 1.15)
+}
+
+/// How large somebody is, compared to whoever was recorded.
+fn size(bones: &Bones) -> f32 {
+    bones.measures.hip / bones.strides.hip
+}
+
+/// How far a leg is stretched that reaches for something so far away: the closer that is to its whole length,
+/// the slower it gets there.
+fn stretched(away: f32, longest: f32) -> f32 {
+    let bent = 0.94 * longest;
+    if away < bent { away } else { bent + (longest - bent) * ((away - bent) / (longest - bent)).tanh() }
+}
+
 /// How far the toes already point outwards at rest.
 pub(super) fn turned_out(bones: &Bones, side: usize) -> Quat {
     let [ankle, toes] = [FOOT, TOES].map(|it| bones.at[THIGH[side] + it]);
     let way = toes - ankle;
     Quat::from_rotation_y(way.x.atan2(way.z))
-}
-
-/// Turns y against `down` and z as far towards `ahead` as that allows.
-pub(super) fn frame_of(down: Vec3, ahead: Vec3) -> Quat {
-    let y = -down.normalize_or(Vec3::NEG_Y);
-    let z = (ahead - y * ahead.dot(y)).normalize_or(Vec3::Z);
-    Quat::from_mat3(&glam::Mat3::from_cols(y.cross(z), y, z))
 }
 
 /// Where the knee is between a hip and an ankle, and where the ankle is if the leg is
@@ -537,23 +572,103 @@ pub fn bent(hip: Vec3, ankle: Vec3, [thigh, shin]: [f32; 2], ahead: Vec3) -> (Ve
     (knee, hip + way * away)
 }
 
-/// A value on a smooth curve through points that go round and round. The first one is
-/// at 0, and the last one is the same again, at 1.
-fn along(points: &[(f32, f32)], at: f32) -> f32 {
-    let last = points.len() - 1;
-    let next = (1..last).find(|&it| points[it].0 > at).unwrap_or(last) as isize;
-    // Any point, however many rounds away.
-    let point = |index: isize| {
-        let (rounds, own) = (index.div_euclid(last as isize), index.rem_euclid(last as isize));
-        (points[own as usize].0 + rounds as f32, points[own as usize].1)
-    };
-    let [a, b, c, d] = [next - 2, next - 1, next, next + 1].map(point);
-    let wide = c.0 - b.0;
-    // Slopes that never overshoot (Fritsch and Carlson, 1980).
-    let slope = |p: (f32, f32), q: (f32, f32)| (q.1 - p.1) / (q.0 - p.0);
-    let mean = |p: f32, q: f32| if p * q <= 0.0 { 0.0 } else { 2.0 * p * q / (p + q) };
-    let (m, n) = (mean(slope(a, b), slope(b, c)) * wide, mean(slope(b, c), slope(c, d)) * wide);
-    let t = (at - b.0) / wide;
-    let (t2, t3) = (t * t, t * t * t);
-    (2.0 * t3 - 3.0 * t2 + 1.0) * b.1 + (t3 - 2.0 * t2 + t) * m + (3.0 * t2 - 2.0 * t3) * c.1 + (t3 - t2) * n
+#[cfg(test)]
+pub(super) mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::STEP;
+    use crate::crowd::Strides;
+
+    /// Some of the library, who have learned from the player how to walk.
+    fn learners() -> Vec<(String, Bones)> {
+        let library = studio_assets::library_folder();
+        let Ok(people) = studio_assets::people::open(&library.join("people.pack")) else { return Vec::new() };
+        let Ok(wardrobe) = studio_assets::crowd::wardrobe(&library.join(studio_assets::crowd::FILE)) else { return Vec::new() };
+        let strides = Arc::new(Strides::of(&people[0].rig).expect("he can walk"));
+        wardrobe.looks(1).into_iter().step_by(23).map(|look| (look.name.clone(), Bones::new(&look).taught(strides.clone()))).collect()
+    }
+
+    /// Lets somebody go north for some seconds, and shows every step of it.
+    pub(in crate::crowd) fn goes(bones: &Bones, speed: f32, seconds: f32, mut look: impl FnMut(&Gait, &Steering, &[Joint], f32)) {
+        let mut steering = Steering { speed, ..Steering::default() };
+        let mut gait = Gait::new(bones, Manner { seed: 0.37, ..Manner::default() }, &steering, |_| 0.0);
+        let mut placed = Vec::new();
+        for step in 0..(seconds / STEP) as usize {
+            steering.place += steering.velocity() * STEP;
+            gait.update(bones, &steering, &Gesture::default(), |_| 0.0, STEP, &mut placed);
+            look(&gait, &steering, &placed, step as f32 * STEP);
+        }
+    }
+
+    #[test]
+    fn joints_go_as_far_as_his_and_no_further() {
+        for (name, bones) in learners() {
+            for speed in [0.0, 0.7, 1.3, 1.6, 2.4, 3.5, 4.5] {
+                goes(&bones, speed, 5.0, |gait, _, _, time| {
+                    for (bone, turn) in gait.posture.turns.iter().enumerate() {
+                        let over = bones.limits.beyond(bone, *turn).map_or(0.0, |it| it.into_iter().fold(0.0, f32::max));
+                        assert!(over < 0.5, "bone {bone} of {name} is {over:.1} degrees too far at {speed} m/s after {time:.2} s");
+                    }
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn feet_stay_where_they_come_down_and_hips_where_they_are() {
+        for (name, bones) in learners() {
+            for speed in [0.7, 1.3, 2.4, 3.5, 4.5] {
+                let mut stood = [None::<Vec2>; 2];
+                goes(&bones, speed, 5.0, |gait, steering, placed, time| {
+                    assert!(gait.sunk < 0.03, "{name} walks with bent knees at {speed} m/s: {:.3}", gait.sunk);
+                    for (side, foot) in gait.feet.iter().enumerate() {
+                        // North is ahead of them.
+                        let ankle = placed[THIGH[side] + FOOT].place;
+                        let there = steering.place - vec2(ankle.x, ankle.z);
+                        let flat = !foot.lifted && foot.tilt.abs() + foot.rises < 0.02 && time > 0.5;
+                        stood[side] = flat.then(|| stood[side].unwrap_or(there));
+                        let slid = stood[side].map_or(0.0, |it| it.distance(there));
+                        assert!(slid < 0.012, "{name} slides {slid:.3} m at {speed} m/s after {time:.2} s");
+                    }
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn nobody_moves_in_jerks() {
+        for (name, bones) in learners() {
+            // He changes how fast a joint turns by up to 14 radians a second from one frame to the next, and
+            // whoever runs for their life pushes themselves off harder.
+            for (speed, most) in [(0.0, 3.0), (0.7, 10.0), (1.3, 20.0), (1.6, 28.0), (2.4, 20.0), (3.5, 20.0), (4.5, 60.0)] {
+                let (mut before, mut spins): (Vec<Quat>, Vec<Vec3>) = Default::default();
+                goes(&bones, speed, 5.0, |gait, _, _, time| {
+                    let now: Vec<Vec3> = before.iter().zip(&gait.posture.turns).map(|(a, b)| (a.inverse() * *b).to_scaled_axis() / STEP).collect();
+                    for (bone, jolt) in now.iter().zip(&spins).map(|(a, b)| a.distance(*b)).enumerate().filter(|_| time > 0.2) {
+                        assert!(jolt < most, "bone {bone} of {name} jerks by {jolt:.0} at {speed} m/s after {time:.2} s");
+                    }
+                    (before, spins) = (gait.posture.turns.clone(), now);
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn whoever_has_seen_nobody_walk_sets_one_foot_before_the_other() {
+        for (name, bones) in learners().into_iter().step_by(4) {
+            let bones = bones.taught(Arc::default());
+            for speed in [1.3, 3.5] {
+                let mut steps = [0; 2];
+                let mut up = [false; 2];
+                goes(&bones, speed, 5.0, |gait, _, _, _| {
+                    for side in 0..2 {
+                        steps[side] += usize::from(up[side] && !gait.feet[side].lifted);
+                        up[side] = gait.feet[side].lifted;
+                    }
+                });
+                assert!(steps[0].abs_diff(steps[1]) <= 1 && steps[0] >= 4, "{name} makes {steps:?} steps at {speed} m/s");
+            }
+        }
+    }
 }

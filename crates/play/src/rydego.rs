@@ -67,8 +67,8 @@ const CAFES: [&str; 4] = ["Two iced coffees", "Kopi susu and cake", "Banana panc
 const PARCELS: [&str; 6] = ["A parcel", "A pair of sandals", "Spare parts", "Documents", "A phone case", "A birthday present"];
 /// Who gets it, and whether that is a woman.
 const PEOPLE: [(&str, bool); 12] = [
-    ("Bu Wati", true), ("Pak Nengah", false), ("Mbak Dewi", true), ("Mas Rudi", false), ("Bu Ayu", true), ("Pak Komar", false),
-    ("Mbak Rina", true), ("Mas Eko", false), ("Bu Lastri", true), ("Pak Surya", false), ("Mbak Intan", true), ("Mas Bagus", false),
+    ("Wati", true), ("Nengah", false), ("Dewi", true), ("Rudi", false), ("Ayu", true), ("Komar", false),
+    ("Rina", true), ("Eko", false), ("Lastri", true), ("Surya", false), ("Intan", true), ("Bagus", false),
 ];
 
 /// What they write once he has it.
@@ -265,6 +265,19 @@ impl Shift {
     pub fn fetches(&self) -> Option<(Vec2, Vec2)> {
         let (State::Goes(order, 0) | State::Hands(order, 0, _)) = &self.state else { return None };
         Some((order.stops[0].place, order.stops[0].road))
+    }
+
+    /// He has an order with him, in his left hand while he is on foot.
+    pub fn has_bag(&self) -> bool {
+        matches!(self.state, State::Goes(_, 1) | State::Hands(..))
+    }
+
+    /// What he has with him then: whether one can eat it, and what it is and for whom.
+    pub(crate) fn brings(&self) -> Option<(bool, String)> {
+        match &self.state {
+            State::Goes(order, 1) | State::Hands(order, ..) => Some((order.food, format!("{} for {}", order.what, order.who.0))),
+            _ => None,
+        }
     }
 
     /// Something changes hands right now.
@@ -634,7 +647,7 @@ mod tests {
         shift.state = State::Offered(order(), 10.0);
         assert!(shift.stands().0 == Work::Offered && shift.goal().is_none());
         let offer = shift.offer().unwrap();
-        assert!(offer.asks && offer.title == "Bakso for Bu Wati" && offer.rusos == Some(13_000) && offer.left == 10.0);
+        assert!(offer.asks && offer.title == "Bakso for Wati" && offer.rusos == Some(13_000) && offer.left == 10.0);
         shift.takes(false);
         assert_eq!(shift.stands().0, Work::Waits);
         shift.state = State::Offered(order(), 10.0);

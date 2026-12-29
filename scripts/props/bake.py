@@ -29,6 +29,7 @@ from mathutils import Matrix
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aged  # noqa: E402
 import boxes  # noqa: E402
 import layout  # noqa: E402
 
@@ -344,6 +345,7 @@ def plainer(last, closed, like, index, goal, size, grain):
 
 def versions(fine, at, recipe, size):
     """Four of them, the finest first, and how far each of them is off."""
+    shares, least = recipe.get("shares", SHARES), recipe.get("least", 200)
     corners = numbers(fine.data.loops, "vertex_index", 1, np.int32).reshape(-1, 3)
     at, faces = welded(at, corners, 1e-5 * size)
     first = object_of("version 0", at, faces)
@@ -357,8 +359,8 @@ def versions(fine, at, recipe, size):
     like = Likeness(arrays(first))
     fewer(first, wanted)
     made, offs, grain = [first], [like.off(first)], size / 256
-    for index, share in enumerate(SHARES[1:], 1):
-        thing, off, used = plainer(made[-1], closed, like, index, max(int(wanted * share), 200), size, grain)
+    for index, share in enumerate(shares[1:], 1):
+        thing, off, used = plainer(made[-1], closed, like, index, max(int(wanted * share), least), size, grain)
         grain = used or grain
         made.append(thing)
         offs.append(off)
@@ -413,13 +415,27 @@ def painter(fine):
         else:
             both.inputs[slot].default_value = entry.default_value
     colour = shader.inputs["Base Color"]
+    # Where a point is, as shares of a box around everything, and how much of what is around it is open.
+    low, size = box_of(fine)
+    where = nodes.new("ShaderNodeVectorMath")
+    where.operation = "MULTIPLY_ADD"
+    links.new(nodes.new("ShaderNodeNewGeometry").outputs["Position"], where.inputs[0])
+    where.inputs[1].default_value = 1 / size
+    where.inputs[2].default_value = -low / size
+    hollow = nodes.new("ShaderNodeAmbientOcclusion")
+    hollow.samples = 16
+    hollow.inputs["Distance"].default_value = 0.07 * float(size.max())
 
     def show(what):
         if what == "normal":
             links.new(shader.outputs[0], out.inputs[0])
             return
         links.new(glow.outputs[0], out.inputs[0])
-        if what == "colour" and colour.is_linked:
+        if what == "place":
+            links.new(where.outputs[0], glow.inputs[0])
+        elif what == "hollow":
+            links.new(hollow.outputs["AO"], glow.inputs[0])
+        elif what == "colour" and colour.is_linked:
             links.new(colour.links[0].from_socket, glow.inputs[0])
         elif what == "colour":
             glow.inputs[0].default_value = colour.default_value
@@ -427,6 +443,12 @@ def painter(fine):
             links.new(both.outputs[0], glow.inputs[0])
 
     return show
+
+
+def box_of(thing):
+    """The low corner of a box around it, and how large that is."""
+    at = numbers(thing.data.vertices, "co", 3)
+    return at.min(0), np.maximum(at.max(0) - at.min(0), 1e-3)
 
 
 def part_of(thing):
@@ -442,9 +464,10 @@ def part_of(thing):
     return copy, node
 
 
-def painted(fine, made, away, sides, samples):
+def painted(fine, made, away, sides, samples, ages):
     """Paints the pictures of all versions at once: for each of them colour, surface and normal, as rows
-    of numbers from 0 to 1 that begin at the bottom."""
+    of numbers from 0 to 1 that begin at the bottom. For what `ages` also where every point is, in metres and in the
+    axes of the game, and how open it is there."""
     # One object with everything, whose parts paint into pictures of their own.
     copies, nodes = zip(*map(part_of, made))
     # Rays begin a little above the surface, further away where a version is off by more.
@@ -480,7 +503,8 @@ def painted(fine, made, away, sides, samples):
     scene.cycles.samples = samples
     show = painter(fine)
     results = {}
-    for what, kind in (("colour", "EMIT"), ("surface", "EMIT"), ("normal", "NORMAL")):
+    more = (("place", "EMIT"), ("hollow", "EMIT")) if ages else ()
+    for what, kind in (("colour", "EMIT"), ("surface", "EMIT"), ("normal", "NORMAL"), *more):
         show(what)
         images = []
         for index, (node, side) in enumerate(zip(nodes, sides)):
@@ -497,6 +521,9 @@ def painted(fine, made, away, sides, samples):
         for it in images:
             bpy.data.images.remove(it)
         tell(f"painted {what}")
+    if ages:
+        low, size = box_of(fine)
+        results["place"] = [(it * size + low)[:, :, [0, 2, 1]] * [1, 1, -1] for it in results["place"]]
     bpy.data.objects.remove(whole)
     bpy.data.objects.remove(cage)
     for it in made:
@@ -574,6 +601,12 @@ def finished(results, index, recipe):
         middle = max(float(np.median(grey)), 1e-3)
         target = np.array(recipe["colour"], np.float32)
         colour = target * np.clip(grey / middle, 0.35, 1.5)[:, :, None]
+    if "stone" in recipe:
+        place, hollow = (filled(results[it][index], painted) for it in ("place", "hollow"))
+        faces = normal * 2 - 1
+        faces /= np.maximum(np.linalg.norm(faces, axis=-1, keepdims=True), 1e-3)
+        colour = aged.stone(colour, place.astype(np.float32), faces, hollow[:, :, 0], recipe["stone"])
+        surface = np.stack([0.86 + 0.1 * surface[:, :, 0], np.zeros_like(painted, np.float32)], -1)
     if "dye" in recipe:
         colour = dyed(colour, *(np.array(it, np.float32) / 255 for it in recipe["dye"]))
     colour = srgb(colour * recipe.get("bright", 1.0))
@@ -600,6 +633,41 @@ def mesh_of(thing, sees):
     row = np.concatenate([turned(at), turned(faces), np.stack([uv[:, 0], 1 - uv[:, 1]], 1), sees[corners][:, None]], 1).astype("<f4")
     rows, own = np.unique(row, axis=0, return_inverse=True)
     return rows, own.reshape(-1).astype("<u4")
+
+
+def beside_each_other(order):
+    """Where each of the goods on a board stands, how it is turned, and which row it is in, counted from the front.
+    `order` has how many there are side by side, behind each other and on top of each other, how far it is from one to
+    the next in these three ways, how far each may be off its place and how many degrees it may be turned, and which
+    of them somebody has taken away already."""
+    across, deep, up = order["count"]
+    wide, long, high = order["apart"]
+    dice = np.random.default_rng(order.get("seed", 5)).uniform(-1, 1, (up, deep, across, 3))
+    gone = {tuple(it) for it in order.get("gone", [])}
+    for level, back, one in np.ndindex(up, deep, across):
+        if (one, back, level) in gone:
+            continue
+        aside, along, turn = dice[level, back, one] * [order.get("loose", 0.002), order.get("loose", 0.002), math.radians(order.get("turn", 2.0))]
+        place = [(one - (across - 1) / 2) * wide + aside, level * high, ((deep - 1) / 2 - back) * long + along]
+        yield np.array(place), turn, back
+
+
+def in_rows(rows, indices, order, version):
+    """The same thing as often as `order` says. All of them share one picture. The further back one stands, the less
+    light it gets, and from afar only the first two rows are there, and in the end only the first."""
+    all_rows, all_indices = [], []
+    for place, turn, back in beside_each_other(order):
+        if back > (9, 9, 1, 0)[version]:
+            continue
+        cos, sin = math.cos(turn), math.sin(turn)
+        spin = np.array([[cos, 0, -sin], [0, 1, 0], [sin, 0, cos]])
+        copy = rows.astype(np.float64).copy()
+        copy[:, :3] = copy[:, :3] @ spin + place
+        copy[:, 3:6] = copy[:, 3:6] @ spin
+        copy[:, 8] *= (1.0, 0.62, 0.42, 0.32)[min(back, 3)]
+        all_indices.append(indices + sum(map(len, all_rows)))
+        all_rows.append(copy)
+    return np.concatenate(all_rows).astype("<f4"), np.concatenate(all_indices).astype("<u4")
 
 
 def texel(rows, indices, side):
@@ -678,21 +746,27 @@ def main():
             sides[index] *= 2
     tell("laid out")
     away = [max(2.5 * off, 0.0015 * size, recipe.get("beside", 0.0)) for off in offs]
-    results = painted(fine, made, away, sides, 4)
+    results = painted(fine, made, away, sides, 4, "stone" in recipe)
 
     blocks, levels = [], []
     for index, (thing, off, side, sees) in enumerate(zip(made, offs, sides, light)):
         rows, indices = mesh_of(thing, sees)
         colour, planes = finished(results, index, recipe)
-        level = {"triangles": len(indices) // 3, "off": round(off, 5), "texel": round(texel(rows, indices, side), 5)}
+        level = {"off": round(off, 5), "texel": round(texel(rows, indices, side), 5)}
+        if "rows" in recipe:
+            rows, indices = in_rows(rows, indices, recipe["rows"], index)
+        level = {"triangles": len(indices) // 3, **level}
         levels.append({**level, "side": side, "first": len(blocks)})
         blocks += [rows.tobytes(), indices.tobytes(), encoded(colour, "JPEG", 92), encoded(planes, "JPEG", 88)]
     game = lambda it: [round(float(v), 3) for v in (it[0], it[2], -it[1])]
     a, b = game(low), game(high)
+    if "rows" in recipe:
+        places = np.array([it[0] for it in beside_each_other(recipe["rows"])])
+        a, b = ([round(float(v), 3) for v in it] for it in (np.minimum(a, b) + places.min(0), np.maximum(a, b) + places.max(0)))
     index = {
         "low": [min(p, q) for p, q in zip(a, b)],
         "high": [max(p, q) for p, q in zip(a, b)],
-        "firm": boxes.around(np.stack([points[:, 0], points[:, 2], -points[:, 1]], 1), recipe.get("boxes", 3)),
+        "firm": recipe.get("solid") or boxes.around(np.stack([points[:, 0], points[:, 2], -points[:, 1]], 1), recipe.get("boxes", 3)),
     }
     if "water" in recipe:
         index["floats"] = True

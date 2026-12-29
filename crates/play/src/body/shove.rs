@@ -10,6 +10,27 @@ use crate::door::{Shove, ease};
 use crate::math::turn_between;
 
 impl Body {
+    pub(super) fn boxing_pose(&self, pose:&mut studio_assets::people::Posture) {
+        let b=self.boxing;
+        let Some(upper)=self.upper.as_ref().filter(|_|b.guard>0.0 || b.flinch>0.0 || b.evade>0.0) else {return};
+        let chest=upper.spine[2];
+        let twist=(b.reach[1]-b.reach[0])*0.44;
+        pose.turns[chest] *= Quat::from_euler(glam::EulerRot::YXZ, twist, 0.13*b.guard - 0.37*b.flinch + 0.3*b.evade, 0.27*b.evade);
+        let placed=self.rig.standing(pose);
+        let mut far=pose.clone();
+        for side in 0..2 {
+            let left=[1.0,-1.0][side];
+            let arm=upper.arms[side];
+            let shoulder=placed[arm[0]].place;
+            let guard=vec3(left*0.15,shoulder.y+0.06+0.12*b.block,0.31);
+            let target=guard.lerp(vec3(left*0.03,shoulder.y+0.06,0.85),b.reach[side]);
+            upper.lay(&mut far,&placed,arm,target,vec3(left*0.48,-1.0,-0.18),(Quat::IDENTITY,0.0));
+            for bone in arm {
+                pose.turns[bone]=pose.turns[bone].slerp(far.turns[bone],b.guard).normalize();
+            }
+        }
+    }
+
     /// He stands beside a scooter that is drawn at `now`, and has got so far with that. It goes on
     /// as [`Body::rider`] begins.
     pub(crate) fn shoves(&self, car: &Car, now: Mat4, shove: &Shove, standing: Mat4) -> Option<(Mat4, Vec<[Vec4; 2]>)> {

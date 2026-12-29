@@ -13,9 +13,17 @@ use meshopt::{SimplifyOptions, SimplifyVertex};
 
 use serde::Deserialize;
 
+use super::even;
 use super::moves::{Held, Kind, Moves, Take, Way};
 use super::{Bone, Carried, Carry, Corner, Entry, FROM_HEM, FURTHEST, Joint, LEVELS, Model, Rig, SHAPES, SIDE, THICKEST, stuff};
 use crate::{Content, Format, Image, PackWriter, compress};
+
+mod denser;
+mod drape;
+mod outfits;
+
+use drape::Hangs;
+pub use outfits::prepare as prepare_wardrobe;
 
 /// How far each version may be off: in metres, in the direction that a surface
 /// faces, in pixels of the skin, and in the share that a bone has in a place. All but
@@ -78,11 +86,11 @@ pub fn prepare(from: &Path, to: &Path, pictures: Option<&Path>, tell: impl Fn(&s
         if let Some(wearer) = wearer.filter(|&it| !same(&entries[it].bones, &rig.bones)) {
             return Err(format!("{name} has other bones than {}", entries[wearer].name));
         }
-        let model = body.model(&rig.bones)?;
         let skin = body.skin()?;
         if (skin.width, skin.height) != (SIDE, SIDE) {
             return Err(format!("the skin of {name} is not {SIDE} pixels wide and high"));
         }
+        let model = body.model(&rig, Some(&skin))?;
         if let Some(folder) = pictures {
             std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
             skin.write_for_viewing(&folder.join(format!("{name}-skin.png")))?;
@@ -193,6 +201,8 @@ struct Loose {
     face: Option<Box<Ways>>,
     /// Whether it is seen from so close that the finest version may not leave it out.
     close: bool,
+    /// How cloth hangs there.
+    hangs: Hangs,
 }
 
 /// How a corner goes along with each of [`SHAPES`].
@@ -332,15 +342,21 @@ impl File {
         Image::decode(&self.bytes[view.offset()..view.offset() + view.length()]).map_err(|it| self.wrong(&it))
     }
 
-    /// The mesh in all its versions.
-    fn model(&self, bones: &[Bone]) -> Result<Model, String> {
+    /// The mesh in all its versions, for somebody with these bones and this picture of the skin. Shoes alone have none.
+    fn model(&self, rig: &Rig, skin: Option<&Image>) -> Result<Model, String> {
+        let bones = rig.bones.as_slice();
         let close: Vec<bool> = bones.iter().map(|it| CLOSE.iter().any(|part| it.name.contains(part))).collect();
         let mut solid = Part::default();
+        // Which of its corners came as one piece.
+        let mut pieces: Vec<Range<usize>> = Vec::new();
         let mut hairs: Vec<(u8, Part)> = Vec::new();
         self.document.meshes().try_for_each(|it| self.knows_shapes(&it))?;
         for primitive in self.document.meshes().flat_map(|it| it.primitives()) {
             let material = primitive.material();
             let name = material.name().unwrap_or_default();
+            if name == outfits::UNDER {
+                continue;
+            }
             let kind = stuff::NAMES.iter().position(|&it| it == name);
             let kind = kind.ok_or_else(|| self.wrong(&format!("nobody knows how {name} looks")))? as u8;
             let reader = primitive.reader(|_| Some(&self.bytes));
@@ -384,10 +400,19 @@ impl File {
                     weights,
                     close: shown || face.is_some(),
                     face,
+                    hangs: Hangs::default(),
                 });
             }
             part.indices.extend(indices.map(|it| first + it));
+            if primitive.mode() != Mode::Lines {
+                pieces.push(first as usize..solid.corners.len());
+            }
         }
+        even_out(&mut solid.corners, bones);
+        if let Some(skin) = skin {
+            drape::drape(&mut solid.corners, &pieces, skin, (bones, &rig.at_rest()));
+        }
+        let hairs: Vec<(u8, Part)> = hairs.into_iter().map(|(kind, part)| (kind, denser::denser(kind, part, &solid))).collect();
         let mut model = Model::default();
         solid.corners.iter().for_each(|it| add(&mut model, it, of_solid(it)));
         for level in 0..LEVELS {
@@ -425,6 +450,20 @@ impl File {
             Some(names) if names == SHAPES => Ok(()),
             names => Err(self.wrong(&format!("a face does {names:?} instead of {SHAPES:?}"))),
         }
+    }
+}
+
+/// Evens out the skin of the head and the neck, which is seen from so close that every roll in it
+/// shows: see even.rs.
+fn even_out(corners: &mut [Loose], bones: &[Bone]) {
+    let high: Vec<bool> = bones.iter().map(|it| it.name.contains("Head") || it.name.contains("Neck")).collect();
+    let held = |it: &Loose| it.bones.iter().zip(&it.weights).filter(|(bone, _)| high[usize::from(**bone)]).map(|it| it.1).sum::<f32>();
+    let own: Vec<usize> = (0..corners.len()).filter(|&it| corners[it].kind == stuff::SKIN && held(&corners[it]) > 0.5).collect();
+    let places: Vec<Vec3> = own.iter().map(|&it| corners[it].at).collect();
+    let normals: Vec<Vec3> = own.iter().map(|&it| corners[it].normal).collect();
+    let open: Vec<f32> = own.iter().map(|&it| corners[it].open).collect();
+    for (&it, (normal, open)) in own.iter().zip(even::evened(&places, &normals, &open)) {
+        (corners[it].normal, corners[it].open) = (normal, open);
     }
 }
 
@@ -681,9 +720,10 @@ fn add(model: &mut Model, it: &Loose, own: [u8; 3]) {
     model.faces.push(it.face.as_deref().map(carried).unwrap_or_default());
 }
 
-/// What a corner that is no hair says of itself.
+/// What a corner that is no hair says of itself: how cloth hangs, or how wet and how thin skin is.
 fn of_solid(it: &Loose) -> [u8; 3] {
-    [it.wet, it.thin, 0.0].map(|it| (it.clamp(0.0, 1.0) * 255.0).round() as u8)
+    let own = if it.hangs.loose > 0.002 { it.hangs.packed() } else { [it.wet, it.thin, 0.0] };
+    own.map(|it| (it.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
 fn carried(ways: &Ways) -> Carried {
@@ -761,6 +801,7 @@ mod tests {
             weights: [1.0, 0.0, 0.0, 0.0],
             face: None,
             close: false,
+            hangs: Hangs::default(),
         }
     }
 

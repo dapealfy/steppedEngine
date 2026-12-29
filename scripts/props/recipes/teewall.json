@@ -1,0 +1,13 @@
+{
+ "about": "A grid of white wire on two feet with twelve T-shirts on it in three rows, 2.05 m high.",
+ "high": 2.05,
+ "triangles": 6000,
+ "side": 1024,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-3322-7586-b46b-cc4bbb068274",
+  "textured": "01a2bb17-fd2e-7524-978a-dbb01456f689",
+  "prompt": "A display wall of a street market stall: an upright white wire grid panel 2 m wide and 2 m tall, completely covered with twelve T-shirts hung flat on hangers in three rows of four, each a different bright colour: red, white, navy, yellow, green, orange, sky blue, black, pink, purple, turquoise and grey. Plain cotton with soft folds, no writing, no logos. A single flat object standing upright."
+ }
+}

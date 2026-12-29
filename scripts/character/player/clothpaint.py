@@ -1,8 +1,9 @@
-"""Puts shirt and shorts into the picture of the skin, charcoal and black, with the folds and seams from
-Tripo but without its large patches. The colours of the clothes stand here. Before that it mends the hairline.
+"""Puts shirt and shorts into the picture of the skin. Those from Tripo become charcoal and black, with
+its folds and seams but without its large patches: their colours stand here. All others keep the colours
+that they came with, ribs, stitches and patterns and all. Before that it mends the hairline.
 
 Reads painted_wide.npz, alpha_wide.npy, texels.npz, rig_wide.npz, layout.npz, clothlay.npz and
-clothes/*/pixels.npz, writes painted_dressed.npz and alpha_dressed.npy.
+clothes/*/pixels.npz, writes painted_dressed.npz and alpha_dressed.npy. Without clothes it only does the hairline.
 """
 
 import os
@@ -14,11 +15,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 
 from hairline import PAINTED, SHIFT, edge, painted
-from places import WORK
+from places import CLOTHES, SHIRT, WORK
 
 t0 = time.time()
 N = 4096
 srgb = lambda c: np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 1e-09) ** (1 / 2.4) - 0.055)
+# How much of the depth between its folds a garment keeps that comes with colours of its own: they have
+# some of it in them already.
+OWN_DEPTH = 0.5
 # colour, how much fine detail, how much depth
 WANT = dict(shirt=((0.02, 0.0207, 0.0228), 0.8, 1.1), shorts=((0.0066, 0.0068, 0.0075), 0.8, 0.8))
 a = np.load(WORK + '/painted_wide.npz')['rgb'].astype('f4')
@@ -115,13 +119,15 @@ def narrow(P, name, s=5):
     return out
 
 
-for name, (want, fine, depth) in WANT.items():
+for name, (want, fine, depth) in WANT.items() if SHIRT != 'none' else ():
     P = np.load(f'{WORK}/clothes/{name}/pixels.npz')
     Y, X = (P['Y'].astype(int), P['X'].astype(int))
-    k = np.exp(
-        np.clip(narrow(P, name), -0.45, 0.3) * fine
-    ) * np.clip(P['deep'] / np.median(P['deep']), 0.5, 1.05) ** depth
-    c = np.array(want)[None] * k[:, None]
+    shaded = np.clip(P['deep'] / np.median(P['deep']), 0.5, 1.05) ** depth
+    if CLOTHES == 'tripo':
+        c = np.array(want)[None] * (np.exp(np.clip(narrow(P, name), -0.45, 0.3) * fine) * shaded)[:, None]
+    else:
+        # Its own colours, a little darker where it lies deep between folds.
+        c = P['colour'] * (shaded ** OWN_DEPTH)[:, None]
     full = np.zeros((N, N), bool)
     full[Y, X] = True
     q = np.zeros((N, N, 3), 'f4')

@@ -6,6 +6,7 @@ import numpy as np
 
 from body import RATE, STILL, Body
 from craft import mended, treads
+from joints import eased
 from puppet import above
 from rigs import back, mul, rot, unit
 from turns import of_axes
@@ -137,5 +138,7 @@ class Act:
         if self.down is None:
             self.down = treads(self.body) if down is None else down
         assert len(self.down) == count, "the treads don't fit"
+        # No elbow, no knee and no ankle is where no joint could have it.
+        eased(self.body, self.circle, self.down)
         for name, second in self.marks:
             assert 0 <= round(second * RATE) < count, name

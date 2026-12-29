@@ -30,7 +30,7 @@ fn main() {
     let heights = terrain.heights_now(&gpu).clone();
     let pools: Vec<Pool> = scene.lakes.iter().filter_map(|lake| lake.fill(&heights, scene.sea)).collect();
     let settled = Arc::new(Settled::new(&scene, &network, &heights, &pools));
-    let heights = Arc::new(heights);
+    let heights = Arc::new(settled.ground(&heights));
     if std::env::var("TUNNELS").is_ok() {
         for way in settled.roads.ways.iter().filter(|it| !it.tunnels.is_empty()) {
             let name = scene.roads.iter().find(|it| it.id == way.id).map_or("?", |it| it.name.as_str());

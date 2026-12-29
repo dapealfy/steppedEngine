@@ -185,6 +185,7 @@ impl Kit<'_> {
             let place = at((one as f32 + 0.5) / count as f32);
             let tip = place - Vec3::Y * 0.27 + aside * dice.range(-0.10, 0.10) + along * dice.range(-0.03, 0.03);
             let cloth = Paint::new(look::CLOTH, COLOURS[(first + one) % COLOURS.len()]).aged(0.4);
+            let mut kit = kit.hanging(place.y);
             for out in [aside, -aside] {
                 kit.tri([place - along * 0.11, place + along * 0.11, tip], out, 0.9, cloth);
             }

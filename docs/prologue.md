@@ -2,7 +2,7 @@
 
 The script of the first part of the game, and what each scene needs. Written on 2026-12-24 after [STORY.md](../STORY.md). Every spoken line, with its subtitle, is in [prologue-lines.json](../assets/story/prologue-lines.json); the names in brackets below are those of the lines. How Rafael speaks is fixed in [voice-rafael.md](voice-rafael.md).
 
-**The idea.** Bobby's word is "tomorrow". Rafael hears it for a month. In the rice field he hears Bobby say it to the mother of a boy who is dead, and answers with one word, "Today". At the end he says Bobby's word himself, to his own mother: "Tomorrow I'm coming home." He does not.
+**The idea.** Bobby's word is "tomorrow". Rafael hears it for a month. In the rice field he hears Bobby say it to the mother of a boy who is dead, and answers with one word, "Today". At the end he says Bobby's word himself, to his own mother: "I'm coming home tomorrow." He does not.
 
 **Why he kills him.** Every boy who buys a job from Bobby carries one parcel for Ratna, and is then buried beside the path in the rice field. On the way to Merak Rafael hears of them from everybody, and does not understand it: the scooter that came back alone, the number that is not active any more, "another one". Then he finds their bags in Bobby's boot. He is the next one: the hole is dug while he watches. He gets up because he wants to live, and he does not stop because of what he has heard.
 
@@ -10,7 +10,7 @@ The script of the first part of the game, and what each scene needs. Written on 
 
 **How it is filmed.** Wide picture with black bars. The camera always moves, but slowly: it comes down from above, glides along, creeps closer. It is only held by hand, and only shakes, from the moment Rafael gets angry until he is out of Canggala. The killing is seen from close by, in short pictures: his back as he runs, Bobby's eyes, the fall into the rice, a fist against the last light, a hand in the mud. What the fist does is only heard; there is no gore.
 
-**What they speak.** People from the islands speak Indonesian with each other, with English subtitles, and English with Bobby and Ratna. Which language Rafael speaks with whom is in [voice-rafael.md](voice-rafael.md).
+**What they speak.** Natural English, all of them, without an Indonesian accent: the user asked for that on 2026-12-28, and had all lines spoken again by ElevenLabs. Who speaks with which voice stands in [eleven.json](../scripts/voices/eleven.json). The subtitle is what is said, word for word.
 
 **What the player does.** Leaves the airport as he likes, on a rented scooter or with RydeGo by bike or by car, and drives the last three kilometres north himself. Nothing marks the way but the map. Every scene and both rides can be skipped by holding a key.
 
@@ -52,7 +52,7 @@ Then the player has him. *Get to Merak, in Canggala.* The map shows the scooter 
 
 ### 3. Merak (the last sun, 25 seconds)
 
-A long low picture of the front of the club. The great tail of lights over the door comes on, feather by feather, and Rafael stands below it, small. Togar looks at his bag: "Another one." "Where are the others?" "I only watch the front door," and he sends him around the back [door_1 to door_7]. The camera follows close behind him along the wall, out of the green light into the dark; the music behind the wall gets duller, and the frogs louder.
+A long low picture of the front of the club. The great tail of lights over the door comes on, feather by feather, and Rafael stands below it, small. Togar looks at his bag: "Another one." "So where are the others?" "I just watch the front door, man," and he sends him around the back [door_1 to door_7]. The camera follows close behind him along the wall, out of the green light into the dark; the music behind the wall gets duller, and the frogs louder.
 
 ### 4. The boys before you (blue hour, then dark, 2 minutes)
 
@@ -60,7 +60,7 @@ A long low picture of the front of the club. The great tail of lights over the d
 
 **The boot.** Seen from inside it: Rafael wants to put his bag down, and does not. There are three others in it, a parcel, and a phone that lights up between them: MAMA. He asks whose they are, and Bobby tells him, bored [boot_1 to boot_4]. "Where are they, Bobby?" Behind him there is nobody any more, and then there is somebody with a hoe [boot_5, boot_6].
 
-**The field.** Black. Somebody digs. Rafael lies on his face at the end of the path, and what he sees from there is a sandal, four mounds of earth in a row, and Bobby, who digs the fifth hole by the light of a lantern. The phone buzzes. Bobby leans on his hoe and tells the mother of the last one that her son works hard. "Tomorrow he will call you. Trust me." [grave_1, grave_2] Rafael's hand closes in the earth. Bobby lights a cigarette, and out of focus behind him somebody gets up.
+**The field.** Black. Somebody digs. Rafael lies on his face at the end of the path, and what he sees from there is a sandal, four mounds of earth in a row, and Bobby, who digs the fifth hole by the light of a lantern. The phone buzzes. Bobby leans on his hoe and tells the mother of the last one that her son works hard. "He'll call you tomorrow. Trust me." [grave_1, grave_2] Rafael's hand closes in the earth. Bobby lights a cigarette, and out of focus behind him somebody gets up.
 
 "Bobby." "What now?" "Today." [field_13 to field_15]
 

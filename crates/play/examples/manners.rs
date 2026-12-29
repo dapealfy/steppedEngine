@@ -1,6 +1,9 @@
 //! What people in the streets do about the player, without a window: stands in front of
 //! somebody, walks behind them, takes a car, runs somebody over, stands in the way of a car,
-//! or in front of a guest of the night club (`club`, at -905,1455). `list` tells who is around.
+//! or in front of a guest of the night club (`club`, at -905,1455). `greet` turns to somebody
+//! and speaks to them whenever there is something to say, `greet:glad` and `greet:hurry` do so
+//! to somebody who likes to talk or has no time, and `greet:shoved`, `greet:seen` and `greet:hit`
+//! to somebody who has that against him. `list` tells who is around.
 //! Tells who does and says what, second by second.
 //! `cargo run --release -p studio-play --example manners -- "20,1040;1128,-2247" stare,steal,hit`
 
@@ -11,6 +14,7 @@ use std::time::Duration;
 
 use glam::{Vec2, vec2, vec3};
 use studio_core::*;
+use studio_play::crowd::{Does, Social};
 use studio_play::{Controls, Land, Make, Play, STEP, Start};
 use studio_town::Settled;
 
@@ -26,7 +30,7 @@ fn main() {
     let heights = terrain.heights_now(&gpu).clone();
     let pools: Vec<Pool> = scene.lakes.iter().filter_map(|lake| lake.fill(&heights, scene.sea)).collect();
     let settled = Arc::new(Settled::new(&scene, &network, &heights, &pools));
-    let heights = Arc::new(heights);
+    let heights = Arc::new(settled.ground(&heights));
     let library = studio_assets::library_folder();
     let cars = studio_assets::garage::Garage::open(&library.join(studio_assets::garage::FILE)).and_then(|mut it| it.cars());
     let makes = cars.map_or_else(|_| vec![Make::stand_in()], |it| Make::all(&it));
@@ -103,7 +107,17 @@ fn act(play: &mut Play, what: &str) -> String {
     // Those of whom everything is told. Of the others, only what they say close by.
     let mut watched: HashSet<String> = HashSet::new();
     let (mut seconds, mut go) = (30.0, Vec2::ZERO);
+    // He has turned to somebody, what he could say to them last, and what was read last.
+    let (mut talks, mut could, mut read) = (false, None, String::new());
     match what {
+        _ if what.starts_with("greet") => {
+            let met = play.meet(2.4, true);
+            if let (Some(number), Some((_, how))) = (met, what.split_once(':')) {
+                play.dispose(number, how);
+            }
+            watched.extend(met.map(|it| it.to_string()));
+            talks = met.is_some();
+        }
         "stare" => watched.extend(play.meet(1.25, true).map(|it| it.to_string())),
         "follow" => {
             watched.extend(play.meet(2.2, false).map(|it| it.to_string()));
@@ -169,8 +183,26 @@ fn act(play: &mut Play, what: &str) -> String {
             watched.insert(number.to_string());
             watched.extend(friends.iter().map(u32::to_string));
         }
+        // With the right mouse button on them he says whatever there is to say, half a second
+        // after he could.
+        let says = |it: studio_play::Offer| match it.does {
+            Does::Says(prompt) if it.open => Some(prompt),
+            _ => None,
+        };
+        let can = play.prompts().and_then(|it| it.offers.into_iter().find_map(says));
+        if talks && can != could.map(|it: (_, f32)| it.0) {
+            could = can.map(|it| (it, time));
+            let _ = writeln!(told, "  {time:4.1} s  he can {can:?}");
+        }
+        let greet = could.is_some_and(|it| (time - it.1 - 0.5).abs() < 0.5 * STEP);
         play.time += STEP;
-        play.update(STEP, &Controls { go, enter: out, ..Controls::default() });
+        let social = Social { focus: talks, greet, ..Social::default() };
+        play.update(STEP, &Controls { social, go, enter: out, ..Controls::default() });
+        let now = play.street_talk().map_or_else(String::new, |(name, words)| format!("{name}: {words}"));
+        if talks && now != read && !now.is_empty() {
+            let _ = writeln!(told, "  {time:4.1} s  {now}");
+        }
+        read = now;
         for (number, it) in &people {
             let before = plans.insert(number.clone(), it.plan.clone()).unwrap_or_default();
             if before != it.plan && ["freeze", "gape", "confront", "chase", "help", "call", "pant", "wonder", "flee"].contains(&it.plan.as_str()) {
@@ -180,14 +212,14 @@ fn act(play: &mut Play, what: &str) -> String {
                 let _ = writeln!(told, "  {time:4.1} s  {number:>4} {:<9} {:4.1} m away, {:.1} m/s", it.plan, it.at.distance(place), it.speed);
             }
         }
-        for (who, key, cue) in play.talk_of_streets() {
+        for (who, key, cue, words) in play.talk_of_streets() {
             if !lines.insert(key) {
                 continue;
             }
             *said.entry(cue).or_default() += 1;
             let away = people.get(&who).map_or(0.0, |it| it.at.distance(place));
-            if watched.contains(&who) || away < 14.0 && !["chat", "reply", "phone"].contains(&cue) {
-                let _ = writeln!(told, "  {time:4.1} s  {who:>4} says {cue}, {away:.1} m away");
+            if watched.contains(&who) || away < 16.0 {
+                let _ = writeln!(told, "  {time:4.1} s  {who:>4} says {cue}, {away:.1} m away: {words}");
             }
         }
     }

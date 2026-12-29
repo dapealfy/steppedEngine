@@ -6,6 +6,7 @@ use std::f32::consts::TAU;
 use glam::{Vec2, Vec3, vec2, vec3};
 
 use super::{BLUE_STEEL, GREY_STEEL, WHITE_STEEL};
+use crate::fish::{FISH, ROD};
 use crate::lettering::Hand;
 use crate::mesh::{Kit, Paint, look};
 
@@ -119,6 +120,37 @@ pub(super) fn name(kit: &mut Kit<'_>, text: &str, [wide, tall]: [f32; 2]) {
     }
     let size = 0.72 * tall;
     kit.line(Hand::Heavy, text, vec3(0.0, 0.5 * tall - 0.35 * size, -0.054), [size, wide - 4.0 * edge], WHITE_STEEL);
+}
+
+/// What the market pays for a kilo of each kind of fish, on a blackboard whose foot stands in the
+/// middle of the kit.
+pub(super) fn catch(kit: &mut Kit<'_>) {
+    let (half, tall) = (0.44, 1.30);
+    let chalk = |colour: [u8; 3]| Paint::new(look::PAINT, colour).aged(0.35).with([8, 0, 0]);
+    kit.block_shaded(vec3(-half - 0.035, -0.035, -0.03), vec3(half + 0.035, tall + 0.035, 0.0), FRAME, [0.7, 0.8], true);
+    kit.sheet_of([-half, 0.0, half, tall], -0.034, chalk([34, 40, 38]));
+    let z = -0.037;
+    let (white, yellow) = (chalk([232, 230, 220]), chalk([244, 206, 92]));
+    kit.line(Hand::Brush, "KAMI BELI IKAN", vec3(0.0, tall - 0.17, z), [0.165, 0.80], yellow);
+    kit.sheet_of([-half + 0.06, tall - 0.212, half - 0.06, tall - 0.204], z, white);
+    for (row, it) in FISH.iter().enumerate() {
+        let y = tall - 0.335 - 0.122 * row as f32;
+        kit.line_from(Hand::Brush, it.sign, vec3(-half + 0.05, y, z), 0.112, white);
+        kit.line_from(Hand::Brush, &format!("{}K", it.kilo), vec3(half - 0.19, y, z), 0.125, yellow);
+    }
+    kit.line(Hand::Brush, "per kilo", vec3(0.0, 0.055, z), [0.095, 0.7], white);
+}
+
+/// What a fishing rod costs, on a board that hangs from the middle of its upper edge.
+pub(super) fn rods(kit: &mut Kit<'_>) {
+    let (half, tall) = (0.36, 0.42);
+    kit.block_shaded(vec3(-half, -tall, -0.018), vec3(half, 0.0, 0.0), YELLOW, [0.8, 0.9], true);
+    let z = -0.0205;
+    kit.line(Hand::Heavy, "JORAN PANCING", vec3(0.0, -0.155, z), [0.105, 0.64], BLUE_STEEL);
+    kit.line(Hand::Heavy, &format!("{}K", ROD / 1000), vec3(0.0, -0.365, z), [0.235, 0.62], RED);
+    for x in [-0.8, 0.8] {
+        kit.little().tube(&[vec3(x * half, 0.0, -0.01), vec3(x * half, 0.86, -0.01)], &[0.003], 4, GREY_STEEL);
+    }
 }
 
 /// What one reads who drives out through the gate. Its middle is that of the board.

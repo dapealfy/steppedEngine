@@ -1,5 +1,6 @@
 //! Settles the island and says how many houses every town has, how many of them
-//! stand behind others, and whether a path leads to each of those.
+//! stand behind others, whether a path leads to each of those, and what stands along
+//! the streets of each town.
 //! `cargo run --release -p studio-town --example town_check [-- FILE]`
 //! With a file it writes every path into it, one on each line: its footing, half
 //! its width, and its points as east, south and height.
@@ -8,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use studio_core::*;
-use studio_town::Settled;
+use studio_town::{Facts, Settled};
 
 fn main() {
     let gpu = Gpu::open().expect("a GPU");
@@ -31,6 +32,26 @@ fn main() {
         let all = settled.lots.iter().filter(|it| it.owner == town.id);
         let behind = all.clone().filter(|it| it.inner).count();
         println!("{:24} {:7} {behind:7} {:10}", town.name, all.count(), lost.iter().filter(own).count());
+    }
+    for town in scene.towns.iter().filter(|it| it.density > 0.0) {
+        let mut kinds: Vec<(usize, BuildingKind)> = Vec::new();
+        for lot in settled.lots.iter().filter(|it| it.owner == town.id && !it.inner) {
+            match kinds.iter_mut().find(|it| it.1 == lot.kind) {
+                Some(it) => it.0 += 1,
+                None => kinds.push((1, lot.kind)),
+            }
+        }
+        kinds.sort_by_key(|it| std::cmp::Reverse(it.0));
+        let told: Vec<String> = kinds.iter().map(|(count, kind)| format!("{count} {}", kind.label())).collect();
+        println!("along the streets of {}: {}", town.name, told.join(", "));
+    }
+    for town in scene.towns.iter().filter(|it| it.density > 0.0) {
+        // Yards where cars stand, and those that are only for scooters.
+        let own = settled.lots.iter().zip(&settled.facts).filter(|it| it.0.owner == town.id && !it.0.inner);
+        let count = |some: &dyn Fn(&Facts) -> bool| own.clone().filter(|it| some(it.1)).count();
+        let (cars, scooters) = (count(&|it| !it.car_bays.is_empty()), count(&|it| it.car_bays.is_empty() && !it.bays.is_empty()));
+        let bays = own.clone().map(|it| it.1.car_bays.len()).sum::<usize>();
+        println!("yards at the streets of {}: {cars} with {bays} places for cars, {scooters} for scooters only, of {} lots", town.name, own.count());
     }
     for &index in lost.iter().take(12) {
         let lot = &settled.lots[index];

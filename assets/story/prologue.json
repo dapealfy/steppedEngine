@@ -107,7 +107,7 @@
             }
           ],
           "sounds": [{ "play": "dial", "at": 0, "level": -8 }, { "play": "dial", "at": 2.6, "ends": true }],
-          "phone": [{ "at": 0.2, "from": "Mister Bobby", "call": true, "text": "Calling…" }, { "at": 2.6 }], "say": [{ "line": "wait_1", "after": 3 }],
+          "phone": [{ "at": 0.2, "from": "Bobby", "call": true, "text": "Calling…" }, { "at": 2.6 }], "say": [{ "line": "wait_1", "after": 3 }],
           "rest": 0.3
         },
         {
@@ -157,7 +157,7 @@
             { "who": "rafael", "on": "wait_3", "at": 0.9, "gaze": "airport.pickup 0 1.6 20", "mood": "hope" }
           ],
           "sounds": [{ "play": "ping", "at": 0.1, "level": -8 }],
-          "phone": [{ "at": 0.2, "from": "Mister Bobby", "text": "Bro sorry!! Busy busy. Come to MERAK in Canggala. Ask for Mister Bobby." }],
+          "phone": [{ "at": 0.2, "from": "Bobby", "text": "Bro sorry!! Busy busy. Come to MERAK in Canggala. Ask for Mister Bobby." }],
           "say": [{ "line": "wait_3", "after": 5.2 }], "rest": 1.4, "stops": 0.75
         }
       ]
@@ -288,13 +288,13 @@
         {
           "about": "Now he is not laughing any more.", "seconds": 3, "eye": "ride 1.2 1.5 1.65", "eye_to": "ride 1.05 1.5 1.45", "look": "udin.head",
           "along": true, "lens": 50, "blur": 1, "hand": 0.1,
-          "does": [{ "who": "udin", "on": "bike_8", "at": 1.8, "mood": "plain" }, { "who": "udin", "on": "bike_8", "at": 4.2, "mood": "worry" }],
+          "does": [{ "who": "udin", "on": "bike_8", "at": 2.6, "mood": "plain" }, { "who": "udin", "on": "bike_8", "at": 5.2, "mood": "worry" }],
           "say": [{ "line": "bike_8", "after": 0.3 }], "rest": 0.5
         },
         {
           "about": "Both of them.", "seconds": 3, "eye": "ride -0.95 1.5 2.5", "look": "ride 0 1.35 -0.3", "focus": "rafael.head", "along": true,
           "lens": 42, "blur": 1,
-          "does": [{ "who": "rafael", "mood": "plain" }, { "who": "rafael", "on": "bike_10", "at": 1.5, "gaze": "none", "mood": "worry" }],
+          "does": [{ "who": "rafael", "mood": "plain" }, { "who": "rafael", "on": "bike_10", "at": 2.9, "gaze": "none", "mood": "worry" }],
           "say": [{ "line": "bike_9", "after": 0.4 }, { "line": "bike_10", "after": 0.7 }], "rest": 1
         },
         {
@@ -309,7 +309,7 @@
           "does": [
             { "who": "rafael", "gaze": "udin.head", "mood": "plain" },
             { "who": "udin", "on": "bike_14", "at": 0.3, "mood": "worry" },
-            { "who": "rafael", "on": "bike_14", "at": 1.3, "gaze": "none", "mood": "worry" }
+            { "who": "rafael", "on": "bike_14", "at": 2.2, "gaze": "none", "mood": "worry" }
           ],
           "say": [{ "line": "bike_13", "after": 0.3 }, { "line": "bike_14", "after": 0.7 }], "rest": 1.2
         },
@@ -335,7 +335,7 @@
             { "who": "bag.along", "away": true },
             { "who": "rafael", "holds": ["bag left"], "gaze": "udin.head", "mood": "glad" },
             { "who": "udin", "gaze": "rafael.head", "mood": "glad" },
-            { "who": "ride", "on": "bike_11", "at": 5.2, "act": "leaves" }
+            { "who": "ride", "on": "bike_11", "at": 6.5, "act": "leaves" }
           ],
           "rest": 0.6
         },
@@ -400,7 +400,7 @@
           "blur": 0.8, "lag": 0,
           "does": [
             { "who": "tini", "on": "car_4", "at": 2.4, "mood": "plain" },
-            { "who": "tini", "on": "car_4", "at": 6, "gaze": "rafael.head", "mood": "kind" }
+            { "who": "tini", "on": "car_4", "at": 5.5, "gaze": "rafael.head", "mood": "kind" }
           ],
           "say": [{ "line": "car_4", "after": 0.4 }], "rest": 0.4, "clear": 1, "stops": 0.4
         },
@@ -435,7 +435,7 @@
         {
           "about": "He hears it.", "seconds": 3, "eye": "rafael.head 0.60 0.02 0.42", "eye_to": "rafael.head 0.50 0.02 0.36", "look": "rafael.head",
           "along": true, "lens": 34, "blur": 0.8, "lag": 0,
-          "does": [{ "who": "rafael", "gaze": "tini.head", "mood": "plain" }, { "who": "rafael", "on": "car_11", "at": 3.4, "mood": "worry" }],
+          "does": [{ "who": "rafael", "gaze": "tini.head", "mood": "plain" }, { "who": "rafael", "on": "car_11", "at": 5.0, "mood": "worry" }],
           "say": [{ "line": "car_11", "after": 0.6 }], "rest": 1.2, "clear": 1, "stops": 0.4
         },
         {
@@ -575,7 +575,7 @@
           "does": [
             { "who": "glow.fill", "stand": "merak.bobby 1.7 1.9 -1.9", "lit": 0.55 },
             { "who": "bobby", "mood": "cold" },
-            { "who": "bobby", "on": "yard_2", "at": 3.3, "gaze": "merak.bobby 2.2 1.6 -1.2", "mood": "wary" }
+            { "who": "bobby", "on": "yard_2", "at": 3.9, "gaze": "merak.bobby 2.2 1.6 -1.2", "mood": "wary" }
           ],
           "say": [{ "line": "yard_2", "after": 0.3 }], "rest": 0.5
         },
@@ -598,7 +598,7 @@
         {
           "about": "Both of them, from behind Rafael.", "seconds": 4, "eye": "rafael>bobby@0.5 2.7 1.42 -2.2", "look": "rafael>bobby@0.5 0 1.42 0.1",
           "lens": 38, "eye_to": "rafael>bobby@0.5 2.5 1.42 -2.0", "blur": 0.6,
-          "does": [{ "who": "bobby", "act": "sell", "mood": "charm" }, { "who": "bobby", "on": "field_4", "at": 1.6, "act": "offer", "then": "sell" }],
+          "does": [{ "who": "bobby", "act": "sell", "mood": "charm" }, { "who": "bobby", "on": "field_4", "at": 2.2, "act": "offer", "then": "sell" }],
           "say": ["field_4"]
         },
         {
@@ -608,7 +608,7 @@
         {
           "about": "The smile stays, but the eyes ask something else.", "seconds": 5, "eye": "rafael.head 0.46 0.04 -0.7", "look": "bobby.head",
           "lens": 45, "eye_to": "rafael.head 0.36 0.04 -0.35", "blur": 1,
-          "does": [{ "who": "bobby", "act": "sell", "mood": "charm" }, { "who": "bobby", "on": "yard_3", "at": 1.9, "act": "none", "mood": "wary" }],
+          "does": [{ "who": "bobby", "act": "sell", "mood": "charm" }, { "who": "bobby", "on": "yard_3", "at": 2.6, "act": "none", "mood": "wary" }],
           "say": ["yard_3"], "rest": 0.7
         },
         {
@@ -699,7 +699,7 @@
               "who": "bobby", "stand": "merak.car 0.40 0 -4.2", "face": "rafael", "act": "fells", "from": 0.02, "tempo": 0.24, "mood": "cold",
               "gaze": "rafael.head"
             },
-            { "who": "rafael", "on": "boot_6", "at": 1.2, "gaze": "merak.car 2.2 1.5 -3.4", "mood": "shock" }
+            { "who": "rafael", "on": "boot_6", "at": 1.7, "gaze": "merak.car 2.2 1.5 -3.4", "mood": "shock" }
           ],
           "say": [{ "line": "boot_6", "after": 0.2 }], "rest": 0.05
         },
@@ -878,8 +878,8 @@
           "sounds": [{ "play": "blow_1", "at": 0.53, "of": "bobby", "level": 10 }, { "play": "blow_3", "at": 1.73, "of": "bobby", "level": 9 }]
         },
         {
-          "about": "Bobby's hand, and what is left of the cigarette.", "seconds": 1.7, "eye": "merak.bank 1.02 0.15 12.75",
-          "look": "merak.bank 0.47 0.03 12.05", "lens": 42, "eye_to": "merak.bank 0.98 0.14 12.68", "blur": 1, "hand": 0.35,
+          "about": "Bobby's hand, and what is left of the cigarette.", "seconds": 1.7, "eye": "merak.bank 1.08 0.15 12.97",
+          "look": "merak.bank 0.58 0.03 12.30", "lens": 42, "eye_to": "merak.bank 1.04 0.14 12.90", "blur": 1, "hand": 0.35,
           "does": [
             {
               "who": "rafael", "stand": "merak.bank 0 0 11.8", "face": "merak.bank.end", "act": "beat", "from": 2.85, "mood": "strains",
@@ -961,7 +961,7 @@
           "eye_to": "rafael.head -0.38 -0.2 1.26", "look": "rafael.head 0 -0.08 0", "lens": 37, "blur": 1, "hand": 0.45, "lag": 0.1,
           "does": [
             { "who": "rafael", "gaze": "bobby.head" },
-            { "who": "rafael", "on": "after_1", "at": 2.4, "act": "hands", "then": "still", "gaze": "nothing", "mood": "hurt" }
+            { "who": "rafael", "on": "after_1", "at": 3.5, "act": "hands", "then": "still", "gaze": "nothing", "mood": "hurt" }
           ],
           "say": [{ "line": "after_1", "after": 1.2 }, { "line": "after_2", "after": 1.6 }], "rest": 1
         },
@@ -1233,7 +1233,7 @@
               "gaze": "nothing"
             },
             { "who": "bag.flat", "stand": "harbour.bench -0.80 0.44 0" },
-            { "who": "rafael", "on": "harbour_2", "at": 2.6, "mood": "asleep" }
+            { "who": "rafael", "on": "harbour_2", "at": 3.8, "mood": "asleep" }
           ],
           "say": [{ "line": "harbour_2", "after": 5.6 }], "rest": 1.4
         },
@@ -1270,7 +1270,7 @@
       "title": { "small": "Prologue", "large": "The way to Merak", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 }
     },
     {
-      "id": "north", "sun": [77, -13.5], "sun_to": [80, -9], "lasts": 260,
+      "id": "north", "day": { "from": 3.65, "until": 5.4 },
       "steps": [
         {
           "goal": "Drive to the harbour in Macanraja.", "to": "harbour.gate.outside",

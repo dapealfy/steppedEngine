@@ -26,16 +26,17 @@ pub fn coconut_palm(seed: u32, detail: Detail) -> Mesh {
     };
     // Every leaf that fell left a scar around the trunk, which is a little wider there.
     let scars = (height / 0.17) as u32;
-    let count = detail.pick(scars * 2, 9, 5);
+    let count = detail.pick(scars * 2, 11, 5);
     let rings: Vec<Ring> = (0..=count)
         .map(|index| {
-            let t = index as f32 / count as f32;
+            // Its foot bends the most, so coarser versions have most of their rings there.
+            let t = (index as f32 / count as f32).powf(detail.pick(1.0, 1.6, 1.6));
             Ring {
                 centre: trunk(t),
-                radius: (0.165 * (1.0 - 0.35 * t) + 0.16 * (-t * 22.0).exp()) * if detail == Detail::Full && index % 2 == 0 { 1.045 } else { 1.0 },
+                radius: (0.165 * (1.0 - 0.35 * t) + 0.16 * (-t * 22.0).exp()) * if detail != Detail::Full { 1.02 } else if index % 2 == 0 { 1.045 } else { 1.0 },
                 // Textures are multiplied by twice the tint. Moss darkens its foot.
                 colour: vec3(0.190, 0.188, 0.176).lerp(vec3(0.150, 0.150, 0.115), (-t * 9.0).exp())
-                    * if detail == Detail::Full { if index % 2 == 0 { 0.74 } else { 1.14 } } else { 1.0 }
+                    * if detail != Detail::Full { 0.94 } else if index % 2 == 0 { 0.74 } else { 1.14 }
                     * mix(0.88, 1.12, dice.unit()),
                 open: mix(0.65, 0.8, t),
                 sway: vec3(t * t, 0.0, 0.0),
@@ -48,14 +49,15 @@ pub fn coconut_palm(seed: u32, detail: Detail) -> Mesh {
         glow: 0.0,
         roughness: 0.9,
     };
-    mesh.tube(&rings, detail.pick(12, 7, 5), vec2(1.0, 1.0), bark);
+    mesh.tube(&rings, detail.pick(12, 8, 5), vec2(1.0, 1.0), bark);
 
     let crown = trunk(1.0);
     let upright = (crown - trunk(0.96)).normalize();
-    let fronds = detail.pick(26, 24, 20);
-    for index in 0..fronds {
+    // Every version has the same fronds in the same places.
+    const FRONDS: u32 = 26;
+    for index in 0..FRONDS {
         // The youngest stand upright in the middle, the oldest hang down.
-        let age = (index as f32 + 0.5) / fronds as f32;
+        let age = (index as f32 + 0.5) / FRONDS as f32;
         frond(&mut mesh, seed, index, age, (crown, upright), detail);
     }
     fibres(&mut mesh, seed, (crown, upright), detail);
@@ -111,7 +113,7 @@ fn frond(
     // Deep in the crown it is dark.
     let light = |s: f32| mix(0.35, 1.0, smoothstep(0.0, 0.35, s)) * mix(1.0, 0.75, age);
 
-    let count = detail.pick(12, 7, 4);
+    let count = detail.pick(12, 6, 3);
     let rib: Vec<Ring> = (0..=count)
         .map(|index| {
             let s = index as f32 / count as f32;
@@ -128,8 +130,9 @@ fn frond(
         .collect();
     mesh.tube(&rib, detail.pick(4, 3, 3), vec2(1.0, 1.0), leaf_skin(BLADE));
 
-    let pairs = detail.pick(46, 26, 11);
-    let wide = detail.pick(1.0, 1.65, 3.4);
+    // What one sees has all of its leaflets, also from afar. For shadows a few wide ones will do.
+    let pairs = detail.pick(46, 46, 11);
+    let wide = detail.pick(1.0, 1.0, 3.4);
     for pair in 0..pairs {
         let s = mix(0.17, 0.995, (pair as f32 + 0.5) / pairs as f32);
         let (base, ahead) = along(s);
@@ -137,7 +140,7 @@ fn frond(
         let level = Quat::from_axis_angle(ahead, roll * s) * level;
         let up = level.cross(ahead);
         for (hand, side) in [(0, level), (1, -level)] {
-            let mut dice = Dice::new(seed, 10_000 + index * 256 + pair * 2 + hand);
+            let mut dice = Dice::new(seed, 10_000 + index * 256 + pair * (92 / pairs) + hand);
             let spread = mix(1.15, 0.5, s) + dice.around(0.0, 0.12);
             let lift = mix(0.5, 0.15, s) + dice.around(0.0, 0.15);
             let size = mix(0.6, 1.0, smoothstep(0.12, 0.4, s))
@@ -199,12 +202,11 @@ fn leaflet(
             mesh.solid.extend([a, b, c, b, d, c, c, d, end]);
         }
     } else {
-        let a = mesh.add(corner(0.0, place(0.0) - across * 0.6, face, 0.0));
-        let b = mesh.add(corner(0.0, place(0.0) + across * 0.6, face, 1.0));
-        let c = mesh.add(corner(0.5, place(0.5) - across, face, 0.0));
-        let d = mesh.add(corner(0.5, place(0.5) + across, face, 1.0));
+        // As wide as the folded one on the whole, though it begins at a point.
+        let start = mesh.add(corner(0.0, place(0.0), face, 0.5));
+        let [left, right] = [(-1.18, 0.0), (1.18, 1.0)].map(|(aside, u)| mesh.add(corner(0.42, place(0.42) + across * aside, face, u)));
         let end = mesh.add(corner(1.0, tip, face, 0.5));
-        mesh.solid.extend([a, b, c, b, d, c, c, d, end]);
+        mesh.solid.extend([start, right, left, left, right, end]);
     }
 }
 
@@ -216,8 +218,11 @@ fn fibres(mesh: &mut Mesh, seed: u32, (crown, upright): (Vec3, Vec3), detail: De
     let skin = Skin { layer: BLADE, glow: 0.0, roughness: 0.95 };
     let ring = |centre: Vec3, radius: f32, colour: Vec3| Ring { centre, radius, colour, open: 0.42, sway: vec3(1.0, 0.03, 0.0), phase: 0.0 };
     let wrap = [(-0.62, 0.115), (-0.42, 0.165), (-0.12, 0.205), (0.16, 0.17), (0.38, 0.05)].map(|(up, wide)| ring(crown + upright * up, wide, brown));
-    mesh.tube(&wrap, detail.pick(11, 7, 5), vec2(0.12, 0.3), skin);
-    for index in 0..detail.pick(15, 9, 0) {
+    mesh.tube(&wrap, detail.pick(11, 8, 5), vec2(0.12, 0.3), skin);
+    if detail == Detail::Low {
+        return;
+    }
+    for index in 0..15 {
         let turn = index as f32 * GOLDEN_ANGLE;
         let out = vec3(turn.cos(), 0.0, turn.sin());
         let from = crown - upright * dice.range(0.05, 0.60);
@@ -225,17 +230,23 @@ fn fibres(mesh: &mut Mesh, seed: u32, (crown, upright): (Vec3, Vec3), detail: De
         let end = from + out * (0.16 + 0.45 * long) + upright * long * 0.8;
         let colour = brown * dice.range(0.8, 1.7);
         let start = from + out * 0.08;
-        mesh.tube(&[ring(start, 0.060, colour), ring(start.lerp(end, 0.5) - upright * 0.01, 0.042, colour), ring(end, 0.018, colour * 0.6)], detail.pick(5, 3, 3), vec2(0.1, 0.3), skin);
+        let rings = [ring(start, 0.060, colour), ring(start.lerp(end, 0.5) - upright * 0.01, 0.042, colour), ring(end, 0.018, colour * 0.6)];
+        if detail == Detail::Full {
+            mesh.tube(&rings, 5, vec2(0.1, 0.3), skin);
+        } else {
+            mesh.tube(&[rings[0], rings[2]], 3, vec2(0.1, 0.3), skin);
+        }
     }
-    for _ in 0..detail.pick(5, 2, 0) {
+    for _ in 0..5 {
         let turn = dice.range(0.0, TAU);
         let out = vec3(turn.cos(), 0.0, turn.sin());
-        for _ in 0..detail.pick(6, 2, 0) {
+        for _ in 0..6 {
             let long = dice.range(0.45, 0.95);
             let aside = vec3(dice.around(0.0, 0.18), 0.0, dice.around(0.0, 0.18));
             let from = crown + out * 0.15;
-            let steps = [(0.0, 0.010), (0.35, 0.007), (0.7, 0.005), (1.0, 0.003)];
-            let rings = steps.map(|(t, wide): (f32, f32)| ring(from + (out * 0.42 + aside * 2.0) * (long * t) - Vec3::Y * (long * t * t * 1.1 - 0.12 * t), wide, brown * 1.5));
+            let steps: &[(f32, f32)] = detail.pick(&[(0.0, 0.010), (0.35, 0.007), (0.7, 0.005), (1.0, 0.003)], &[(0.0, 0.010), (0.55, 0.006), (1.0, 0.003)], &[]);
+            let hang = |&(t, wide): &(f32, f32)| ring(from + (out * 0.42 + aside * 2.0) * (long * t) - Vec3::Y * (long * t * t * 1.1 - 0.12 * t), wide, brown * 1.5);
+            let rings: Vec<Ring> = steps.iter().map(hang).collect();
             mesh.tube(&rings, 3, vec2(0.1, 0.3), skin);
         }
     }
@@ -256,7 +267,7 @@ fn nuts(mesh: &mut Mesh, seed: u32, crown: Vec3, detail: Detail) {
         let centre = crown + out * dice.range(0.25, 0.42) - Vec3::Y * dice.range(0.18, 0.62);
         let size = dice.range(0.10, 0.14);
         let ripe = vec3(0.120, 0.185, 0.035).lerp(vec3(0.25, 0.17, 0.05), dice.unit().powi(2));
-        let (steps, sides) = detail.pick((6, 8), (3, 5), (2, 4));
+        let (steps, sides) = detail.pick((6, 8), (4, 5), (2, 4));
         let rings: Vec<Ring> = (0..=steps)
             .map(|step| {
                 let angle = step as f32 / steps as f32 * std::f32::consts::PI;

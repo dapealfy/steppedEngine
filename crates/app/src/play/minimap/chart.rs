@@ -138,6 +138,10 @@ pub(super) fn lots(painter: &Painter, map: &Projection, land: &Land) {
                 }
                 continue;
             }
+            CliffTemple => {
+                headland(painter, map, lot, edge);
+                continue;
+            }
             Airport => {
                 airfield(painter, map, lot);
                 continue;
@@ -148,7 +152,8 @@ pub(super) fn lots(painter: &Painter, map: &Projection, land: &Land) {
             NightClub | Merak => (tinted(Kind::Club), true),
             Rental => (tinted(Kind::Scooter), true),
             PickUp => (tinted(Kind::Ride), true),
-            Office | Shophouses | MiniMart | Guesthouse | Cafe | Warung | Komang | Cinema | Pawnshop => (inks.shops, true),
+            FleaMarket => (tinted(Kind::Market), true),
+            Office | Shophouses | MiniMart | ClothesShop | FastFood | Guesthouse | Cafe | Warung | Komang | Cinema | Pawnshop => (inks.shops, true),
             _ => (inks.house, true),
         };
         let inset = (0.55 / map.close()).clamp(0.42, 1.15);
@@ -161,6 +166,30 @@ pub(super) fn lots(painter: &Painter, map: &Projection, land: &Land) {
             colour,
             if built { edge } else { Stroke::NONE },
         ));
+    }
+    // The posts of the police below the large screens.
+    for corners in land.settled.screens.iter().filter(|it| map.visible(Vec2::new(it.foot.x, it.foot.z), 9.0) && 3.0 * map.close() >= 2.0).filter_map(|it| it.house()) {
+        painter.add(Shape::convex_polygon(corners.map(|it| map.at(it)).to_vec(), inks.shops, edge));
+    }
+}
+
+/// The temple on the cliff: what is paved of it, the round of its stage, and its courts. The network draws its paths.
+fn headland(painter: &Painter, map: &Projection, lot: &Lot, edge: Stroke) {
+    use studio_core::cliff_temple::{FLOORS, HALLS, INNER_COURT, MIDDLE_COURT, OUTER_COURT, SEATS, STAGE};
+    let area = |[x0, z0, x1, z1]: [f32; 4], colour: Color32, edge: Stroke| {
+        let corners = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)].map(|(x, z)| map.at(lot.at(x, z)));
+        painter.add(Shape::convex_polygon(corners.to_vec(), colour, edge));
+    };
+    for (floor, _) in FLOORS {
+        area(floor, map.inks.paved, Stroke::NONE);
+    }
+    let round = (0..36).map(|step| STAGE + SEATS[1] * Vec2::from_angle(TAU * step as f32 / 36.0));
+    painter.add(Shape::convex_polygon(round.map(|it| map.at(lot.at(it.x, it.y))).collect(), map.inks.stone, edge));
+    for court in [OUTER_COURT, MIDDLE_COURT, INNER_COURT] {
+        area(court, map.inks.sacred, edge);
+    }
+    for (middle, half, _) in HALLS {
+        area([middle.x - half.x, middle.y - half.y, middle.x + half.x, middle.y + half.y], map.inks.sacred, edge);
     }
 }
 

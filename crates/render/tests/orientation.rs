@@ -72,6 +72,44 @@ fn play_changes_daylight_and_leaves_the_editor_sky_intact() {
 }
 
 #[test]
+fn play_has_a_warm_low_sun_and_a_blue_sky_away_from_it() {
+    let morning = scene(90.0, 8.0);
+    with_renderer(&morning, |gpu, renderer, world| {
+        let view = View {
+            camera: Camera::looking_at(Vec3::Y * 20.0, vec3(500.0, 20.0, 0.0)),
+            sky_engine: true,
+            ..Default::default()
+        };
+        let sky = renderer.picture(gpu, world, &view, SIZE);
+        let pixels = bytemuck::cast_slice(&sky);
+        // Level camera, 45 degree lens. Sample five degrees beside the
+        // disc, well outside its edge, and again at the edge of the glow.
+        let y = -8_f32.to_radians().tan() / (view.camera.fov * 0.5).tan();
+        let glow = around(pixels, vec2(0.21, y));
+        let outer = around(pixels, vec2(0.85, y));
+        assert!(glow.min_element() > 230.0, "low sun glow {glow}");
+        assert!(
+            outer.x > outer.z + 8.0 && outer.z < glow.z - 12.0,
+            "glow {glow}, outer {outer}"
+        );
+
+        renderer.set_sun(Some(Sun {
+            azimuth: 270.0,
+            elevation: 48.0,
+        }));
+        let sky = renderer.picture(gpu, world, &view, SIZE);
+        let pixels = bytemuck::cast_slice(&sky);
+        let high = around(pixels, vec2(0.0, -0.86));
+        let low = around(pixels, vec2(0.0, -0.14));
+        // The open blue at the top of the mountain reference is about
+        // sRGB (56, 86, 140). Allow variation from exposure and sampling.
+        let blue = vec3(56.0, 86.0, 140.0);
+        assert!(high.abs_diff_eq(blue, 15.0), "high sky {high}");
+        assert!(low.x > high.x + 30.0, "horizon {low}, high sky {high}");
+    });
+}
+
+#[test]
 fn play_keeps_the_road_markings_distinct_in_direct_sun() {
     let mut street = scene(120.0, 55.0);
     let end = |z| RoadPoint {
@@ -222,4 +260,61 @@ fn shadows_fall_away_from_the_sun() {
     assert!(west < 0.75 * east, "{west} in the west, {east} in the east");
     let beyond = at(-850.0, 60.0);
     assert!(beyond > 0.9 * east, "{beyond} past the end of the shadow");
+}
+
+/// Whoever stands in the shade of a mountain sees all of it dark, as far as it goes. No gap may
+/// show where one shadow map gives way to the next, and none of them may darken what is in the sun.
+#[test]
+fn in_play_the_shade_has_no_gaps_at_any_distance() {
+    let mut scene = scene(90.0, 22.0);
+    scene.layers.push(Layer::new(LayerKind::Mountain(Mountain {
+        radius: 260.0,
+        height: 260.0,
+        steepness: 0.8,
+        ruggedness: 0.0,
+        ..Default::default()
+    })));
+    with_renderer(&scene, |gpu, renderer, world| {
+        // The brightness of the ground straight ahead, from below the horizon down to the feet.
+        let mut ahead = |north: f32, height: f32| -> Vec<(f32, f32)> {
+            let eye = vec3(-290.0, height, north);
+            let view = View {
+                camera: Camera::looking_at(eye, eye + Vec3::NEG_X * 100.0),
+                sky_engine: true,
+                ..Default::default()
+            };
+            let pixels = renderer.picture(gpu, world, &view, SIZE);
+            let pixels = bytemuck::cast_slice(&pixels);
+            let down = |step: usize| 0.03 + 0.94 * step as f32 / 40.0;
+            (0..=40).map(|step| (height / (down(step) * 22.5_f32.to_radians().tan()), around(pixels, vec2(0.0, down(step))).element_sum())).collect()
+        };
+        for height in [1.7, 9.0] {
+            let (shade, sun) = (ahead(0.0, height), ahead(1200.0, height));
+            for ((away, shade), (_, sun)) in shade.into_iter().zip(sun).filter(|it| it.0.0 < 250.0) {
+                assert!(shade < 0.8 * sun, "{away} m away: {shade} in the shade, {sun} in the sun");
+            }
+        }
+    });
+}
+
+/// The night is dark, and still one sees where one goes.
+#[test]
+fn the_night_of_play_is_dark_and_still_shows_the_way() {
+    let mut street = scene(300.0, -50.0);
+    let end = |z| RoadPoint { place: vec2(0.0, z), height: 0.0, bridge: false, tunnel: false };
+    street.roads.push(Road::new(RoadKind::Main, vec![end(-80.0), end(80.0)]));
+    with_renderer(&street, |gpu, renderer, world| {
+        let eye = vec3(1.7, 1.7, 20.0);
+        let mut look = |at: Vec3| {
+            let view = View { camera: Camera::looking_at(eye, eye + at), sky_engine: true, ..Default::default() };
+            let pixels = renderer.picture(gpu, world, &view, SIZE);
+            around(bytemuck::cast_slice(&pixels), Vec2::ZERO)
+        };
+        let (road, sky) = (look(vec3(0.0, -1.7, -8.0)), look(vec3(0.3, 1.0, -0.6)));
+        println!("moonlit asphalt {road}, sky {sky}");
+        let brightness = |it: Vec3| it.dot(vec3(0.21, 0.72, 0.07));
+        assert!((10.0..32.0).contains(&brightness(road)), "the road is {road}");
+        assert!((8.0..30.0).contains(&brightness(sky)), "the sky is {sky}");
+        assert!(sky.z > sky.x + 4.0, "it is blue, not grey: {sky}");
+    });
 }

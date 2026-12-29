@@ -3,7 +3,7 @@ use std::sync::Arc;
 use glam::{Vec2, Vec3, vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::{harbour, slipway};
+use crate::{cliff_temple, harbour, slipway};
 use crate::structures::{LAMPS, PAVEMENT};
 
 /// The middle of the statue of Garuda Agung on the island, and the
@@ -95,7 +95,7 @@ impl Default for Scene {
 impl Scene {
     /// How wide a world can be, in metres.
     pub const SIZES: [f32; 4] = [1024.0, 2048.0, 4096.0, 8192.0];
-    pub const MAX_LAYERS: usize = 64;
+    pub const MAX_LAYERS: usize = 72;
     pub const MAX_LAKES: usize = 64;
     pub const MAX_ROADS: usize = 1000;
     pub const MAX_RIVERS: usize = 64;
@@ -377,6 +377,9 @@ impl Scene {
         scene.settle_rental();
         scene.settle_macanraja();
         scene.settle_slipway();
+        scene.carve_mountains();
+        scene.settle_flea_market();
+        scene.settle_cliff_temple();
         scene
     }
 
@@ -385,6 +388,7 @@ impl Scene {
     pub fn island_draft() -> Self {
         let mut scene = Self::ground_and_roads();
         scene.number_harbour();
+        scene.carve_mountains();
         scene
     }
 
@@ -392,6 +396,7 @@ impl Scene {
         let mut scene = Self::new(8192.0);
         scene.sea = Some(0.0);
         scene.cover(true);
+        scene.bare_the_heights();
         scene.sun = Sun {
             azimuth: 118.0,
             elevation: 34.0,
@@ -953,28 +958,29 @@ impl Scene {
     fn settle(&mut self) {
         // Where each is, how far it reaches, how dense it is, how much of it
         // shops, traditional homes, floors, how messy its cables are, how many
-        // banners there are, and how much is built behind its streets.
-        for (name, seed, x, z, radius, [density, shops, tradition, floors, mess, signs, alleys]) in [
-            ("Denpura", 1, 80.0, 1050.0, 960.0, [0.96, 0.62, 0.42, 4.0, 0.75, 0.5, 1.0]),
+        // plots have no house, how much is built behind its streets, and how
+        // much traffic there is.
+        for (name, seed, x, z, radius, [density, shops, tradition, floors, mess, signs, alleys, traffic]) in [
+            ("Denpura", 1, 80.0, 1050.0, 960.0, [0.96, 0.62, 0.42, 4.0, 0.75, 0.5, 1.0, 3.0]),
             // The quarter of the government is tidier than the rest of the capital.
-            ("Renaya", 15, 740.0, 800.0, 430.0, [0.95, 0.34, 0.5, 3.0, 0.35, 0.25, 1.0]),
+            ("Renaya", 15, 740.0, 800.0, 430.0, [0.95, 0.34, 0.5, 3.0, 0.35, 0.25, 1.0, 3.0]),
             // A block between its streets where rice still grows.
-            ("Sawah Renaya", 16, 228.0, 914.0, 46.0, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
-            ("Kutara", 2, -880.0, 1425.0, 330.0, [0.95, 0.72, 0.30, 3.0, 1.0, 0.95, 1.0]),
-            ("Canggala", 3, -1640.0, 690.0, 340.0, [0.86, 0.55, 0.25, 2.0, 0.85, 0.75, 0.9]),
-            ("Bukit Sejuk", 4, -2010.0, 0.0, 320.0, [0.78, 0.35, 0.7, 2.0, 0.3, 0.15, 0.9]),
-            ("Umbara", 5, -640.0, 470.0, 340.0, [0.88, 0.55, 0.92, 2.0, 0.6, 0.45, 0.9]),
-            ("Macanraja", 6, 1150.0, -2250.0, 420.0, [0.88, 0.5, 0.5, 3.0, 0.55, 0.35, 1.0]),
-            ("Nusa Tiga", 7, 330.0, 2610.0, 330.0, [0.82, 0.35, 0.4, 3.0, 0.15, 0.2, 0.8]),
-            ("Ulukarang", 8, -800.0, 2570.0, 300.0, [0.74, 0.35, 0.55, 2.0, 0.4, 0.4, 0.8]),
-            ("Desa Teluk Sunyi", 9, -1980.0, -1980.0, 330.0, [0.62, 0.15, 0.9, 1.0, 0.25, 0.05, 0.7]),
-            ("Desa Pesisir", 10, -2690.0, -460.0, 230.0, [0.62, 0.15, 0.85, 1.0, 0.25, 0.05, 0.7]),
-            ("Desa Lembah", 11, 2010.0, 520.0, 330.0, [0.62, 0.12, 0.95, 1.0, 0.25, 0.05, 0.7]),
-            ("Desa Kawah", 13, 290.0, -505.0, 170.0, [0.6, 0.2, 0.85, 1.0, 0.25, 0.05, 0.7]),
+            ("Sawah Renaya", 16, 228.0, 914.0, 46.0, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
+            ("Kutara", 2, -880.0, 1425.0, 330.0, [0.95, 0.72, 0.30, 3.0, 1.0, 0.95, 1.0, 3.4]),
+            ("Canggala", 3, -1640.0, 690.0, 340.0, [0.86, 0.55, 0.25, 2.0, 0.85, 0.75, 0.9, 3.4]),
+            ("Bukit Sejuk", 4, -2010.0, 0.0, 320.0, [0.78, 0.35, 0.7, 2.0, 0.3, 0.15, 0.9, 1.0]),
+            ("Umbara", 5, -640.0, 470.0, 340.0, [0.88, 0.55, 0.92, 2.0, 0.6, 0.45, 0.9, 1.0]),
+            ("Macanraja", 6, 1150.0, -2250.0, 420.0, [0.88, 0.5, 0.5, 3.0, 0.55, 0.35, 1.0, 1.0]),
+            ("Nusa Tiga", 7, 330.0, 2610.0, 330.0, [0.82, 0.35, 0.4, 3.0, 0.15, 0.2, 0.8, 1.0]),
+            ("Ulukarang", 8, -800.0, 2570.0, 300.0, [0.74, 0.35, 0.55, 2.0, 0.4, 0.4, 0.8, 1.0]),
+            ("Desa Teluk Sunyi", 9, -1980.0, -1980.0, 330.0, [0.62, 0.15, 0.9, 1.0, 0.25, 0.05, 0.7, 1.0]),
+            ("Desa Pesisir", 10, -2690.0, -460.0, 230.0, [0.62, 0.15, 0.85, 1.0, 0.25, 0.05, 0.7, 1.0]),
+            ("Desa Lembah", 11, 2010.0, 520.0, 330.0, [0.62, 0.12, 0.95, 1.0, 0.25, 0.05, 0.7, 1.0]),
+            ("Desa Kawah", 13, 290.0, -505.0, 170.0, [0.6, 0.2, 0.85, 1.0, 0.25, 0.05, 0.7, 1.0]),
             // One row of cafés and billboards on each side, and rice behind them.
-            ("Shortcut Canggala", 14, -1255.0, 900.0, 235.0, [0.8, 0.96, 0.2, 2.0, 1.0, 1.0, 0.0]),
+            ("Shortcut Canggala", 14, -1255.0, 900.0, 235.0, [0.8, 0.96, 0.2, 2.0, 1.0, 1.0, 0.0, 3.4]),
             // Keep surrounding town generation away from the airport approach.
-            ("Ground for the airport", 12, -330.0, 1870.0, 340.0, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
+            ("Ground for the airport", 12, -330.0, 1870.0, 340.0, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
         ] {
             let id = self.next_id();
             self.towns.push(Town {
@@ -987,6 +993,7 @@ impl Scene {
                 mess,
                 signs,
                 alleys,
+                traffic,
                 ..Town::new(name, vec2(x, z), radius)
             });
         }
@@ -1170,20 +1177,33 @@ impl Scene {
 
     /// Two layers that shape a part of the ground between two places: first level, then as high
     /// as `ground` says, which also tells how far that counts there, from 0 to 1.
-    fn shaped(&self, name: &str, corners: [Vec2; 2], ground: impl Fn(Vec2) -> (f32, f32)) -> [Layer; 2] {
+    fn shaped(&self, name: &str, corners: [Vec2; 2], ground: impl Fn(Vec2) -> (f32, f32) + Sync) -> [Layer; 2] {
         const LEVEL: f32 = 5.0;
         let side = self.resolution() as usize;
         let step = self.size / (side - 1) as f32;
         let cell = |metres: f32| (((metres + self.size * 0.5) / step).max(0.0) as usize).min(side);
         let (low, high) = (corners[0].min(corners[1]), corners[0].max(corners[1]));
         let area = crate::Area { low: [cell(low.x), cell(low.y)], high: [cell(high.x), cell(high.y)] };
-        let place = |x: usize, z: usize| vec2(x as f32, z as f32) * step - self.size * 0.5;
-        let (mut level, mut cut) = (Raster::new(side), Raster::new(side));
-        level.edit(area, |x, z, _| ground(place(x, z)).1);
-        cut.edit(area, |x, z, _| {
-            let (height, share) = ground(place(x, z));
-            (height - LEVEL) * share
+        // Every place once, on several threads: a large plan takes a while to work out.
+        let wide = area.high[0] - area.low[0];
+        let mut found = vec![(0.0, 0.0); wide * (area.high[1] - area.low[1])];
+        let workers = std::thread::available_parallelism().map_or(4, |it| it.get()).min(8);
+        let rows = (area.high[1] - area.low[1]).div_ceil(workers).max(1);
+        std::thread::scope(|scope| {
+            for (part, places) in found.chunks_mut(rows * wide.max(1)).enumerate() {
+                let ground = &ground;
+                scope.spawn(move || {
+                    for (index, it) in places.iter_mut().enumerate() {
+                        let (x, z) = (area.low[0] + index % wide, area.low[1] + part * rows + index / wide);
+                        *it = ground(vec2(x as f32, z as f32) * step - self.size * 0.5);
+                    }
+                });
+            }
         });
+        let at = |x: usize, z: usize| found[(z - area.low[1]) * wide + x - area.low[0]];
+        let (mut level, mut cut) = (Raster::new(side), Raster::new(side));
+        level.edit(area, |x, z, _| at(x, z).1);
+        cut.edit(area, |x, z, _| (at(x, z).0 - LEVEL) * at(x, z).1);
         let (centre, radius) = (0.5 * (low + high), high.distance(low));
         let plateau = LayerKind::Plateau(Plateau { centre, radius, height: LEVEL, edge: 0.05, ruggedness: 0.0 });
         let mask = vec![MaskRule { map: Arc::new(level), ..MaskRule::new(MaskBy::Painted) }];
@@ -1320,6 +1340,38 @@ impl Scene {
         }
         let middle = slipway::world(vec2(0.0, 0.5 * slipway::SIZE.y));
         self.put("Boat ramp", Building::new(BuildingKind::Slipway, middle, slipway::FACING, 1));
+    }
+
+    /// A flea market on the open land between Kutara and the shortcut, on the inland side of the road to Canggala,
+    /// after the one at Jalan Kayu Aya in Seminyak. It lies outside of both towns, so no house had to make room.
+    fn settle_flea_market(&mut self) {
+        // The middle of its front, as far from the asphalt as the houses along a main road are, the bearing
+        // that it faces, and how high its ground is.
+        let (front, facing, ground) = (vec2(-1209.38, 1200.46), 239.5, 13.0);
+        let size = BuildingKind::FleaMarket.size();
+        let (sin, cos) = f32::to_radians(facing).sin_cos();
+        let into = vec2(-sin, cos);
+        self.put("Pasar Loak Kutara", Building::new(BuildingKind::FleaMarket, front + into * 0.5 * size.y, facing, 1));
+        self.level_ground("Ground of Pasar Loak Kutara", (front, into), [0.0, size.y - 0.3], 0.5 * size.x, ground, [1.5, 3.0, 2.5]);
+    }
+
+    /// Pura Luhur Ulukarang at the tip of its headland, after Pura Luhur Uluwatu. The headland with its cliffs is laid over
+    /// the terrace where a smaller temple has stood before, and the new one takes over its number.
+    fn settle_cliff_temple(&mut self) {
+        // As far around it as the plan says anything, with the sea at the foot of the cliffs.
+        let corners = [vec2(-164.0, -14.0), vec2(166.0, 316.0)].map(cliff_temple::world);
+        for layer in self.shaped("the cliff temple", corners, |at| cliff_temple::ground(cliff_temple::plan(at))) {
+            self.push(layer);
+        }
+        // The road that ends there comes up to the level of its car park.
+        let road = self.roads.iter_mut().find(|it| it.name == "Jalan Pura Ulukarang").expect("it is one of the island's");
+        if let Some(end) = road.points.last_mut() {
+            end.height = cliff_temple::ARRIVES;
+        }
+        let middle = cliff_temple::world(vec2(0.0, 0.5 * cliff_temple::SIZE.y));
+        let temple = self.buildings.iter_mut().find(|it| it.name == "Pura Luhur Ulukarang").expect("it was settled");
+        let (id, name) = (temple.id, temple.name.clone());
+        *temple = Building { id, name, ..Building::new(BuildingKind::CliffTemple, middle, cliff_temple::FACING, 5) };
     }
 
     /// The park of the capital with its monument, and the offices of the
@@ -1694,7 +1746,7 @@ impl Scene {
             smallest: 0.7,
             mask: vec![
                 rule(MaskBy::Height, 85.0, 470.0, 60.0),
-                rule(MaskBy::Slope, 0.0, 41.0, 5.0),
+                rule(MaskBy::Slope, 0.0, 35.0, 5.0),
             ],
             ..mixed("Mountain forest", 4, &trees)
         });
@@ -1767,7 +1819,7 @@ impl Scene {
             largest: 2.2,
             sink: 0.2,
             mask: vec![
-                rule(MaskBy::Slope, 14.0, 62.0, 8.0),
+                rule(MaskBy::Slope, 14.0, 42.0, 6.0),
                 rule(MaskBy::Height, 2.0, 900.0, 2.0),
             ],
             ..mixed("Boulders on slopes", 10, &[("mossy_boulder", 1.0)])
@@ -1776,7 +1828,7 @@ impl Scene {
             density: 40.0,
             smallest: 0.25,
             largest: 1.0,
-            mask: vec![rule(MaskBy::Height, 1.0, 900.0, 1.0)],
+            mask: vec![rule(MaskBy::Height, 1.0, 900.0, 1.0), rule(MaskBy::Slope, 0.0, 42.0, 6.0)],
             ..mixed("Stones", 11, &[("mossy_rock", 1.0)])
         });
         self.plant(Planting {
@@ -1822,6 +1874,13 @@ impl Scene {
             softness: 0.2,
         }
         .press(&mut kept_free, self.size, |_, weight, old| old.max(weight));
+        // Nor on the dry one with the temple on the cliff.
+        Touch {
+            path: &[vec2(0.0, -60.0), vec2(0.0, 150.0)].map(cliff_temple::world),
+            radius: 240.0,
+            softness: 0.2,
+        }
+        .press(&mut kept_free, self.size, |_, weight, old| old.max(weight));
         self.plant(Planting {
             smallest: 0.85,
             largest: 1.15,
@@ -1839,6 +1898,23 @@ impl Scene {
                 },
             ],
             ..mixed("Rice fields", 15, &[("rice", 1.0)])
+        });
+        // What has broken off the cliffs below the temple lies at their foot, where the waves have washed it dark.
+        let mut foot = Raster::new(self.resolution() as usize);
+        Touch {
+            path: &[vec2(126.0, 128.0), vec2(56.0, 150.0), vec2(34.0, 214.0), vec2(0.0, 232.0), vec2(-34.0, 200.0), vec2(-60.0, 140.0), vec2(-128.0, 116.0)]
+                .map(cliff_temple::world),
+            radius: 46.0,
+            softness: 0.3,
+        }
+        .press(&mut foot, self.size, |_, weight, old| old.max(weight));
+        self.plant(Planting {
+            density: 420.0,
+            smallest: 0.45,
+            largest: 2.6,
+            sink: 0.25,
+            mask: vec![rule(MaskBy::Height, -1.0, 3.6, 0.5), groves(0.62, 26.0), MaskRule { map: Arc::new(foot), ..MaskRule::new(MaskBy::Painted) }],
+            ..mixed("Broken rock below the temple", 17, &[("boulder", 0.6), ("mossy_boulder", 0.4)])
         });
     }
 }

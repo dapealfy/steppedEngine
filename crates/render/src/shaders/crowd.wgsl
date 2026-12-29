@@ -11,6 +11,8 @@ struct Walker {
     // How tall they are compared to the shared body, how heavy, how high their soles lift
     // them, and how thick clothes lie on their shoulders.
     shape: vec4f,
+    // Weight distribution, muscularity, tan, garment wear.
+    body: vec4f,
     // The height from which on something is pressed to the body because something else is
     // worn over it: the top if the next number is 1, what is worn below if it is -1. Then
     // how high and how far ahead the neck is.
@@ -39,6 +41,9 @@ struct Walker {
     // where the left eyeball is and how large, the right one, and the tip of the nose, with 1
     // for somebody whose nape is seen down to the body.
     lids: array<vec4f, 3>,
+    // Which way the air goes that comes at them, and how many metres a second: the wind less
+    // their own way.
+    air: vec4f,
 }
 
 // How a bone has moved since the person stood relaxed, as a dual quaternion.
@@ -223,7 +228,28 @@ fn shaped(corner: CrowdCorner, who: u32) -> Shaped {
     let tuck = walkers[who].tuck;
     let stuff = stuff_of(corner);
     let off = corner.heavier.w * MOST_OFF;
-    var p = corner.position + corner.heavier.xyz * (MOST_HEAVIER * shape.y);
+    let body = walkers[who].body;
+    let h = corner.position.y;
+    let waist = 1.0 - smoothstep(0.02, 0.24, abs(h - 1.08));
+    let hip = 1.0 - smoothstep(0.02, 0.22, abs(h - 0.87));
+    let chest = 1.0 - smoothstep(0.02, 0.18, abs(h - 1.33));
+    let build = shape.y + 0.27 * body.x * (waist - hip) + 0.16 * body.y * chest;
+    var p = corner.position + corner.heavier.xyz * (MOST_HEAVIER * build);
+    // Keep skin and sleeves together. Forearm rotation relative to the
+    // upper arm measures elbow flexion even when the whole body turns.
+    if body.y > 0.0 && (stuff == SKIN || stuff == TOP) {
+        let first = walkers[who].first.x;
+        var flex = 0.0;
+        for (var i = 0u; i < 4u; i++) {
+            let joint = corner.bones[i];
+            if (joint == 7u || joint == 13u) && corner.weights[i] > 0.0 {
+                let a = bones[first + joint].real;
+                let b = bones[first + joint + 1u].real;
+                flex += corner.weights[i] * smoothstep(0.02, 0.47, 1.0 - abs(dot(a, b)));
+            }
+        }
+        p += corner.normal.xyz * body.y * flex * 0.010;
+    }
     var n = corner.normal.xyz;
     if stuff >= FINE && stuff < WOVEN {
         let row = u32(corner.look.y * 255.0 + 0.5) + 256u * u32(corner.look.z * 255.0 + 0.5);
@@ -260,6 +286,21 @@ fn shaped(corner: CrowdCorner, who: u32) -> Shaped {
     return Shaped(p * shape.x + vec3f(0.0, shape.z, 0.0), n);
 }
 
+// How freely something moves in the air: cloth as far as it stands off the skin, unless it is worn inside of
+// something else, and long hair the further down it hangs. Skirts stand off so far that they move more.
+fn freedom(corner: CrowdCorner, stuff: u32, who: u32) -> f32 {
+    let off = corner.heavier.w * MOST_OFF;
+    let tuck = walkers[who].tuck;
+    if stuff == HEAD {
+        return select(0.0, 1.0 - smoothstep(tuck.z - 0.18, tuck.z + 0.06, corner.position.y), off > -0.9 * MOST_OFF);
+    }
+    let inside = (stuff == TOP && tuck.y > 0.0 && corner.position.y < tuck.x + 0.03) || (stuff == BELOW && tuck.y < 0.0 && corner.position.y > tuck.x - 0.06);
+    if inside || !(stuff == TOP || stuff == BELOW || stuff == WOVEN) {
+        return 0.0;
+    }
+    return smoothstep(0.014, 0.040, off) + 1.2 * smoothstep(0.05, 0.14, off);
+}
+
 // Where the bones have taken a corner, in the world. Mixing dual quaternions keeps
 // elbows and shoulders full where mixing matrices would pinch them.
 fn strolled(corner: CrowdCorner, who: u32) -> Strolled {
@@ -281,9 +322,29 @@ fn strolled(corner: CrowdCorner, who: u32) -> Strolled {
     dual *= scale;
     let shift = 2.0 * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
     let rest = shaped(corner, who);
-    let place = walkers[who].place * vec4f(turned(real, rest.place) + shift, 1.0);
-    let normal = walkers[who].place * vec4f(turned(real, rest.normal), 0.0);
-    return Strolled(place.xyz, normal.xyz);
+    let place = (walkers[who].place * vec4f(turned(real, rest.place) + shift, 1.0)).xyz;
+    let normal = (walkers[who].place * vec4f(turned(real, rest.normal), 0.0)).xyz;
+    let air = walkers[who].air;
+    let free = freedom(corner, stuff_of(corner), who);
+    if free == 0.0 || air.w < 0.05 {
+        return Strolled(place, normal);
+    }
+    // The inside of cloth faces the body, and away from that is out: from both legs, or from the middle.
+    let own = corner.position;
+    let middle = select(0.0, 0.1 * sign(own.x), own.y < 0.8 && walkers[who].left.w == 0.0);
+    let inner = dot(rest.normal, vec3f(own.x - middle, 0.0, own.z)) < 0.0;
+    let out = normalize(select(normal, -normal, inner));
+    // Nobody's clothes flutter in step with those of others. What each has for themselves is how bright
+    // their skin and their hair are.
+    let luck = fract(dot(walkers[who].tint.xy, vec2f(31.7, 17.3)));
+    let blown = in_the_air(own, out, air, vec3f(0.0), 400.0 / (length(frame.up) * distance(frame.eye, place)), luck);
+    var by = free * blown.by;
+    // Not further than half way to the skin, nor into the arms.
+    let room = 0.4 * max(corner.heavier.w * MOST_OFF, 0.0);
+    let off = dot(by, out);
+    by += out * (clamp(off, -room, room_outside(own, rest.normal)) - off);
+    let slope = (walkers[who].place * vec4f(turned(real, free * blown.slope), 0.0)).xyz;
+    return Strolled(place + by, leaned(normal, out, slope));
 }
 
 @vertex
@@ -524,6 +585,12 @@ fn finish_of(in: CrowdVaryings, smooth_side: vec3f) -> Finish {
         let tint = walkers[who].tint;
         it.hair = select(0.0, picture.a, stuff == HEAD);
         var skin = picture.rgb * tint.x;
+        if stuff == SKIN {
+            let sun = walkers[who].body.z;
+            let arms = smoothstep(0.21, 0.28, abs(in.own.x));
+            let exposed = mix(1.0 - smoothstep(0.51, 0.54, in.own.y), 1.0 - smoothstep(1.20, 1.23, in.own.y), arms);
+            skin *= mix(vec3f(1.0), vec3f(0.89, 0.79, 0.73), sun * exposed);
+        }
         if stuff == HEAD && it.hair < 0.9 {
             skin = expression(skin, in.own, who, in.who.z, rightward, downward);
         }
@@ -547,7 +614,10 @@ fn finish_of(in: CrowdVaryings, smooth_side: vec3f) -> Finish {
         } else {
             it.colour = dyed(picture, walkers[who].below, walkers[who].below_was);
         }
-        it.roughness = 0.85;
+        let fade = walkers[who].body.w * smoothstep(0.46, 0.98, abs(in.faced.y));
+        let damp = frame.weather.y * (0.32 + 0.68 * smoothstep(0.0, 0.7, in.normal.y));
+        it.colour = mix(it.colour, vec3f(0.35, 0.31, 0.27), 0.13 * fade) * (1.0 - 0.28 * damp);
+        it.roughness = 0.85 - 0.22 * damp;
         it.least = 0.03;
         it.fluff = 0.05;
         if close > 0.0 {
@@ -570,7 +640,7 @@ fn finish_of(in: CrowdVaryings, smooth_side: vec3f) -> Finish {
             it.shines = screen(in.uv, walkers[who].tint.x);
         }
     } else {
-        it.colour = vec3f(0.68, 0.67, 0.65);
+        it.colour = mix(vec3f(0.68, 0.67, 0.65), walkers[who].shoes.rgb, step(0.9, walkers[who].shoes.w));
         let lace = striped(in.own.z * 68.0 + abs(in.own.x) * 9.0, 0.62, pixel * 68.0);
         it.colour = mix(walkers[who].shoes.rgb * 0.7, it.colour, lace);
         it.roughness = 0.85;
@@ -792,7 +862,8 @@ fn past_neck(who: u32, own: vec3f, ray: vec3f) -> f32 {
 }
 
 fn finished(in: CrowdVaryings, seen: vec3f, away: f32) -> vec4f {
-    return vec4f(through_air(seen, shown_at(in.world), away) * light.exposure, 1.0);
+    let loose = (in.who.y == TOP || in.who.y == BELOW || in.who.y == WOVEN) && walkers[in.who.x].air.w > 0.4;
+    return vec4f(through_air(seen, shown_at(in.world), away) * light.exposure, select(BODY, LOOSE, loose));
 }
 
 fn walker_pixel(in: CrowdVaryings, front: bool) -> vec4f {

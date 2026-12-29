@@ -1,5 +1,6 @@
 //! Maps that people paint.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -150,6 +151,17 @@ impl Raster {
         }
     }
 
+    /// Tiles that hold the same number everywhere take up memory only once from now on.
+    pub fn share_plain_tiles(&mut self) {
+        let mut plain: HashMap<u32, Arc<Tile>> = HashMap::new();
+        for tile in self.tiles.iter_mut().flatten() {
+            let first = tile.0[0];
+            if tile.0.iter().all(|&it| it == first) {
+                *tile = plain.entry(first.to_bits()).or_insert_with(|| tile.clone()).clone();
+            }
+        }
+    }
+
     /// Where something is painted, in whole tiles.
     pub fn painted(&self) -> Option<Area> {
         self.area_of(|index| self.tiles[index].is_some())
@@ -241,5 +253,21 @@ mod tests {
         let before = second.clone();
         second.edit(AREA, |_, _, old| old);
         assert_eq!(second, before);
+    }
+
+    #[test]
+    fn plain_tiles_take_up_memory_only_once() {
+        let mut raster = Raster::new(1025);
+        // Two rows of nine tiles are ones all over. A third one is not.
+        raster.edit(Area { low: [0, 0], high: [1025, 300] }, |_, _, _| 1.0);
+        let before = raster.clone();
+        raster.share_plain_tiles();
+        assert_eq!(raster, before);
+        // In the last column nobody painted beyond the edge of the map.
+        let addresses: std::collections::HashSet<usize> = raster.tiles().iter().flatten().map(Tile::address).collect();
+        assert_eq!(addresses.len(), 1 + 2 + 9);
+        // Painting on one of them leaves the others as they are.
+        raster.edit(Area { low: [5, 5], high: [6, 6] }, |_, _, _| 0.5);
+        assert_eq!((raster.get(5, 5), raster.get(133, 5)), (0.5, 1.0));
     }
 }

@@ -36,7 +36,7 @@ pub fn bureau(kit: &mut Kit<'_>, lot: &Lot) {
     let tiles = Paint::new(look::TILES, plan.pick(&[[150, 74, 48], [128, 66, 46], [112, 62, 48], [168, 86, 54]])).aged(plan.range(0.35, 0.65));
     let frame = Paint::new(look::PAINT, plan.pick(&[[232, 230, 222], [86, 62, 46], [60, 62, 64]])).with([60, 0, 0]);
     let stone = Paint::new(look::STONE, [170, 164, 150]).aged(0.35);
-    let paving = Paint::new(look::PAVERS, [152, 146, 136]).aged(0.4);
+    let paving = Paint::new(look::PAVERS, [126, 120, 111]).aged(0.4);
 
     let (z0, floors) = ((0.27 * depth).clamp(6.5, 11.0), (lot.manner.floors.round() as usize).clamp(2, 3));
     kit.yard(lot, Paint::new(look::LAWN, [104, 126, 66]));
@@ -150,7 +150,8 @@ pub fn bureau(kit: &mut Kit<'_>, lot: &Lot) {
         let x = x * (hx - 0.6);
         kit.pillar(vec3(x, floor, front + 0.65), Vec2::splat(0.46), head - floor - 0.3, &masonry, 0.0);
     }
-    kit.block_shaded(vec3(-hx + 0.1, head - 0.55, front + 0.2), vec3(hx - 0.1, head, z0), paras, [0.55, 0.85], true);
+    // It ends in the wall, behind the backs of the pillars that stand against it.
+    kit.block_shaded(vec3(-hx + 0.1, head - 0.55, front + 0.2), vec3(hx - 0.1, head, z0 + 0.02), paras, [0.55, 0.85], true);
     if kit.near() {
         kit.band(vec2(-hx + 0.1, front + 0.188), vec2(hx - 0.1, front + 0.188), head - 0.5, head - 0.05, 0, paras);
     }

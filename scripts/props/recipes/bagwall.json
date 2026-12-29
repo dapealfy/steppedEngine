@@ -1,0 +1,13 @@
+{
+ "about": "A frame with four poles of bamboo, hung densely with round bags of rattan in rows, 2 m high.",
+ "high": 2.0,
+ "triangles": 9000,
+ "side": 2048,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-6907-722f-8bf1-13decc365631",
+  "textured": "01a2bb18-38d2-7189-9264-ad9c0bfff4ea",
+  "prompt": "A wall rack of a market stall in Bali, 2 m wide and 2 m tall: an upright wooden frame with four horizontal bamboo poles, densely hung with dozens of round woven rattan bags, woven handbags and straw totes in rows that overlap, in natural tan with patterns in white, black and brown, with leather straps. A single flat object standing upright."
+ }
+}

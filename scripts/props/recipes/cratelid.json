@@ -1,0 +1,9 @@
+{
+ "about": "The lid of the long crate, on the line of its hinge.",
+ "made": "by hand",
+ "script": "crates",
+ "stays": true,
+ "triangles": 300,
+ "side": 512,
+ "boxes": 0
+}

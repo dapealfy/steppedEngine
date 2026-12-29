@@ -25,13 +25,13 @@ pub fn curve([a, b, c, d]: [f32; 4], t: f32) -> f32 {
 
 /// Reads a sound between its samples.
 #[derive(Default)]
-struct Between {
+pub struct Between {
     last: [[f32; 2]; 4],
     share: f32,
 }
 
 impl Between {
-    fn next(&mut self, step: f32, mut more: impl FnMut() -> [f32; 2]) -> Frame {
+    pub fn next(&mut self, step: f32, mut more: impl FnMut() -> [f32; 2]) -> Frame {
         self.share += step;
         while self.share >= 1.0 {
             self.share -= 1.0;
@@ -68,12 +68,23 @@ impl Format {
 #[derive(Debug)]
 pub struct Played(AtomicU32);
 
+/// Nobody has heard anything of it yet.
+impl Default for Played {
+    fn default() -> Self {
+        Self(AtomicU32::new(Self::SILENT))
+    }
+}
+
 impl Played {
     const SILENT: u32 = u32::MAX;
 
     /// In frames, while anybody hears it.
     pub fn frames(&self) -> Option<u32> {
         Some(self.0.load(Relaxed)).filter(|&it| it != Self::SILENT)
+    }
+
+    pub fn tell(&self, frames: u32) {
+        self.0.store(frames, Relaxed);
     }
 }
 
@@ -94,7 +105,7 @@ impl Sound for Endless {
     fn process(&mut self, out: &mut [Frame], dt: f64, _: &Info) {
         let wanted = Placing::from_numbers(self.placing.get());
         if !self.ears.hear(&wanted) {
-            self.played.0.store(Played::SILENT, Relaxed);
+            self.played.tell(Played::SILENT);
             return;
         }
         let dt = dt as f32;
@@ -112,7 +123,7 @@ impl Sound for Endless {
             });
         }
         self.at %= self.count;
-        self.played.0.store(self.at, Relaxed);
+        self.played.tell(self.at);
         self.ears.place(out, &wanted, dt, true);
     }
 
@@ -196,7 +207,7 @@ impl Sound for Tale {
         let [level, side, width, clear, pitch, since] = self.wishes.get();
         let wanted = Placing::from_numbers([level, side, width, clear, pitch]);
         let (dt, frames) = (dt as f32, self.frames().max(1));
-        let step = self.format.rate * dt;
+        let step = self.format.rate * pitch.clamp(0.02, 4.0) * dt;
         let mut goal = (since.max(0.0) * self.format.rate) as usize;
         if self.circle {
             goal %= frames;
@@ -278,7 +289,7 @@ impl Reader {
         let frame = 2 * channels as u64;
         let at = (begin.clamp(0.0, 0.999) * frames as f32) as u64;
         self.tracks.push(Track { block, length: frames as u64 * frame, at: at * frame, to });
-        let played = Arc::new(Played(AtomicU32::new(Played::SILENT)));
+        let played = Arc::<Played>::default();
         let endless = Endless {
             samples,
             at: at as u32,

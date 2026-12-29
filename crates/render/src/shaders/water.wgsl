@@ -16,6 +16,10 @@ struct Still {
     @location(1) rest: vec2f,
     // 0 for the sea, otherwise the number of a lake.
     @location(2) @interpolate(flat) lake: u32,
+    // How steeply the land rises behind it: see `skyline`.
+    @location(3) skyline: f32,
+    // How wide the cells of the grid are there: waves that one can surf are never steeper than those can show.
+    @location(4) cell: f32,
 }
 
 fn level_of(lake: u32) -> f32 {
@@ -32,18 +36,19 @@ fn sea_depth(p: vec2f) -> f32 {
     return select(max(depth, 7.0), depth, all(abs(p) <= vec2f(frame.half_size)));
 }
 
-// Gusts ruffle some patches of water and leave others smooth. They drift with the wind.
+// Gusts ruffle some patches of water and leave others smooth. They are those that bend the palms
+// on the shore once they get there.
 fn gusts(p: vec2f) -> f32 {
-    let q = p + frame.time * vec2f(2.6, 1.0);
+    let q = p - frame.gone.xy;
     let bent = q + 30.0 * vec2f(patches(q / 61.0), patches(q / 53.0 + 7.7));
-    return 0.62 * patches(bent / vec2f(190.0, 120.0)) + 0.38 * patches(bent / vec2f(47.0, 33.0) + 3.1);
+    return 0.40 * gust(q) + 0.30 * patches(bent / vec2f(190.0, 120.0)) + 0.30 * patches(bent / vec2f(47.0, 33.0) + 3.1);
 }
 
 // How strong the waves of each square are. The sea floor holds up long waves
 // first, and lakes are too small for them.
 fn sea_waves(p: vec2f, depth: f32) -> vec3f {
     let gust = gusts(p);
-    return vec3f(
+    return open_at(p).xyy * vec3f(
         smoothstep(0.4, 9.0, depth),
         smoothstep(0.1, 3.0, depth) * mix(0.75, 1.15, gust),
         mix(0.35, 1.0, smoothstep(0.0, 0.9, depth)) * mix(0.55, 1.2, gust),
@@ -83,8 +88,9 @@ fn surf(p: vec2f, depth: f32) -> Surf {
     let ahead = u - 0.5;
     let width = select(0.30, mix(0.05, 0.16, smoothstep(0.5, 3.0, depth)), ahead < 0.0);
     let shape = exp(-(ahead * ahead) / (width * width));
-    // None of them reaches a harbour. Along the sand beside it the water still comes and goes.
-    let outside = smoothstep(water.surface.w, 1.5 * water.surface.w, distance(p, water.surface.yz));
+    // None of them reaches a harbour. Along the sand beside it the water still comes and goes. Where one can
+    // surf, larger ones come in.
+    let outside = smoothstep(water.surface.w, 1.5 * water.surface.w, distance(p, water.surface.yz)) * (1.0 - surfed(p));
     let most = min(0.42, 0.55 * max(depth, 0.0) + 0.05) * strength * outside;
     let rising = 1.0 - smoothstep(1.4, 5.0, depth);
     var height = most * (shape - 0.28) * rising;
@@ -117,6 +123,7 @@ fn still(@builtin(vertex_index) index: u32, @builtin(instance_index) lake: u32) 
     let ring = f32(index / (SPOKES + 1u));
     let radius = finest / GROWTH * (exp(GROWTH * ring) - 1.0);
     let cell = finest + GROWTH * radius;
+    var wide = 0.0;
     let angle = (f32(index % (SPOKES + 1u)) / f32(SPOKES) * 2.0 - 1.0) * water.spread;
     let side = vec2f(-water.heading.y, water.heading.x);
     let way = water.heading * cos(angle) + side * sin(angle);
@@ -132,6 +139,12 @@ fn still(@builtin(vertex_index) index: u32, @builtin(instance_index) lake: u32) 
         if cell < 1.6 {
             moved.y += surf(p, depth).height * (1.0 - smoothstep(0.8, 1.6, cell));
         }
+        let beach = beach_at(p);
+        if beach >= 0 {
+            let own = own_of(beach, p);
+            wide = cell;
+            moved.y += raised_by(beach, own, depth, cell) - SINKS * under_strips(beach, own);
+        }
         // Around the world the sea is flat like the ground. Further out it bends
         // with the Earth.
         let beyond = max(distance(p, frame.eye.xz) - length(frame.eye.xz) - 1.5 * frame.half_size, 0.0);
@@ -141,19 +154,26 @@ fn still(@builtin(vertex_index) index: u32, @builtin(instance_index) lake: u32) 
         p = clamp(p, box.xy, box.zw);
         moved = heaved(p, cell, lake_waves(p));
     }
-    if cell < 0.8 {
+    if cell < 2.4 {
         moved.y += rippled(p, vec2f(cell, 0.0), vec2f(0.0, cell)).x;
     }
     let world = vec3f(p.x, level + up, p.y) + moved;
-    return Still(frame.view_projection * vec4f(world, 1.0), world, p, lake);
+    // From far away water mirrors what is low.
+    var land = 1e3;
+    if radius < 400.0 {
+        land = skyline(vec3f(p.x, level, p.y), way);
+    }
+    return Still(frame.view_projection * vec4f(world, 1.0), world, p, lake, land, wide);
 }
 
 @fragment
 fn shade_sea(in: Still) -> @location(0) vec4f {
-    let dx = dpdx(in.rest);
-    let dy = dpdy(in.rest);
     let p = in.rest;
     let depth = sea_depth(p);
+    let breaks = breaking(p, depth, in.cell);
+    let covers = covered(in.world, breaks.slope);
+    let dx = covers.xy;
+    let dy = covers.zw;
     let share = sea_waves(p, depth);
     var ruffle = ruffled(p, dx, dy, share);
     var white = smoothstep(0.52, 0.95, ruffle.crest) * smoothstep(2.0, 8.0, depth);
@@ -167,10 +187,18 @@ fn shade_sea(in: Still) -> @location(0) vec4f {
         let south = p + vec2f(0.0, STEP);
         let rise = vec2f(surf(east, sea_depth(east)).height, surf(south, sea_depth(south)).height);
         ruffle.slope += near * clamp((rise - here.height) / STEP, vec2f(-0.6), vec2f(0.6));
-        white = max(white, near * here.foam);
+        // Foam gathers in some places and leaves others free. Only where a wave is just falling over it has
+        // no gaps.
+        let slanted = vec2f(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
+        let gathers = 0.48 * patches(slanted / 19.0 + 0.02 * frame.time) + 0.32 * patches(p / 8.7 - 0.03 * frame.time)
+            + 0.20 * patches(slanted / 3.9 + 0.05 * frame.time);
+        white = max(white, near * here.foam * mix(smoothstep(0.32, 0.68, gathers), 1.0, here.foam * here.foam));
     }
+    ruffle.slope += breaks.slope;
+    let view = (frame.eye - in.world) / metres;
     let made = rippled(p, dx, dy);
-    ruffle.slope += made.yz;
+    let own = faced(made.yz, view);
+    ruffle.slope += own + rained(p, metres);
     let churn = churned(p, dx, dy, made.w);
 
     let murk = murk_of_sea(depth);
@@ -178,28 +206,58 @@ fn shade_sea(in: Still) -> @location(0) vec4f {
     look.slope = ruffle.slope;
     look.rough = ruffle.rough + 0.0006;
     look.absorbed = murk.absorbed;
-    look.scattered = murk.scattered + churn.y * BUBBLES;
-    look.bed = in.world.y - ground_below(p);
-    look.bed = select(max(look.bed, 7.0), look.bed, all(abs(p) <= vec2f(frame.half_size)));
+    // A crest holds more water that light can shine through than a hollow.
+    look.scattered = murk.scattered * clamp(1.0 + 1.6 * made.x, 0.6, 1.8) + churn.y * BUBBLES + breaks.clear * shining_through(view);
+    look.bed = depth + in.world.y - frame.sea;
     look.share = share;
-    look.shine = smoothstep(0.0, 0.05, look.bed);
-    let view = (frame.eye - in.world) / metres;
-    let seen = below(in.position, in.world, view, look.slope, look.bed);
-    // It laps against whatever stands in it.
-    let touching = 1.0 - smoothstep(0.02, 0.34, min(seen.depth, seen.gap));
+    look.shine = smoothstep(0.0, 0.05, look.bed) * (1.0 - 0.45 * breaks.shade);
+    look.skyline = in.skyline;
+    // What is below them would be torn to pieces if they bent it as much as they are steep.
+    let seen = below(in.position, in.world, view, look.slope - 0.5 * own, look.bed);
+    // It laps against whatever stands in it. What somebody does to it, `made` knows better.
+    let touching = 1.0 - smoothstep(0.01, select(0.20, 0.05, seen.somebody), seen.gap);
     if water.sunken == 0.0 {
-        white = max(white, 0.62 * touching * smoothstep(0.35, 0.9, look.bed) * near);
+        white = max(white, select(0.56, 0.24, seen.somebody) * touching * smoothstep(0.35, 0.9, look.bed) * near);
     }
-    let washed = churned(p - 0.25 * ruffle.slope, dx, dy, white);
-    look.foam = max(washed.x, churn.x);
-    look.scattered += washed.y * BUBBLES;
+    // The small waves push it to and fro.
+    let pushed = 0.25 * (ruffle.slope - breaks.slope);
+    let washed = churned(p - pushed, dx, dy, white);
+    let to_right = vec2f(-breaks.along.y, breaks.along.x);
+    let old = dragged(
+        breaks.old.xy - vec2f(dot(pushed, to_right), -dot(pushed, breaks.along)),
+        vec2f(dot(dx, to_right), -dot(dx, breaks.along)),
+        vec2f(dot(dy, to_right), -dot(dy, breaks.along)),
+        breaks.left,
+        breaks.old.z,
+    );
+    look.foam = max(max(washed.x, old.x), churn.x);
+    if look.foam > 0.0 {
+        look.heap = heaped(p, dx, dy);
+    }
+    look.scattered += max(washed.y, old.y) * BUBBLES;
+    if breaks.white > 0.0 {
+        // White water moves along with its wave, and faster than that: it tumbles down in front of it.
+        let along = breaks.along;
+        let q = breaks.place + vec2f(0.0, 1.7 * (frame.time % 512.0));
+        let across = vec2f(along.y, -along.x);
+        let one = vec2f(dot(dx, across), dot(dx, -along));
+        let two = vec2f(dot(dy, across), dot(dy, -along));
+        let rolls = churned(q, one, two, 1.0);
+        let heap = heaped(q, one, two);
+        let covers_all = breaks.white * mix(0.62 + 0.38 * rolls.x, 1.0, breaks.white * breaks.white);
+        look.heap = mix(look.heap, heap, breaks.white);
+        look.foam = max(look.foam, covers_all);
+        look.scattered += breaks.white * BUBBLES;
+    }
+    look.scattered *= 1.0 - 0.55 * breaks.shade;
     return finished(in.position, in.world, look, seen);
 }
 
 @fragment
 fn shade_lake(in: Still) -> @location(0) vec4f {
-    let dx = dpdx(in.rest);
-    let dy = dpdy(in.rest);
+    let covers = covered(in.world, vec2f(0.0));
+    let dx = covers.xy;
+    let dy = covers.zw;
     let p = in.rest;
     // Behind its rim the ground may lie lower than the lake.
     let square = vec2i(floor((p + frame.half_size) / frame.spacing));
@@ -208,8 +266,11 @@ fn shade_lake(in: Still) -> @location(0) vec4f {
     }
     let share = lake_waves(p);
     var ruffle = ruffled(p, dx, dy, share);
+    let metres = distance(in.world, frame.eye);
+    let view = (frame.eye - in.world) / metres;
     let made = rippled(p, dx, dy);
-    ruffle.slope += made.yz;
+    let own = faced(made.yz, view);
+    ruffle.slope += own + rained(p, metres);
     var look: Look;
     look.slope = ruffle.slope;
     look.rough = ruffle.rough + 0.00005;
@@ -219,8 +280,11 @@ fn shade_lake(in: Still) -> @location(0) vec4f {
     look.bed = in.world.y - ground_below(p);
     look.share = share;
     look.shine = smoothstep(0.0, 0.04, look.bed);
-    let view = normalize(frame.eye - in.world);
-    let seen = below(in.position, in.world, view, look.slope, look.bed);
+    look.skyline = in.skyline;
+    let seen = below(in.position, in.world, view, look.slope - 0.5 * own, look.bed);
     look.foam = churn.x;
+    if look.foam > 0.0 {
+        look.heap = heaped(p, dx, dy);
+    }
     return finished(in.position, in.world, look, seen);
 }

@@ -12,10 +12,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np
 
-from places import WORK
+from marks import LIPS
+from places import BODY, WORK
 
 MM = 0.001
-# Where the lips end to both sides, and how far behind their crease the teeth begin.
+# Where the lips of Tripo's body end to both sides, and how far behind their crease the teeth begin.
 CORNERS = (-32.5 * MM, 32.0 * MM)
 BEHIND = 3.0 * MM
 # Half as wide as the rows of teeth reach, and how far back.
@@ -24,7 +25,7 @@ ARCH = np.array([28.0, 42.0]) * MM
 UPPER = ((8.6, 10.2), (6.7, 8.9), (7.7, 10.0), (7.0, 8.4), (6.8, 7.6), (10.0, 7.0))
 LOWER = ((5.4, 8.6), (5.9, 8.9), (6.8, 10.2), (7.0, 8.6), (7.1, 7.8), (10.6, 7.0))
 # How high their edges are at rest: the upper ones hide the upper ends of the lower ones.
-EDGES = (1560.3 * MM, 1561.6 * MM)
+EDGES = (LIPS - 1.5 * MM, LIPS - 0.2 * MM)
 OVERLAP = 2.4 * MM
 
 R = np.load(WORK + '/rig_wide.npz')
@@ -51,12 +52,12 @@ def crease(v, t):
     """How high the lips meet from corner to corner: the bottom of the crease between them, followed from
     the middle to both sides."""
     middle = v[t]
-    near = (middle[:, :, 1].max(1) < -0.09) & (np.abs(middle[:, :, 2].mean(1) - 1.562) < 0.02)
+    near = (middle[:, :, 1].max(1) < -0.09) & (np.abs(middle[:, :, 2].mean(1) - LIPS - 0.2 * MM) < 0.02)
     near &= np.abs(middle[:, :, 0]).max(1) < 0.05
     t = t[near]
     xs, zs, ys = [], [], []
     for way in (-1, 1):
-        z = 1.5618
+        z = LIPS
         for x in np.arange(0, 0.0365, 0.0005) * way:
             line = cut_by(v, t, x)
             line = line[np.abs(line[:, 1] - z) < 0.0012]
@@ -69,6 +70,21 @@ def crease(v, t):
     near = np.exp(-0.5 * ((xs[:, None] - xs) / 0.0016) ** 2)
     near /= near.sum(1, keepdims=True)
     return xs, near @ zs, near @ ys
+
+
+def ends(v, t, line):
+    """Where his lips end to both sides: there the crease between them is not half as deep as in the middle."""
+    xs, zs, ys = line
+    middle = v[t]
+    t = t[(middle[:, :, 1].max(1) < -0.09) & (np.abs(middle[:, :, 2].mean(1) - LIPS) < 0.02) & (np.abs(middle[:, :, 0]).max(1) < 0.05)]
+    deep = []
+    for x, z, y in zip(xs, zs, ys):
+        cut = cut_by(v, t, x)
+        above, below = (cut[(way * (cut[:, 1] - z) > 1 * MM) & (way * (cut[:, 1] - z) < 7 * MM)][:, 0].min() for way in (1, -1))
+        deep.append(y - (above + below) / 2)
+    deep = np.array(deep)
+    shallow = deep < 0.45 * deep[np.abs(xs) < 3 * MM].mean()
+    return xs[(xs < 0) & shallow].max(), xs[(xs > 0) & shallow].min()
 
 
 def apart(v, t, uv, more, line):
@@ -137,10 +153,13 @@ def apart(v, t, uv, more, line):
 # The skin with its lips apart.
 v, t, part = H['v'].astype('f8'), R['t'], L['part']
 line = crease(v, t[part > 0])
+if BODY == 'meshy':
+    CORNERS = ends(v, t[part > 0], line)
+    print('his lips end at mm', np.round(np.array(CORNERS) / MM, 1))
 v2, t2, uv2, came, (W, colour), upper, lower = apart(v, t, L['uv'], (H['W'], R['col'].astype('f4')), line)
 out = dict(
     v=v2, t=t2, uv=uv2, part=part[came], shown=H['shown'][came], W=W.astype('f4'), col=colour, upper=upper, lower=lower,
-    line=np.stack(line)
+    line=np.stack(line), corners=np.array(CORNERS)
 )
 
 
@@ -259,7 +278,7 @@ def hollow():
     """The dark behind all that: the palate, the throat and the floor below the tongue."""
     a, b = np.meshgrid(np.linspace(0.0, np.pi, 17), np.linspace(-1, 1, 25), indexing='ij')
     b = b * 0.5 * np.pi
-    middle = np.array([0.0, front_up + 22.0 * MM, 1.5605])
+    middle = np.array([0.0, front_up + 22.0 * MM, LIPS - 1.3 * MM])
     size = np.array([32.5, 40.0, 19.0]) * MM
     high = np.cos(a)
     # it stays outside of the teeth all the way up and down
@@ -283,7 +302,7 @@ parts.append(('gum', 1.0, p, f, np.zeros(len(p))))
 p, f = tongue()
 parts.append(('tongue', 0.9, p, f, np.zeros(len(p))))
 p, f = hollow()
-low = np.clip((1.5605 - p[:, 2]) / 0.019 * 0.5 + 0.5, 0, 1)
+low = np.clip((LIPS - 1.3 * MM - p[:, 2]) / 0.019 * 0.5 + 0.5, 0, 1)
 parts.append(('hollow', -1.0, p, f, low))
 for ids, up in ((upper, 1), (lower, -1)):
     p, f, deep = lip(ids, up)

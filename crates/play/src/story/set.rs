@@ -19,7 +19,7 @@ use super::wash::{Hand, Wash};
 use crate::body::{Acted, Body};
 use crate::car::Car;
 use crate::crowd::{AT_ONCE, Actor, Doing, Looks, Luck, Mien, ahead, babble};
-use crate::math::{approach, heading_of};
+use crate::math::{approach, heading_of, way_of};
 use crate::person::{RUN, WALK};
 use crate::{Mover, Play, STEP};
 
@@ -29,6 +29,8 @@ const BLENDS: f32 = 0.35;
 const SADDLE: Vec3 = vec3(0.0, -0.09, -0.36);
 /// What it is called when somebody has one in their hands.
 const PHONE: &str = "phone";
+/// How far the corners of the mouth go up of whoever talks with him between two scenes.
+const SMILES: f32 = 0.22;
 
 /// A motion that is being played.
 #[derive(Clone, Debug)]
@@ -378,7 +380,22 @@ impl Part {
             posture
         });
         let (ground, floor) = (ground_of(play, self.actor.level), self.floor.unwrap_or(f32::MIN));
+        self.actor.figure.blow(play.wind_outside());
         self.actor.go_on(posture, |at| ground(at).max(floor), seconds);
+    }
+
+    /// They turn to him, who talks with them, and do that with their hands, or go back to what
+    /// they were about. A recorded motion goes on.
+    fn turn_to(&mut self, him: Option<(Vec3, Doing)>) {
+        if self.told.act.is_some() {
+            return;
+        }
+        let ahead = self.actor.feet() + way_of(self.base.heading());
+        let (to, doing) = him.unwrap_or((ahead, Doing::Nothing));
+        self.actor.faces = Some(to.xz());
+        if self.actor.doing != doing {
+            (self.actor.doing, self.actor.since) = (doing, 0.0);
+        }
     }
 
     fn part(&self, part: &str) -> Option<Frame> {
@@ -396,6 +413,15 @@ impl Part {
         };
         place.map(|place| Frame { place, ..frame })
     }
+}
+
+/// One of the cast who is there: their number, where their eyes are, and which way they have
+/// been put, wherever they have turned since.
+pub struct There<'a> {
+    pub index: usize,
+    pub name: &'a str,
+    pub head: Vec3,
+    pub ahead: Vec3,
 }
 
 /// Somebody whom nobody knows.
@@ -441,6 +467,8 @@ pub struct Set {
     pub lead: Lead,
     parts: Vec<Part>,
     walkons: Vec<Walkon>,
+    /// Which of the cast he talks with.
+    talks: Option<usize>,
     things: Vec<Thing>,
     /// Which shot of a scene is filmed.
     shot: usize,
@@ -472,6 +500,7 @@ impl Set {
             },
             parts: Vec::new(),
             walkons: Vec::new(),
+            talks: None,
             things: Vec::new(),
             shot: 0,
             taken: Vec::new(),
@@ -601,6 +630,25 @@ impl Set {
         all.map(|it| it.gaze.as_ref().and_then(|it| it.now(known)).map(|it| it.place)).collect()
     }
 
+    /// Those of the cast who are there.
+    pub fn there(&self) -> impl Iterator<Item = There<'_>> {
+        let there = self.parts.iter().enumerate().filter(|it| !it.1.told.away);
+        there.map(|(index, it)| There { index, name: &it.name, head: it.actor.eyes(), ahead: way_of(it.base.heading()) })
+    }
+
+    /// One of the cast talks with `him` and does that with their hands, and whoever did so before
+    /// turns back.
+    pub fn attend(&mut self, heeds: Option<(usize, Option<Doing>)>, him: Option<Vec3>) {
+        let now = heeds.and_then(|(index, doing)| Some((index, him?, doing?)));
+        if let Some(before) = self.talks.filter(|it| now.is_none_or(|now| now.0 != *it)) {
+            self.parts[before].turn_to(None);
+        }
+        self.talks = now.map(|it| it.0);
+        if let Some((index, him, doing)) = now {
+            self.parts[index].turn_to(Some((him, doing)));
+        }
+    }
+
     /// Everybody goes on for `seconds`, looks at that, and what they carry goes along. `voice`
     /// tells how far the mouth of somebody stands open who is saying something.
     pub fn go_on(&mut self, (gazes, carried): (&[Option<Vec3>], &[Option<Frame>]), motions: &Motions, voice: impl Fn(&str) -> f32, play: &Play, seconds: f32) {
@@ -610,6 +658,10 @@ impl Set {
         self.lead.go_on(motions, target, play, seconds);
         for (index, part) in self.parts.iter_mut().enumerate() {
             part.told.face(part.actor.mien(), voice(&part.name));
+            if self.talks == Some(index) {
+                let mien = part.actor.mien();
+                mien.smile = mien.smile.max(SMILES);
+            }
             part.actor.gaze = gaze(1 + index, &part.told, Rig::Crowd);
             let own = part.told.knows(Rig::Crowd, motions, PHONE);
             part.actor.phone = part.told.holds.iter().position(|it| !own && it.as_deref() == Some(PHONE));

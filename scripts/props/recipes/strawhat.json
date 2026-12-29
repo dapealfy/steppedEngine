@@ -1,0 +1,13 @@
+{
+ "about": "A straw hat with a wide brim and a black band, 0.38 m across. It lies on its brim.",
+ "wide": 0.38,
+ "triangles": 900,
+ "side": 512,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bac1-f097-72ee-a439-8cce9db3d8cc",
+  "textured": "01a2bac4-c725-7356-a068-6c227920d62c",
+  "prompt": "A woven straw sun hat: a natural beige Panama-style hat with a wide flat brim 38 cm across, a pinched crown and a black cloth band around the crown, fine visible straw weave. Single object, resting flat on its brim."
+ }
+}

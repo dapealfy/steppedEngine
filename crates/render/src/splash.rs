@@ -8,6 +8,9 @@ use studio_core::Gpu;
 
 /// So many handfuls can be in the air. The oldest make room for new ones.
 const MOST: usize = 4096;
+/// Corners of a handful, which is a cloud of mist or a thread of 34 pieces and 20 drops beside it,
+/// with two triangles for each. Matches splash.wgsl.
+const CORNERS: u32 = 6 * (1 + 34 + 20);
 
 /// A handful of drops in the air.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -21,10 +24,9 @@ pub struct Spray {
     pub lasts: f32,
     /// How high the water stands there. What falls back into it can't be seen.
     pub level: f32,
-    /// From 0 for lumps of water to 1 for mist that hangs in the air. For smoke, from
-    /// 0 for white steam to 1 for black.
+    /// From 0 for lumps of water to 1 for mist that hangs in the air.
     pub fine: f32,
-    /// 0 for water, 1 for smoke, 2 for splinters of glass, 3 for sparks, 4 for dust.
+    /// 0 for water, 1 for splinters of glass, 2 for sparks, 3 for dust.
     /// Matches splash.wgsl.
     pub stuff: u8,
 }
@@ -48,8 +50,8 @@ pub struct Splashes {
     thrown: wgpu::Buffer,
     /// Where the next one goes.
     next: usize,
-    /// When the last one of them is gone.
-    until: f32,
+    /// When each of them is gone.
+    until: Vec<f32>,
 }
 
 impl Splashes {
@@ -71,7 +73,7 @@ impl Splashes {
                 mapped_at_creation: false,
             }),
             next: 0,
-            until: f32::MIN,
+            until: vec![f32::MIN; MOST],
         }
     }
 
@@ -101,20 +103,52 @@ impl Splashes {
         let room = (MOST - self.next).min(sprays.len());
         fill(self.next, &sprays[..room]);
         fill(0, &sprays[room..]);
-        self.next = (self.next + sprays.len()) % MOST;
-        // A clock that went back has begun anew.
-        if self.until > time + 60.0 {
-            self.until = f32::MIN;
+        for it in sprays {
+            self.until[self.next] = time + it.lasts;
+            self.next = (self.next + 1) % MOST;
         }
-        self.until = sprays.iter().fold(self.until, |until, it| until.max(time + it.lasts));
+    }
+
+    /// Those that are in the air at a time, and some between them that are not any more. They lie
+    /// at the end of all that were thrown, which may go on at the beginning of the buffer.
+    fn alive(&self, time: f32) -> [std::ops::Range<u32>; 2] {
+        // A clock that went back has begun anew.
+        let flies = |back: usize| (time..time + 60.0).contains(&self.until[(self.next + MOST - back) % MOST]);
+        let back = (1..=MOST).rev().find(|&back| flies(back)).unwrap_or(0);
+        let wrapped = back.saturating_sub(self.next) as u32;
+        [MOST as u32 - wrapped..MOST as u32, (self.next - back.min(self.next)) as u32..self.next as u32]
     }
 
     /// With the pipeline and every group of the pass of the water bound.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, time: f32) {
-        if time < self.until {
+        for range in self.alive(time).into_iter().filter(|it| !it.is_empty()) {
             pass.set_pipeline(pipeline);
             pass.set_vertex_buffer(0, self.thrown.slice(..));
-            pass.draw(0..4, 0..MOST as u32);
+            pass.draw(0..CORNERS, range);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_flies_is_drawn() {
+        let gpu = Gpu::open().expect("a GPU");
+        let mut splashes = Splashes::new(&gpu);
+        let throw = |splashes: &mut Splashes, time: f32, count: usize| splashes.throw(&gpu, time, &vec![Spray { lasts: 1.0, ..Spray::default() }; count]);
+        let count = |splashes: &Splashes, time: f32| splashes.alive(time).iter().map(|it| it.len()).sum::<usize>();
+        assert_eq!(count(&splashes, 5.0), 0);
+        throw(&mut splashes, 5.0, 4000);
+        assert_eq!(count(&splashes, 5.5), 4000);
+        assert_eq!(count(&splashes, 6.5), 0);
+        // On into the beginning of the buffer.
+        throw(&mut splashes, 7.0, 200);
+        assert_eq!(splashes.alive(7.5), [4000..4096, 0..104]);
+        throw(&mut splashes, 7.9, 10);
+        assert_eq!(count(&splashes, 8.5), 10);
+        // The clock begins anew.
+        assert_eq!(count(&splashes, -500.0), 0);
     }
 }

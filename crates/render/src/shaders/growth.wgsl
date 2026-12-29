@@ -58,8 +58,11 @@ struct Model {
     reach: f32,
     // How many pixels high it has to be for each version.
     needs: vec4f,
-    // The version for each shadow map, or 9 for none.
+    // The version for each class of shadow maps, or 9 for none.
     shadows: vec4u,
+    // For a tuft of grass: how many blades it has, how long the longest are, how far from its
+    // middle they stand, and how far they lie down. See blades.wgsl.
+    blades: vec4f,
 }
 
 struct Version {
@@ -94,7 +97,9 @@ struct Instance {
     // Random numbers for its colour and its swing in the wind.
     tone: f32,
     phase: f32,
-    pad: f32,
+    // For what stands somewhere by hand how far away it ends, see `place`. In what is drawn how fast
+    // the wind is there and how many pixels high it is, as two halves of a number.
+    more: f32,
 }
 
 struct Use {
@@ -110,7 +115,7 @@ struct Draw {
     first_instance: u32,
 }
 
-const VIEWS = 4u;
+const VIEWS = 5u;
 const MODELS = 96u;
 // Three versions, and the pictures from all sides.
 const VERSIONS = 4u;
@@ -136,7 +141,10 @@ struct Growth {
     // The first model of the turf that lawns are made of, and how many there are.
     turf: u32,
     turves: u32,
-    pad: u32,
+    // Like `pixels`, at the size that the picture usually has.
+    usual: f32,
+    // For each shadow map which class it is: how wide its texels are.
+    classes: vec4u,
 }
 
 struct Counters {

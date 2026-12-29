@@ -6,8 +6,9 @@ use glam::{Vec2, Vec3, Vec3Swizzles, vec3};
 use super::course::{Beat, Course};
 use super::place::{Base, Place};
 use super::script::{Cue, Day, Deed, Errand, Fragile, Load, Meeting, Number, Posts, Pulls, Step};
-use super::{BARS, Marks, Now, Part, Pin, Story, What, approach, day, garage};
+use super::{BARS, Marks, Now, Part, Pin, Story, What, approach, garage};
 use crate::Play;
+use crate::day::Clock;
 use crate::math::way_of;
 use crate::person::{RUN, WALK};
 use crate::phone::App;
@@ -77,8 +78,8 @@ pub struct Roaming {
     told: f32,
     /// What he had earned for it as one was told so.
     earned: i64,
-    /// He has just slept, until that hour.
-    woke: Option<f32>,
+    /// He has just slept, until then.
+    woke: Option<Clock>,
     /// How many things he has carried to where they belong, how many fell on the way, whether he
     /// has one in his hands, and seconds for which the screen still says that one fell.
     carried: usize,
@@ -102,8 +103,8 @@ pub struct Roaming {
 }
 
 impl Roaming {
-    /// It begins, perhaps because he has woken up at that hour.
-    pub fn begin(woke: Option<f32>) -> Self {
+    /// It begins, perhaps because he has woken up then.
+    pub fn begin(woke: Option<Clock>) -> Self {
         Self { woke, ..Self::default() }
     }
 }
@@ -127,6 +128,10 @@ impl Story {
         self.wait_for_him(&errand, &mut roaming, play);
         let left = errand.steps.get(roaming.step).and_then(|it| self.place_of(it)).map(|it| it.distance(place.xz()));
         let due = self.talks(&errand, &mut roaming, left, skips, play, seconds);
+        if roaming.talk.is_some() {
+            self.chat.breaks_off();
+        }
+        self.chat_on(seconds);
         let beats: Vec<_> = errand.talks.iter().map(|it| (it.does.clone(), it.sounds.clone(), it.phone.clone())).collect();
         // A talk counts its own beats from nothing.
         let number = roaming.next.saturating_sub(1);
@@ -141,12 +146,11 @@ impl Story {
         }
     }
 
-    /// The sun goes its way, or stands where it does at this hour.
+    /// The clock goes on and the sun with it, or the sun goes the way that the film has for it.
     fn shine(&mut self, errand: &Errand, since: f32, seconds: f32) {
-        if let (Some(Day { pace, until, .. }), Some(hour)) = (errand.day, &mut self.hour) {
-            let later = *hour + pace * seconds / 60.0;
-            *hour = until.map_or(later.rem_euclid(24.0), |it| later.min(it.max(*hour)));
-            self.sun = day::sun(*hour);
+        if let (Some(Day { until, .. }), Some(clock)) = (errand.day, &mut self.clock) {
+            clock.go_on(seconds, until);
+            self.sun = clock.sun_over();
         } else if let Some(sun) = errand.sun {
             let share = if errand.lasts > 0.0 { (since / errand.lasts).min(1.0) } else { 0.0 };
             self.sun = sun.lerp(errand.sun_to.unwrap_or(sun), share);
@@ -481,12 +485,12 @@ impl Story {
                 self.screen.goal = Some((costs, 1.0));
             }
         }
-        if let (Some(bed), Some(hour)) = (&errand.bed, self.hour) {
+        if let (Some(bed), Some(clock)) = (&errand.bed, self.clock) {
             let bed = bed.now(&Marks(&self.marks)).map(|it| it.place);
             if play.driving.is_none() && !play.is_down() && bed.is_some_and(|it| it.distance(play.person.feet) < LIES_DOWN) {
                 self.screen.sleeps = true;
                 if asks {
-                    self.wakes = Some(day::wakes(hour));
+                    self.wakes = Some(clock.wakes());
                     self.end(self.part);
                 }
             }
@@ -503,9 +507,9 @@ impl Story {
         past.flat_map(of).collect()
     }
 
-    /// Whether that is the scooter that Ibu Komang has given him, and he has its key.
-    pub fn owns(&self, key: u32) -> bool {
-        self.part >= Part::Earn && self.garage.scooter() == Some(key)
+    /// The scooter that Ibu Komang has given him, once he has its key.
+    pub(crate) fn own_scooter(&self) -> Option<u32> {
+        self.garage.scooter().filter(|_| self.part >= Part::Earn)
     }
 
     /// What he pays in the scene of this part, in rusos, or of any other.
@@ -525,11 +529,6 @@ impl Story {
     /// The weather is what it always is, and not what a scene needs.
     pub fn has_weather(&self) -> bool {
         matches!(self.now, Now::Plays(_)) && self.film.errand(self.part.id()).is_some_and(|it| it.weather)
-    }
-
-    /// How many hours of the game go by in a minute, where its day goes by the clock.
-    pub fn pace(&self) -> Option<f32> {
-        self.film.errand(self.part.id()).and_then(|it| it.day).map(|it| it.pace)
     }
 
     /// The player orders a ride. Returns whether the story shows it.
@@ -553,7 +552,7 @@ impl Story {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
     use std::sync::Arc;
@@ -577,13 +576,18 @@ mod tests {
 
     /// The same with so many rusos in his pocket.
     fn with(part: Part, rusos: Option<i64>) -> Play {
+        told(part, rusos, |_| {})
+    }
+
+    /// The same, and with whatever has to be there before the film begins.
+    pub fn told(part: Part, rusos: Option<i64>, prepare: impl FnOnce(&mut Play)) -> Play {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/story");
         let read = |name: &str| std::fs::read_to_string(folder.join(name)).expect("the film lies there");
         let marks: BTreeMap<String, [f32; 4]> = serde_json::from_str(&read("marks.json")).unwrap();
         let level: BTreeMap<&String, [f32; 4]> = marks.iter().map(|(name, [x, _, z, heading])| (name, [*x, 0.0, *z, *heading])).collect();
         let book = Book {
             film: vec![read("prologue.json"), read("chapter-1.json")],
-            lines: vec![read("prologue-lines.json"), read("chapter-1-lines.json")],
+            lines: vec![read("prologue-lines.json"), read("chapter-1-lines.json"), read("known-lines.json")],
             marks: serde_json::to_string(&level).unwrap(),
             sounds: Default::default(),
             acts: Acts::default(),
@@ -606,6 +610,7 @@ mod tests {
         if let Some(rusos) = rusos {
             play.pocket.purse = crate::purse::Purse::with(rusos);
         }
+        prepare(&mut play);
         play.tell(story);
         for _ in 0..4000 {
             if !play.story().unwrap().leads() {
@@ -680,7 +685,7 @@ mod tests {
         // On foot he does not get there.
         stand_at(&mut play, "utara.stop");
         assert_eq!(until_over(&mut play, 1.0), Part::Gently);
-        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.contains("on Pak Darma's pickup")));
+        assert!(play.story().unwrap().screen.goal.as_ref().is_some_and(|it| it.0.contains("on Darma's pickup")));
         stand_at(&mut play, "gadai.pickup -1.7 0 0.4");
         play.sit_in(key);
         go_on(&mut play, 3.0, false);
@@ -732,7 +737,8 @@ mod tests {
             assert_eq!(story.screen.pins.len(), (5 - count).max(1), "what is left is on the map");
             // One sees where the others belong before they hang, and reads how far the next one is.
             assert!(story.set.thing(&format!("poster.ghost.{wall}")).is_none());
-            let words = &story.screen.goal.as_ref().unwrap().0;
+            // After the last one the words of the next step are only on their way in.
+            let words = story.screen.goal.as_ref().map_or("", |it| it.0.as_str());
             assert_eq!(words.contains("nearest wall"), count < 5, "{words}");
         }
         assert!(play.story().unwrap().goal().unwrap().starts_with("Go back"));

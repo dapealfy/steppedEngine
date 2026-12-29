@@ -1,20 +1,26 @@
 //! Getting in and out. Approach on foot, then share one clock between the
 //! player's limbs, the hinged panel, its glass and the change of camera. Scooters and
 //! boats have no door: one gets on beside them, and off wherever there is room to stand.
-//! That clock stops while something else has to be done first: [`theft`] and [`lift`].
+//! That clock stops while something else has to be done first: [`theft`] and [`lift`]. Out of what
+//! goes fast he jumps: [`leap`].
 
+mod leap;
 mod lift;
+mod retake;
 mod theft;
+mod trial;
 
 use glam::{Mat4, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::{Cuboid, QueryFilter};
-use studio_assets::cars::{Class, PartPose, Role};
+use studio_assets::cars::{Class, Part, PartPose, Role};
 
 use crate::car::Car;
 use crate::damage::Hold;
+use crate::kinds::STANDS;
 use crate::math::{pose, to_physics};
 use crate::{Play, STEP, WALK};
 pub(crate) use lift::{Heave, Lift};
+pub(crate) use retake::Retakes;
 pub(crate) use theft::{Haul, Shove, Theft};
 
 const SECONDS: f32 = 2.15;
@@ -23,10 +29,24 @@ const MOUNTS: f32 = 1.3;
 const CLIMBS: f32 = 2.1;
 /// On the way there he gives up after so many seconds without getting any closer.
 const PATIENCE: f32 = 1.1;
+/// On the deck of a boat he looks for the way to the helm again after so many seconds.
+const LOOKS: f32 = 0.2;
+/// Whoever has jumped down or climbed over something stands firmly after so many seconds.
+const STEADY: f32 = 0.3;
 /// How far from the rim of a boat one still gets hold of it, in metres.
 const REACH: f32 = 1.7;
+/// Seconds that it takes to let go of a helm at which one stands, or to get up from one, and more for
+/// every metre to where he stands then.
+const LETS_GO: [f32; 3] = [0.38, 0.8, 0.45];
 const OPEN: f32 = 1.12;
 const STOPPED: f32 = 0.45;
+/// He has come to rest at a door once he goes no faster than this, in metres a second. Only then
+/// he reaches for it: whoever was caught in the middle of a stride had a foot in the air.
+const RESTS: f32 = 0.35;
+/// Whoever has got out of a car or off a scooter still stands turned to it so far, in radians: as
+/// his feet stood while he shut the door or let go of the handle, so that they need not turn on
+/// the road. Matches `STANCE` in body/seat.rs and how `Body::rider` stands beside a scooter.
+const TURNED: [f32; 2] = [0.62, 0.55];
 
 pub(crate) fn ease(start: f32, end: f32, at: f32) -> f32 {
     let t = ((at - start) / (end - start)).clamp(0.0, 1.0);
@@ -42,6 +62,7 @@ pub(crate) enum Pause {
     Lifts(Lift),
 }
 
+#[derive(Clone)]
 pub(crate) struct Boarding {
     // Traffic can remove cars earlier in the list during a step.
     pub key: u32,
@@ -64,12 +85,22 @@ pub(crate) struct Boarding {
     /// How long all of it takes, apart from what has to be done first.
     seconds: f32,
     pause: Option<Pause>,
+    /// He jumps out of it while it goes on.
+    pub leaps: bool,
+    /// Only between the helm of a boat and the deck beside it, however fast it goes.
+    pub deck: bool,
+    /// In so many seconds he looks again how he gets there over the deck.
+    looks: f32,
+    /// He stands on top of the car and has to come down from it first.
+    above: bool,
+    /// He has just come down from somewhere, and stands firmly in so many seconds.
+    lands: f32,
 }
 
 impl Boarding {
     fn new(car: &Car, entering: bool, part: Option<usize>, outside: Vec3) -> Self {
         let seconds = match car.kind.class {
-            Class::Car => SECONDS,
+            Class::Car | Class::Aircraft => SECONDS,
             Class::Scooter => MOUNTS,
             Class::Boat => CLIMBS,
         };
@@ -89,7 +120,27 @@ impl Boarding {
             elapsed: None,
             seconds,
             pause: None,
+            leaps: false,
+            deck: false,
+            looks: 0.0,
+            above: false,
+            lands: 0.0,
         }
+    }
+
+    /// Whoever stands on top of the car gets off it at the side of that door, right where he is.
+    fn comes_down(&mut self, car: &Car, feet: Vec3) {
+        let own = car.now.1.inverse() * (feet - car.now.0);
+        self.route = vec![vec3(self.side * (car.kind.body.x + 1.0), 0.0, own.z)];
+        self.above = true;
+    }
+
+    /// Between the helm of a boat and a place on its deck.
+    pub fn on_deck(car: &Car, entering: bool, place: Vec3) -> Self {
+        let [hips, feet] = car.kind.seat;
+        let far = vec2(place.x - feet.x, place.z - feet.z).length();
+        let up = if hips.y - feet.y < STANDS { LETS_GO[1] } else { LETS_GO[0] };
+        Self { seconds: up + LETS_GO[2] * far, deck: true, ..Self::new(car, entering, None, place) }
     }
 
     pub fn active(&self) -> bool {
@@ -104,6 +155,9 @@ impl Boarding {
     pub fn phase(&self, share: f32) -> f32 {
         let [begins, lasts] = self.waits();
         let time = self.elapsed.unwrap_or(0.0) + (share - 1.0) * STEP;
+        if self.leaps {
+            return self.leaps_at(time.max(0.0));
+        }
         let time = if time > begins { (time - lasts).max(begins) } else { time };
         let t = (time / self.seconds).clamp(0.0, 1.0);
         if self.entering { t } else { 1.0 - t }
@@ -128,7 +182,7 @@ impl Boarding {
         if car.damage.states[part].hold != Hold::Firm {
             return car.damage.moved(part);
         }
-        let open = ease(0.14, 0.36, phase) * (1.0 - ease(0.78, 0.955, phase));
+        let open = if self.leaps { Self::flung(phase) } else { ease(0.14, 0.36, phase) * (1.0 - ease(0.78, 0.955, phase)) };
         car.damage.door(part, OPEN * open)
     }
 
@@ -155,14 +209,26 @@ impl Boarding {
         place + turn * self.outside
     }
 
+    /// Which way he looks once he is out of it or off it.
+    fn faces(&self, car: &Car) -> f32 {
+        let turned = match car.kind.class {
+            Class::Car | Class::Aircraft => TURNED[0],
+            Class::Scooter => TURNED[1],
+            Class::Boat => 0.0,
+        };
+        car.heading() + self.side * turned
+    }
+
     /// On the far side, go around the nearest end instead of crossing the bonnet.
     fn approach(&mut self, car: &Car, feet: Vec3) {
         let (place, turn) = self.frame(car);
         let at = turn.inverse() * (feet - place);
         let stop = self.stop();
         let width = (car.kind.body.x + 0.66).max(stop.x.abs());
-        if at.x * self.side < car.kind.body.x && at.z.abs() < car.kind.body.z + 0.5 {
-            let end = (car.kind.body.z + 0.7).copysign(at.z);
+        // Nobody gets through below the tail of a helicopter.
+        let flies = car.kind.class == Class::Aircraft;
+        if at.x * self.side < car.kind.body.x && (at.z.abs() < car.kind.body.z + 0.5 || flies && at.z < 0.0) {
+            let end = (car.kind.body.z + 0.7).copysign(if flies { 1.0 } else { at.z });
             self.route.push(vec3(width * self.side, stop.y, end));
             if at.z.abs() < car.kind.body.z && at.x * self.side < 0.0 {
                 self.route.push(vec3(-width * self.side, stop.y, end));
@@ -170,6 +236,26 @@ impl Boarding {
         } else if at.x * self.side < car.kind.body.x {
             self.route.push(vec3(width * self.side, stop.y, at.z));
         }
+    }
+
+    /// The way over the deck to the helm, around whatever stands there.
+    fn looks_around(&mut self, car: &Car, feet: Vec3, most: f32) {
+        self.looks -= STEP;
+        if self.looks > 0.0 {
+            return;
+        }
+        self.looks = LOOKS;
+        let own = car.now.1.inverse() * (feet - car.now.0);
+        let way = car.relief.way(vec2(own.x, own.z), vec2(self.outside.x, self.outside.z), most);
+        self.route = way.into_iter().map(|it| vec3(it.x, self.outside.y, it.y)).collect();
+    }
+
+    /// How far it still is to the next place on the way, and to the last one.
+    fn left(&self, car: &Car, feet: Vec3) -> (f32, f32) {
+        let next = self.toward(car, feet).length();
+        let all = std::iter::once(self.stop()).chain(self.route.iter().copied());
+        let all: Vec<Vec3> = all.collect();
+        (next, next + all.windows(2).map(|it| vec2(it[0].x - it[1].x, it[0].z - it[1].z).length()).sum::<f32>())
     }
 
     fn toward(&self, car: &Car, feet: Vec3) -> Vec2 {
@@ -201,26 +287,27 @@ impl Play {
         })
     }
 
+    /// The door at one side of a car that is furthest ahead.
+    fn front_door(car: &Car, side: f32) -> Option<(usize, &Part)> {
+        let doors = car.damage.parts.iter().enumerate().filter(|(_, it)| it.role == Role::Door && it.middle().x * side > 0.0);
+        doors.max_by(|a, b| a.1.high.z.total_cmp(&b.1.high.z))
+    }
+
     /// Choose a front door with room to stand. Prefer the driver's side.
     fn doorway(&self, car: &Car, entering: bool) -> Option<Boarding> {
         match car.kind.class {
-            Class::Car => {}
+            Class::Car | Class::Aircraft => {}
             Class::Scooter => return self.beside_scooter(car, entering),
             Class::Boat => return self.beside_boat(car, entering),
         }
+        // Outside of the skids of a helicopter.
+        let aside = if car.kind.class == Class::Aircraft { 0.60 } else { 0.48 };
         for side in [-1.0, 1.0] {
-            let front = car
-                .damage
-                .parts
-                .iter()
-                .enumerate()
-                .filter(|(_, it)| it.role == Role::Door && it.middle().x * side > 0.0)
-                .max_by(|a, b| a.1.high.z.total_cmp(&b.1.high.z));
-            let Some((part, panel)) = front else { continue };
+            let Some((part, panel)) = Self::front_door(car, side) else { continue };
             if !self.can_open(car, part) {
                 continue;
             }
-            let spot = vec3(side * (car.kind.body.x + 0.48), 0.0, panel.low.z - 0.12);
+            let spot = vec3(side * (car.kind.body.x + aside), 0.0, panel.low.z - 0.12);
             let (place, turn) = car.now;
             let Some(feet) = self.free_spot(place + turn * spot, car.body) else { continue };
             let outside = turn.inverse() * (feet - place);
@@ -243,7 +330,8 @@ impl Play {
         let near = if entering && own.x < -0.5 * car.kind.body.x { -1.0 } else { 1.0 };
         let first = lies.map_or(near, |it| it.1);
         [first, -first].into_iter().find_map(|side| {
-            let spot = vec3(side * (car.kind.body.x + 0.18), 0.0, car.kind.seat[0].z + 0.18);
+            // So far beside it that the leg next to it is not in its side.
+            let spot = vec3(side * (car.kind.body.x + 0.30), 0.0, car.kind.seat[0].z + 0.18);
             let feet = self.free_spot(place + turn * spot, car.body)?;
             let mut it = Boarding::new(car, entering, None, turn.inverse() * (feet - place));
             if let Some((lift, _)) = lies {
@@ -308,6 +396,12 @@ impl Play {
                     let out = (vec2(own.x, own.z).abs() - vec2(car.kind.body.x, car.kind.body.z)).max(Vec2::ZERO).length();
                     (out < REACH && own.y.abs() < 2.6).then_some(1.0 + out)
                 }
+                // From where its blades end, but not from below its tail.
+                Class::Aircraft => {
+                    let own = turn.inverse() * (feet - place);
+                    let out = (vec2(own.x, own.z).abs() - vec2(car.kind.body.x, car.kind.body.z)).max(Vec2::ZERO).length();
+                    (out < 4.2 && own.y.abs() < 2.6 && !car.is_airborne()).then_some(1.0 + out)
+                }
             }
         };
         let near = self.cars.iter().enumerate().filter(|it| !it.1.locked).filter_map(|(index, car)| Some((index, away(car)?)));
@@ -320,8 +414,13 @@ impl Play {
         }
         if let Some(index) = self.driving {
             let car = &self.cars[index];
-            if car.speed.abs() > 8.0 {
+            // On a boat he only lets the helm go, and stands there.
+            if let Some(door) = self.at_the_helm(car, false) {
+                self.boarding = Some(door);
                 return;
+            }
+            if self.is_fast(car) {
+                return self.leap_out(index);
             }
             self.boarding = self.doorway(car, false);
             if self.boarding.is_none() && car.kind.class == Class::Boat {
@@ -335,14 +434,23 @@ impl Play {
                 }
                 return;
             }
-            if self.boarding.is_none() && car.soaked.share() > 0.2 {
-                // Keep the shore recovery for a submerged car without a dry exit.
-                self.person.put(self.dry + Vec3::Y * 0.05, car.heading());
+            let beside = car.now.0 + car.now.1 * Vec3::X * (car.kind.body.x + 0.6);
+            // A helicopter can come down on water without going under.
+            let afloat = car.kind.class == Class::Aircraft && self.afloat_beside(beside).is_some();
+            if self.boarding.is_none() && (car.soaked.share() > 0.2 || afloat) {
+                // Out of a car that has gone under he swims, beside it. Without water around
+                // it he is back where he was dry last.
+                let feet = self.afloat_beside(beside).unwrap_or(self.dry + Vec3::Y * 0.05);
+                self.person.put(feet, car.heading());
                 self.driving = None;
             }
             return;
         }
         let feet = self.person.feet;
+        if let Some(door) = self.stands_on().filter(|it| !it.locked).and_then(|it| self.at_the_helm(it, true)) {
+            self.boarding = Some(door);
+            return;
+        }
         let index = if let Some(index) = self.within_reach() {
             index
         } else if let Some(car) = self.traffic.as_mut().and_then(|it| it.give_away(&mut self.around, feet)) {
@@ -353,10 +461,36 @@ impl Play {
         };
         let car = &self.cars[index];
         let Some(mut door) = self.doorway(car, true) else { return };
+        if self.is_on() == Some(car.key) {
+            door.comes_down(car, feet);
+        }
         if door.pause.is_none() && self.traffic.as_ref().is_some_and(|it| it.has_driver(car)) {
             door.pause = Some(Pause::Robs(Theft::of(car.kind.class)));
         }
         self.boarding = Some(door);
+    }
+
+    /// Whether he has to jump to get down from a car: over the wall of a bed, right before he is there.
+    pub(super) fn hops_down(&self) -> bool {
+        let Some(door) = self.boarding.as_ref().filter(|it| it.above && self.person.grounded) else { return false };
+        let Some(car) = self.cars.iter().find(|it| it.key == door.key) else { return false };
+        let feet = self.person.feet;
+        let way = door.toward(car, feet).normalize_or_zero();
+        let blocks = |far: f32| crate::deck::top(car, feet + far * vec3(way.x, 0.0, way.y)).is_some_and(|it| it > feet.y + self.person.gets_over());
+        door.stuck > 0.25 || self.person.velocity.length() > 0.8 && [0.5, 0.6, 0.7].into_iter().any(blocks)
+    }
+
+    /// Which way he has to get over something on the deck that he can't step onto, on his way to the
+    /// helm.
+    pub(super) fn gets_over_it(&self) -> Option<Vec2> {
+        let door = self.boarding.as_ref().filter(|it| it.deck && it.entering && !it.active())?;
+        let car = self.stands_on().filter(|_| self.person.grounded)?;
+        let feet = self.person.feet;
+        let to = door.toward(car, feet);
+        let way = to.normalize_or_zero();
+        let blocks = |far: f32| crate::deck::top(car, feet + far * vec3(way.x, 0.0, way.y)).is_some_and(|it| it > feet.y + self.person.gets_over());
+        let close = [0.15, 0.25, 0.35].into_iter().filter(|it| *it < to.length() + 0.1).any(blocks);
+        (close && door.stuck > 0.05 || door.stuck > 1.2).then_some(way * WALK)
     }
 
     /// Whoever wants to go somewhere else meanwhile does not get in.
@@ -388,32 +522,93 @@ impl Play {
         if let Some(elapsed) = &mut door.elapsed {
             *elapsed += STEP;
             let elapsed = *elapsed;
+            if door.leaps && elapsed >= door.seconds {
+                return self.jump_out(door, index);
+            }
             if elapsed >= door.seconds + door.waits()[1] + STEP {
                 if door.entering {
                     self.driving = Some(index);
+                    self.deck = None;
+                    self.person.dry = false;
+                } else if door.deck {
+                    self.driving = None;
                 } else if let Some(feet) = self.free_spot(door.world(car) + Vec3::Y * car.kind.ride(), car.body) {
-                    self.person.put(feet, car.heading());
+                    self.person.put(feet, door.faces(car));
                     self.driving = None;
                 }
                 return;
             }
             self.rob(&mut door, index);
             self.heave(&mut door, index);
+        } else if self.is_climbing() {
+            // Over something that was in his way.
+            (door.looks, door.closest, door.stuck) = (0.0, f32::MAX, 0.0);
         } else {
             door.waited += STEP;
-            let near = door.toward(car, self.person.feet).length();
-            door.stuck = if near < door.closest - 0.02 { 0.0 } else { door.stuck + STEP };
-            door.closest = near.min(door.closest);
-            if door.waited > 9.0 || door.entering && door.stuck > PATIENCE {
+            if door.deck && door.entering {
+                if self.deck.is_none() {
+                    // He has gone overboard.
+                    return;
+                }
+                door.looks_around(car, self.person.feet, self.person.gets_over());
+            }
+            if door.above && self.deck.is_none() && self.person.grounded {
+                // From down there he goes around it like everybody else.
+                door.above = false;
+                door.route.clear();
+                door.approach(car, self.person.feet);
+                (door.closest, door.stuck) = (f32::MAX, 0.0);
+            }
+            door.lands = if self.person.grounded && self.climb.is_none() { door.lands - STEP } else { STEADY };
+            let (near, left) = door.left(car, self.person.feet);
+            // Whoever is there and only has to come to rest is not stuck: he may have gone past it once.
+            let nears = left < door.closest - 0.02;
+            door.stuck = if nears || left < 0.32 { 0.0 } else { door.stuck + STEP };
+            if nears {
+                door.closest = left;
+            }
+            let [most, patience] = if door.deck { [7.0, 2.0] } else { [9.0, PATIENCE] };
+            let stuck = door.waited > most || door.entering && door.stuck > patience;
+            if stuck && door.deck && door.entering {
+                // Then he goes to it right from there, as soon as he stands.
+                if self.person.grounded {
+                    let (place, turn) = car.now;
+                    door = Boarding::on_deck(car, true, turn.inverse() * (self.person.feet - place));
+                    door.looks = f32::MAX;
+                }
+            } else if stuck {
                 // A blocked approach must give control back to the player.
                 return;
             }
             if door.entering && !door.route.is_empty() {
-                if near < 0.58 {
+                if door.deck && near < if door.stuck > 0.2 { 0.06 } else { 0.2 } {
+                    // He cuts corners, unless that stops him.
+                    door.route.pop();
+                } else if near < 0.58 && !door.above && !door.deck {
                     door.route.pop();
                     (door.closest, door.stuck) = (f32::MAX, 0.0);
                 }
-            } else if (!door.entering || near < 0.32 && self.person.grounded) && car.speed.abs() < STOPPED {
+            } else if door.deck {
+                if !door.entering {
+                    let (feet, heading, key) = (door.world(car), door.faces(car), car.key);
+                    self.person.put(feet, heading);
+                    self.person.grounded = true;
+                    if let Some(body) = &mut self.body {
+                        body.appear(&self.person);
+                    }
+                    self.steps_onto(key);
+                } else if near < 0.32 && door.lands <= 0.0 && self.person.velocity.length() < RESTS {
+                    let (place, turn) = car.now;
+                    door.outside = turn.inverse() * (self.person.feet - place);
+                    self.person.before = (self.person.feet, self.person.facing);
+                    self.person.velocity = Vec3::ZERO;
+                } else {
+                    self.boarding = Some(door);
+                    return;
+                }
+                self.follow.glide();
+                door.elapsed = Some(0.0);
+            } else if (!door.entering || near < 0.32 && (self.person.grounded || self.person.swims) && self.person.velocity.length() < RESTS) && car.speed.abs() < STOPPED {
                 if door.part.is_some_and(|it| !self.can_open(car, it)) {
                     return;
                 }
@@ -424,10 +619,12 @@ impl Play {
                 }
                 let (place, turn) = door.frame(car);
                 let spot = place + turn * door.stop() + Vec3::Y * car.kind.ride();
-                let Some(feet) = self.free_spot(spot, car.body) else { return };
+                // Out of the water he comes over the side from where he swims.
+                let found = if door.entering && self.person.swims { Some(self.person.feet) } else { self.free_spot(spot, car.body) };
+                let Some(feet) = found else { return };
                 door.stops_at(turn.inverse() * (feet - place), car);
                 if !door.entering {
-                    self.person.put(feet, car.heading());
+                    self.person.put(feet, door.faces(car));
                     if let Some(body) = &mut self.body {
                         body.appear(&self.person);
                     }
@@ -637,12 +834,16 @@ pub(super) mod tests {
         let first = play.cars[0].key;
         play.take_away(first);
         let middle = vec3(25.0, 0.0, 40.0);
+        // How far he has got from the furthest place on the way: out of a run he first goes on.
         let press = |play: &mut Play, heading: f32, seconds: f32, run: bool| {
             play.follow.aim.x = heading;
-            let from = play.feet();
             let keys = Controls { go: vec2(0.0, 1.0), run, ..Controls::default() };
-            (0..(seconds / STEP) as usize).for_each(|_| play.update(STEP, &keys));
-            (play.feet() - from).with_y(0.0).length()
+            let mut way = vec![play.feet()];
+            way.extend((0..(seconds / STEP) as usize).map(|_| {
+                play.update(STEP, &keys);
+                play.feet()
+            }));
+            way.iter().map(|it| (play.feet() - *it).with_y(0.0).length()).fold(0.0, f32::max)
         };
         let ground = |play: &Play, at: Vec3| play.surface_below(at + Vec3::Y * 3.0).unwrap_or(at);
         let row = [-1.5, -0.5, 0.5, 1.5].map(|it| {

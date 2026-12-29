@@ -298,5 +298,55 @@
     "url": "https://upload.wikimedia.org/wikipedia/commons/1/1f/Bali_xylophone.ogg",
     "size": 5034932,
     "sha1": "bc8591453d8fd1d3c386541bd6dfe3b99f0d8630"
+  },
+  {
+    "id": "red_fire",
+    "what": "A fire that burns wood and metal",
+    "by": "Red Library",
+    "licence": "CC0 1.0",
+    "page": "https://archive.org/details/Red_Library_Fire",
+    "url": "https://archive.org/download/Red_Library_Fire/R30-09-Fires%20Burns%20Wood%20and%20Metal%20Crackling.flac",
+    "size": 6822577,
+    "sha1": "f4111cb9bb89475e69620a3dfcd60544730675f7"
+  },
+  {
+    "id": "red_blast",
+    "what": "A large explosion with debris of metal and glass",
+    "by": "Red Library",
+    "licence": "CC0 1.0",
+    "page": "https://archive.org/details/Red_Library_Explosions",
+    "url": "https://archive.org/download/Red_Library_Explosions/R29-33-Large%20Explosion%20with%20Metal%20and%20Glass%20Debris.flac",
+    "size": 2244682,
+    "sha1": "178d550f9e2eacc579f0354ae524bfe8b734a4bb"
+  },
+  {
+    "id": "kecak_chant",
+    "what": "The chant of a kecak, a performance on Bali, cleaned of its noise",
+    "by": "roninpawn, from a recording by RTB45",
+    "licence": "CC BY 4.0",
+    "page": "https://freesound.org/people/roninpawn/sounds/241632/",
+    "url": "https://cdn.freesound.org/previews/241/241632_3892232-lq.mp3",
+    "size": 3314328,
+    "sha1": "a33792129fb69a8389c8e7a50791b8fd2199257f"
+  },
+  {
+    "id": "slow_applause",
+    "what": "Applause that begins slowly",
+    "by": "pdsounds.org",
+    "licence": "Public domain",
+    "page": "https://commons.wikimedia.org/wiki/File:Slow_starting_applause.ogg",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/a/a3/Slow_starting_applause.ogg",
+    "size": 1413367,
+    "sha1": "7396f29d935ad3f046dcd023a6774921780c87d8"
+  },
+  {
+    "id": "clapping_hurray",
+    "what": "People who clap and cheer",
+    "by": "pdsounds.org",
+    "licence": "Public domain",
+    "page": "https://commons.wikimedia.org/wiki/File:Clapping_hurray.ogg",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/a/a8/Clapping_hurray.ogg",
+    "size": 228677,
+    "sha1": "f215f4bb86e104d19c1d04f26cb2b09cf876bb64"
   }
 ]

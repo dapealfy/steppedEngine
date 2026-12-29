@@ -1,0 +1,22 @@
+{
+ "about": "A lamp of black stone, 1.75 m high, with a cup on top and four smaller ones on the tails of four serpents.",
+ "high": 1.75,
+ "triangles": 10000,
+ "side": 1024,
+ "boxes": 1,
+ "stone": {
+  "colour": [
+   66,
+   63,
+   60
+  ],
+  "dirt": 0.6,
+  "moss": 0.3,
+  "keeps": 0.25
+ },
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc28-14dc-72ec-9166-4206d584fa69",
+  "prompt": "A black volcanic stone candelabra of a Balinese fire dance stage, 1.7 m high: a square stepped stone foot with a carved plinth, a round carved central column with a cup on top and a ring of carved leaves below the cup, and around it four slim naga dragons whose tails curl up and out as S-shaped arms, each arm ending in a small open cup for oil, deep Balinese ornament, one single dark stone colour, weathered, realistic, no flames, a single object"
+ }
+}

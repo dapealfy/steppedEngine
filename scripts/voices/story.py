@@ -1,5 +1,9 @@
 """Speaks every line of the story, and makes the samples of the voices that speak them.
 
+Since 28 December 2026 eleven.py speaks the lines of the story, with voices of ElevenLabs. This is how
+it was done before, with a model on this Mac. It would write over the new lines: don't start it any more
+without copying assets/downloads/story/voice and assets/story/takes.json first.
+
     PYTHON scripts/voices/story.py MODEL [NAME or ID ...]
 
 PYTHON and MODEL come from the top of speak.py (target/speech/bin/python and target/speech/model).
@@ -62,7 +66,7 @@ LINE, SAMPLE, ROUNDS, GOOD = 3, 6, 4, -0.8
 SLOWED, HURRIED = 0.86, 1.12
 
 # Names that nobody can know, for the speech recognition, and how else it writes some words down.
-NAMES = "Rafael,Rafael Pello,Pello,Bobby,Mister Bobby,Ratna,Merak,Canggala,Nirwana,Lombok,Timor,Macanraja,RydeGo,Nak,Bu,Aduh,Wah,Rafa,Lex,Mutiara"
+NAMES = "Rafael,Rafael Pello,Pello,Bobby,Mister Bobby,Ratna,Merak,Canggala,Nirwana,Lombok,Timor,Macanraja,RydeGo,Nak,Bu,Aduh,Wah,Rafa,Lex,Mutiara,Alvaro"
 SPELT = {
     "raphael": "rafael", "yeah": "ya", "yah": "ya", "yeh": "ya", "okay": "ok", "mr": "mister", "15000000": "fifteenmillion", "15": "fifteen", "4": "four", "80000": "eightythousand",
     "80": "eighty", "10": "ten", "6": "six", "40": "forty", "1st": "first", "changgala": "canggala", "cangala": "canggala", "changala": "canggala", "nirvana": "nirwana",

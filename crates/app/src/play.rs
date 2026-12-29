@@ -4,60 +4,91 @@
 //! changes nothing in the scene, so there is nothing to undo.
 
 pub mod banner;
+pub mod cheat;
 mod display;
+mod ending;
 mod film;
+mod dining;
+mod fitting;
 mod hands;
+mod hint;
 mod minimap;
 pub mod pace;
+pub mod pad;
 pub mod phone;
+mod plates;
 mod pocket;
+mod police;
 mod pamer;
+mod prompts;
 mod purse;
+mod race;
+mod radio;
+mod shop;
+mod sights;
 mod sound;
 pub mod story;
+mod surf;
 mod weather;
+mod wheel;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use egui::{Color32, FontId, Key, Rect, Ui};
-use gilrs::{Axis, Button, EventType, Gilrs};
 use glam::{UVec2, Vec2, vec2};
 use studio_assets::{library_folder, voices};
 use studio_core::{Gpu, Network, Scene, Sun};
 use glam::{Quat, Vec3};
 use studio_core::{Group, find_built_in};
+use studio_play::arms::Trigger;
+use studio_play::crowd::Social;
+use studio_play::day::Clock;
+use studio_play::items::Thing;
 use studio_play::phone::{Page, Press, Wish};
 use studio_play::story::Part;
-use studio_play::{Controls, Land, Obstacle, PLANTS_REACH, Play, RATE, Route, STEP, Start, Status};
-use studio_render::{Camera, Dip, Form, Gathering, Instance, Lens, Mover, Renderer, Settled, Spray, Stir};
+use studio_play::{BUSHES_REACH, Bush, Controls, Land, Obstacle, PLANTS_REACH, Play, RATE, Route, STEP, Start, Status};
+use studio_render::{Blast, By, Camera, Dip, Felled, Flame, Form, Gathering, Instance, Lens, Mover, Renderer, Rib, Scorch, Settled, Spark, Spray, Stir};
 
 use crate::cli::Rehearsal;
 use crate::ground::Ground;
 use crate::studio::Studio;
+use wheel::Choice;
 
 /// Radians the view turns for each unit that the mouse moves.
 const MOUSE: f32 = 0.0022;
-/// Radians a second that the right stick turns the view at full tilt.
-const STICK_TURN: f32 = 2.8;
-/// Closer to the middle than this, a stick counts as let go.
-const DEAD: f32 = 0.15;
 
 pub struct Playing {
     pub play: Play,
     map: minimap::Minimap,
     weather: weather::Weather,
+    /// What time it is without the story, which has a clock of its own. Without one the sun stays where
+    /// the scene has it, as for pictures and tests.
+    pub clock: Option<Clock>,
     /// The camera of the editor, to go back to.
     pub camera: Camera,
-    gamepads: Option<Gilrs>,
+    /// The controller, if there is one.
+    pad: pad::Pad,
     /// How far the mouse has moved since the last frame.
     mouse: Vec2,
-    /// Trees and rocks that the GPU grows around the player, and where.
-    gathering: Option<(Vec2, Gathering)>,
+    /// What he has with him, while he looks for something there.
+    wheel: wheel::Wheel,
+    /// The stations of the radio where he sits.
+    radio: radio::Radio,
+    shop: shop::Shop,
+    kilat: Option<egui::TextureHandle>,
+    ending: ending::Words,
+    /// What the GPU grows around the player, and where: trees and rocks, or else the bushes that he can
+    /// hide in.
+    gathering: Option<(Vec2, Gathering, bool)>,
     /// Without them Play is silent, as for pictures and tests.
     pub sound: Option<sound::Loudspeakers>,
-    /// What was done to the volume, and for how many seconds that is still shown.
+    /// What has come of something that he did, and for how many seconds that is still shown.
     note: (String, f32),
+    /// Seconds since the window has come to the front.
+    front: f32,
+    /// The cheat code that he types, while the field for it is open.
+    cheat: Option<String>,
     /// What the story shows on the screen, and which part of it was reached last.
     pub display: story::Display,
     reached: Option<Part>,
@@ -75,13 +106,20 @@ impl Playing {
             play: Play::new(land, start),
             map: minimap::Minimap::default(),
             weather: weather::Weather::new(),
+            clock: None,
             camera,
-            // Without gamepads, keys and the mouse still work.
-            gamepads: Gilrs::new().ok(),
+            pad: pad::Pad::new(),
             mouse: Vec2::ZERO,
+            wheel: wheel::Wheel::default(),
+            radio: radio::Radio::default(),
+            shop: shop::Shop::default(),
+            kilat: None,
+            ending: ending::Words::default(),
             gathering: None,
             sound: None,
             note: (String::new(), 0.0),
+            front: 0.0,
+            cheat: None,
             display: story::Display::default(),
             reached: None,
             savings: None,
@@ -95,6 +133,9 @@ impl Playing {
     pub fn pack(&mut self, ctx: &egui::Context, scene: &Scene, part: Option<Part>, keeps: bool) {
         let keeps = keeps || std::env::var_os("PLAY_KEEPS").is_some();
         pocket::prepare(&mut self.play, scene);
+        // Without the story he has the app for drivers, and in it from the day after he began to
+        // work for them: on that day it comes onto his phone before his eyes.
+        self.play.pocket.hire(part.is_none_or(|it| it > Part::Earn), None);
         self.album = Some(pocket::Album::open(ctx, &mut self.display.handset, keeps));
         self.display.handset.pamer = pamer::Pamer::open(&mut self.play.pocket, keeps);
         let owes = self.play.story().map_or(0, |it| it.owes());
@@ -111,21 +152,30 @@ impl Playing {
         }
     }
 
-    /// Where the sun stands: the story has its own.
+    /// Where the sun stands: the story has its own, and without it that is up to the clock.
     pub fn sun(&self, scene: Sun) -> Sun {
-        self.play.story().and_then(|it| it.screen.sun).unwrap_or(scene)
+        let story = self.play.story().and_then(|it| it.screen.sun);
+        story.or(self.clock.map(Clock::sun)).unwrap_or(scene)
     }
 
-    /// Keys that only the story needs, and the shape of the window. `seconds` have passed.
-    fn follow_story(&mut self, ctx: &egui::Context) {
+    /// The hour of the day. Where no clock runs one can tell it by the sun.
+    fn hour(&self, scene: Sun) -> f32 {
+        let story = self.play.story().and_then(|it| it.screen.hour);
+        story.or(self.clock.map(Clock::hour)).unwrap_or_else(|| Clock::by(self.sun(scene)).hour())
+    }
+
+    /// Keys that only the story needs, unless he types, and the shape of the window.
+    fn follow_story(&mut self, ctx: &egui::Context, types: bool) {
         for (key, bike) in [(Key::Num1, true), (Key::Num2, false)] {
-            if ctx.input(|input| input.key_pressed(key)) {
+            if keys(ctx, types, |input| input.key_pressed(key)) {
                 self.play.rides(bike);
             }
         }
-        let Some(story) = self.play.story_mut() else { return };
         let screen = ctx.content_rect();
-        story.shape = screen.width() / screen.height().max(1.0);
+        let shape = screen.width() / screen.height().max(1.0);
+        self.play.looks_through(shape);
+        let Some(story) = self.play.story_mut() else { return };
+        story.shape = shape;
         let part = story.part;
         if self.sound.is_some() && self.reached != Some(part) {
             self.reached = Some(part);
@@ -148,27 +198,38 @@ impl Playing {
         if let Some(story) = self.play.story_mut() {
             story.builds = renderer.is_building();
         }
-        if let Some((place, gathering)) = &self.gathering {
+        if let Some((place, gathering, bushes)) = &self.gathering {
             if let Some(found) = renderer.gathered_plants(gpu, gathering) {
-                let obstacles: Vec<Obstacle> = found.iter().filter_map(|(it, form)| obstacle(it, form)).collect();
-                self.play.set_plants(*place, &obstacles);
+                if *bushes {
+                    let bushes: Vec<Bush> = found.iter().filter_map(|(it, form)| bush(it, form)).collect();
+                    self.play.set_bushes(*place, &bushes);
+                } else {
+                    let obstacles: Vec<Obstacle> = found.iter().filter_map(|(it, form)| obstacle(it, form)).collect();
+                    self.play.set_plants(*place, &obstacles);
+                }
                 self.gathering = None;
             }
             return;
         }
-        if let Some(place) = self.play.plants_wanted() {
-            self.gathering = renderer
-                .gather_plants(gpu, scene, place, PLANTS_REACH)
-                .map(|it| (place, it));
-            if self.gathering.is_none() {
-                // Nothing grows there that one could bump into.
-                self.play.set_plants(place, &[]);
-            }
+        let trees = self.play.plants_wanted();
+        let bushes = trees.is_none();
+        let Some(place) = trees.or_else(|| self.play.bushes_wanted()) else { return };
+        let (reach, groups) = if bushes { (BUSHES_REACH, [Group::Trees, Group::Plants]) } else { (PLANTS_REACH, [Group::Trees, Group::Rocks]) };
+        match renderer.gather_plants(gpu, scene, place, reach, &groups) {
+            Some(it) => self.gathering = Some((place, it, bushes)),
+            // Nothing grows there that one could hide in, or bump into.
+            None if bushes => self.play.set_bushes(place, &[]),
+            None => self.play.set_plants(place, &[]),
         }
     }
 
     pub fn mouse_moved(&mut self, delta: Vec2) {
-        if !self.map.expanded {
+        if self.wheel.is_open() {
+            self.wheel.mouse_moved(delta);
+        } else if self.radio.is_open() {
+            self.radio.mouse_moved(delta);
+        } else if !self.shows_pointer() {
+            // With a controller there is no pointer on the large map either, until he takes the mouse again.
             self.mouse += delta;
         }
     }
@@ -176,23 +237,69 @@ impl Playing {
     /// Moves Play on by `seconds`, until a time at which the renderer draws the
     /// sea. Returns true when the player wants to go back to editing.
     pub fn update(&mut self, ctx: &egui::Context, seconds: f32, time: f32, sun: Sun) -> bool {
+        if let Some(news) = ctx.input(|input| self.pad.follow(input, self.mouse)) {
+            self.note = (news, 5.0);
+        }
+        let opens = ctx.input(cheat::opens);
+        if opens {
+            self.cheat = self.cheat.is_none().then(String::new);
+        }
+        // All that he presses is for that field then, and the world goes on as if he had let go of everything.
+        let types = opens || self.is_typing();
+        if types {
+            self.mouse = Vec2::ZERO;
+            self.pad.let_go();
+        }
+        let comes = ctx.input(|input| input.events.contains(&egui::Event::WindowFocused(true)));
+        self.front = if comes { 0.0 } else { self.front + seconds };
         let out = self.play.pocket.phone.is_out();
         // RydeGo has opened the large map, for him to put his mark on it.
         let picks = out && self.play.pocket.phone.page() == Page::Mark;
-        let (mut controls, mut leave, mut presses, mut pulls, mut steers) = ctx.input(|input| {
-            let looks = begins(input, Key::M);
+        // While he chooses clothes, a meal or a weapon nothing else hears the keys.
+        let buys = self.play.buys_arms();
+        let orders = self.play.menu().is_some();
+        let dresses = self.play.changes_clothes() || buys || orders;
+        // With a weapon in his hand the right button aims, the left one shoots, and R loads it again.
+        // To the one who sells them he can still turn with it.
+        let armed = self.play.arm_in_hand().is_some() && !self.play.is_with_dealer();
+        let (mut controls, mut leave, mut presses, mut pulls, mut steers) = keys(ctx, types, |input| {
+            let looks = !dresses && begins(input, Key::M);
             if looks && !picks {
                 self.map.toggle();
                 self.mouse = Vec2::ZERO;
             }
             let axis = |plus, minus| f32::from(input.key_down(plus)) - f32::from(input.key_down(minus));
+            // The left mouse button hits, and Q guards him. The right one turns him to whoever he looks
+            // at. While it is held, R speaks to them, F taunts them, and in a fight Space dodges.
+            let free = !out && !self.map.expanded && !self.play.status().driving;
+            let focus = free && input.pointer.secondary_down();
+            // The click that brings the window back to the front hits nobody.
+            let clicks = free && self.front > 0.2 && input.pointer.primary_pressed();
+            let arms = Trigger {
+                aims: armed && focus,
+                holds: armed && free && input.pointer.primary_down(),
+                pulls: armed && clicks,
+                reloads: armed && free && begins(input, Key::R),
+                stick: false,
+            };
+            let focus = focus && !armed;
             let controls = Controls {
+                arms,
+                social: Social {
+                    focus,
+                    greet: focus && begins(input, Key::R),
+                    taunt: focus && begins(input, Key::F),
+                    punch: clicks && !armed,
+                    block: free && input.key_down(Key::Q),
+                    dodge: focus && begins(input, Key::Space),
+                    accept: focus && begins(input, Key::E),
+                },
                 go: vec2(axis(Key::D, Key::A), axis(Key::W, Key::S)),
                 run: input.modifiers.shift,
                 space: input.key_down(Key::Space),
-                jump: input.key_pressed(Key::Space),
-                enter: input.key_pressed(Key::F),
-                new_car: input.key_pressed(Key::T),
+                jump: !focus && input.key_pressed(Key::Space),
+                enter: !focus && begins(input, Key::F),
+                fish: !focus && !self.map.expanded && begins(input, Key::E),
                 ..Controls::default()
             };
             // He walks on and drives on while the phone is out: it has keys of its own.
@@ -202,31 +309,135 @@ impl Playing {
             let steers = vec2(axis(Key::ArrowRight, Key::ArrowLeft), axis(Key::ArrowDown, Key::ArrowUp));
             (controls, !out && input.key_pressed(Key::Escape), presses, pulls, steers)
         });
-        let mut takes = !out && ctx.input(|input| begins(input, Key::ArrowUp));
+        let horn = !out && !dresses && !self.map.expanded && keys(ctx, types, |input| input.key_down(Key::H));
+        let mut takes = !out && keys(ctx, types, |input| begins(input, Key::ArrowUp));
         // Without his phone in his hand he looks into his purse with it.
-        let mut counts = !out && ctx.input(|input| begins(input, Key::ArrowDown));
+        let mut counts = !out && keys(ctx, types, |input| begins(input, Key::ArrowDown));
         // What has come up by itself can be answered without the phone.
-        let mut answers = ctx.input(|input| {
+        let mut answers = keys(ctx, types, |input| {
             let said = |key, yes| (!out && !self.map.expanded && begins(input, key)).then_some(yes);
             said(Key::Enter, true).or(said(Key::Backspace, false))
         });
         // Moving the mouse up looks up.
         controls.look = vec2(self.mouse.x, -self.mouse.y) * MOUSE;
         self.mouse = Vec2::ZERO;
-        if let Some(gamepads) = &mut self.gamepads {
-            let pressed = gamepad(gamepads, &mut controls, seconds, out);
-            leave |= pressed.leave;
-            pulls |= pressed.pulls;
-            steers += pressed.steers;
-            let asked = !out && self.play.pocket.notices().iter().any(|it| it.asks);
-            match pressed.pad {
-                Some(press) if out => presses.push(press),
-                Some(press @ (Press::Left | Press::Right)) if asked => answers = Some(press == Press::Right),
-                Some(Press::Up) => takes = true,
-                Some(Press::Down) => counts = true,
-                Some(Press::Left) => self.play.rides(true),
-                Some(Press::Right) => self.play.rides(false),
-                _ => {}
+        // There is no wheel over the large map, nor in a scene that he only watches, such as how it ends for him.
+        let ends = self.play.ending().is_some();
+        let (open, may) = (self.wheel.is_open(), !dresses && !ends && !self.map.expanded && !self.play.is_filmed());
+        // Only one of the two is there at a time: the wheel, or the stations of a radio within his reach. If somebody
+        // else drives, the right button turns him to people, and then the same key speaks to them.
+        let (tunes, drives) = (self.radio.is_open(), self.play.status().driving);
+        let hears = may && !open && self.play.radio().is_some();
+        let may = may && !tunes;
+        let mut moves = keys(ctx, types, |input| wheel::Moves::of(input, may));
+        let mut dials = keys(ctx, types, |input| radio::moves(input, hears && (drives || !input.pointer.secondary_down())));
+        let mut dressing = if dresses { keys(ctx, types, fitting::presses) } else { Vec::new() };
+        if buys && keys(ctx, types, |input| begins(input, Key::Q) || begins(input, Key::Tab)) {
+            // To the other tab of the shop.
+            dressing.push(Press::Up);
+        }
+        let hand = self.play.in_hand();
+        let pressed = self.pad.asks(
+            &pad::Moment {
+                film: self.play.is_filmed(),
+                ends,
+                dresses,
+                chart: self.map.expanded,
+                marks: picks,
+                wheel: open,
+                radio: hears,
+                tunes,
+                phone: out,
+                asked: !out && self.play.pocket.notices().iter().any(|it| it.asks),
+                hails: self.play.story().is_some_and(|it| it.screen.rides),
+                drives: self.play.status().driving,
+                flies: self.play.status().flying,
+                films: self.play.can_be_cinematic(),
+                filmed: self.play.is_cinematic(),
+                itself: self.play.drives_itself(),
+                rides: self.play.is_aboard(),
+                armed,
+                angles: hand == Some(Thing::Rod),
+                carries: hand.is_some(),
+            },
+            seconds,
+        );
+        self.play.horn(horn || (!out && !dresses && !self.map.expanded && pressed.horn));
+        pressed.join(&mut controls);
+        if dresses {
+            dressing.extend(&pressed.presses);
+        } else {
+            presses.extend(&pressed.presses);
+        }
+        moves.join(&pressed.wheel, may);
+        dials.join(&pressed.radio, hears);
+        (leave, pulls, steers) = (leave || pressed.leaves, pulls || pressed.pulls, steers + pressed.steers);
+        (takes, counts, answers) = (takes || pressed.takes, counts || pressed.counts, pressed.answers.or(answers));
+        if let Some(bike) = pressed.hails {
+            self.play.rides(bike);
+        }
+        if pressed.map {
+            self.map.toggle();
+            self.mouse = Vec2::ZERO;
+        }
+        self.map.steer(pressed.chart, self.pad.leaving());
+        self.play.set_marker(self.map.target());
+        // Without the controller he would not know how to end it.
+        let gone = self.play.is_cinematic() && !self.pad.is_there();
+        if let Some(on) = pressed.films.or(gone.then_some(false)) {
+            self.play.set_cinematic(on);
+        }
+        if pressed.lets_go {
+            self.play.drive_to_marker();
+        }
+        if pressed.any {
+            self.display.stirs();
+        }
+        if pressed.frees {
+            self.play.swap_hands();
+        }
+        if controls.social.punch && self.play.in_hand().is_some() {
+            controls.social.punch = false;
+            self.note = ("Tap [Tab] to have both hands free.".into(), 2.0);
+        }
+        // Both of them are as fast as ever while the world is slow.
+        let real = ctx.input(|input| input.stable_dt).min(0.1);
+        let chosen = self.wheel.go_on(&self.play, moves, real);
+        self.radio.go_on(&mut self.play, dials, real);
+        if open || tunes || self.wheel.is_open() || self.radio.is_open() {
+            // Meanwhile he only walks or drives on.
+            controls = Controls { social: Social::default(), arms: Trigger::default(), look: Vec2::ZERO, jump: false, enter: false, fish: false, ..controls };
+            presses.clear();
+            (leave, takes, counts, answers) = (false, false, false, None);
+        }
+        if dresses {
+            // He stands still, and the mouse turns the camera around him.
+            controls = Controls { look: controls.look, ..Controls::default() };
+            presses.clear();
+            (leave, takes, counts, answers) = (false, false, false, None);
+            dressing.into_iter().for_each(|it| if orders { self.play.press_menu(it) } else if buys { self.play.press_sale(it) } else { self.play.press_closet(it) });
+        }
+        if ends {
+            // All that he can do is to cut it short.
+            self.wheel.close();
+            presses.clear();
+            (takes, counts, answers) = (false, false, None);
+        }
+        match chosen.filter(|_| !ends) {
+            Some(Choice::Takes(thing)) => self.changes(thing),
+            Some(Choice::Tap) if !self.play.swap_hands() => self.note = ("Hold [Tab] to choose something.".into(), 2.5),
+            _ => {}
+        }
+        // On his feet and by himself he can change how he looks, which is what the police go by.
+        let free = !out && !takes && !dresses && !ends && !self.map.expanded && !self.play.status().driving && !self.play.is_aboard() && !self.play.is_down();
+        if free && !self.play.is_filmed() {
+            for (key, thing) in [(Key::V, Thing::Mask), (Key::H, Thing::Hair), (Key::C, Thing::Clothes)] {
+                if keys(ctx, types, |input| begins(input, key)) {
+                    self.changes(thing);
+                }
+            }
+            if pressed.slings || keys(ctx, types, |input| begins(input, Key::G)) {
+                self.note = (self.play.sling().into(), 1.6);
             }
         }
         if counts && !self.map.expanded {
@@ -260,45 +471,56 @@ impl Playing {
         if self.map.expanded {
             controls.look = Vec2::ZERO;
         }
-        if ctx.input(|i| i.key_pressed(Key::B)) {
-            self.note = (self.weather.cycle(), 2.5);
-        }
-        self.advance_weather(seconds);
+        self.advance_day(seconds);
         self.play.time = time;
-        self.follow_story(ctx);
+        self.follow_story(ctx, types);
         if self.play.story().is_some_and(|it| it.part >= studio_play::story::Part::Yosep) {
             self.display.handset.pamer.after_the_night(&mut self.play.pocket);
         }
         self.display.handset.pamer.tick(&mut self.play.pocket, seconds);
+        // What people in the streets do and say goes by the hour and the weather.
+        self.play.street_weather(self.hour(sun), self.weather.rain);
+        (self.play.hour, self.play.runs) = (self.hour(sun), self.clock.is_some() || self.play.story().is_some());
+        self.play.dark = self.sun(sun).elevation < -1.0;
         self.play.update(seconds, &controls);
+        self.pad.shakes(if self.map.expanded { Vec2::ZERO } else { self.play.shakes() });
         if let Some(savings) = &mut self.savings {
             savings.go_on(&self.play.pocket, seconds);
         }
         self.note.1 -= seconds;
+        let (sun, pace) = (self.sun(sun), self.pace());
+        self.play.move_radio(real);
         if let Some(sound) = &mut self.sound {
-            let pressed = |key| ctx.input(|input| input.key_pressed(key));
-            let louder = f32::from(pressed(Key::Equals) || pressed(Key::Plus)) - f32::from(pressed(Key::Minus));
-            if !self.map.expanded && louder != 0.0 {
-                self.note = (sound.louder(0.1 * louder), 2.0);
-            }
-            if pressed(Key::N) {
-                self.note = (sound.mute(), 2.0);
-            }
-            let sun = self.play.story().and_then(|it| it.screen.sun).unwrap_or(sun);
-            sound.play(&self.play.hear(seconds, sun), self.weather.audible());
+            let heard = sound::at_pace(self.play.hear(seconds, sun), pace);
+            sound.play(&heard, self.weather.audible());
             self.play.hear_music(sound.music());
+            self.play.hear_radio(sound.aired());
         }
         leave
     }
 
-    fn advance_weather(&mut self, seconds: f32) {
+    /// He takes something, or changes how he looks, and it says so if one hardly sees that.
+    fn changes(&mut self, thing: Thing) {
+        if let Some(text) = self.play.choose(thing) {
+            self.note = (text.into(), 1.6);
+        }
+    }
+
+    /// It gets later, and the weather changes.
+    fn advance_day(&mut self, seconds: f32) {
+        if let Some(clock) = &mut self.clock {
+            match self.play.hurries() {
+                Some((times, hour)) => clock.hurry(times * seconds, hour),
+                None => clock.go_on(seconds, None),
+            }
+        }
         // The sun of the story shines.
         if self.play.story().is_some_and(|it| !it.has_weather()) {
             self.weather.clear_up();
         }
-        let pace = self.play.story().and_then(|it| it.pace()).unwrap_or(weather::PACE);
-        self.weather.advance(seconds, self.weather.rain > 0.0 && self.play.sheltered(), pace);
+        self.weather.advance(seconds, self.weather.rain > 0.0 && self.play.sheltered());
         self.play.set_wetness(self.weather.wet);
+        self.play.rain = self.weather.rain;
     }
 
     /// The camera that Play looks through.
@@ -320,12 +542,16 @@ impl Playing {
         let company = self.play.company();
         renderer.set_company(company, false);
         if std::mem::take(&mut self.play.cuts) {
-            // Through the camera of his phone, or no longer.
+            // Through the camera of his phone, or no longer, or as it ends.
             renderer.cut(gpu, false);
         }
+        renderer.set_drained(self.play.drained());
         let portrait = self.play.portrait();
         let lens = |it: Option<(f32, f32)>| it.map(|(focus, blur)| Lens { focus, blur });
         let Some(story) = self.play.story_mut() else {
+            if let Some(clock) = self.clock {
+                renderer.set_sun(Some(clock.sun()));
+            }
             renderer.set_lens(lens(portrait));
             return;
         };
@@ -353,11 +579,16 @@ impl Playing {
         {
             self.play.embody(model, rig);
             self.play.outfits = renderer.rigs().len();
+            self.play.wardrobe = renderer.garments().to_vec();
         }
         if !self.play.is_populated() {
             self.play.populate(renderer.looks());
             // Without their voices only their lips move.
             self.play.let_speak(voices::index(&library_folder().join(voices::FILE)).unwrap_or_default());
+            // Whoever comes back another day hears something else first.
+            let begins = SystemTime::UNIX_EPOCH.elapsed().map_or(0.0, |it| it.subsec_micros() as f32 * 1e-6);
+            let songs = library_folder().join(studio_assets::radio::FILE);
+            self.play.go_on_air(studio_assets::radio::index(&songs).unwrap_or_default(), begins);
         }
         renderer.set_crowd(self.play.passers());
         renderer.set_beat(self.play.beat());
@@ -369,10 +600,17 @@ impl Playing {
         renderer.set_movers(gpu, &shown.mesh, &movers);
         renderer.set_cars(gpu, &shown.cars);
         renderer.set_people(&shown.people);
+        let felled: Vec<Felled> = self.play.felled().iter().map(|it| Felled { place: it.place, tip: it.tip }).collect();
+        renderer.set_felled(&felled);
         let wet = shown.wet;
         let bodies: Vec<Dip> = (wet.dips.iter())
             .map(|it| Dip {
                 key: it.key,
+                by: match it.by {
+                    studio_play::By::Somebody => By::Somebody,
+                    studio_play::By::Car => By::Car,
+                    studio_play::By::Boat => By::Boat,
+                },
                 middle: it.middle,
                 way: it.way,
                 half: it.half,
@@ -380,9 +618,10 @@ impl Playing {
                 lean: it.lean,
                 most: it.most,
                 churns: it.churns,
+                motor: it.motor,
             })
             .collect();
-        let stir = Stir { around: wet.around, bed: wet.bed, current: wet.current, bodies: &bodies, seconds };
+        let stir = Stir { around: wet.around, close: wet.close, bed: wet.bed, current: wet.current, bodies: &bodies, sails: wet.sails, seconds };
         renderer.stir_water(gpu, &stir);
         let sprays: Vec<Spray> = (wet.sprays.iter())
             .map(|it| Spray {
@@ -396,6 +635,32 @@ impl Playing {
             })
             .collect();
         renderer.splash(gpu, self.play.time, &sprays);
+        let ribs: Vec<Rib> = (wet.ribs.iter())
+            .map(|it| Rib { key: it.key, time: it.time, place: it.place, low: it.low, high: it.high, thick: it.thick, level: it.level })
+            .collect();
+        renderer.fan_out(gpu, self.play.time, &ribs);
+        let blaze = shown.blaze;
+        let flames: Vec<Flame> = (blaze.flames.iter())
+            .map(|it| Flame {
+                key: it.key,
+                place: it.place,
+                along: it.along,
+                across: it.across,
+                velocity: it.velocity,
+                high: it.high,
+                smoke: it.smoke,
+                dark: it.dark,
+                tall: it.tall,
+            })
+            .collect();
+        let blasts: Vec<Blast> = (blaze.blasts.iter())
+            .map(|it| Blast { key: it.key, place: it.place, ground: it.ground, up: it.up, ball: it.ball, strong: it.strong, since: it.since, link: it.link })
+            .collect();
+        let scorches: Vec<Scorch> = blaze.scorches.iter().map(|it| Scorch { place: it.place, reach: it.reach, luck: it.luck }).collect();
+        renderer.set_blaze(gpu, self.play.time, &flames, &blasts, &scorches);
+        let sparks: Vec<Spark> =
+            blaze.sparks.iter().map(|it| Spark { place: it.place, velocity: it.velocity, wide: it.wide, hot: it.hot, there: it.there }).collect();
+        renderer.sparkle(&sparks);
     }
 
     /// Once a test drive is over: what happened on it, and what physics cost.
@@ -416,23 +681,58 @@ impl Playing {
         self.map.expanded
     }
 
+    /// Lets somebody hold a controller on which these buttons are down.
+    #[cfg(test)]
+    pub fn hold(&mut self, buttons: &[pad::Button]) {
+        self.pad.make(pad::tests::held(buttons));
+    }
+
+    /// Whether he needs the pointer: only on the large map, and not with a controller in his hands.
+    pub fn shows_pointer(&self) -> bool {
+        self.map.expanded && !self.pad.is_used()
+    }
+
+    /// Whether he types a cheat code.
+    pub fn is_typing(&self) -> bool {
+        self.cheat.is_some()
+    }
+
+    /// How fast the world goes on.
+    pub fn pace(&self) -> f32 {
+        self.wheel.slows() * self.radio.slows() * self.play.tempo()
+    }
+
+    /// Whether there is dark glass on the screen, and so a picture to blur.
+    pub fn has_glass(&self) -> bool {
+        self.wheel.shows() || self.radio.is_far() || self.play.buys_arms() || self.display.has_glass()
+    }
+
+    /// Lets him type a cheat code if the field for it is open, and does what it stands for. There is none in
+    /// a scene that he only watches, and one that begins meanwhile closes it.
+    fn type_cheat(&mut self, ui: &mut Ui) {
+        let watches = self.play.is_filmed();
+        let Some(mut typed) = self.cheat.take().filter(|_| !watches) else { return };
+        cheat::draw(ui, &mut typed);
+        let pressed = |key| ui.input(|input| input.key_pressed(key));
+        if pressed(Key::Enter) {
+            let entered = Some(typed).filter(|it| !it.trim().is_empty());
+            if let Some(line) = entered.and_then(|it| self.weather.cheat(&it).or_else(|| self.play.cheat(&it))) {
+                self.note = (line, 3.0);
+            }
+        } else if !pressed(Key::Escape) {
+            self.cheat = Some(typed);
+        }
+    }
+
     pub fn status(&self) -> (Status, Option<String>) {
         let road = self.play.autopilot.as_ref().map(|it| it.trip.road.clone());
         (self.play.status(), road)
     }
 }
 
-/// Buttons that are not for walking or driving.
-#[derive(Default)]
-struct Pressed {
-    /// Back to editing.
-    leave: bool,
-    /// What it would do on the phone: takes it out, orders a scooter or a car, or chooses on it.
-    pad: Option<Press>,
-    /// What the down arrow does on the keyboard, for as long as it is held.
-    pulls: bool,
-    /// Where it moves a map, east and south.
-    steers: Vec2,
+/// What the keys and the mouse do to him: nothing at all while he `types`.
+fn keys<T>(ctx: &egui::Context, types: bool, read: impl FnOnce(&egui::InputState) -> T) -> T {
+    if types { read(&egui::InputState::default()) } else { ctx.input(read) }
 }
 
 /// A key goes down, and is not just still held.
@@ -461,52 +761,6 @@ fn on_phone(input: &egui::InputState) -> Vec<Press> {
 /// What the player has to do now, in one line: his work, or else what the story wants.
 fn task(play: &Play) -> Option<&str> {
     play.pocket.task().map(|it| it.0).or_else(|| play.story()?.goal())
-}
-
-/// Sticks for walking, steering and looking, triggers for the pedals. Two of its buttons are for the
-/// phone while that is `out`.
-fn gamepad(gamepads: &mut Gilrs, controls: &mut Controls, seconds: f32, out: bool) -> Pressed {
-    let mut pressed = Pressed::default();
-    while let Some(event) = gamepads.next_event() {
-        if let EventType::ButtonPressed(button, _) = event.event {
-            match button {
-                Button::South => {
-                    controls.jump |= !out;
-                    pressed.pad = Some(Press::Choose);
-                }
-                Button::East => pressed.pad = Some(Press::Back),
-                Button::North => controls.enter = true,
-                Button::West => controls.new_car = true,
-                Button::Start | Button::Select => pressed.leave = true,
-                Button::DPadUp => pressed.pad = Some(Press::Up),
-                Button::DPadDown => (pressed.pulls, pressed.pad) = (true, (!out).then_some(Press::Down)),
-                Button::DPadLeft => pressed.pad = Some(Press::Left),
-                Button::DPadRight => pressed.pad = Some(Press::Right),
-                _ => {}
-            }
-        }
-    }
-    let Some((_, pad)) = gamepads.gamepads().next() else { return pressed };
-    let stick = |axis| {
-        let value = pad.value(axis);
-        if value.abs() < DEAD { 0.0 } else { value }
-    };
-    let left = vec2(stick(Axis::LeftStickX), stick(Axis::LeftStickY));
-    if left != Vec2::ZERO {
-        controls.go = left;
-        controls.stick = true;
-    }
-    let right = vec2(stick(Axis::RightStickX), stick(Axis::RightStickY));
-    controls.look += right * STICK_TURN * seconds;
-    let trigger = |button| pad.button_data(button).map_or(0.0, |it| it.value());
-    controls.throttle = controls.throttle.max(trigger(Button::RightTrigger2));
-    controls.brake = controls.brake.max(trigger(Button::LeftTrigger2));
-    controls.run |= pad.is_pressed(Button::LeftThumb) || !out && pad.is_pressed(Button::East);
-    controls.space |= pad.is_pressed(Button::RightTrigger) || !out && pad.is_pressed(Button::South);
-    pressed.pulls |= pad.is_pressed(Button::DPadDown);
-    let way = |plus, minus| f32::from(pad.is_pressed(plus)) - f32::from(pad.is_pressed(minus));
-    pressed.steers = vec2(way(Button::DPadRight, Button::DPadLeft), way(Button::DPadDown, Button::DPadUp));
-    pressed
 }
 
 /// What Play needs to know of the world, as the editor has it now.
@@ -548,79 +802,78 @@ pub fn route(scene: &Scene, roads: &Network, names: &[String]) -> Result<Route, 
 /// The full screen stays available for the scene underneath the HUD.
 pub fn overlay(ui: &mut Ui, playing: &mut Playing, scene: &Scene) -> Rect {
     let whole = ui.max_rect();
+    playing.type_cheat(ui);
     let (status, test) = playing.status();
     let seconds = ui.input(|input| input.stable_dt).min(0.1);
-    let hours = playing.play.story().and_then(|it| it.screen.hour);
-    let moment = pocket::moment(scene, status.place, playing.sun(scene.sun), hours, &playing.weather);
+    let moment = pocket::moment(scene, status.place, playing.sun(scene.sun), playing.hour(scene.sun), &playing.weather);
     let shows_map = phone::Handset::needs_map(&playing.play.pocket.phone);
     let atlas = shows_map.then(|| playing.map.atlas(ui.ctx(), scene, &playing.play));
-    playing.display.draw(ui, &playing.play, atlas, &moment, seconds);
-    if let Some(story) = playing.play.story().filter(|it| it.leads()) {
-        playing.display.tell(ui, &playing.play, whole.bottom(), seconds);
-        return story::picture(whole, &story.screen);
-    }
-    // All of this comes together with the picture.
-    let dark = playing.play.story().map_or(0.0, |it| it.screen.dark).max(playing.play.pocket.dark);
-    ui.set_opacity(1.0 - dark);
-    let phone = &playing.play.pocket.phone;
-    // Until it is nearly gone nothing else has room in its corner.
-    let (out, films) = (phone.is_out() || phone.up() > 0.35, phone.films());
-    let expanded = playing.map_expanded();
-    let heading = playing.play.view().heading;
-    // The camera of the phone fills the screen.
-    let asked = playing.display.balance.asked();
-    let right = if films { whole.left() } else { playing.map.draw(ui, scene, &playing.play, status, heading, asked) };
-    if !expanded {
-        playing.display.map = right;
-    }
-    if expanded {
-        // Its own buttons are in that corner.
-        playing.display.tell(ui, &playing.play, whole.bottom() - 56.0, seconds);
-        if let Some(goal) = task(&playing.play) {
-            let painter = ui.painter();
-            let galley = painter.layout_no_wrap(goal.into(), FontId::proportional(15.0), Color32::WHITE);
-            let at = whole.center_top() + egui::vec2(-0.5 * galley.size().x, 22.0);
-            painter.rect_filled(Rect::from_min_size(at, galley.size()).expand2(egui::vec2(14.0, 7.0)), 8.0, Color32::from_black_alpha(190));
-            painter.galley(at, galley, Color32::WHITE);
-        }
-        return whole;
-    }
-    // Which keys there are says the button that begins Play, and nothing here.
-    let mut lines: Vec<String> = if status.loading {
-        vec!["Making the surroundings…".into()]
-    } else if let Some(road) = test {
-        vec![format!("Test drive on {road}   {:.0} km/h", status.speed), "Esc stops it".into()]
+    // In a film one only reads that it takes a while once it does.
+    let (leads, loads) = (playing.play.is_filmed(), playing.play.scene().is_some_and(|it| it.loads));
+    let note = if playing.note.1 > 0.0 {
+        Some(playing.note.0.clone())
+    } else if loads || status.loading && !leads {
+        Some("Making the surroundings…".into())
     } else {
-        Vec::new()
+        test.map(|road| format!("Test drive on {road}, {:.0} km/h. [Esc] stops it.", status.speed))
     };
-    if playing.note.1 > 0.0 {
-        lines = vec![playing.note.0.clone()];
+    let rack = playing.play.rack();
+    let over = playing.play.ending();
+    playing.display.quiet = playing.wheel.is_open() || playing.radio.is_open() || rack.is_some() || playing.play.menu().is_some() || playing.play.buys_arms() || over.is_some();
+    playing.display.tip = playing.radio.tip();
+    playing.display.held = playing.pad.holds();
+    if rack.as_ref().is_some_and(|it| it.shop.is_some()) {
+        playing.display.balance.ask();
     }
-    let painter = ui.painter();
-    let mut bottom = whole.bottom() - 18.0;
-    // Whoever writes to him does that in the lower right corner, above what one reads there.
-    let (corner, mut foot) = (playing.display.corner(whole), whole.bottom());
-    // The car fills the middle down to the lower edge, so the lines stand to its right, unless he
-    // has his phone out there.
-    let aside = status.driving && !out;
-    let edge = if aside { whole.center().x + 0.32 * whole.height() } else { right };
-    for (index, line) in lines.iter().enumerate().rev() {
-        let size = if index == 0 && lines.len() > 1 { 22.0 } else { 14.0 };
-        let space = (if aside { whole.right() } else { corner } - edge - 52.0).max(50.0);
-        let galley = painter.layout(line.clone(), FontId::proportional(size), Color32::WHITE, space);
-        let middle = whole.center().x - 0.5 * galley.size().x;
-        let left = if aside { whole.right() - 26.0 - galley.size().x } else { middle.min(corner - 26.0 - galley.size().x).max(edge + 26.0) };
-        let at = egui::pos2(left, bottom - galley.size().y);
-        let back = Rect::from_min_size(at, galley.size()).expand2(egui::vec2(12.0, 5.0));
-        painter.rect_filled(back, 8.0, Color32::from_black_alpha(130));
+    playing.display.draw(ui, &playing.play, atlas, &moment, note, seconds);
+    if let Some(screen) = playing.play.scene().filter(|_| leads) {
+        // The large map does not wait behind it for its end.
+        playing.map.expanded = false;
+        playing.display.tell(ui, &playing.play, false, seconds);
+        return story::picture(whole, screen.framed);
+    }
+    // All of this comes together with the picture, and is gone while one sees how it ends.
+    let ends = over.map_or(0.0, |it| if it.cost.is_none() { (4.0 * it.since).min(1.0) } else { it.dark });
+    let dark = playing.play.scene().map_or(0.0, |it| it.dark).max(playing.play.pocket.dark).max(ends);
+    if let Some(over) = &over {
+        playing.map.expanded = false;
+        playing.ending.draw(ui.painter(), whole, over);
+    }
+    ui.set_opacity(1.0 - dark);
+    let expanded = playing.map_expanded();
+    // The camera of the phone fills the screen, and the clothes from which he chooses are where the small map is.
+    if !playing.play.pocket.phone.films() && rack.is_none() && playing.play.menu().is_none() {
+        // The camera that films him faces anywhere.
+        let heading = if playing.play.is_cinematic() { status.heading } else { playing.play.view().heading };
+        let asked = playing.display.balance.asked();
+        playing.map.draw(ui, scene, &playing.play, status, heading, asked);
+    }
+    playing.display.tell(ui, &playing.play, expanded, seconds);
+    if let Some(sight) = playing.play.sights().filter(|_| !expanded) {
+        sights::draw(ui.painter(), whole, &sight, playing.play.view().fov, playing.display.corner);
+    }
+    if let Some(goal) = task(&playing.play).filter(|_| expanded) {
+        let painter = ui.painter();
+        let galley = painter.layout_job(hint::keyed(goal, &FontId::proportional(15.0), Color32::WHITE));
+        let at = whole.center_top() + egui::vec2(-0.5 * galley.size().x, 22.0);
+        painter.rect_filled(Rect::from_min_size(at, galley.size()).expand2(egui::vec2(14.0, 7.0)), 8.0, Color32::from_black_alpha(190));
         painter.galley(at, galley, Color32::WHITE);
-        bottom = back.top() - 6.0;
-        if aside {
-            foot = back.top();
-        }
     }
-    playing.display.tell(ui, &playing.play, foot, seconds);
-    whole
+    if let Some(menu) = playing.play.menu() {
+        dining::draw(ui, menu, playing.play.pocket.purse.rusos(), &mut playing.kilat);
+    }
+    if let Some(rack) = rack {
+        fitting::draw(ui, &rack);
+    }
+    playing.wheel.draw(ui, &playing.play, playing.display.blurred);
+    if !expanded && !playing.play.pocket.phone.films() {
+        playing.radio.draw(ui, playing.play.radio(), playing.display.blurred);
+    }
+    if let Some(shelf) = playing.play.shelf() {
+        playing.shop.draw(ui, &shelf, playing.display.blurred);
+    }
+    playing.pad.draw(ui);
+    story::picture(whole, playing.play.is_cinematic())
 }
 
 /// For looking at a car up close: PLAY_LOOK="30,5,1.4" is 30° to the left of its nose,
@@ -643,6 +896,13 @@ pub fn looks(playing: &Playing) -> Result<Vec<Camera>, String> {
     Ok(all.split(';').filter(|it| !it.trim().is_empty()).map(look).collect::<Result<_, _>>()?)
 }
 
+/// The time at which Play begins without the story: when the sun stands where the scene has it. Pictures
+/// and tests keep that light, unless `PLAY_CLOCK=17.5` begins at half past five.
+pub fn begins_at(scene: Sun, somebody_plays: bool) -> Option<Clock> {
+    let asked = std::env::var("PLAY_CLOCK").ok().and_then(|it| it.trim().parse().ok());
+    asked.map(Clock::at).or(somebody_plays.then(|| Clock::by(scene)))
+}
+
 /// For pictures: plays for a while without hands, as fast as it can, and
 /// leaves the camera and what moves as they are then. Somebody on foot walks
 /// ahead for the last moments, so that one sees how.
@@ -662,6 +922,7 @@ pub fn rehearse(gpu: &Gpu, studio: &mut Studio, rehearsal: &Rehearsal) -> Result
     if let Ok(name) = std::env::var("PLAY_CAR") {
         playing.play.begin_with(&name);
     }
+    playing.play.sirens = std::env::var_os("PLAY_SIREN").is_some();
     let mut waited = 0;
     while playing.play.status().loading {
         playing.play.update(STEP, &Controls::default());
@@ -704,7 +965,7 @@ pub fn rehearse(gpu: &Gpu, studio: &mut Studio, rehearsal: &Rehearsal) -> Result
         controls.run = moves.starts_with("run");
         controls.jump = jump == Some(steps - step);
         *wind += STEP;
-        playing.advance_weather(STEP);
+        playing.advance_day(STEP);
         playing.play.time = *wind;
         playing.play.update(STEP, &controls);
         playing.follow_plants(gpu, renderer, document.scene());
@@ -751,7 +1012,7 @@ pub fn rehearse(gpu: &Gpu, studio: &mut Studio, rehearsal: &Rehearsal) -> Result
         let after = std::env::var("PLAY_AFTER").ok().and_then(|it| it.parse().ok()).unwrap_or(1.2);
         for _ in 0..(after / STEP) as usize {
             *wind += STEP;
-            playing.advance_weather(STEP);
+            playing.advance_day(STEP);
             playing.play.time = *wind;
             playing.play.update(STEP, &Controls::default());
             if let Some(recorder) = &mut recorder {
@@ -806,7 +1067,7 @@ pub fn rehearse(gpu: &Gpu, studio: &mut Studio, rehearsal: &Rehearsal) -> Result
     }
     film::make(gpu, studio, &mut recorder)?;
     if let Ok(words) = std::env::var("PLAY_HANDS") {
-        hands::film(gpu, studio, &words)?;
+        hands::film(gpu, studio, &words, &mut recorder)?;
     }
     if let (Some(recorder), Some(file), Some(playing)) = (&recorder, &rehearsal.listen, &studio.playing) {
         recorder.write(file)?;
@@ -814,6 +1075,13 @@ pub fn rehearse(gpu: &Gpu, studio: &mut Studio, rehearsal: &Rehearsal) -> Result
         println!("at {:.0}, {:.0}, {:.0} {}", place.x, place.y, place.z, recorder.report());
     }
     Ok(())
+}
+
+/// The leaves of a plant that he can hide in, if it has any near the ground.
+fn bush(instance: &Instance, form: &Form) -> Option<Bush> {
+    let has = form.asset == "banana" || find_built_in(&form.asset)?.group == Group::Plants;
+    let size = (Vec3::from(form.high) - Vec3::from(form.low)) * instance.scale;
+    has.then_some(Bush { foot: instance.position, wide: 0.25 * (size.x + size.z), tall: size.y })
 }
 
 /// What one bumps into of a plant: the trunk of a tree, a rock, a log, or nothing.
@@ -837,7 +1105,8 @@ fn obstacle(instance: &Instance, form: &Form) -> Option<Obstacle> {
             let height = (0.6 * (high.y - low.y)).clamp(1.5, 9.0);
             let foot = instance.position - Vec3::Y * 0.3;
             let palm = form.asset == "coconut_palm";
-            Some(Obstacle::Trunk { foot, up: turn * Vec3::Y, radius: radius * scale.sqrt(), height, palm })
+            let small = studio_play::small(&form.asset, scale);
+            Some(Obstacle::Trunk { foot, up: turn * Vec3::Y, radius: radius * scale.sqrt(), height, palm, small })
         }
         Group::Rocks => {
             let half = 0.4 * (high - low);

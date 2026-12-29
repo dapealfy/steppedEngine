@@ -5,21 +5,43 @@
 //! Physics runs at a fixed 60 steps a second, and what moves is drawn between
 //! the last two steps, so motion stays smooth at any frame rate.
 
+pub mod arms;
+mod autodrive;
 mod autopilot;
+mod bathe;
 mod body;
 mod car;
+pub mod cheat;
+mod climb;
+pub mod closet;
 mod crash;
 pub mod crowd;
 mod damage;
+pub mod day;
+mod dealer;
+pub mod dining;
+mod deck;
 mod door;
+mod doors;
 mod expression;
+mod feels;
+mod felled;
 mod figure;
+mod fire;
+pub mod fishing;
+mod flutter;
 mod follow;
 mod harbour;
 mod hearing;
+mod heliport;
+pub mod items;
+mod kecak;
 mod keys;
 mod kinds;
+mod health;
 mod land;
+mod law;
+pub mod limits;
 mod loose;
 mod math;
 mod moving;
@@ -30,6 +52,8 @@ pub mod notice;
 pub mod phone;
 pub mod pocket;
 pub mod purse;
+pub mod racing;
+mod radio;
 mod ride;
 mod rolling;
 mod rydego;
@@ -37,7 +61,10 @@ pub mod service;
 mod speech;
 mod stand_in;
 pub mod story;
+pub mod surfing;
+mod talk;
 mod ticket;
+mod toll;
 mod traffic;
 mod water;
 mod yard;
@@ -50,24 +77,33 @@ use std::time::Instant;
 use glam::{Mat4, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::*;
 use studio_assets::cars::{CarPose, Class};
+use studio_assets::people::wardrobe::Garment;
 use studio_assets::people::{PersonPose, Rig};
-use studio_core::{BuildingKind, right_of};
+use studio_core::{BuildingKind, Wind, right_of};
 use studio_town::Mesh;
 
 pub use autopilot::{Autopilot, Event, Happening, Route, Trip};
+pub use bathe::Bather;
 pub use car::Pedals;
 pub use crowd::Mien;
 pub use figure::Clothes;
+pub use felled::{Lying, Small, small};
+pub use fire::{Blast, Blaze, Flame, Scorch};
 pub use follow::View;
 pub use hearing::{CarNoise, Heard, Noise, Placing, Rice, Spoken, sound_names};
 pub use keys::keys;
 pub use kinds::Make;
 pub use land::{Land, Obstacle, PLANTS_REACH};
+pub use law::{BUSHES_REACH, Bush};
+pub use health::{End, Over};
+pub use law::{Out, Patrol, Wanted};
+pub use radio::{Aired, Tuned};
 pub use ride::{Gaze, Ride, Rides, Stage};
 pub use speech::Speech;
 pub use stand_in::STAND_IN;
-pub use traffic::Directions;
-pub use water::{Dip, Spray, Stuff, Wet};
+pub use talk::{Offer, Prompts};
+pub use traffic::{Directions, Stance};
+pub use water::{By, Dip, Rib, Spray, Stuff, Wet};
 
 use body::Body;
 use car::Car;
@@ -82,7 +118,7 @@ use person::{DEEP, Person, RUN, WALK};
 use water::Splasher;
 
 /// How much slower he walks with something heavy in his hands.
-const LOADED: f32 = 0.8;
+const LOADED: f32 = 0.75;
 /// So far to the right of his eyes and above them the player looks past the helmet of whoever
 /// drives him on a scooter, in metres. The left of a vehicle is its x.
 const PAST_HELMET: Vec3 = vec3(-0.17, 0.08, 0.0);
@@ -97,10 +133,14 @@ pub const STEP: f32 = 1.0 / RATE;
 /// What the player does in a frame, with keys or a gamepad.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Controls {
+    /// What he wants of whoever he looks at.
+    pub social: crowd::Social,
     /// Right and ahead, from -1 to 1: walking, or steering and the pedals.
     pub go: Vec2,
     /// Radians to turn the view, right and up.
     pub look: Vec2,
+    /// Hold to view the player or vehicle from the front.
+    pub look_front: bool,
     /// The triggers of a gamepad, from 0 to 1.
     pub throttle: f32,
     pub brake: f32,
@@ -110,10 +150,12 @@ pub struct Controls {
     /// Held: the handbrake. Pressed in this frame: a jump.
     pub space: bool,
     pub jump: bool,
-    /// Pressed in this frame: get in or out of a car, and put a new car in front, or a boat
-    /// where there is water.
+    /// Pressed in this frame: get in or out of a car.
     pub enter: bool,
-    pub new_car: bool,
+    /// Pressed in this frame: cast a rod, pull in what has bitten, or trade at a counter.
+    pub fish: bool,
+    /// With a weapon in his hand.
+    pub arms: arms::Trigger,
 }
 
 /// Something that moves, as it was drawn in this frame and in the one before:
@@ -124,6 +166,21 @@ pub struct Mover {
     pub before: Mat4,
     pub low: Vec3,
     pub high: Vec3,
+}
+
+impl Mover {
+    /// Adds something to a mesh that goes along with `now`, and tells how it has moved since the frame before,
+    /// in which that was `drawn`.
+    pub(crate) fn show(own: &Mesh, now: Mat4, drawn: &mut Option<Mat4>, mesh: &mut Mesh, movers: &mut Vec<Self>) {
+        let (before, back) = (drawn.replace(now).unwrap_or(now), now.inverse());
+        if own.corners.is_empty() {
+            return;
+        }
+        let places = own.corners.iter().map(|it| back.transform_point3(it.position.into()));
+        let (low, high) = places.fold((Vec3::MAX, Vec3::MIN), |(low, high), it| (low.min(it), high.max(it)));
+        mesh.put(own, Mat4::IDENTITY);
+        movers.push(Self { now, before, low: low - 0.01, high: high + 0.01 });
+    }
 }
 
 /// What is drawn of Play in a frame.
@@ -137,6 +194,8 @@ pub struct Shown {
     pub cars: Vec<CarPose>,
     /// What they do to the water.
     pub wet: Wet,
+    /// Those of them that burn or have exploded.
+    pub blaze: Blaze,
 }
 
 /// For the line at the bottom of the screen.
@@ -149,6 +208,8 @@ pub struct Status {
     /// The surroundings are still being made.
     pub loading: bool,
     pub driving: bool,
+    /// What he sits in is a helicopter, on the ground or in the air.
+    pub flying: bool,
     /// Kilometres an hour.
     pub speed: f32,
     pub reverse: bool,
@@ -191,9 +252,16 @@ pub struct Play {
     person: Person,
     clothes: Clothes,
     body: Option<Body>,
-    /// Which of his outfits he has on, and how many of them the library has.
-    pub outfit: usize,
+    /// Which of the outfits in one piece he has on, and how many of them the library has.
+    outfit: usize,
     pub outfits: usize,
+    /// All that he could put on instead, piece by piece, and the screen on which he does that.
+    pub wardrobe: Vec<Garment>,
+    pub(crate) menu: Option<dining::Menu>,
+    fitting: Option<closet::Fitting>,
+    pub masked: bool,
+    pub dyed: bool,
+    pub long_gun: bool,
     expression: Expression,
     /// The cars, scooters and boats that there are. Each new one is the next of them that
     /// fits there.
@@ -204,11 +272,18 @@ pub struct Play {
     parked: parked::Parked,
     cars: Vec<Car>,
     litter: Litter,
+    fires: fire::Fires,
     driving: Option<usize>,
+    /// What he stands on, if that is a car or a boat.
+    deck: Option<deck::Deck>,
+    /// He is on his way up somewhere.
+    climb: Option<climb::Climb>,
     boarding: Option<door::Boarding>,
     /// Others who are getting out of their cars.
     exits: Vec<door::Boarding>,
     follow: Follow,
+    /// The one that films him while he rides, if the player wants that. Only away while it moves on.
+    cinema: follow::cinema::Cinema,
     /// What is looked at instead, for pictures.
     watched: Option<View>,
     /// Seconds that the physics has yet to catch up with.
@@ -217,8 +292,10 @@ pub struct Play {
     /// Presses that wait for the next step.
     jump: bool,
     enter: bool,
-    new_car: bool,
+    fish: bool,
     pub autopilot: Option<Autopilot>,
+    /// His own car, as far as it drives itself.
+    autodrive: autodrive::Autodrive,
     pub timing: Timing,
     /// How each mover was drawn in the frame before.
     drawn: HashMap<u32, Mat4>,
@@ -229,7 +306,20 @@ pub struct Play {
     /// What time it is for the waves of the sea, in seconds. The renderer has to
     /// draw them at the same time.
     pub time: f32,
+    /// For pictures: every vehicle of the police has its blue lights on.
+    pub sirens: bool,
+    /// It is night. Then whoever flies above him needs a searchlight to see him.
+    pub dark: bool,
+    /// How hard it rains, from 0 to 1. Then the wind is stronger.
+    pub rain: f32,
+    /// The hour of the day, from 0 to 24, and whether the clock runs that the app has for it.
+    pub hour: f32,
+    pub runs: bool,
+    /// What he has to do with the show at the temple on the cliff. Only away while it moves on.
+    evening: kecak::Evening,
     splasher: Splasher,
+    /// His limbs in the frame before, while he is in the water.
+    wading: bathe::Wading,
     /// The beat of the music in the club.
     beat: hearing::Beat,
     /// Only away while it listens.
@@ -239,6 +329,13 @@ pub struct Play {
     /// Everybody else who is out in the streets, and who drives there.
     streets: Option<crowd::Streets>,
     traffic: Option<traffic::Traffic>,
+    /// Those of them who are after him. Only away while they move on.
+    police: law::Police,
+    dealer: dealer::Dealer,
+    /// It is over with him for this time.
+    ending: Option<health::Ending>,
+    /// Whoever wants a car back that he drives.
+    retakes: door::Retakes,
     /// Whoever has been called to take the player somewhere.
     fare: Option<ride::Fare>,
     /// He has just tried to take a scooter that is locked.
@@ -247,6 +344,21 @@ pub struct Play {
     pub(crate) carrying: bool,
     /// What goes on at the pump of a gas station.
     service: service::Service,
+    /// What he does with his fishing rod. Only away while it moves on.
+    fishing: fishing::Fishing,
+    surfing: surfing::Surfing,
+    racing: racing::Racing,
+    radio: radio::Radio,
+    /// The weapon in his hand, what one still sees of his shots, the grenades that fly, and the screen on which he
+    /// chooses what he buys.
+    weapon: arms::Aim,
+    traces: arms::Traces,
+    grenades: Vec<arms::Grenade>,
+    sale: Option<arms::Sale>,
+    /// What he carries in his right hand. Only away while it moves on.
+    items: items::Items,
+    /// What he feels of all that in his hands.
+    feels: feels::Feels,
     /// Seconds until somebody looks again where his own cars are.
     fleet_rest: f32,
     /// The car that he drives waits where it is until there is a road below it.
@@ -265,19 +377,33 @@ pub struct Play {
     pub ticket_window: f32,
     /// What stands in that harbour.
     yard: yard::Yard,
+    heliport: heliport::Heliport,
     /// Doors of buildings that turn, and what else moves about them.
     moving: moving::Moving,
+    /// All others, which give way to whoever walks against them.
+    doors: doors::Doors,
+    /// Only away while they move on.
+    tolls: toll::Tolls,
     /// His phone, his money, and the work that he does with both. Only away while it moves on.
     pub pocket: pocket::Pocket,
     /// What the player sees through the camera of that phone, while it is on.
     finder: Option<pocket::Finder>,
+    /// Whom in the streets he has turned to, and what he says to them.
+    talk: talk::Talk,
     /// The picture before this one has nothing to do with it. Whoever draws it takes that back.
     pub cuts: bool,
 }
 
 impl Play {
+    /// Whether the camera has something above it that keeps the rain off: a roof, or the car that he looks out of.
     pub fn sheltered(&self) -> bool {
-        follow::clear(&self.around, self.view().eye, Vec3::Y, 30.0, None) < 30.0
+        let in_a_car = self.follow.is_within() && self.eyes_aboard().is_some_and(|(.., right)| right != 0.0);
+        in_a_car || follow::clear(&self.around, self.view().eye, Vec3::Y, 30.0, None) < 30.0
+    }
+
+    /// The wind of this moment, as the renderer has it.
+    pub fn wind(&self) -> Wind {
+        Wind::at(self.time, self.rain)
     }
 
     pub fn set_wetness(&mut self, wetness: f32) {
@@ -287,7 +413,7 @@ impl Play {
     pub fn new(land: Land, start: Start) -> Self {
         let land = Arc::new(land);
         let mut around = Surroundings::new(land.clone());
-        let moving = moving::Moving::new(&land);
+        let (moving, doors, tolls) = (moving::Moving::new(&land), doors::Doors::new(&land), toll::Tolls::new(&land));
         let hearing = Some(hearing::Hearing::new(&land));
         let riding = matches!(start, Start::Drive { .. } | Start::Riding { .. });
         let (feet, facing, first_car, autopilot) = match start {
@@ -321,7 +447,7 @@ impl Play {
         around.ground_now(feet);
         around.follow(&[feet]);
         let mut follow = Follow::new(facing);
-        follow.walking(&around, feet, 1.0);
+        follow.walking(&around, feet, None, 1.0);
         Self {
             around,
             person: Person::new(feet + Vec3::Y * 0.05, facing),
@@ -329,6 +455,12 @@ impl Play {
             body: None,
             outfit: 0,
             outfits: 1,
+            wardrobe: Vec::new(),
+            menu: None,
+            fitting: None,
+            masked: false,
+            dyed: false,
+            long_gun: false,
             expression: Expression::new(None),
             makes: vec![Make::stand_in()],
             placed: [0; 2],
@@ -336,32 +468,58 @@ impl Play {
             parked: parked::Parked::default(),
             cars: Vec::new(),
             litter: Litter::default(),
+            fires: fire::Fires::default(),
             driving: None,
+            deck: None,
+            climb: None,
             boarding: None,
             exits: Vec::new(),
             follow,
+            cinema: follow::cinema::Cinema::default(),
             watched: None,
             behind: 0.0,
             started: false,
             jump: false,
             enter: false,
-            new_car: false,
+            fish: false,
             autopilot,
+            autodrive: autodrive::Autodrive::default(),
             timing: Timing::default(),
             drawn: HashMap::new(),
             first_car,
             riding,
             time: 0.0,
+            sirens: false,
+            dark: false,
+            rain: 0.0,
+            hour: 12.0,
+            runs: false,
+            evening: kecak::Evening::default(),
             beat: hearing::Beat::default(),
             splasher: Splasher::default(),
+            wading: bathe::Wading::default(),
             hearing,
             dry: feet,
             streets: None,
             traffic: None,
+            police: law::Police::default(),
+            dealer: dealer::Dealer::default(),
+            ending: None,
+            retakes: door::Retakes::default(),
             fare: None,
             asks: false,
             carrying: false,
             service: service::Service::default(),
+            fishing: fishing::Fishing::default(),
+            surfing: surfing::Surfing::default(),
+            racing: racing::Racing::default(),
+            radio: radio::Radio::default(),
+            weapon: arms::Aim::default(),
+            traces: arms::Traces::default(),
+            grenades: Vec::new(),
+            sale: None,
+            items: items::Items::default(),
+            feels: feels::Feels::default(),
             fleet_rest: 0.0,
             hangs: false,
             wheel: story::AtWheel::default(),
@@ -371,9 +529,13 @@ impl Play {
             story: None,
             ticket_window: 1.0,
             yard: yard::Yard::default(),
+            heliport: heliport::Heliport::default(),
             moving,
+            doors,
+            tolls,
             pocket: pocket::Pocket::new(),
             finder: None,
+            talk: talk::Talk::new(),
             cuts: false,
         }
     }
@@ -401,18 +563,23 @@ impl Play {
     pub fn update(&mut self, seconds: f32, controls: &Controls) {
         let pressed = controls;
         let still = Controls::default();
-        // While the story has him, the player only watches.
-        let controls = if self.story.as_ref().is_some_and(|it| it.leads()) { &still } else { controls };
+        // While the story has him, or a show that he sees, the player only watches, and once it is over with him as well.
+        let watches = self.is_over() || self.is_filmed();
+        // In front of a mirror he stands still, and the view turns around him.
+        let controls = if watches || self.menu.is_some() || self.fitting.is_some() || self.buys_arms() { &still } else { controls };
         self.jump |= controls.jump;
         self.enter |= controls.enter;
-        self.new_car |= controls.new_car;
-        self.follow.turn(self.turns_slower(controls.look));
+        self.fish |= controls.fish;
+        self.weapon.hears(controls.arms);
+        let turned = self.turns_view(controls, seconds);
+        self.follow.turn(turned);
+        self.follow.look_front(controls.look_front);
         self.expression.go_on(seconds);
         let (focus, velocity) = self.focus();
         self.around.follow(&[focus, focus + velocity * 2.0]);
         if !self.started {
             if !self.around.is_ready(focus) {
-                self.follow.walking(&self.around, self.person.feet, seconds);
+                self.follow.walking(&self.around, self.person.feet, None, seconds);
                 return;
             }
             self.begin();
@@ -429,10 +596,12 @@ impl Play {
             self.timing.add(started.elapsed().as_secs_f32() * 1000.0);
             self.behind -= STEP;
         }
-        if self.story.as_ref().is_some_and(|it| it.leads()) {
+        if self.is_filmed() {
             self.stand_up();
         }
         self.get_back_up(controls, seconds);
+        self.watch_fires(seconds);
+        self.feel_the_wind(seconds);
         self.aim(seconds);
         if let Some(body) = self.body.as_mut().filter(|_| self.driving.is_none()) {
             body.draw(self.behind / STEP);
@@ -440,11 +609,26 @@ impl Play {
         // Whoever rides along sits where that is by now before a camera looks at them.
         self.move_ride(seconds);
         self.sit_at_wheel(seconds);
-        self.move_story(seconds, pressed);
-        self.move_streets(seconds);
+        // On his seat the player leaves the show with the key that skips something of the story otherwise.
+        let seated = self.watches_show();
+        self.move_story(seconds, if seated { &still } else { pressed });
+        self.move_talk(controls.social, seconds);
+        self.move_streets(controls.social, seconds);
+        self.move_police(seconds);
+        self.tend_dealer(seconds);
+        self.tend_races(seconds);
+        self.tend_autodrive(seconds);
+        self.tend_menu(seconds);
+        self.tend_health(seconds, pressed.jump || pressed.enter || pressed.fish || pressed.arms.pulls);
         self.tend_pocket(controls, seconds);
+        self.tend_evening(if seated { pressed } else { controls }, seconds);
+        self.tend_closet(pressed.look, seconds);
+        self.tend_sale(seconds);
+        self.tend_traces(seconds);
+        self.tend_feels(seconds);
+        let filmed = self.is_filmed();
         if let Some(body) = &mut self.body {
-            body.told = self.story.as_ref().is_some_and(|it| it.leads());
+            body.told = filmed;
         }
     }
 
@@ -488,18 +672,27 @@ impl Play {
         self.expression.eyes
     }
 
-    /// One step of somebody on foot. Returns how the legs stood before it, how fast they
-    /// were, and whether they stood on the ground.
-    fn walk(&mut self, controls: &Controls, jump: bool) -> (f32, Vec3, bool) {
+    /// One step of somebody on foot, at a time. Returns how the legs stood before it, how fast
+    /// they were, and whether they stood on the ground.
+    fn walk(&mut self, controls: &Controls, jump: bool, time: f32) -> (f32, Vec3, bool) {
         let feet = self.person.feet;
         let told = self.story.as_mut().and_then(|it| it.wish(feet));
         let asked = self.approach_car().or_else(|| self.approach_ride()).or(told).unwrap_or_else(|| self.wish(controls));
+        let aims = self.weapon.faces(feet).filter(|_| self.boarding.is_none() && told.is_none());
+        let duel = self.streets.as_ref().map(|s| *s.encounter()).filter(|_| self.boarding.is_none() && !self.is_down() && told.is_none() && aims.is_none());
+        let asked = duel.map_or(asked, |d| d.movement(asked));
+        let asked = if aims.is_some() { asked.clamp_length_max(self.weapon.slows()) } else { asked };
         let mut wish = asked;
         let mut velocity = self.person.velocity;
         if let Some(streets) = &mut self.streets {
             streets.bump(self.person.feet, &mut wish, &mut velocity);
         }
         self.pocket.bump(self.person.feet, &mut wish, &mut velocity);
+        // Waves that break lift him off his feet, or push him to the shore while he wades.
+        let (wave, washes) = self.washes(time);
+        if self.person.bathes(&self.around.land, wave) {
+            return self.swim(wish, time);
+        }
         let Some(mut body) = self.body.take() else {
             self.person.velocity = velocity;
             let before = (self.person.stride, velocity, self.person.grounded);
@@ -507,12 +700,18 @@ impl Play {
             self.person.step(&self.around, wish + out, jump, STEP);
             return before;
         };
-        let out = self.person.gets_free(&self.around, STEP);
-        let push = velocity - self.person.velocity + vec3(out.x, 0.0, out.y);
+        body.boxing = duel.map(|d| d.pose()).unwrap_or_default();
+        body.aims = aims.map(|it| (PI - it, self.weapon.is_long()));
+        let out = self.person.gets_free(&self.around, STEP) + duel.map_or(Vec2::ZERO, |d| d.push());
+        let push = velocity - self.person.velocity + vec3(out.x + washes.x, 0.0, out.y + washes.y);
         let (falls, stood) = (self.person.velocity, self.person.grounded);
         let slower = self.person.wades(&self.around.land);
         let free = self.person.free_way(&self.around, wish);
-        let step = body.step(&self.person, (asked, free), jump, slower);
+        let mut step = body.step(&self.person, (asked, free), jump, slower);
+        // He faces whoever he fights with, and otherwise turns softly to whoever he has turned to.
+        if aims.is_none() && !duel.is_some_and(|it| it.steer(&mut step, self.person.facing, free)) {
+            step.turn += self.fishing.turns(&self.person).or_else(|| self.yields()).unwrap_or_else(|| self.talk.turns(&self.person, step.way));
+        }
         self.person.go(&self.around, step, vec2(push.x, push.z), STEP);
         body.settle(&self.person, |at| self.surface_below(at + Vec3::Y * 0.6).map(|it| it.y));
         // Sounds and splashes come when a leg is as far ahead as it goes: the left one a
@@ -537,7 +736,7 @@ impl Play {
             }
             None => match (&self.first_car, self.started) {
                 (Some((place, _)), false) if self.riding => (*place, Vec3::ZERO),
-                _ => (self.person.feet, self.person.velocity),
+                _ => (self.person.feet, self.person.velocity + self.deck_speed()),
             },
         }
     }
@@ -572,7 +771,7 @@ impl Play {
     fn next_make(&mut self, boats: bool) -> (usize, [u8; 3]) {
         let class = |it: usize| self.makes[it].kind.class;
         let first = usize::from(!boats);
-        let mut fit: Vec<usize> = (first..self.makes.len()).filter(|&it| (class(it) == Class::Boat) == boats).collect();
+        let mut fit: Vec<usize> = (first..self.makes.len()).filter(|&it| (class(it) == Class::Boat) == boats && class(it) != Class::Aircraft && !self.makes[it].kind.police).collect();
         if !boats {
             // The scooter comes early, so that nobody has to wait for it.
             let scooter = fit.iter().position(|&it| class(it) == Class::Scooter).map(|at| fit.remove(at));
@@ -612,7 +811,7 @@ impl Play {
     /// A scooter stands behind the first car, closer to the edge of the road, and turned a
     /// little towards it, so that one can ride off past the car.
     fn park_scooter(&mut self, car: Vec3, heading: f32) {
-        if !self.makes.iter().skip(1).any(|it| it.kind.class == Class::Scooter) {
+        if !self.makes.iter().skip(1).any(|it| it.kind.class == Class::Scooter && !it.kind.police) {
             return;
         }
         let (ahead, left) = (way_of(heading), way_of(heading - 0.5 * PI));
@@ -646,10 +845,15 @@ impl Play {
     fn tick(&mut self, controls: &Controls) {
         // Nobody does anything of that while he lies on the road.
         let up = !self.is_down();
+        if self.deck.is_some() {
+            // It takes him along even if he does not move himself.
+            self.person.before = (self.person.feet, self.person.facing);
+        }
         let jump = std::mem::take(&mut self.jump) && up;
         let enter = std::mem::take(&mut self.enter) && up;
-        let new_car = std::mem::take(&mut self.new_car) && up;
+        let fish = std::mem::take(&mut self.fish) && up;
         let clock = (self.time - self.behind, STEP);
+        self.around.time = clock.0;
         let room = self.room_ahead();
         for (index, there) in self.hold_up().into_iter().enumerate() {
             if !there {
@@ -658,19 +862,34 @@ impl Play {
             let boards = self.boarding.as_ref().filter(|it| it.active() && it.key == self.cars[index].key).map(|it| it.is_upright());
             let others = |car: &Car| car.kind.class == Class::Scooter && self.traffic.as_ref().is_some_and(|it| it.has_driver(car));
             self.cars[index].ridden = boards.unwrap_or_else(|| Some(index) == self.driving || others(&self.cars[index]));
-            let pedals = if self.boarding.as_ref().is_some_and(|it| it.key == self.cars[index].key) {
+            let boarded = self.boarding.as_ref().filter(|it| it.key == self.cars[index].key).map(|it| it.leaps || it.deck);
+            let carries_him = self.is_on() == Some(self.cars[index].key);
+            self.cars[index].carries_him = carries_him;
+            let pedals = if boarded == Some(true) {
+                Pedals::default()
+            } else if boarded.is_some() {
                 let speed = self.cars[index].speed;
                 Pedals { handbrake: true, brake: f32::from(speed > 0.65), throttle: f32::from(speed < -0.65), ..Pedals::default() }
+            } else if let Some(own) = self.drives_by_itself(index, controls) {
+                own
             } else if Some(index) == self.driving {
                 match &mut self.autopilot {
+                    // Nobody goes before the others may.
+                    _ if self.racing.holds() => Pedals::held(),
                     Some(pilot) => pilot.pedals(&self.around.land.roads, &self.cars[index], clock, room),
+                    None if self.cars[index].kind.class == Class::Aircraft => stick_of(controls),
                     // Without fuel the engine does nothing.
                     None if self.cars[index].fuel <= 0.0 && service::tank(self.cars[index].kind).is_some() => Pedals { throttle: 0.0, ..pedals_of(controls) },
                     None => pedals_of(controls),
                 }
             } else {
-                let driver = self.traffic.as_ref().and_then(|it| it.pedals(&self.cars[index]));
-                driver.unwrap_or_else(Pedals::held)
+                let away = self.cars[index].now.0.distance(self.person.feet);
+                let alone = self.cars[index].left_alone(away, STEP);
+                // A boat that he stands on runs out by itself.
+                let alone = if carries_him && self.cars[index].kind.class == Class::Boat { Pedals::default() } else { alone };
+                let driver = self.traffic.as_ref().filter(|_| self.cars[index].rolls == 0.0).and_then(|it| it.pedals(&self.cars[index]));
+                // Whoever drives it brakes for him.
+                driver.map(|it| if carries_him { Pedals::held() } else { it }).unwrap_or(alone)
             };
             if Some(index) == self.driving
                 && let Some(hearing) = &mut self.hearing
@@ -680,20 +899,50 @@ impl Play {
             self.cars[index].drive(&mut self.around, pedals, STEP);
             self.cars[index].swim(&mut self.around, pedals, &mut self.splasher, clock);
         }
+        self.splasher.go_on(STEP);
         self.tend_tank(controls.space);
         self.tend_fleet();
         self.thinks_better(controls.go);
+        if jump && self.fishing.is_busy() {
+            self.fishing.puts_away();
+        }
+        // Some of the keys are for the surfboard, where there is one.
+        let [enter, fish, jump] = self.tend_surfing([enter, fish, jump]);
+        let [enter, fish] = self.tend_start([enter, fish]);
+        // The same key shows him in a shop what it sells.
+        let fish = fish && !self.open_menu() && !self.enter_shop();
+        self.tend_fishing(fish, controls.go);
+        self.tend_items();
+        self.tend_arms();
         if up && self.driving.is_none() && !self.is_aboard() && !self.boarding.as_ref().is_some_and(|it| it.active()) {
             // Whoever comes along faster than the ground is made waits for it, and doesn't fall.
             self.around.ground_now(self.person.feet);
-            let before = self.walk(controls, jump && self.boarding.is_none());
-            water::paddle(&self.around.land, &self.person, before, &mut self.splasher, clock.0);
-            if let Some(hearing) = &mut self.hearing {
-                hearing.walk(&self.around, &self.person, before, clock.0);
+            let surfs = self.surfs(controls, jump, clock.0);
+            let wants = jump && self.boarding.is_none() && !surfs;
+            let over = if surfs { None } else { self.gets_over_it() };
+            let climbs = self.is_climbing() || wants && self.climbs_up(self.wish(controls)) || over.is_some_and(|it| self.climbs_up(it));
+            let jumps = wants || over.is_some() || !surfs && self.hops_down();
+            if !climbs && !surfs {
+                let before = self.walk_on_deck(controls, jumps).unwrap_or_else(|| self.walk(controls, jumps, clock.0));
+                let gone = (self.person.feet - self.person.before.0) / STEP;
+                loose::kick(&mut self.around, self.person.feet, vec2(gone.x, gone.z));
+                self.finds_a_deck();
+                if !self.person.dry {
+                    water::paddle(&self.around.land, &self.person, before, &mut self.splasher, clock.0);
+                }
+                if let Some(hearing) = &mut self.hearing {
+                    hearing.walk(&self.around, &self.person, before, clock.0);
+                }
+                if !before.2 && self.person.grounded {
+                    self.comes_down(before.1);
+                }
             }
         }
         self.move_traffic(clock.0);
         self.knock_down();
+        let pedals = pedals_of(controls);
+        // A car that drives itself never breaks through a barrier.
+        self.tend_tolls(if self.drives_itself() { 0.0 } else { pedals.throttle - pedals.brake });
         let before: Vec<Motion> = self.cars.iter().map(|it| Motion::of(&self.around, it.body)).collect();
         self.remember(&before);
         self.around.world.step();
@@ -711,16 +960,25 @@ impl Play {
             car.settle(&self.around);
             car.shake(&self.around, before, STEP);
         }
+        self.goes_along();
+        self.goes_on_climbing();
         self.litter.settle(&mut self.around, STEP);
+        self.tend_grenades();
+        let landed = self.tolls.settle(&mut self.around);
         if let Some(hearing) = &mut self.hearing {
-            hearing.land(self.litter.landed.iter().copied());
+            hearing.land(self.litter.landed.iter().copied().chain(landed));
         }
         self.break_apart(&before);
+        self.tend_fires();
+        self.fall_over();
         self.fall_about(&before);
+        self.is_shaken(&before);
         self.throw_off();
         self.settle_traffic();
         self.tend_yard();
+        self.tend_heliport();
         self.moving.go_on(&mut self.around, self.person.feet, STEP);
+        self.tend_doors();
         if let Some(car) = self.driving.map(|index| &self.cars[index])
             && car.soaked.share() == 0.0
             && car.contact().iter().all(|it| it.0)
@@ -734,23 +992,13 @@ impl Play {
         let busy = self.boarding.is_some();
         self.board();
         self.let_out();
+        self.tend_retakes();
         self.tend_ride();
         let lies_down = self.story.as_ref().is_some_and(|it| it.screen.sleeps || it.screen.acts);
         if enter && !busy && (self.is_at_locked_scooter() || lies_down) {
             self.asks = true;
-        } else if enter && !busy && self.autopilot.is_none() && !self.asks_for_ride() {
+        } else if enter && !busy && self.autopilot.is_none() && !self.is_climbing() && !self.asks_for_ride() {
             self.get_in_or_out();
-        }
-        if new_car && self.driving.is_none() && self.boarding.is_none() && !self.is_aboard() {
-            let ahead = way_of(self.person.facing);
-            let across = (self.person.facing + 0.5 * PI).rem_euclid(2.0 * PI);
-            let place = self.person.feet + ahead * 4.5 + Vec3::Y * 2.5;
-            let boats = self.makes.iter().any(|it| it.kind.class == Class::Boat);
-            if let Some(level) = self.water_ahead().filter(|_| boats) {
-                self.add_boat(level, across);
-            } else if let Some(ground) = self.surface_below(place) {
-                self.add_car(ground, across);
-            }
         }
         self.tend_boats();
         self.park_at_shops();
@@ -772,13 +1020,15 @@ impl Play {
             if let Some(wreck) = crowd::Wreck::of(car, &news, self.time) && !self.wreck.is_some_and(|it| wreck.is_less_than(&it)) {
                 self.wreck = Some(wreck);
             }
-            crash::smoke(&mut self.splasher, car, moves, STEP);
         }
     }
 
     /// Where somebody on foot wants to go, as east and south, as long as their speed.
     fn wish(&self, controls: &Controls) -> Vec2 {
         let level = |heading: f32| vec2(way_of(heading).x, way_of(heading).z);
+        if self.fishing.is_busy() {
+            return Vec2::ZERO;
+        }
         if self.finder.is_some_and(|it| it.selfie.is_some()) {
             // He looks into the lens in front of him, and that way he goes: `hold_phone` turns him.
             return level(self.person.facing) * controls.go.y.max(0.0) * WALK;
@@ -835,7 +1085,10 @@ impl Play {
             ((eyes + past, turn, right), near)
         });
         let hips = self.falls_at(share);
-        let crossing = self.boarding.as_mut().filter(|it| it.active()).and_then(|door| {
+        let on_board = self.surfs_there(share);
+        let stands_on = self.is_on().and_then(|key| self.cars.iter().find(|it| it.key == key)).map(|it| it.body);
+        let on_deck = self.boarding.as_ref().is_some_and(|it| it.active() && it.deck);
+        let crossing = self.boarding.as_mut().filter(|it| it.active() && !it.leaps && !it.deck).and_then(|door| {
             let car = self.cars.iter().find(|car| car.key == door.key)?;
             let phase = door.phase(share);
             if door.camera_in_car != (phase >= 0.48) {
@@ -846,7 +1099,7 @@ impl Play {
         });
         let riding = match crossing {
             Some((door, car, _)) => door.camera_in_car.then_some(car),
-            None => self.driving.and_then(|index| self.cars.get(index)),
+            None => self.driving.filter(|_| !on_deck).and_then(|index| self.cars.get(index)),
         };
         match riding {
             Some(car) => {
@@ -864,11 +1117,15 @@ impl Play {
                     self.follow.sit_in(eyes, heading_of(turn * Vec3::Z), near);
                 }
             }
-            None => match hips {
-                Some(hips) => self.follow.falling(&self.around, hips, seconds),
-                None => {
+            None => match (hips, on_board) {
+                (Some(hips), _) => self.follow.falling(&self.around, hips, seconds),
+                (None, Some(it)) => self.follow.surfing(&self.around, &it, seconds),
+                (None, None) => {
                     let (feet, _) = self.person.shown(share);
-                    self.follow.walking(&self.around, feet, seconds);
+                    let seen = self.talk.toward().or_else(|| self.fishing.admires(&self.follow));
+                    self.follow.attend(seen, seconds);
+                    self.follow.near = self.weapon.near();
+                    self.follow.walking(&self.around, feet, stands_on, seconds);
                     if let Some((eyes, near)) = self.pocket.nears() {
                         self.follow.lean_in(pocket::own_eyes(feet, eyes, self.follow.aim.x), near);
                     }
@@ -884,6 +1141,7 @@ impl Play {
         if let Some(level) = water::surface(&self.around.land, eye, self.time) {
             self.follow.stay_above(level + 0.4);
         }
+        self.film_ride(seconds);
     }
 
     /// How he goes: his legs, which take a step with every half turn, and how fast that is.
@@ -892,7 +1150,11 @@ impl Play {
     }
 
     pub fn view(&self) -> View {
-        self.watched.or(self.finder.map(|it| it.view)).unwrap_or_else(|| self.follow.view())
+        let looks = self.watched.or(self.fitting.as_ref().map(|it| it.view)).or(self.finder.map(|it| it.view));
+        looks.unwrap_or_else(|| {
+            let films = self.seen_ending().map(|it| it.0).or(self.cinema.view);
+            self.trembles(films.unwrap_or_else(|| self.follow.view()))
+        })
     }
 
     /// Looks at everything from there instead of from behind the player, for pictures.
@@ -914,10 +1176,17 @@ impl Play {
         let mut drawn = HashMap::new();
         let land = self.around.land.clone();
         let mut dips = Vec::new();
-        let outfit = self.outfit.min(self.outfits.saturating_sub(1));
+        // What of him may be in the water.
+        let mut limbs = Vec::new();
+        let (outfit, garments) = self.dressed();
         let mut around = self.focus().0;
-        // The middle of what he would hold in each hand on his feet.
+        // The middle of what he would hold in each hand on his feet, and in each fist, and how his back is.
         let mut hands = [None; 2];
+        let mut fists = [None; 2];
+        let mut weapon = None;
+        let mut back = None;
+        // All of his bones, unless he sits in something.
+        let mut joints = None;
         let mut moved = |key: u32, now: Mat4| {
             drawn.insert(key, now);
             self.drawn.get(&key).copied().unwrap_or(now)
@@ -931,8 +1200,10 @@ impl Play {
         if let Some((now, bones)) = tumbles
             && let Some(body) = &self.body
         {
+            let posed = body.joints_of(&(now, bones.clone()));
+            limbs = body.limbs(&posed);
+            joints = Some(posed);
             people.push(self.expression.wear(body.model + outfit, [now, moved(0, now)], bones));
-            dips.extend(water::dips_of_person(&land, on_foot, &self.person, self.time));
             around = on_foot.0;
         } else if let Some((now, bones)) = self.rides_as().cloned()
             && let Some(body) = &self.body
@@ -942,10 +1213,18 @@ impl Play {
             let (feet, facing) = self.person.shown(share);
             let person = &self.person;
             if let Some(body) = &self.body {
-                if let Some((now, bones)) = self.acted(body.frame(feet, facing), &body.bones) {
+                let climbs = self.climbs_as(share).or_else(|| self.surfs_as(share)).map(|it| (it.now, it.bones));
+                let climbs = self.sits_at_show().or(climbs);
+                let (own, bones) = climbs.unwrap_or_else(|| (body.frame(feet, facing), body.bones.clone()));
+                if let Some((now, bones)) = self.acted(own, &bones) {
                     let posed = body.joints_of(&(now, bones.clone()));
                     hands = [0, 1].map(|side| body.grip(&posed, side));
+                    fists = [0, 1].map(|side| body.fist(Some(&posed), side));
+                    weapon = body.weapon(Some(&posed), share);
+                    back = body.back(&posed);
+                    limbs = body.limbs(&posed);
                     people.push(self.expression.wear(body.model + outfit, [now, moved(0, now)], bones));
+                    joints = Some(posed);
                 }
             } else {
                 figure::person(&mut mesh, feet, facing, person.stride, person.pace, &self.clothes);
@@ -953,7 +1232,6 @@ impl Play {
                 let (low, high) = figure::person_box();
                 movers.push(Mover { now: frame, before: moved(0, frame), low, high });
             }
-            dips.extend(water::dips_of_person(&land, (feet, facing), person, self.time));
             around = feet;
         }
         let mut cars = Vec::new();
@@ -969,6 +1247,8 @@ impl Play {
                     body.shoves(car, now, &shove, standing)
                 } else if car.kind.class == Class::Car {
                     body.driver(car, now, &self.wheel.riding, crossing.map(|it| (it, it.haul(share))), phase, standing)
+                } else if car.kind.class == Class::Aircraft {
+                    body.pilot(car, now, &self.wheel.riding, crossing, phase, standing)
                 } else {
                     let (place, turn) = car.shown(share);
                     body.rider(car, [now, Mat4::from_rotation_translation(turn, place)], crossing, phase, standing)
@@ -987,10 +1267,12 @@ impl Play {
                 before: moved(key, now),
                 parts,
                 dents: car.damage.dents.clone(),
-                lamps: self.traffic.as_ref().filter(|_| Some(index) != self.driving).and_then(|it| it.lamps(car)).unwrap_or_else(|| car.lamps(Some(index) == self.driving)),
+                lamps: self.traffic.as_ref().and_then(|it| if Some(index) == self.driving { it.own_lamps(car) } else { it.lamps(car) }).unwrap_or_else(|| car.lamps(Some(index) == self.driving)),
                 shades: car.shades,
                 // Whoever looks out of it does that through clear glass.
                 clear: f32::from(Some(index) == self.driving && self.follow.is_within()),
+                burnt: car.fire.burnt().into(),
+                siren: f32::from(self.sirens && car.kind.police || self.police.flashes(key)),
             });
             if Some(index) == self.driving {
                 around = place;
@@ -998,24 +1280,61 @@ impl Play {
             // The others far away make no waves that anybody could see.
             if place.distance(around) < WAVES {
                 let wheels = car.wheels().map(|it| it.0);
+                let first = dips.len();
                 dips.extend(water::dips_of_car(10 * key, &land, car.kind, (place, turn), wheels, self.time));
+                if let (Some(hull), Some(motor)) = (dips.get_mut(first), car.propellers().first()) {
+                    hull.motor = Some(if car.kind.hull.is_some_and(|it| it.float.is_some()) { -motor.x } else { 0.0 });
+                }
             }
         }
         if let Some(traffic) = &self.traffic {
             cars.extend(traffic.poses(share, &mut moved));
         }
-        if self.finder.is_some_and(|it| it.selfie.is_none()) || self.finder.is_none() && self.follow.is_within() {
+        let own_eyes = self.finder.is_some_and(|it| it.selfie.is_none()) || self.finder.is_none() && self.follow.is_within();
+        if own_eyes && self.fitting.is_none() && !self.watches_show() {
             // The player looks out of his eyes, or stands with his back to a wall in a corner. He
             // still throws a shadow.
             people.iter_mut().for_each(|it| it.unseen = true);
             hands = [None; 2];
+            fists = [None; 2];
+        }
+        if let Some(own) = people.first_mut() {
+            own.clothes = garments;
+            if let Some(menu) = &self.menu {
+                menu.eat(own);
+            }
+        }
+        let mut slung = None;
+        if !self.story.as_ref().is_some_and(|s|s.leads()) && let Some(own)=people.first_mut() {
+            own.dyed=self.dyed;
+            if !own.unseen {
+                if self.masked && let Some((eyes,turn))=self.expression.eyes {
+                    figure::mask(&mut mesh,eyes,turn);
+                }
+                if self.long_gun && !self.items.shows(items::LONG_GUN) && self.driving.is_none() && !self.is_aboard() && !self.is_down() && !self.watches_show() {
+                    slung = back.map(|it| figure::slung(&mut mesh,it));
+                }
+            }
+        }
+        if self.deck.is_some() {
+            // The water is below what he stands on.
+            limbs.clear();
         }
         self.show_ride(&mut cars, &mut mesh, &mut moved);
+        self.show_dealer(&cars, &mut mesh);
+        self.show_flight(&mut cars, &mut moved);
+        self.show_shots(&mut mesh);
+        self.show_traces(&mut mesh);
         self.show_helmets(&mut mesh, &mut moved);
         cars.extend(self.litter.poses(share, &mut moved));
         self.drawn = drawn;
+        self.show_grenades(&mut mesh, share);
+        self.show_husks(&mut mesh);
         ticket::shutter(&mut mesh, &land, vec2(around.x, around.z), self.ticket_window);
         self.moving.show(&mut mesh, &land, vec2(around.x, around.z));
+        self.doors.show(&mut mesh, &mut movers, &land, vec2(around.x, around.z), share);
+        self.tolls.show(&mut mesh, vec2(around.x, around.z), share);
+        self.racing.show(&mut mesh, vec2(around.x, around.z), self.time);
         if let Some(mut story) = self.story.take() {
             story.build(self, &mut mesh, &mut movers);
             dips.extend(story.dips(&land, self.time));
@@ -1024,23 +1343,43 @@ impl Play {
         let mut pocket = std::mem::take(&mut self.pocket);
         pocket.build(self, hands, &mut mesh, &mut movers);
         self.pocket = pocket;
+        let mut fishing = std::mem::take(&mut self.fishing);
+        fishing.build(self, fists, &mut mesh, &mut movers);
+        dips.extend(fishing.dip(self));
+        self.fishing = fishing;
+        let mut surfing = std::mem::take(&mut self.surfing);
+        surfing.build(self, joints.as_deref(), &mut mesh, &mut movers);
+        dips.extend(surfing.dip(self));
+        self.surfing = surfing;
+        let mut items = std::mem::take(&mut self.items);
+        items.build(self, fists[1], slung, &mut mesh, &mut movers);
+        self.items = items;
+        if let (Some(arm), Some(left), Some(weapon)) = (self.arm_in_hand(), fists[0], weapon) {
+            self.weapon.build(arm, weapon, left, &mut mesh);
+        }
+        dips.extend(self.wades(&limbs));
+        let close = vec2(around.x, around.z);
         // Behind a boat there is more to see than ahead of it.
-        let around = vec2(around.x, around.z) - self.harbour.trail;
+        let around = close - self.harbour.trail;
         // The deepest of them makes the longest waves.
         let deepest = dips.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)).map_or(around, |it| it.middle);
         let wet = Wet {
             around,
+            close,
+            sails: self.driving.is_some_and(|it| self.cars[it].kind.class == Class::Boat),
             bed: land.water(deepest).map_or(2.0, |level| level - land.ground(deepest)),
             current: land.current(deepest),
             dips,
             sprays: std::mem::take(&mut self.splasher.thrown),
+            ribs: std::mem::take(&mut self.splasher.ribs),
         };
-        Shown { people, mesh, movers, cars, wet }
+        Shown { people, mesh, movers, cars, wet, blaze: self.blazes(share) }
     }
 
     pub fn land(&self) -> &Land {
         &self.around.land
     }
+
 
     pub fn status(&self) -> Status {
         let car = self.driving.and_then(|index| self.cars.get(index));
@@ -1057,6 +1396,7 @@ impl Play {
             heading,
             loading: !self.started,
             driving: car.is_some(),
+            flying: car.is_some_and(|it| it.kind.class == Class::Aircraft),
             speed: car.map_or(0.0, |it| it.speed.abs() * 3.6),
             reverse: car.is_some_and(|it| it.in_reverse()),
         }
@@ -1070,6 +1410,7 @@ impl Play {
     /// The trees and rocks that grow around a place, for bumping into.
     pub fn set_plants(&mut self, place: Vec2, obstacles: &[Obstacle]) {
         self.around.set_plants(place, obstacles);
+        self.cinema.set_trees(obstacles);
         if let Some(hearing) = &mut self.hearing {
             hearing.set_trees(obstacles);
         }
@@ -1083,6 +1424,21 @@ impl Play {
     /// Whether the autopilot has arrived, or given up.
     pub fn arrived(&self) -> bool {
         self.autopilot.as_ref().is_some_and(|it| it.trip.finished)
+    }
+}
+
+/// The same for a helicopter: ahead, back and around with the keys that do that to a car, up with the
+/// brake of its hand, and down with the key to run. A gamepad has a trigger for each.
+fn stick_of(controls: &Controls) -> Pedals {
+    let lift = f32::from(controls.space) - f32::from(controls.run) + controls.throttle - controls.brake;
+    Pedals {
+        throttle: controls.go.y.max(0.0),
+        brake: (-controls.go.y).max(0.0),
+        steer: controls.go.x,
+        lift: lift.clamp(-1.0, 1.0),
+        flies: true,
+        smooth_steering: controls.stick,
+        ..Pedals::default()
     }
 }
 
@@ -1226,7 +1582,10 @@ impl Play {
 
     /// One line about what the person does, for finding faults.
     pub fn tell_of_person(&self) -> String {
-        self.body.as_ref().map_or_else(String::new, Body::tell)
+        let wet = self.bather().map_or_else(String::new, |it| {
+            format!(", {} in water of {:.1} m that reaches {:.2} m up", if it.swims { "swims" } else { "stands" }, it.depth, it.reach)
+        });
+        self.body.as_ref().map_or_else(String::new, Body::tell) + &wet
     }
 
     /// One line about every car, for finding faults.

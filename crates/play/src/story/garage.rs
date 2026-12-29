@@ -199,6 +199,12 @@ impl Garage {
         self.bobby
     }
 
+    /// Whether the story needs the one with this number. Those never burn.
+    pub fn needs(&self, key: u32) -> bool {
+        let one = [self.bobby, self.komang, self.lent, self.truck, self.pickup];
+        one.contains(&Some(key)) || self.scooters.contains(&key) || self.riders.contains(&key)
+    }
+
     /// The scooter that Ibu Komang has given him.
     pub fn scooter(&self) -> Option<u32> {
         self.komang
@@ -280,7 +286,7 @@ impl Play {
     /// they could take.
     pub(crate) fn is_at_locked_scooter(&self) -> bool {
         let feet = self.person.feet + Vec3::Y * 0.5;
-        let locked = |it: &crate::car::Car| it.locked && it.kind.class == Class::Scooter && it.now.0.distance(feet) < 2.6;
+        let locked = |it: &crate::car::Car| it.locked && !it.fire.is_lost() && it.kind.class == Class::Scooter && it.now.0.distance(feet) < 2.6;
         self.driving.is_none() && self.boarding.is_none() && self.within_reach().is_none() && self.cars.iter().any(locked)
     }
 
@@ -372,7 +378,10 @@ impl Play {
             .iter()
             .enumerate()
             .map(|(index, car)| {
-                let there = Some(index) == self.driving && !self.hangs || around.carries(car.now.0);
+                let waits = around.world.bodies.get(car.body).is_some_and(|it| !it.is_enabled());
+                // Below a helicopter there may be the roof of a house, or its pad, that takes longer.
+                let firm = !waits || car.kind.class != Class::Aircraft || around.is_ready(car.now.0);
+                let there = Some(index) == self.driving && !self.hangs || around.carries(car.now.0) && firm;
                 if let Some(body) = around.world.bodies.get_mut(car.body).filter(|it| it.is_enabled() != there) {
                     body.set_enabled(there);
                     if there {

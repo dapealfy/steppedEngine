@@ -1,0 +1,22 @@
+{
+ "about": "Hanoman, the white general of the monkeys, who dances on one leg with a golden crown, 1.95 m high with his pedestal.",
+ "high": 1.95,
+ "triangles": 10000,
+ "side": 1024,
+ "boxes": 1,
+ "stone": {
+  "colour": [
+   214,
+   208,
+   192
+  ],
+  "dirt": 0.55,
+  "moss": 0.12,
+  "keeps": 0.8
+ },
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc28-1fba-70aa-980a-e301f6cc6175",
+  "prompt": "Hanoman, the white monkey king of the Ramayana, as a painted Balinese stone statue 2 m tall: standing upright with one leg raised and bent, one hand raised in a dance gesture, muscular white body, monkey face with open mouth and fangs, golden crown with a tall curl of hair behind, golden collar and arm bands, a short cloth with black and white chequered pattern and red hem around the hips, long tail curling up behind him, on a low square stone plinth, realistic weathered paint, a single object"
+ }
+}

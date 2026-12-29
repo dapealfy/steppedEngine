@@ -1,0 +1,9 @@
+{
+ "about": "A long crate of pine with foam in it, on which weapons can lie. Its long side is its front, and its foot is at the bottom.",
+ "made": "by hand",
+ "script": "crates",
+ "stays": true,
+ "triangles": 900,
+ "side": 1024,
+ "boxes": 1
+}

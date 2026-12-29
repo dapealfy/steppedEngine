@@ -18,6 +18,12 @@ const BESIDE: f32 = 1.6;
 /// So many people talk to each other at most where the player can hear it, and so many shout.
 const CHATS: usize = 2;
 const SHOUTS: usize = 4;
+/// So close friends are to each other who have something to say to what one of them tells, in
+/// metres, and how many of them go on with something of their own after that.
+const LISTENS: f32 = 2.6;
+const GOES_ON: f32 = 0.6;
+/// From closer than that one sees whether the lips of somebody go with what one hears.
+const LIPS: f32 = 6.0;
 /// Nobody runs after a car that is further away.
 const LOST: f32 = 70.0;
 
@@ -34,26 +40,41 @@ pub struct Said {
     pub inside: bool,
     /// They are at the club, where walls keep out everything else.
     pub at_club: bool,
+    /// They drive the player, who sits right beside or behind them.
+    pub drives_him: bool,
 }
 
 impl Said {
     /// What is heard of a speech, if there is a recording of it.
     pub(crate) fn of(speech: &Speech, place: Vec3, inside: bool) -> Option<Self> {
         let Speech { key, cue, line, pitch, .. } = *speech;
-        Some(Self { key, line: line?, place, loud: cue.loud(), pitch, inside, at_club: false })
+        Some(Self { key, line: line?, place, loud: cue.loud(), pitch, inside, at_club: false, drives_him: false })
     }
 }
 
 impl Streets {
     /// Notices when the player takes a car that belongs to somebody here.
-    pub(super) fn mind_theft(&mut self, player: &Player) {
+    pub(super) fn mind_theft(&mut self, around:&Surroundings, player: &Player) {
         if self.taken == player.car {
             return;
         }
         self.taken = player.car;
         let Some(key) = player.car else { return };
+        if player.parked && !self.people.iter().any(|it| it.owns == Some(key)) {
+            // It may belong to somebody who stands around there.
+            let feet = vec2(player.feet.x, player.feet.z);
+            let far = |it: &Passerby| it.steering.place.distance(feet);
+            let near = self.people.iter_mut().filter(|it| it.down.is_none() && it.owns.is_none() && !it.contact.officer && far(it) < 24.0);
+            let owner = near.min_by(|a, b| far(a).total_cmp(&far(b)));
+            if let Some(it) = owner
+                && it.luck.chance(0.5)
+            {
+                it.owns = Some(key);
+            }
+        }
         let owner = self.people.iter().find(|it| it.owns == Some(key)).map(|it| (it.number, it.steering.place));
         let Some((owner, place)) = owner else { return };
+        self.record(around, Incident::Theft, owner, player.feet, player);
         for it in &mut self.people {
             let away = it.steering.place.distance(place);
             if it.number == owner {
@@ -140,33 +161,50 @@ impl Streets {
             self.people.iter().filter(talks).count()
         };
         let mut talking = [count(false), count(true)];
-        let mut minded = None;
+        let (mut minded, mut told) = (None, Vec::new());
         for it in &mut self.people {
             if let Some(speech) = &mut it.speech {
                 speech.since += seconds;
             }
-            it.speech = it.speech.filter(|it| !it.is_over());
+            let ends = it.speech.take_if(|it| it.is_over()).is_some_and(|it| it.cue.is_reply());
+            it.turn -= seconds;
+            it.replies = it.replies.map(|(cue, left)| (cue, left - seconds));
+            if let Some((cue, _)) = it.replies.take_if(|it| it.1 <= 0.0) {
+                it.mind.say(cue);
+            } else if ends && it.listens() && it.luck.chance(GOES_ON) {
+                // Now it is their turn to tell something.
+                (it.doing, it.chance, it.since, it.turn) = (Doing::Talk, it.luck.share(), 0.0, 0.0);
+            }
             let away = it.at().distance(ears);
-            let (voices, speech, luck, throat) = (&mut self.voices, &mut it.speech, &mut it.luck, it.throat);
+            let (voices, speech, luck, throat, heed) = (&mut self.voices, &mut it.speech, &mut it.luck, it.throat, &mut it.heed);
             it.mind.speaks(|cue| {
                 let urgent = cue.is_urgent();
-                let most = if urgent { SHOUTS } else { CHATS };
-                if away > 11.0 + 45.0 * cue.loud() || talking[usize::from(urgent)] >= most || !urgent && speech.is_some() {
+                // An answer only comes once something else is over.
+                let full = talking[usize::from(urgent)] >= if urgent { SHOUTS } else { CHATS } && !cue.is_reply();
+                // Whoever has to do with the player speaks for that, but for officers and for those who
+                // quarrel with somebody else.
+                let hushed = it.contact.busy() && it.contact.quarrel.is_none() && !cue.is_of_police();
+                if hushed || away > 11.0 + 45.0 * cue.loud() || full || !urgent && speech.is_some() {
                     return None;
                 }
+                let said = voices.speak(throat, cue, luck)?;
                 talking[usize::from(urgent)] += 1;
                 if matches!(cue, Cue::WhatAreYouDoing | Cue::WhatDoYouWant | Cue::LeaveMe) {
                     minded = Some((it.number, cue));
                 }
-                let said = voices.speak(throat, cue, luck);
+                told.extend(cue.reply().map(|reply| (it.number, reply, said.lasts)));
+                if it.contact.quarrel.is_none() {
+                    heed.tells(cue);
+                }
                 *speech = Some(said);
                 Some(said.lasts)
             });
             let mien = &mut it.figure.mien;
             mien.voice = match &it.speech {
                 Some(speech) => self.voices.mouth(speech),
-                // Too far away to be heard, and not too far to be seen.
-                None if it.doing.talks() && it.down.is_none() && away < 40.0 => babble(it.since + 40.0 * it.chance),
+                None if self.lent.is_some_and(|lent| lent.0 == it.number) => self.lent.map_or(0.0, |lent| lent.1),
+                // Too far away to be understood, and not too far to be seen.
+                None if it.doing.talks() && it.down.is_none() && (LIPS..40.0).contains(&away) => babble(it.since + 40.0 * it.chance),
                 None => 0.0,
             };
             [mien.brows, mien.gape] = it.mind.shows();
@@ -179,6 +217,7 @@ impl Streets {
         for it in &mut self.drivers {
             it.speak(&mut self.voices, ears, seconds);
         }
+        told.into_iter().for_each(|(number, reply, lasts)| self.takes_turns(number, reply, lasts));
         // One of them says it for all whom the player bothers. Their friends look round, each in
         // their time, and if one leaves, they all do.
         let Some((minded, cue)) = minded else { return };
@@ -199,6 +238,30 @@ impl Streets {
         }
     }
 
+    /// Somebody tells their friends something, which takes so many seconds. The closest of them has
+    /// something to say to that, and until then nobody begins with anything else.
+    fn takes_turns(&mut self, number: u32, reply: Cue, lasts: f32) {
+        let Some(it) = self.people.iter_mut().find(|it| it.number == number) else { return };
+        (it.told, it.turn) = (it.told + 1, lasts + it.luck.between(5.0, 11.0));
+        // The hands talk for as long as the sentence takes.
+        it.chance = it.luck.share();
+        it.since = (it.doing.lasts(it.chance) - lasts - 0.4).max(0.0);
+        let place = it.steering.place;
+        let far = |it: &Passerby| it.steering.place.distance(place);
+        let listens = |it: &&mut Passerby| it.friends.contains(&number) && far(it) < LISTENS && it.listens();
+        let mut friends: Vec<&mut Passerby> = self.people.iter_mut().filter(listens).collect();
+        friends.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        for (index, it) in friends.into_iter().enumerate() {
+            it.turn = lasts + it.luck.between(3.5, 8.0);
+            if it.doing == Doing::Talk {
+                (it.doing, it.chance, it.since) = (Doing::Listen, it.luck.share(), 0.0);
+            }
+            if index == 0 {
+                it.replies = Some((reply, lasts + it.luck.between(0.15, 0.55)));
+            }
+        }
+    }
+
     /// Everything that is being said right now, and from where.
     pub fn said(&self) -> impl Iterator<Item = Said> {
         let of = Said::of;
@@ -209,16 +272,16 @@ impl Streets {
         });
         let guests = self.party.iter().flat_map(|it| it.said());
         let guests = guests.filter_map(move |(speech, place)| Some(Said { at_club: true, ..of(speech, place, false)? }));
-        let shop = self.shop.iter().flat_map(|it| it.says());
+        let shop = self.shops.iter().flatten().flat_map(|it| it.says());
         people.chain(drivers).chain(guests).chain(shop.filter_map(move |(speech, place)| of(speech, place, false)))
     }
 
     /// Who says what right now, people by their numbers and drivers by those of their cars. For
     /// finding faults.
-    pub fn talk(&self) -> impl Iterator<Item = (String, u64, Cue)> {
-        let people = self.people.iter().filter_map(|it| Some((it.number.to_string(), it.speech?.key, it.speech?.cue)));
-        let guests = self.party.iter().flat_map(|it| it.said()).map(|it| ("guest".to_owned(), it.0.key, it.0.cue));
-        people.chain(self.drivers.iter().filter_map(|it| Some((format!("car {}", it.key), it.says()?.0.key, it.says()?.0.cue)))).chain(guests)
+    pub fn talk(&self) -> impl Iterator<Item = (String, &Speech)> {
+        let people = self.people.iter().filter_map(|it| Some((it.number.to_string(), it.speech.as_ref()?)));
+        let guests = self.party.iter().flat_map(|it| it.said()).map(|it| ("guest".to_owned(), it.0));
+        people.chain(self.drivers.iter().filter_map(|it| Some((format!("car {}", it.key), it.says()?.0)))).chain(guests)
     }
 
     /// The closest person who stands somewhere, or walks: their number, where they are and
@@ -278,7 +341,7 @@ impl Passerby {
         };
         let before = self.mind.deed();
         self.mind.go_on(&scene, seconds);
-        if player.on_foot && same {
+        if player.on_foot && same && !self.contact.busy() && !self.contact.officer {
             self.mind_manners(sight, apart, seconds);
         }
         self.mind_scare(seconds);
@@ -322,7 +385,8 @@ impl Passerby {
         // belong there bothers them as well, only later.
         let beside = away < BESIDE && ahead > -0.5 && matches!(self.plan, Plan::Stand { .. });
         let in_front = ahead > 0.35;
-        let stands = away < CLOSE && player.velocity.length() < 0.8 && self.steering.speed < 0.7 && (in_front || beside);
+        // Whoever talks with him does not mind that he stands there, nor for a while after that.
+        let stands = away < CLOSE && player.velocity.length() < 0.8 && self.steering.speed < 0.7 && (in_front || beside) && !self.heed.is_at_ease();
         if self.mind.is_stared_at(stands, if stands && !in_front { 0.6 * seconds } else { seconds }) {
             self.leaves(sight.land, feet);
         } else if self.mind.bothered > 0.8 {
@@ -338,13 +402,19 @@ impl Passerby {
             self.greeted = true;
             let glad = !self.mind.holds_a_grudge() && self.mind.feels.fear < 0.1 && self.flees <= 0.0;
             if glad && player.velocity.length() > 0.3 && self.luck.chance(0.10 + 0.7 * self.mind.nature.talks) {
-                self.mind.say(Cue::Hello);
+                self.mind.say(if self.luck.chance(0.35) { Cue::HowAreYou } else { Cue::Hello });
                 self.stares = 2.2;
                 if away > 1.6 && !self.doing.talks() && self.luck.chance(0.6) {
                     (self.doing, self.chance, self.since) = (Doing::Wave, self.luck.share(), 0.0);
                 }
             }
         }
+    }
+
+    /// Whether they have nothing else to do than to listen to a friend.
+    fn listens(&self) -> bool {
+        let busy = self.contact.busy() || self.heed.talks() || self.mind.deed().is_some() || self.speech.is_some();
+        self.down.is_none() && !self.gone && self.flees <= 0.0 && !busy
     }
 
     /// Whoever stands there turns to the player while they complain, or while a friend does, and
@@ -358,7 +428,7 @@ impl Passerby {
     }
 
     /// Enough of that. They go somewhere else, and not slowly.
-    fn leaves(&mut self, land: &Land, from: Vec2) {
+    pub(super) fn leaves(&mut self, land: &Land, from: Vec2) {
         self.circle = None;
         if matches!(self.plan, Plan::Stand { .. } | Plan::Along { .. }) {
             self.resume(land);
@@ -410,17 +480,25 @@ impl Passerby {
             }
             Deed::Gapes { .. } => match self.off_the_road(sight.land) {
                 Some(out) => out,
-                None => self.toward(self.happened, 5.0 + 9.0 * self.aside, 1.3),
+                // Around a fire they stand in a wider circle.
+                None => self.toward(self.happened, if self.saw.is_some() { 17.0 } else { 5.0 } + 9.0 * self.aside, 1.3),
             },
             Deed::Calls { .. } => self.off_the_road(sight.land).unwrap_or(Vec2::ZERO),
             Deed::Confronts => {
                 let away = feet.distance(place);
+                // Whoever is brave enough does not only talk to the one who has taken their car.
+                if away < 2.2 && player.on_foot && self.mind.nature.nerve > 0.34 && self.mind.holds(Wrong::TookMyCar) {
+                    self.contact.attacks();
+                }
                 let speed = if away > 7.0 { 3.1 } else if away > 3.0 { 2.0 } else { 1.25 };
                 // Beside the door of their car.
                 self.toward(feet, if player.on_foot { FACES } else { 2.1 }, speed)
             }
             Deed::Chases { car } => match sight.cars.iter().find(|it| it.key == car) {
-                Some(car) if car.place.distance(place) < LOST => self.toward(car.place, 2.1, self.runs + 0.7),
+                Some(car) if car.place.distance(place) < LOST => {
+                    let pace = self.runs + 0.7;
+                    self.goes_to_door(sight, pace).unwrap_or_else(|| self.toward(car.place, 2.1, pace))
+                }
                 _ => {
                     self.mind.is_done();
                     Vec2::ZERO
@@ -438,7 +516,7 @@ impl Passerby {
     }
 
     /// Up to so many metres from a place, slower and slower.
-    fn toward(&mut self, at: Vec2, stops: f32, speed: f32) -> Vec2 {
+    pub(super) fn toward(&mut self, at: Vec2, stops: f32, speed: f32) -> Vec2 {
         self.faces = Some(at);
         let apart = at - self.steering.place;
         let far = apart.length();

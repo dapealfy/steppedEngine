@@ -119,21 +119,24 @@ impl Kit<'_> {
     fn garden_side(&mut self, stones: &Stones, dice: &mut Dice) {
         let masonry = &stones.masonry;
         let gate = 6.6;
-        for (from, to) in [
+        for (index, (from, to)) in [
             (vec2(-43.0, -WALL), vec2(-gate, -WALL)),
             (vec2(gate, -WALL), vec2(43.0, -WALL)),
             (vec2(43.0, -WALL), vec2(43.0, -57.0)),
             (vec2(43.0, -57.0), vec2(57.0, -57.0)),
             (vec2(57.0, -57.0), vec2(57.0, -43.0)),
             (vec2(57.0, -43.0), vec2(WALL, -43.0)),
-        ] {
-            self.garden_wall(from, to, stones);
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.garden_wall(from, to, stones, index == 0);
         }
         // The split gate, with stairs on both sides of a bed of flowers.
         self.at(vec3(0.0, GARDEN, -WALL), 0.0).great_split_gate(5.4, 9.8, stones);
         let front = -WALL - 0.6;
         for side in [-1.0, 1.0] {
-            self.steps(side * 3.6, 4.4, front, [0.0, GARDEN], stones.floor);
+            self.stairs(side * 3.6, 4.4, front, [0.0, GARDEN], stones.floor);
             self.block(vec3(side * 6.2 - 0.4, -0.5, front - 3.1), vec3(side * 6.2 + 0.4, GARDEN - 0.35, front + 0.4), masonry.trim);
             self.at(vec3(side * 6.2, GARDEN - 0.35, front - 2.6), 0.0).lantern(stones);
         }
@@ -149,7 +152,7 @@ impl Kit<'_> {
 
         // Two paths run around the court side by side, and meet in a mosaic on
         // each side of it.
-        let paving = Paint::new(look::PAVERS, [146, 141, 132]).aged(0.5);
+        let paving = Paint::new(look::PAVERS, [124, 119, 110]).aged(0.5);
         for (half, round) in [(45.4, 15.0), (51.6, 20.0)] {
             self.path(half, round, 3.0, GARDEN + 0.03, paving);
         }
@@ -592,8 +595,9 @@ impl Kit<'_> {
     }
 
     /// The wall around the garden: slabs like pointed leaves between pillars, on a
-    /// foot that holds the garden. It is seen from the left of the way.
-    fn garden_wall(&mut self, from: Vec2, to: Vec2, stones: &Stones) {
+    /// foot that holds the garden. It is seen from the left of the way. Only the `last` has a pillar at its
+    /// end: elsewhere the next one begins with it.
+    fn garden_wall(&mut self, from: Vec2, to: Vec2, stones: &Stones, last: bool) {
         let Masonry { trim, foot, .. } = stones.masonry;
         let long = from.distance(to);
         let along = (to - from) / long;
@@ -613,7 +617,7 @@ impl Kit<'_> {
             return;
         }
         let bays = (long / 6.6).round().max(1.0) as usize;
-        for bay in 0..=bays {
+        for bay in 0..bays + usize::from(last) {
             let place = from + along * long * bay as f32 / bays as f32;
             self.stub(vec3(place.x, rail - 0.1, place.y), 0.36, 1.45, &stones.masonry);
         }
@@ -658,6 +662,7 @@ impl Kit<'_> {
 
     /// A short, square pillar with a cap like a small roof of stone.
     pub fn stub(&mut self, foot: Vec3, half: f32, tall: f32, masonry: &Masonry) {
+        self.firm_post(foot, [2.0 * half, tall]);
         if !self.sees(3.0 * half) {
             return;
         }
@@ -853,6 +858,11 @@ impl Kit<'_> {
     /// The parapet beside stairs, from its upper to its lower end. It is the body
     /// of a serpent, which may raise its head at the bottom.
     pub(crate) fn serpent(&mut self, [top, end]: [Vec3; 2], low: f32, radius: f32, head: bool, masonry: &Masonry) {
+        let ahead = (end - top).with_y(0.0).normalize_or(Vec3::NEG_Z);
+        // As far as its raised neck.
+        let foot = end + ahead * 3.0 * radius;
+        self.firm_slab(top + Vec3::Y * radius, end + Vec3::Y * radius, 1.5 * radius, (end.y - low).max(0.3) + radius, true);
+        self.firm_slab(end + Vec3::Y * radius, foot + Vec3::Y * radius, 1.5 * radius, (end.y - low).max(0.3) + radius, true);
         if !self.sees(0.5) {
             return;
         }
@@ -866,7 +876,6 @@ impl Kit<'_> {
             let places = [at(from, low), at(to, low), at(to, high[1]), at(from, high[0])];
             self.face_shaded(places, vec3(push.x, 0.0, push.y), [0.6, 0.6, 0.95, 0.95], body);
         }
-        let ahead = (end - top).with_y(0.0).normalize_or(Vec3::NEG_Z);
         let mut line = vec![top, top.lerp(end, 0.33), top.lerp(end, 0.66), end];
         let mut thick = vec![radius; 4];
         if head {
@@ -910,20 +919,20 @@ impl Kit<'_> {
         self.block(vec3(-half, GARDEN + 0.4, -half), vec3(half, floor - 0.3, half), body);
         self.block_shaded(vec3(-half - 0.3, floor - 0.32, -half - 0.3), vec3(half + 0.3, floor, half + 0.3), stones.floor, [0.7, 0.95], true);
         // Steps around the corner that looks to the middle.
-        if self.sees(0.25) {
-            for step in 1..5 {
-                let reach = 0.32 * step as f32;
-                let top = floor - 0.17 * step as f32;
-                self.block(vec3(-half - 0.3 - reach, COURT - 0.3, half - 2.6 - reach), vec3(-half + 2.6 + reach, top, half + 0.3 + reach), stones.floor);
+        for step in 1..5 {
+            let reach = 0.32 * step as f32;
+            let top = floor - 0.17 * step as f32;
+            let (low, high) = (vec3(-half - 0.3 - reach, COURT - 0.3, half - 2.6 - reach), vec3(-half + 2.6 + reach, top, half + 0.3 + reach));
+            self.solid(low, high, true);
+            if self.sees(0.25) {
+                self.block(low, high, stones.floor);
             }
         }
         let tall = 3.1;
         let eaves = floor + tall;
         for (x, z) in [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0)] {
             let place = vec3(x, 0.0, z) * (half - 0.55) + Vec3::Y * floor;
-            if self.sees(0.5) {
-                self.pillar(place, Vec2::splat(0.2), tall, masonry, 0.0);
-            }
+            self.pillar(place, Vec2::splat(0.2), tall, masonry, 0.0);
         }
         let over = half + 0.75;
         self.block_shaded(vec3(-half + 0.1, eaves - 0.3, -half + 0.1), vec3(half - 0.1, eaves, half - 0.1), trim, [0.55, 0.8], true);
@@ -952,6 +961,7 @@ impl Kit<'_> {
     /// A stone lantern on a post. It shines at dusk.
     pub fn stone_lantern(&mut self, trim: Paint) {
         self.lamp(Vec3::Y * 1.44, Lamp::WARM * 2.2, 6.5);
+        self.firm_post(Vec3::ZERO, [0.4, 1.9]);
         if !self.sees(0.8) {
             return;
         }
@@ -977,25 +987,19 @@ impl Kit<'_> {
 
     /// The flag of the country on a pole.
     pub fn national_flag(&mut self, foot: Vec3, tall: f32) {
+        self.firm_post(foot, [0.014 * tall.max(5.0), tall.min(6.0)]);
         if !self.sees(0.12 * tall) {
             return;
         }
         let steel = Paint::new(look::PAINT, [196, 198, 200]).with([120, 0, 0]);
         self.tube(&[foot - Vec3::Y * 0.3, foot + Vec3::Y * tall], &[0.012 * tall.max(5.0) * 0.6, 0.02], self.sides(8), steel);
-        let (long, high) = (0.24 * tall, 0.08 * tall);
-        for (row, colour) in [(1.0, [186, 24, 30]), (2.0, [236, 234, 228])] {
-            let cloth = Paint::new(look::CLOTH, colour);
-            // It hangs in the wind in soft waves.
-            let at = |u: f32, v: f32| {
-                let wave = (u * 7.0 + 0.6 * v).sin() * 0.09 * long * u;
-                foot + vec3(0.03 + long * u, tall - 0.1 - high * (row - 1.0 + v) - 0.22 * long * u * u, wave)
-            };
-            self.surface([if self.near() { 10 } else { 4 }, 1], vec2(long, high), &at, &|_| Vec3::NEG_Z, 0.95, cloth);
-        }
+        let bands = [[186, 24, 30], [236, 234, 228]].map(|it| Paint::new(look::CLOTH, it));
+        self.flies(foot + Vec3::Y * (tall - 0.1), [0.24 * tall, 0.16 * tall], &bands);
     }
 
     /// A large pot of stone.
     fn pot(&mut self, foot: Vec3, size: f32, paint: Paint) {
+        self.firm_post(foot, [0.9 * size, 0.94 * size]);
         if !self.sees(0.7 * size) {
             return;
         }
@@ -1007,8 +1011,9 @@ impl Kit<'_> {
     fn little_temple(&mut self, stones: &Stones, dice: &mut Dice) {
         let masonry = &stones.masonry;
         let half = 4.6;
-        self.block(vec3(-half, -0.3, -half), vec3(half, 0.12, half), stones.floor);
-        let mut kit = self.at(vec3(0.0, 0.12, 0.0), 0.0);
+        // Its floor lies above the kerbs of the path that runs below one of its corners.
+        self.block(vec3(-half, -0.3, -half), vec3(half, 0.14, half), stones.floor);
+        let mut kit = self.at(vec3(0.0, 0.14, 0.0), 0.0);
         for (from, to) in [
             (vec2(-half, -half), vec2(-1.9, -half)),
             (vec2(1.9, -half), vec2(half, -half)),
@@ -1058,7 +1063,8 @@ impl Kit<'_> {
         let light = Paint::new(look::STONE, [186, 180, 166]).aged(0.35);
         let dark = Paint::new(look::STONE, [84, 81, 77]).aged(0.5);
         let mid = Paint::new(look::STONE, [128, 123, 114]).aged(0.45);
-        let sides = self.round(32);
+        // An even number: the rings with half as many stones have their corners on those of the others.
+        let sides = self.round(32) / 2 * 2;
         if !self.sees(0.5) {
             let ring: Vec<Vec3> = (0..sides).map(|it| towards(it as f32 / sides as f32 * TAU) * radius).collect();
             self.fan(&ring, Vec3::Y, 0.95, mid);
@@ -1087,14 +1093,14 @@ impl Kit<'_> {
                 let paint = if side % 2 == 0 { one } else { other };
                 let (a, b) = (inner * radius, outer * radius);
                 if outer - inner > 0.15 && one != other {
-                    // Petals: they end in a point.
-                    let middle = towards((side as f32 + 0.5) / sides as f32 * TAU);
+                    // Petals: they end in a point, on the straight edge where the next ring begins.
+                    let tip = 0.5 * (ends[0] + ends[1]) * b;
                     let shoulder = 0.62 * (b - a) + a;
                     self.face([ends[0] * a, ends[1] * a, ends[1] * shoulder, ends[0] * shoulder], Vec3::Y, 0.95, paint);
-                    self.tri([ends[0] * shoulder, ends[1] * shoulder, middle * b], Vec3::Y, 0.95, paint);
+                    self.tri([ends[0] * shoulder, ends[1] * shoulder, tip], Vec3::Y, 0.95, paint);
                     let ground = if side % 2 == 0 { mid } else { one };
-                    self.tri([ends[0] * shoulder, middle * b, ends[0] * b], Vec3::Y, 0.95, ground);
-                    self.tri([ends[1] * shoulder, ends[1] * b, middle * b], Vec3::Y, 0.95, ground);
+                    self.tri([ends[0] * shoulder, tip, ends[0] * b], Vec3::Y, 0.95, ground);
+                    self.tri([ends[1] * shoulder, ends[1] * b, tip], Vec3::Y, 0.95, ground);
                 } else if a <= 0.0 {
                     self.tri([Vec3::ZERO, ends[0] * b, ends[1] * b], Vec3::Y, 0.95, paint);
                 } else {

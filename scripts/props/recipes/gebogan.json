@@ -1,0 +1,12 @@
+{
+ "about": "A tower of fruit, rice cakes and flowers on a wooden bowl, 0.62 m high, as women carry it to a temple on their heads.",
+ "high": 0.62,
+ "triangles": 4500,
+ "side": 512,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1e-b286-77ac-8b52-0c8c95149dd0",
+  "prompt": "Gebogan, a tall Balinese temple offering, 0.9 m high: a round tower of neatly stacked fruit on a small wooden bowl with a foot, rings of red apples, oranges, green pears, yellow bananas and rice cakes, on top a fan of woven young palm leaves with pink, white and yellow flowers, realistic, a single object"
+ }
+}

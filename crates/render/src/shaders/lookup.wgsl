@@ -185,8 +185,8 @@ fn roads_within(p: vec2f, skip: u32, heights: vec2f) -> RoadPlace {
 
 // How many metres a place is outside the closest road together with what belongs
 // to it, such as a pavement, then the same for bridges, and how high the closest
-// bridge is.
-fn room_beside_roads(p: vec2f) -> vec3f {
+// bridge is. `back` is how far pavements reach from the edge of the asphalt there.
+fn room_beside_roads(p: vec2f, back: f32) -> vec3f {
     var room = vec3f(1e3);
     let across = i32(round(2.0 * frame.half_size / ROAD_TILE));
     let cell = vec2i(floor((p + frame.half_size) / ROAD_TILE));
@@ -203,7 +203,7 @@ fn room_beside_roads(p: vec2f) -> vec3f {
             continue;
         }
         let here = reach_of(piece, p, vec2u(FIRST, LAST));
-        var beside = select(0.1, 2.0, pavement_of(piece.flags) != UNPAVED);
+        var beside = select(0.1, back + 0.25, pavement_of(piece.flags) != UNPAVED);
         if (piece.flags & RIVER) != 0u {
             // Plants grow right up to the water.
             beside = -0.3;

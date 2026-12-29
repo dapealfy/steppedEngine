@@ -2,6 +2,7 @@
 //! fast. It knows nothing about scenes, windows or the GPU.
 
 pub mod acts;
+pub mod blaze;
 pub mod cars;
 pub mod club;
 pub mod coarse;
@@ -22,12 +23,16 @@ mod paint;
 pub mod people;
 pub mod plants;
 pub mod props;
+pub mod radio;
+pub mod reel;
+pub mod screens;
 pub mod sheet;
 pub mod signal;
 pub mod simplify;
 pub mod sounds;
 pub mod sprays;
 pub mod story;
+pub mod sward;
 pub mod town;
 pub mod voices;
 
@@ -35,7 +40,7 @@ use std::path::{Path, PathBuf};
 
 pub use compress::{Format, compress, decompress};
 pub use image::{Content, Image, linear, srgb};
-pub use pack::{Pack, PackWriter};
+pub use pack::{Pack, PackWriter, Part};
 
 /// Where prepared textures and models lie: inside the app, or in this
 /// repository while the app runs from there.
@@ -59,9 +64,20 @@ pub fn drawings() -> PathBuf {
     repository().join("town")
 }
 
+/// Where our own models of vehicles lie, and what is written on them. They are part of the
+/// repository.
+pub fn vehicles() -> PathBuf {
+    repository().join("cars")
+}
+
 /// Where the story is written down, which is part of the repository.
 pub fn stories() -> PathBuf {
     repository().join("story")
+}
+
+/// Which stations the radios in the cars have, and which songs those play. That is part of the repository.
+pub fn stations() -> PathBuf {
+    repository().join("radio/radio.json")
 }
 
 /// Where people from Blender lie, which are part of the repository, too.

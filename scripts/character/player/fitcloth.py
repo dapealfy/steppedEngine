@@ -128,6 +128,42 @@ def around(p, kind, m=None, count=28):
     return w @ p / w.sum(1, keepdims=True)
 
 
+# How far below his armpit an armhole ends, and how far its edge stands off his skin, in metres. The old clothes
+# were cut so deep there that one looked into a dark hole between his arm and his chest.
+BELOW_ARM, AT_ARM = 0.028, 0.0045
+trunk = BVHTree.FromPolygons(bv.tolist(), bt[(arm[bt] < 0.5).all(1)].tolist())
+
+
+def armpit(s):
+    """How high up the skin between his arm and his chest is, on his left (1) or his right side (-1)."""
+    found = []
+    for x in np.arange(0.13, 0.235, 0.003):
+        for y in np.arange(-0.03, 0.05, 0.01):
+            p = Vector((s * x, y, 1.20))
+            inside = whole.ray_cast(p, Vector((0, -1, 0)), 0.5)
+            if inside[0] is not None and inside[1].y > 0:
+                continue
+            hit = whole.ray_cast(p, Vector((0, 0, 1)), 0.25)
+            if hit[0] is not None and hit[1].z < 0:
+                found.append(hit[0].z)
+    return np.percentile(found, 90)
+
+
+def under_arm(edge, s):
+    """An armhole that ends just below the armpit and lies against his chest and his back."""
+    low, middle = edge[:, 2].min(), (edge[:, 2].min() + edge[:, 2].max()) / 2
+    up = armpit(s) - BELOW_ARM
+    print('   armpit at', np.round(up + BELOW_ARM, 3), ': the armhole ends at', np.round(up, 3), 'and not at', np.round(low, 3))
+    out = edge.copy()
+    lower = np.clip((middle - edge[:, 2]) / (middle - low), 0, 1)
+    out[:, 2] = np.where(edge[:, 2] < middle, middle - lower * (middle - up), edge[:, 2])
+    for i, p in enumerate(out):
+        at, way, _, _ = trunk.find_nearest(Vector(p), 0.08)
+        if at is not None:
+            out[i] = p + ramp(lower[i], 0.0, 0.5) * (np.array(at) + AT_ARM * np.array(way) - p)
+    return out
+
+
 new = {call(lift(r)): r for r in sorted(rims, key=len)}
 was = {call(r): r for r in sorted(old_rims, key=len)}
 print(
@@ -146,6 +182,8 @@ for kind, r in new.items():
     if kind.startswith('leg'):
         b_ = (b_ - b_.mean(0)) * [1.1, 1.08, 0.5] + b_.mean(0)
         b_[:, 2] += 0.628 - b_[:, 2].mean()
+    if 'arm' in kind:
+        b_ = under_arm(b_, 1 if b_[:, 0].mean() > 0 else -1)
     if kind == 'neck':
         for i in range(len(b_)):
             g = i * 2 * np.pi / len(b_) - np.pi
@@ -178,6 +216,8 @@ print(
 )
 
 
+# So far off his skin a shirt that clings lies around his waist, in metres.
+CLINGS = 0.010
 # The broad shape.
 tree = BVHTree.FromPolygons(q0.tolist(), T.tolist())
 tn = normals(q0, T)
@@ -245,6 +285,16 @@ if name == 'shirt':
         'on the shoulders: stands off mm',
         (np.percentile(high[(v[:, 2] > 1.43) & outside], [5, 50, 95]) * 1000).round(1)
     )
+    # Knitted cloth clings: below his chest and his broad back it comes in towards his waist, or his trunk is as wide
+    # there as above and looks like a barrel.
+    waist = ramp(v[:, 2], 0.97, 1.07) * (1 - ramp(v[:, 2], 1.15, 1.28))
+    for turn in range(3):
+        at, no, fa, di = nearest(upper, v, 0.1)
+        sn = unit(un[tu[np.maximum(fa, 0)]].mean(1))
+        high = ((v - at) * sn).sum(1)
+        if turn == 0:
+            print('around the waist: stands off mm', (np.percentile(high[(waist > 0.9) & outside], [5, 50, 95]) * 1000).round(1))
+        v += even(-sn * (np.clip(high - CLINGS, 0, 0.05) * 0.25 * waist * (fa >= 0))[:, None], 24)
 
 
 # Off the skin.
@@ -343,9 +393,7 @@ print(
 )
 if name == 'shirt':
     # the seam of a label shows as a dent in his back
-    m = (
-        (np.abs(v[:, 0]) < 0.065) & (v[:, 2] > 1.385) & (v[:, 2] < 1.462) & (v[:, 1] > 0.04) & (li <= 0.5)
-    ).astype('f8')[:, None]
+    m = ((np.abs(v0[:, 0]) < 0.107) & (v0[:, 2] > 0.815) & (v0[:, 2] < 0.968) & (v0[:, 1] > 0.12) & (li <= 0.5)).astype('f8')[:, None]
     m = np.clip(even(m, 2) * 1.1, 0, 1)
     m[li > 0.5] = 0
     v = v * (1 - m) + even(v, 16) * m

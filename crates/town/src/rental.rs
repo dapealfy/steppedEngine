@@ -59,7 +59,8 @@ fn all_of_it(kit: &mut Kit<'_>, lot: &Lot) {
     sign(kit);
     prices(kit);
     helmets(kit);
-    parasol(kit, vec3(-0.75, 0.0, 2.5));
+    // In the colours of the maker of some drink, faded by the sun.
+    kit.umbrella(vec3(-0.75, 0.0, 2.5), 1.35, [[196, 48, 38], [236, 196, 84]]);
     stand(kit, Prop::PlasticChair, vec3(-0.95, 0.0, 2.75), 2.9 - PI, chair);
     stand(kit, Prop::PlasticChair, vec3(SEAT.x, 0.0, SEAT.y), PI, chair);
     inside(kit);
@@ -180,7 +181,7 @@ fn counter(kit: &mut Kit<'_>) {
     kit.block(vec3(2.21, HIGH + 0.14, 2.77), vec3(2.51, HIGH + 0.16, 2.99), STEEL);
     let pen = vec3(3.62, HIGH + 0.006, 2.74);
     kit.tube(&[pen, pen + vec3(0.05, 0.0, 0.12)], &[0.0045], 8, Paint { colour: [24, 60, 150], ..BLACK });
-    offering(&mut kit.at(vec3(4.62, HIGH, 2.68), 0.4));
+    kit.prop(Prop::Canang, vec3(4.62, HIGH, 2.68), 0.4);
 }
 
 /// The book with everybody who ever rented one, and on it the board that the form lies on. The
@@ -196,17 +197,6 @@ fn clipboard(kit: &mut Kit<'_>) {
     kit.block(vec3(-0.112, 0.0, -0.15), vec3(0.112, 0.003, 0.172), Paint::new(look::WOOD, [122, 80, 48]).aged(0.35));
     kit.block(vec3(-0.10, 0.003, -0.143), vec3(0.10, 0.0042, 0.143), WHITE);
     kit.block(vec3(-0.06, 0.003, 0.138), vec3(0.06, 0.0055, 0.166), STEEL);
-}
-
-/// A small tray of palm leaf with petals and a stick of incense, as they lie everywhere.
-fn offering(kit: &mut Kit<'_>) {
-    let leaf = Paint::new(look::LEAF, [128, 156, 62]).aged(0.1);
-    kit.block(vec3(-0.06, 0.0, -0.06), vec3(0.06, 0.012, 0.06), leaf.shaded(0.8));
-    for (index, colour) in [[236, 98, 148], [250, 214, 66], [244, 240, 232], [226, 70, 60], [250, 170, 60], [170, 120, 200]].into_iter().enumerate() {
-        let at = Vec2::from_angle(index as f32 * 1.05) * 0.032;
-        ball(kit, vec3(at.x, 0.018, at.y), 0.017, Paint { colour, ..leaf });
-    }
-    kit.tube(&[vec3(0.01, 0.015, 0.0), vec3(0.03, 0.17, 0.01)], &[0.0016], 4, RED);
 }
 
 /// The big board on the edge of the roof: what one gets here, in two languages, and a scooter
@@ -296,7 +286,7 @@ fn prices(kit: &mut Kit<'_>) {
     line(Hand::Brush, "1 minggu / week  400K", 0.088, 0.48, chalk);
     line(Hand::Brush, "Helm & jas hujan gratis!", 0.082, 0.33, Paint { colour: [246, 170, 190], ..chalk });
     line(Hand::Brush, "free helmet + raincoat", 0.072, 0.24, Paint { colour: [246, 170, 190], ..chalk });
-    line(Hand::Brush, "Pak Nyoman", 0.095, 0.12, Paint { colour: [150, 206, 236], ..chalk });
+    line(Hand::Brush, "Nyoman", 0.095, 0.12, Paint { colour: [150, 206, 236], ..chalk });
 }
 
 /// A rack of bamboo with helmets in all colours.
@@ -356,44 +346,6 @@ fn helmet(kit: &mut Kit<'_>, colour: [u8; 3]) {
     kit.surface([12, 4], vec2(0.3, 0.1), &glass, &|it| it, 0.95, visor);
     for side in [-1.0, 1.0] {
         ball(kit, vec3(side * 0.123, 0.035, -0.02), 0.012, STEEL);
-    }
-}
-
-/// A big umbrella in red and yellow, from the maker of some drink, that faded in the sun.
-fn parasol(kit: &mut Kit<'_>, foot: Vec3) {
-    let foot_stone = Paint::new(look::CONCRETE, [150, 147, 140]).aged(0.7);
-    let sides = kit.sides(16);
-    let (reach, low, top) = (1.35, 2.12, 2.62);
-    kit.lathe(foot, &[(0.24, 0.0), (0.23, 0.10), (0.05, 0.13), (0.05, 0.3), (0.0, 0.3)], sides, foot_stone);
-    kit.tube(&[foot, foot + Vec3::Y * (top + 0.06)], &[0.021], 8, STEEL);
-    let fields = 8;
-    let at = |angle: f32, share: f32| {
-        // Cloth hangs through between its ribs.
-        let rib = (angle * fields as f32 / TAU).fract() - 0.5;
-        let sag = 0.07 * share * (1.0 - 4.0 * rib * rib);
-        let out = Vec2::from_angle(angle) * reach * share * (1.0 - 0.05 * share * (1.0 - 4.0 * rib * rib));
-        foot + vec3(out.x, top - (top - low) * share.powf(1.35) - sag, out.y)
-    };
-    let parts = if kit.near() { 4 } else { 2 };
-    for field in 0..fields {
-        let paint = if field % 2 == 0 { Paint::new(look::CLOTH, [196, 48, 38]) } else { Paint::new(look::CLOTH, [236, 196, 84]) };
-        let from = field as f32 / fields as f32 * TAU;
-        let wide = TAU / fields as f32 * 0.9999;
-        let cloth = |u: f32, v: f32| at(from + wide * u, 0.02 + 0.98 * v);
-        kit.surface([parts, parts], vec2(0.9, 1.3), &cloth, &|_| Vec3::Y, 1.0, paint);
-        kit.surface([parts, parts], vec2(0.9, 1.3), &|u, v| cloth(u, v) - Vec3::Y * 0.004, &|_| Vec3::NEG_Y, 0.45, paint.shaded(0.75));
-        // The strip that hangs down all around.
-        let hem = |u: f32, v: f32| cloth(u, 1.0) - Vec3::Y * 0.15 * v;
-        for inside in [1.0, -1.0] {
-            let out = |it: Vec3| (it - foot) * vec3(inside, 0.0, inside);
-            kit.surface([parts, 1], vec2(0.9, 0.15), &hem, &out, 0.9, paint.shaded(0.94));
-        }
-        if kit.near() {
-            let rib = Vec2::from_angle(from) * reach * 0.98;
-            let mut kit = kit.little();
-            kit.tube(&[foot + vec3(rib.x, low + 0.0, rib.y), foot + vec3(0.0, top - 0.02, 0.0)], &[0.006], 4, STEEL);
-            kit.tube(&[foot + vec3(0.5 * rib.x, low + 0.29, 0.5 * rib.y), foot + vec3(0.0, low - 0.12, 0.0)], &[0.005], 4, STEEL);
-        }
     }
 }
 

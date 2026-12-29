@@ -1,0 +1,22 @@
+{
+ "about": "Ganesha, seated on a pedestal of coral stone, 1.75 m high. Whoever goes through a gate honours him first.",
+ "high": 1.75,
+ "triangles": 10000,
+ "side": 1024,
+ "boxes": 1,
+ "stone": {
+  "colour": [
+   146,
+   139,
+   123
+  ],
+  "dirt": 1.0,
+  "moss": 0.8,
+  "keeps": 0.0
+ },
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1b-d422-72f2-b936-edcf0e4adc07",
+  "prompt": "A seated Ganesha statue as it stands beside the gates of old Balinese temples, crowned, four arms, trunk curling to one side, round belly, carved from weathered pale grey coral limestone with traditional Balinese ornament, on a square carved stone plinth, moss and lichen in the hollows, one single stone colour, not painted, realistic"
+ }
+}

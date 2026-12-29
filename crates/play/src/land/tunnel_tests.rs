@@ -14,7 +14,7 @@ const AROUND: f32 = 200.0;
 
 /// What a collider is made from.
 fn kind_of(data: u128) -> &'static str {
-    ["?", "the ground", "the roof", "a building", "a post", "a kerb", "a plant", "something loose", "somebody"][(data as usize).min(8)]
+    ["?", "the ground", "the roof", "a building", "a post", "a kerb", "a plant", "something loose", "somebody", "a small tree"][(data as usize).min(9)]
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn the_underpass_lets_cars_and_people_through() {
     let pools: Vec<Pool> = scene.lakes.iter().filter_map(|lake| lake.fill(&heights, scene.sea)).collect();
     let settled = Arc::new(Settled::new(&scene, &network, &heights, &pools));
     let roads = settled.roads.clone();
-    let land = Land { heights: Arc::new(heights), roads: roads.clone(), settled, sea: scene.sea, pools, swell: Swell::default() };
+    let land = Land { heights: Arc::new(settled.ground(&heights)), roads: roads.clone(), settled, sea: scene.sea, pools, swell: Swell::default() };
     let mut around = Surroundings::new(Arc::new(land));
     let flat = |it: Vec3| Vector::new(it.x, it.y, it.z);
     let mut faults = 0;

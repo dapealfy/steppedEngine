@@ -30,6 +30,8 @@ pub enum BuildingKind {
     Office,
     /// An open wooden hall with tables.
     Cafe,
+    /// A restaurant of a chain that sells burgers and fried chicken. One can walk into it.
+    FastFood,
     /// A temple with a split gate, shrines and towers of roofs.
     Temple,
     /// The hall where a neighbourhood meets, with its drum tower.
@@ -87,10 +89,19 @@ pub enum BuildingKind {
     /// An old boat ramp that goes down from a road into the sea. The ground has to be heaped up
     /// for it: see `slipway`.
     Slipway,
+    /// A shop for clothes, in which one sees them on oneself before one buys them.
+    ClothesShop,
+    /// A flea market on land of an odd shape: lanes of white tents below a shade net, with its
+    /// name in rusty letters over the way in. One can walk through all of it.
+    FleaMarket,
+    /// Pura Luhur Ulukarang on its headland, after Pura Luhur Uluwatu: a car park, a garden, long stairs up to three
+    /// courts at the tip, paths along the cliffs on both sides, and the stage of the fire dance. The ground has to be
+    /// shaped for it: see `cliff_temple`.
+    CliffTemple,
 }
 
 impl BuildingKind {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 38] = [
         Self::Compound,
         Self::House,
         Self::Villa,
@@ -101,6 +112,7 @@ impl BuildingKind {
         Self::Guesthouse,
         Self::Office,
         Self::Cafe,
+        Self::FastFood,
         Self::Temple,
         Self::Hall,
         Self::TollGate,
@@ -125,6 +137,9 @@ impl BuildingKind {
         Self::Cinema,
         Self::Pawnshop,
         Self::Slipway,
+        Self::ClothesShop,
+        Self::FleaMarket,
+        Self::CliffTemple,
     ];
 
     pub fn label(self) -> &'static str {
@@ -139,6 +154,7 @@ impl BuildingKind {
             Self::Guesthouse => "Guesthouse",
             Self::Office => "Office",
             Self::Cafe => "Café",
+            Self::FastFood => "Fast food restaurant",
             Self::Temple => "Temple",
             Self::Hall => "Village hall",
             Self::TollGate => "Toll gate",
@@ -163,6 +179,9 @@ impl BuildingKind {
             Self::Cinema => "Cinema",
             Self::Pawnshop => "Pawnshop",
             Self::Slipway => "Boat ramp",
+            Self::ClothesShop => "Clothes shop",
+            Self::FleaMarket => "Flea market",
+            Self::CliffTemple => "Temple on the cliff",
         }
     }
 
@@ -179,6 +198,7 @@ impl BuildingKind {
             Self::Guesthouse => (20.0, 28.0),
             Self::Office => (22.0, 26.0),
             Self::Cafe => (15.0, 20.0),
+            Self::FastFood => (16.0, 24.0),
             Self::Temple => (36.0, 48.0),
             Self::Hall => (22.0, 24.0),
             Self::TollGate => (34.0, 14.0),
@@ -203,6 +223,9 @@ impl BuildingKind {
             Self::Cinema => (22.0, 42.0),
             Self::Pawnshop => (7.0, 11.0),
             Self::Slipway => (14.0, 46.0),
+            Self::ClothesShop => (15.0, 21.0),
+            Self::FleaMarket => (30.0, 41.0),
+            Self::CliffTemple => (crate::cliff_temple::SIZE.x, crate::cliff_temple::SIZE.y),
         };
         Vec2::new(width, depth)
     }
@@ -214,7 +237,8 @@ impl BuildingKind {
             Self::Park | Self::Field | Self::Parking => Vec2::splat(400.0),
             Self::Airport => Vec2::new(1400.0, 500.0),
             Self::Statue | Self::Quarry => Vec2::splat(260.0),
-            Self::NightClub | Self::Harbour | Self::Merak | Self::Rental | Self::PickUp | Self::Komang | Self::Cinema | Self::Pawnshop | Self::Slipway => self.size(),
+            Self::NightClub | Self::Harbour | Self::Merak | Self::Rental | Self::PickUp | Self::Komang | Self::Cinema => self.size(),
+            Self::Pawnshop | Self::Slipway | Self::FleaMarket | Self::CliffTemple => self.size(),
             Self::FieldBank => Vec2::new(2.0, 120.0),
             _ => Vec2::new(80.0, 100.0),
         }
@@ -225,9 +249,11 @@ impl BuildingKind {
         match self {
             Self::Airport => Vec2::new(400.0, 180.0),
             Self::GasStation => Vec2::new(14.0, 22.0),
-            Self::NightClub | Self::Harbour | Self::Merak | Self::Rental | Self::PickUp | Self::Komang | Self::Cinema | Self::Pawnshop | Self::Slipway => self.size(),
+            Self::NightClub | Self::Harbour | Self::Merak | Self::Rental | Self::PickUp | Self::Komang | Self::Cinema => self.size(),
+            Self::Pawnshop | Self::Slipway | Self::FleaMarket | Self::CliffTemple => self.size(),
             Self::FieldBank => Vec2::new(2.0, 12.0),
-            Self::MiniMart => Vec2::new(12.0, 15.0),
+            Self::MiniMart | Self::ClothesShop => Vec2::new(12.0, 15.0),
+            Self::FastFood => Vec2::new(13.6, 20.0),
             _ => Vec2::new(6.0, 8.0),
         }
     }
@@ -261,12 +287,15 @@ pub struct Town {
     pub floors: f32,
     /// How messy the cables above its streets are.
     pub mess: f32,
-    /// How many banners and billboards stand along its streets.
+    /// How many plots along its streets have no house. Huge billboards stand on some of them.
     #[serde(default = "Town::usual_signs")]
     pub signs: f32,
     /// How much of the land behind the houses at its streets is built on.
     #[serde(default = "Town::usual_alleys")]
     pub alleys: f32,
+    /// How many times as much traffic as elsewhere is on its streets.
+    #[serde(default = "Town::usual_traffic")]
+    pub traffic: f32,
 }
 
 impl Town {
@@ -275,6 +304,10 @@ impl Town {
     }
 
     fn usual_alleys() -> f32 {
+        1.0
+    }
+
+    fn usual_traffic() -> f32 {
         1.0
     }
 
@@ -294,6 +327,7 @@ impl Town {
             mess: 0.5,
             signs: Self::usual_signs(),
             alleys: Self::usual_alleys(),
+            traffic: Self::usual_traffic(),
         }
     }
 
@@ -347,7 +381,7 @@ impl Town {
                 Unit::Share,
                 0.0..=1.0,
                 &mut self.signs,
-                "How many banners and billboards stand along its streets",
+                "How many plots along its streets have no house. Huge billboards stand on some of them",
             ),
             Setting::new(
                 "Alleys",
@@ -355,6 +389,13 @@ impl Town {
                 0.0..=1.0,
                 &mut self.alleys,
                 "How much of the land behind the houses at its streets is built on",
+            ),
+            Setting::new(
+                "Traffic",
+                Unit::None,
+                0.0..=5.0,
+                &mut self.traffic,
+                "How many times as much traffic as elsewhere is on its streets. Where they are full most people ride a scooter",
             ),
         ]
     }

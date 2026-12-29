@@ -63,7 +63,7 @@ pub fn of(model: &Model, size: &Size) -> Image {
                 let light = 0.45 + 0.55 * normal.dot((view.from + 0.4 * up + 0.3 * view.right).normalize()).abs();
                 let stuff = corners[0].look[0];
                 let shade = colour(part, stuff).map(|it| (f32::from(it) * light) as u8);
-                sheet.triangle(points.map(place), if stuff == stuff::GLASS { 0.5 } else { 1.0 }, |_| shade);
+                sheet.triangle(points.map(place), if stuff == stuff::GLASS { 0.5 } else if stuff == stuff::WHIRL { 0.1 } else { 1.0 }, |_| shade);
             }
         }
         for (at, half) in [(Vec3::ZERO, size.body), (size.cabin_at, size.cabin)] {
@@ -108,7 +108,7 @@ pub fn seen(model: &Model, pages: &[&Image]) -> Image {
             let seen = model.parts.iter().filter(|it| it.role != Role::Lid);
             for it in seen.flat_map(|it| model.indices[it.first as usize..][..it.count as usize].chunks_exact(3)) {
                 let corners = [0, 1, 2].map(|corner| &model.corners[it[corner] as usize]);
-                if (corners[0].look[0] == stuff::GLASS) != glass {
+                if matches!(corners[0].look[0], stuff::GLASS | stuff::WHIRL) != glass {
                     continue;
                 }
                 let points = corners.map(|it| Vec3::from(it.position));
@@ -153,6 +153,7 @@ fn colour(part: &Part, stuff: u8) -> [u8; 3] {
         _ if stuff == stuff::TAIL => return [255, 40, 40],
         _ if stuff == stuff::BACK => return [200, 220, 255],
         _ if stuff == stuff::BLINK => return [255, 150, 0],
+        _ if stuff == stuff::SIREN => return [60, 120, 255],
         Role::Body => [205, 205, 200],
         Role::Bonnet => [240, 150, 40],
         Role::Boot | Role::Flap => [180, 95, 230],
@@ -165,7 +166,7 @@ fn colour(part: &Part, stuff: u8) -> [u8; 3] {
         Role::Door => [80, 120, 240],
         Role::Wheel(_) => return [80, 74, 70],
         Role::SteeringWheel => return [255, 0, 255],
-        Role::Motor => [240, 150, 40],
+        Role::Motor | Role::Rotor => [240, 150, 40],
         Role::Lid => return [0; 3],
     };
     if stuff == stuff::PAINT { own } else { own.map(|it| (u16::from(it) * 2 / 5) as u8) }

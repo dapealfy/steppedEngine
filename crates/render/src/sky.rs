@@ -145,7 +145,15 @@ impl Sky {
             filling("fill_sky", &with((5, TextureView(&sky))), [24, 14, 1]),
             filling(
                 "fill_air",
-                &[&lit_air[..], &[(4, TextureView(&sky)), (6, TextureView(&air))]].concat(),
+                &[
+                    &lit_air[..],
+                    &[
+                        (4, TextureView(&sky)),
+                        (6, TextureView(&air)),
+                        (10, TextureView(&clouds)),
+                    ],
+                ]
+                .concat(),
                 [4, 4, 1],
             ),
             filling(

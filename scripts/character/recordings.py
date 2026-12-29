@@ -7,7 +7,7 @@ created with funding from NSF EIA-0196217. It is free for all uses.
 
 import numpy as np
 
-from turns import X, Z, back, ease, mixed, mul, pitch, rot, soft, soft_turns
+from turns import X, Z, back, ease, mixed, mul, pitch, rot, soft, soft_turns, yaw
 
 # Moments in a second that everything is worked out for.
 RATE = 60
@@ -16,6 +16,8 @@ UNIT = 0.0564444
 # These were filmed with 60 pictures a second, though the files say 120. It shows when
 # they jump: they fall four times as fast as anything does.
 HURRIED = {"75", "77", "79", "139", "140", "141", "143"}
+# How far a shoe seems to point aside at most because of how its markers sit, in radians.
+ASKEW = 0.2
 
 
 def read(path):
@@ -155,7 +157,7 @@ class Performer:
     def __init__(self, recordings):
         self.feet = {}
         for side in ("Left", "Right"):
-            off, high = [], []
+            off, high, points = [], [], []
             for it in recordings:
                 flat = it.flat(side)
                 if flat.sum() < 8:
@@ -163,7 +165,16 @@ class Performer:
                     flat = low < np.percentile(low, 12)
                 off.append(slant(it.turn(side + "Foot"))[flat])
                 high.append(it.at(side + "Foot")[flat, 1])
-            self.feet[side] = (*np.median(np.concatenate(off), 0), np.median(np.concatenate(high)))
+                # Which way it points while he goes straight on, against the way that he goes.
+                goes = np.gradient(soft(it.at("Hips"), 0.25 * it.rate), axis=0) * it.rate
+                straight = np.hypot(goes[:, 0], goes[:, 2]) > 0.6
+                straight &= np.abs(np.gradient(np.unwrap(yaw(goes)))) * it.rate < 0.3
+                ahead = rot(it.turn(side + "Foot"), Z)[flat & straight]
+                points.append((yaw(ahead) - yaw(goes[flat & straight]) + np.pi) % (2 * np.pi) - np.pi)
+            # More than so much is no marker that sits askew, but somebody who turned just then.
+            points = np.concatenate(points)
+            aside = np.clip(np.median(points), -ASKEW, ASKEW) if len(points) > 20 else 0.0
+            self.feet[side] = (*np.median(np.concatenate(off), 0), np.median(np.concatenate(high)), aside)
         still, going, low = {it: [] for it in self.BODY}, {it: [] for it in self.BODY}, []
         for it in recordings:
             speed = np.linalg.norm(np.gradient(soft(it.at("Hips"), 4), axis=0), axis=1) * it.rate

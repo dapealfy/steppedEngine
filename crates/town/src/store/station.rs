@@ -53,7 +53,7 @@ fn number(index: usize) -> [f32; 4] {
 }
 
 pub fn station(kit: &mut Kit<'_>, lot: &Lot, dice: &Dice) {
-    let level = yard(kit, lot, Paint::new(look::CONCRETE, [150, 150, 147]).aged(0.55).with([3, 0, 0]));
+    let level = yard(kit, lot, Paint::new(look::CONCRETE, [124, 124, 121]).aged(0.55).with([3, 0, 0]));
     let half = 0.5 * lot.width;
     let lane = if lot.width >= 16.0 { 3.7 } else { 3.4 };
     let shop = Shop {
@@ -69,8 +69,10 @@ pub fn station(kit: &mut Kit<'_>, lot: &Lot, dice: &Dice) {
     }
     pylon(kit, vec3(0.95 - half, 0.0, level.max(0.9)));
     lanes(kit, half, lane, level);
+    let air = vec3(half - 0.75, 0.0, SHOP - 1.55);
+    kit.firm_post(air, [0.5, 2.5]);
     if kit.detail < Detail::Far {
-        compressor(&mut kit.at(vec3(half - 0.75, 0.0, SHOP - 1.55), 0.0));
+        compressor(&mut kit.at(air, 0.0));
         ways(kit, half, level);
         tanks(kit, half);
     }

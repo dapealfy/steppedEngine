@@ -1,0 +1,13 @@
+{
+ "about": "A white coach for a group of visitors, 9.4 m long. Its door is on the left.",
+ "long": 9.4,
+ "turn": 90,
+ "triangles": 12000,
+ "side": 2048,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1e-bd28-73af-ae41-fade40b7abd4",
+  "prompt": "A modern white Indonesian tour coach bus, 12 m long, 2.5 m wide and 3.6 m high, high floor, large dark tinted side windows, big two-part windscreen, folded door at the front left, luggage flaps, big wing mirrors hanging forward, air conditioner on the roof, two axles, wheels straight, clean realistic proportions, no writing, no logos, a single vehicle"
+ }
+}

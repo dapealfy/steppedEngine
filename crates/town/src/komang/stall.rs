@@ -10,6 +10,7 @@ use crate::Prop;
 use crate::dice::Dice;
 use crate::lettering::Hand;
 use crate::mesh::{Kit, Paint, look};
+use crate::props::Dye;
 
 /// The glass case on the counter.
 const CASE: [f32; 4] = [1.35, 5.10, 3.55, 5.58];
@@ -500,7 +501,7 @@ fn set(kit: &mut Kit<'_>, middle: Vec2, index: usize) {
         let off = if z < 0.0 { Vec2::ZERO } else { vec2(dice.range(-0.03, 0.06), dice.range(-0.04, 0.06)) };
         let place = vec3(x * (SEAT.x + off.x), 0.0, z * (SEAT.y + off.y));
         let dye = colours[(seat * (index + 1) + index) % colours.len()];
-        kit.prop_there(Prop::Stool, place, dice.range(-0.15, 0.15), 0.9 * open, Some(dye));
+        kit.prop_there(Prop::Stool, place, dice.range(-0.15, 0.15), 0.9 * open, Some(Dye::Colour(dye)));
     }
 }
 

@@ -3,9 +3,11 @@
 use glam::{Mat4, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::*;
 use studio_assets::cars::{CarPose, Class};
+use studio_core::right_of;
 
-use super::around_once;
 use super::driver::{Plan, Thing};
+use super::{Roadbed, around_once};
+use super::fright::Fright;
 use super::guide::Guide;
 use super::path::Path;
 use crate::STEP;
@@ -29,10 +31,17 @@ const PITCH: f32 = 0.0085;
 const ROLL: f32 = 0.0075;
 const SWINGS: f32 = 8.5;
 const CALMS: f32 = 0.38;
+/// How far a wheel moves up and down in its arch at most, in metres.
+const TRAVEL: f32 = 0.07;
 /// Whoever rides a scooter leans into a bend so many seconds before it gets there, and it
 /// takes them so many to get over.
 const FORESEES: f32 = 0.30;
 const TILTS: f32 = 0.24;
+/// Whoever has not got on for the first of these seconds makes do with less and less room for the
+/// second, and leaves as much as usual again within the third, once they are past.
+const SQUEEZES: [f32; 3] = [2.0, 3.0, 6.0];
+/// Front wheels turn by no more than this, in radians, however tight the bend is.
+const TURNED: f32 = 0.72;
 
 /// What it means for a car that somebody has called it, or has got in.
 #[derive(Default)]
@@ -61,8 +70,13 @@ pub struct Vehicle {
     pushes: f32,
     wants: f32,
     hard: bool,
-    /// The middle between its back wheels, on the road.
+    /// The middle between its back wheels, as high as the middle of the road is there.
     rear: Vec3,
+    /// How high the road is below each of its wheels, front left first, how high the springs
+    /// hold the body above each of them, less what that is at rest, and how fast that changes.
+    road: [f32; 4],
+    sprung: [f32; 4],
+    rises: [f32; 4],
     /// How far it leans back and to the left, and how fast that changes.
     leans: Vec2,
     sways: Vec2,
@@ -79,18 +93,25 @@ pub struct Vehicle {
     pub apart: f32,
     /// Which way it turns next: 1 for right and -1 for left.
     blinks: f32,
-    /// They wait before a junction.
+    /// They wait before a junction, and whether that is because there is no room behind it.
     pub held: bool,
+    pub full: bool,
+    /// Who of the traffic keeps them from going on.
+    pub whom: Option<u32>,
+    /// From 0 to 1: how little room beside something will do for somebody who does not get on.
+    squeezes: f32,
     /// How long it has stood still, and how long of that without a red light.
     pub stands: f32,
     pub waits: f32,
     clock: f32,
     why: &'static str,
-    body: Option<RigidBodyHandle>,
+    pub(super) body: Option<RigidBodyHandle>,
     /// How far it still stands from where its path wants it, after the physics had it.
     settles: (Vec3, Quat),
     /// Somebody has called it. Nobody else may take it then, and it does not vanish.
     pub hired: Option<Hired>,
+    /// Its driver is afraid of something and wants to get away from there.
+    pub fright: Option<Fright>,
     /// How far a scooter leans to the right in the last two steps, in radians.
     tilts: [f32; 2],
 }
@@ -112,6 +133,9 @@ impl Vehicle {
             wants: 0.0,
             hard: false,
             rear: Vec3::ZERO,
+            road: [0.0; 4],
+            sprung: [0.0; 4],
+            rises: [0.0; 4],
             leans: Vec2::ZERO,
             sways: Vec2::ZERO,
             rolled: 0.0,
@@ -123,6 +147,9 @@ impl Vehicle {
             apart: luck.between(0.9, 1.6),
             blinks: 0.0,
             held: false,
+            full: false,
+            whom: None,
+            squeezes: 0.0,
             stands: 0.0,
             waits: 0.0,
             clock: luck.between(0.0, 2.0),
@@ -130,9 +157,37 @@ impl Vehicle {
             body: None,
             settles: (Vec3::ZERO, Quat::IDENTITY),
             hired: None,
+            fright: None,
             tilts: [0.0; 2],
             luck,
         }
+    }
+
+    /// A car that the physics moves, as all the others see it: see own.rs.
+    pub(super) fn of(car: &Car, make: &Make, path: Path, luck: Luck) -> Self {
+        let mut it = Self { kind: car.kind, ..Self::new(car.key, 0, make, car.paint, path, luck) };
+        it.is_at(car);
+        it
+    }
+
+    /// It is where the physics has that car now, and as fast.
+    pub(super) fn is_at(&mut self, car: &Car) {
+        let (place, turn) = car.now;
+        let front = place + turn * self.kind.wheels[0].with_x(0.0);
+        self.at = self.path.nearest(vec2(front.x, front.z), self.at - 4.0, self.at + 8.0);
+        (self.before, self.now) = (car.before, car.now);
+        (self.speed, self.steered) = (car.speed.max(0.0), car.wheels()[0].2);
+    }
+
+    /// How much faster its driver wants to get, in metres a second, every second.
+    pub(super) fn wants(&self) -> f32 {
+        self.wants
+    }
+
+    /// What its lamps show at a time of its clock: two flashes in three seconds, on the side to which it turns.
+    pub(super) fn blinks(&self, clock: f32) -> f32 {
+        let flash = (clock * 1.45).fract() < 0.5;
+        if self.blinks == 0.0 || !flash { 0.0 } else if self.blinks < 0.0 { 2.0 } else { 3.0 }
     }
 
     /// Stands at the kerb and waits for somebody.
@@ -185,7 +240,7 @@ impl Vehicle {
     }
 
     /// Back on its path from where the physics has left it.
-    pub fn resume(&mut self, around: &mut Surroundings, car: &Car) {
+    pub fn resume(&mut self, around: &mut Surroundings, bed: &Roadbed<'_>, car: &Car) {
         let (place, turn) = car.now;
         let (front, rear) = (place + turn * self.kind.wheels[0].with_x(0.0), place + turn * self.kind.wheels[2].with_x(0.0));
         let ahead = turn * Vec3::Z;
@@ -195,6 +250,8 @@ impl Vehicle {
         let off = self.path.at(self.at).place.distance(vec2(front.x, front.z));
         self.path.join(self.at, vec2(front.x, front.z), ahead, 6.0 + 3.0 * off + 1.2 * self.speed);
         self.rear = vec3(rear.x, self.path.at(self.at - self.kind.wheelbase()).height, rear.z);
+        self.feel(bed);
+        self.rest();
         self.damage = car.damage.clone();
         let [front, ..] = car.wheels();
         (self.rolled, self.steered, self.tilts) = (front.1, front.2, car.leans);
@@ -211,9 +268,10 @@ impl Vehicle {
     }
 
     /// Puts it on its path, rolling.
-    pub fn set_out(&mut self) {
+    pub fn set_out(&mut self, bed: &Roadbed<'_>) {
         let (front, back) = (self.path.at(self.at), self.path.at(self.at - self.kind.wheelbase()));
         self.rear = vec3(back.place.x, back.height, back.place.y);
+        self.feel(bed);
         self.go_at(front.most * self.haste * 0.9);
     }
 
@@ -221,8 +279,16 @@ impl Vehicle {
     pub fn go_at(&mut self, speed: f32) {
         self.speed = speed;
         self.tilts = [self.tilt(); 2];
+        self.rest();
         self.now = self.stand();
         self.before = self.now;
+    }
+
+    /// Its springs are as they are on an even road that rises as this one does.
+    fn rest(&mut self) {
+        let [front_left, front_right, back_left, back_right] = self.road;
+        let climbs = self.speed * 0.5 * (front_left + front_right - back_left - back_right) / self.kind.wheelbase();
+        (self.sprung, self.rises) = (self.road, [climbs; 4]);
     }
 
     /// How far whoever rides a scooter wants it to lean to the right right now.
@@ -277,7 +343,7 @@ impl Vehicle {
         self.wants = plan.push;
         self.hard = plan.push < -4.0;
         self.why = plan.why;
-        self.held = plan.held;
+        (self.held, self.full, self.whom) = (plan.held, plan.full, plan.whom);
         self.blinks = plan.blinks;
         if let Some(gate) = plan.goes.and_then(|it| self.path.gates.get_mut(it)) {
             gate.going = true;
@@ -288,13 +354,24 @@ impl Vehicle {
         let still = self.speed < 0.3;
         self.stands = if still { self.stands + seconds } else { 0.0 };
         self.waits = if still && !plan.red { self.waits + seconds } else { 0.0 };
+        if self.waits > SQUEEZES[0] {
+            self.squeezes = (self.squeezes + seconds / SQUEEZES[1]).min(1.0);
+        } else if !still {
+            self.squeezes = (self.squeezes - seconds / SQUEEZES[2]).max(0.0);
+        }
+    }
+
+    /// How much room it needs beside something that stands there, in metres, if `usual` is what it
+    /// takes otherwise. Whoever does not get on for a while brushes past in the end.
+    pub fn beside(&self, usual: f32) -> f32 {
+        usual - self.squeezes * (usual + 0.25 * self.kind.body.x)
     }
 
     /// Moves on by a step of the physics.
-    pub fn roll(&mut self, dt: f32) {
+    pub fn roll(&mut self, bed: &Roadbed<'_>, dt: f32) {
         self.before = self.now;
         self.clock += dt;
-        let foot = if self.hard { STAMPS } else if self.hired.is_some() { GENTLY } else { JERK };
+        let foot = if self.hard || self.flight().is_some() { STAMPS } else if self.hired.is_some() { GENTLY } else { JERK };
         self.pushes = approach(self.pushes, self.wants, foot * dt);
         let speed = self.speed;
         self.speed = (self.speed + self.pushes * dt).max(0.0);
@@ -312,7 +389,7 @@ impl Vehicle {
         self.rear = vec3(rear.x, below, rear.z);
         let level = vec2(way.x, way.z).normalize_or(front.ahead);
         let turn = level.perp_dot(front.ahead).atan2(level.dot(front.ahead));
-        self.steered = approach(self.steered, -turn, 1.6 * dt);
+        self.steered = approach(self.steered, (-turn).clamp(-TURNED, TURNED), 1.6 * dt);
         self.rolled = around_once(self.rolled + self.speed * dt / self.kind.wheel_radius);
         // The body swings on its springs.
         let gains = (self.speed - speed) / dt;
@@ -331,30 +408,69 @@ impl Vehicle {
         self.leans += self.sways * dt;
         let left = (-4.0 * dt).exp();
         self.settles = (self.settles.0 * left, Quat::IDENTITY.slerp(self.settles.1, left));
+        // Each corner of the body follows its wheel, with a spring and a damper between them.
+        let before = self.road;
+        self.feel(bed);
+        for (((sprung, rises), road), before) in self.sprung.iter_mut().zip(&mut self.rises).zip(self.road).zip(before) {
+            let pull = SWINGS * SWINGS * (road - *sprung) + 2.0 * CALMS * SWINGS * ((road - before) / dt - *rises);
+            *rises += pull * dt;
+            *sprung = (*sprung + *rises * dt).clamp(road - TRAVEL, road + TRAVEL);
+        }
         self.now = self.stand();
+    }
+
+    /// Finds out how high the road is below each of its wheels. That is not the height of its
+    /// path, which runs as high as the middle of the road: the road falls off to its edges,
+    /// takes on the surface of a larger one where they meet, and lies on a deck now and then.
+    fn feel(&mut self, bed: &Roadbed<'_>) {
+        let front = self.path.at(self.at);
+        let rear = vec2(self.rear.x, self.rear.z);
+        let left = -right_of((front.place - rear).normalize_or(front.ahead));
+        // Both wheels of a scooter are in its middle.
+        let apart = if self.kind.class == Class::Scooter { 0.0 } else { 1.0 };
+        self.road = std::array::from_fn(|index| {
+            let (axle, level) = if index < 2 { (front.place, front.height) } else { (rear, self.rear.y) };
+            bed.at(axle + left * apart * self.kind.wheels[index].x, level)
+        });
+    }
+
+    /// How much higher its springs hold the left side of the body than the right one, for every
+    /// metre between its wheels.
+    fn banks(&self) -> f32 {
+        let wheels = &self.kind.wheels;
+        let [front, back] = [0, 2].map(|it| (self.sprung[it] - self.sprung[it + 1]) / (wheels[it].x - wheels[it + 1].x).max(0.1));
+        0.5 * (front + back)
     }
 
     /// Where its body is, from where its wheels stand.
     fn stand(&self) -> (Vec3, Quat) {
         let front = self.path.at(self.at);
-        let place = vec3(front.place.x, front.height, front.place.y);
-        let ahead = (place - self.rear).normalize_or(Vec3::Z);
-        let left = Vec3::Y.cross(ahead).normalize_or(Vec3::X);
-        let up = ahead.cross(left);
+        let [front_left, front_right, back_left, back_right] = self.sprung;
+        let place = vec3(front.place.x, 0.5 * (front_left + front_right), front.place.y);
+        let rear = self.rear.with_y(0.5 * (back_left + back_right));
+        let ahead = (place - rear).normalize_or(Vec3::Z);
+        // It leans as far to the side as the road below its wheels does.
+        let level = Vec3::Y.cross(ahead).normalize_or(Vec3::X);
+        let up = ahead.cross(level + Vec3::Y * self.banks()).normalize_or(Vec3::Y);
+        let left = up.cross(ahead);
         let turn = Quat::from_mat3(&glam::Mat3::from_cols(left, up, ahead));
-        let middle = self.rear - ahead * self.kind.wheels[2].z + up * self.kind.ride();
+        let middle = rear - ahead * self.kind.wheels[2].z + up * self.kind.ride();
         // Leaning back is the negative way around its x, and its left side goes up around z.
         let leans = Quat::from_rotation_x(-self.leans.x) * Quat::from_rotation_z(self.leans.y);
         (middle + self.settles.0, (self.settles.1 * turn * leans).normalize())
     }
 
-    /// Each wheel as `Car::wheels` has them. They stay on the road while the body leans.
+    /// Each wheel as `Car::wheels` has them. They stay on the road while the body leans, each
+    /// of them where the road is uneven.
     pub fn wheels(&self) -> [(Vec3, f32, f32); 4] {
+        let banks = self.banks();
         std::array::from_fn(|index| {
             let at = self.kind.wheels[index];
+            let axle = 0.5 * (self.sprung[index & 2] + self.sprung[index | 1]);
+            let lifted = self.road[index] - axle - banks * at.x;
             let at = if self.kind.class == Class::Scooter { at.with_x(0.0) } else { at };
             let raised = self.leans.x * at.z + self.leans.y * at.x;
-            (at - Vec3::Y * raised, self.rolled, if index < 2 { self.steered } else { 0.0 })
+            (at + Vec3::Y * (lifted - raised), self.rolled, if index < 2 { self.steered } else { 0.0 })
         })
     }
 
@@ -416,9 +532,7 @@ impl Vehicle {
     pub fn pose(&self, make: &Make, share: f32, drawn: &mut dyn FnMut(u32, Mat4) -> Mat4) -> CarPose {
         let now = self.drawn(share);
         let brakes = self.wants < -0.4 || self.speed < 0.05;
-        // Two flashes in three seconds, on the side to which it turns.
-        let flash = (self.clock * 1.45).fract() < 0.5;
-        let blinks = if self.blinks == 0.0 || !flash { 0.0 } else if self.blinks < 0.0 { 2.0 } else { 3.0 };
+        let blinks = self.blinks(self.clock);
         CarPose {
             key: self.key,
             model: make.model,
@@ -431,6 +545,8 @@ impl Vehicle {
             shades: 1.0,
             // One should see who drives, and who rides along.
             clear: f32::from(self.hired.is_some()),
+            burnt: Vec2::ZERO,
+            siren: 0.0,
         }
     }
 
@@ -438,7 +554,8 @@ impl Vehicle {
         let (at, way) = (self.now.0, self.ahead());
         let heading = way.x.atan2(-way.y);
         let Self { key, speed, waits, wants, why, .. } = self;
-        format!("{key},{:.2},{:.2},{:.2},{heading:.2},{speed:.2},{why},{waits:.1},{wants:.2}", at.x, at.y, at.z)
+        let half = self.kind.body;
+        format!("{key},{:.2},{:.2},{:.2},{heading:.2},{speed:.2},{why},{waits:.1},{wants:.2},{:.2},{:.2}", at.x, at.y, at.z, half.x, half.z)
     }
 }
 

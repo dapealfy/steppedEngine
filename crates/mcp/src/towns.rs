@@ -37,12 +37,15 @@ pub struct TownSettings {
     /// How messy the cables above its streets are.
     #[schemars(range(min = 0, max = 1))]
     pub tangle: Option<f32>,
-    /// How many banners and billboards stand along its streets.
+    /// Plots along its streets without a house, some with a billboard.
     #[schemars(range(min = 0, max = 1))]
     pub banners: Option<f32>,
     /// How much of the land behind the houses at its streets is built on. 0 leaves fields there.
     #[schemars(range(min = 0, max = 1))]
     pub alleys: Option<f32>,
+    /// So many times the usual traffic.
+    #[schemars(range(min = 0, max = 5))]
+    pub traffic: Option<f32>,
     /// Another number builds another town.
     pub seed: Option<u32>,
 }
@@ -58,6 +61,7 @@ impl TownSettings {
             (self.tangle, &mut town.mess),
             (self.banners, &mut town.signs),
             (self.alleys, &mut town.alleys),
+            (self.traffic, &mut town.traffic),
         ] {
             *setting = value.unwrap_or(*setting);
         }
@@ -121,6 +125,8 @@ pub enum BuildingKindName {
     Guesthouse,
     Office,
     Cafe,
+    /// One walks in and orders at a counter. At least 13.6 m wide and 20 m deep.
+    FastFood,
     Temple,
     Hall,
     TollGate,
@@ -163,6 +169,12 @@ pub enum BuildingKindName {
     Pawnshop,
     /// An old boat ramp into the sea. Always 14 m wide and 46 m deep. Only fits the place that was heaped up for it.
     Slipway,
+    /// One walks in to try on clothes and buy them. At least 12 m wide and 15 m deep.
+    ClothesShop,
+    /// Lanes of white tents below a shade net, full of clothes, bags and carvings. Always 30 m wide and 41 m deep.
+    FleaMarket,
+    /// A temple on a headland with a car park, courts, a stage and cliff paths. Always 264 m by 210 m, only on ground shaped for it.
+    CliffTemple,
 }
 
 impl From<BuildingKindName> for BuildingKind {

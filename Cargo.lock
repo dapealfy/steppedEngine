@@ -3512,6 +3512,7 @@ dependencies = [
 name = "terrain-studio"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "bytemuck",
  "egui",
  "egui-wgpu",

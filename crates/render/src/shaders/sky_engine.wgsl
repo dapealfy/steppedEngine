@@ -127,7 +127,7 @@ fn trace(origin: vec3f, direction: vec3f, uv: vec2f, z: f32, size: vec2i) -> vec
             let gap = 1.0 / sample_at.z - surface;
             let thickness = 0.35 + 0.05 * surface;
             let hit = textureLoad(scene, cell, 0);
-            if gap > thickness || abs(hit.a - 1.0) > 0.7 { break; }
+            if gap > thickness || abs(gloss_of(hit.a)) > 0.7 { break; }
             let confidence = smoothstep(0.0, 0.045, min(edge.x, edge.y))
                 * (1.0 - smoothstep(0.4 * thickness, thickness, gap))
                 * (1.0 - smoothstep(0.8, 1.0, t));
@@ -138,11 +138,11 @@ fn trace(origin: vec3f, direction: vec3f, uv: vec2f, z: f32, size: vec2i) -> vec
     return vec4f(0.0);
 }
 
-// HDR alpha above one marks horizontal water or a wet surface. Below one
-// marks vertical glass. For glass reconstruct the pane's orientation from
+// `material` is above zero for horizontal water or a wet surface, and below that
+// for vertical glass. For glass reconstruct the pane's orientation from
 // its horizontal tangent, using the neighbour closest in depth.
 fn reflection(p: vec2i, size: vec2i, z: f32, material: f32) -> vec4f {
-    if abs(material) < 0.025 || z > 280.0 { return vec4f(0.0); }
+    if material == 0.0 || z > 280.0 { return vec4f(0.0); }
     let uv = (vec2f(p) + 0.5) / vec2f(size);
     let origin = ray_at(uv) * z;
     let incident = normalize(origin);
@@ -159,7 +159,7 @@ fn reflection(p: vec2i, size: vec2i, z: f32, material: f32) -> vec4f {
     } else {
         if incident.y >= -0.005 { return vec4f(0.0); }
         let world = origin.xz + frame.eye.xz;
-        let wave = patches_and_slope(world * vec2f(0.8, 1.6) - frame.time * vec2f(0.7, 0.3)).yz;
+        let wave = patches_and_slope((world - 0.2 * frame.gone.xy) * vec2f(0.8, 1.6)).yz;
         let wobble = 0.009 * smoothstep(0.45, 0.68, material) * (1.0 - smoothstep(40.0, 160.0, z));
         n = normalize(vec3f(wave.x * wobble, 1.0, wave.y * wobble));
         let fresnel = pow(1.0 - abs(incident.y), 4.0);
@@ -175,7 +175,7 @@ fn reflection(p: vec2i, size: vec2i, z: f32, material: f32) -> vec4f {
 // Stop at the screen edge and fade as the sun leaves the frame.
 fn shafts(uv: vec2f, z: f32, size: vec2i) -> vec3f {
     let front = dot(frame.forward, frame.sun);
-    if front < 0.55 || frame.sun.y < 0.0 || z < 2.0 { return vec3f(0.0); }
+    if front < 0.55 || frame.sun.y < 0.0 || z < 2.0 || z >= 500.0 { return vec3f(0.0); }
     let sun = vec2f(dot(frame.sun, frame.right), dot(frame.sun, frame.up))
         / vec2f(dot(frame.right, frame.right), dot(frame.up, frame.up)) / front;
     let at = sun * vec2f(0.5, -0.5) + 0.5;
@@ -187,6 +187,7 @@ fn shafts(uv: vec2f, z: f32, size: vec2i) -> vec3f {
     // The gaps close to the sun are the bright ones, so they count the most.
     // That is what draws single beams from them instead of a haze.
     let aspect = vec2f(f32(size.x) / f32(size.y), 1.0);
+    let by_moon = frame.moon.w > 0.0;
     var clear = 0.0;
     var whole = 1e-4;
     for (var i = 0; i < 16; i++) {
@@ -196,13 +197,19 @@ fn shafts(uv: vec2f, z: f32, size: vec2i) -> vec3f {
         let off = (q - at) * aspect / 0.11;
         let weight = 1.0 / (1.0 + dot(off, off));
         whole += weight;
-        clear += weight * f32(textureLoad(depth, vec2i(q * vec2f(size)), 0) == 0.0);
+        let pixel = vec2i(q * vec2f(size));
+        if textureLoad(depth, pixel, 0) == 0.0 {
+            // A dark cloud is sky too, but sends no beam.
+            let sky = dot(textureLoad(scene, pixel, 0).rgb, vec3f(0.2126, 0.7152, 0.0722));
+            clear += weight * select(smoothstep(0.10, 0.45, sky), 1.0, by_moon);
+        }
     }
     clear /= whole;
     // Under an open sky there are no beams to see, only a little haze.
     let strength = clear * mix(0.14, 0.46, smoothstep(0.0, 0.55, 1.0 - clear));
     let reach = smoothstep(1.0, 24.0, z) * (1.0 - smoothstep(100.0, 500.0, z));
-    let hue = select(vec3f(1.0, 0.81, 0.56), vec3f(0.17, 0.22, 0.30) * frame.moon.w, frame.moon.w > 0.0);
+    let sunny = vec3f(1.0, 0.81, 0.56) * (1.0 - smoothstep(0.0, 0.86, frame.weather.x));
+    let hue = select(sunny, vec3f(0.08, 0.10, 0.14) * frame.moon.w, by_moon);
     return hue * (strength * beam * reach);
 }
 
@@ -213,11 +220,10 @@ fn sky_effects(in: Varyings) -> @location(0) vec4f {
     let z = metres(p);
     let sample_here = textureLoad(scene, p, 0);
     // Water has traced its own reflections, and nothing shades it from close by.
-    // It says so in the alpha of its pixels. Matches WATERY in water_engine.wgsl.
-    let watery = sample_here.a > 2.5;
+    let watery = is_watery(sample_here.a);
     var local = vec4f(0.0);
     if !watery {
-        local = reflection(p, size, z, sample_here.a - 1.0);
+        local = reflection(p, size, z, gloss_of(sample_here.a));
     }
     // Keep bright glints from the sun over a reflected silhouette.
     let share = local.a * (1.0 - smoothstep(1.0, 3.5, sample_here.g));

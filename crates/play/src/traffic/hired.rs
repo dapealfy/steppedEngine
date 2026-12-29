@@ -8,7 +8,7 @@ use super::driver::SOFTLY;
 use super::guide::{Guide, Parked, Stop};
 use super::path::{Gate, Map, Path};
 use super::vehicle::{Hired, Vehicle};
-use super::{AHEAD, GONE, NEAR, ROOM, Traffic, UNSEEN};
+use super::{AHEAD, GONE, NEAR, ROOM, Roadbed, Traffic, UNSEEN};
 use crate::crowd::{Luck, visible};
 use crate::follow::View;
 use crate::land::{Land, Surroundings};
@@ -114,7 +114,7 @@ impl Traffic {
             (it.haste, it.apart) = (1.0, 1.15);
             it.hired = Some(Hired { guide: Some(guide), ..Hired::default() });
             lay(&map, &mut it);
-            it.set_out();
+            it.set_out(&Roadbed { land: &land, decks: &self.decks });
             self.clear(around, |it| blocks(it, from));
             it.harden(around);
             self.vehicles.push(it);
@@ -159,9 +159,7 @@ impl Traffic {
     /// It has got to the kerb and stands there, or as close to it as it can get.
     pub fn stands(&mut self, key: u32) -> bool {
         let Some(it) = self.hired_mut(key) else { return false };
-        let left = it.path.length() - it.front();
-        let held_up = it.stands > STUCK || it.path.ends && left < SHORT && it.stands > HELD_UP;
-        let there = it.speed < 0.06 && (it.path.ends && left < 1.6 || held_up);
+        let there = is_there(it);
         if let Some(hired) = it.hired.as_mut().filter(|_| there) {
             hired.parks = true;
         }
@@ -234,7 +232,7 @@ impl Traffic {
         if let Some(hired) = &mut it.hired {
             (hired.parks, hired.sets_off) = (false, false);
         }
-        it.set_out();
+        it.set_out(&Roadbed { land: &land, decks: &self.decks });
         it.go_at(it.speed.min(calm(it, left)));
         let old = it.let_go();
         let (flat, ahead) = (it.flat(), it.ahead());
@@ -317,8 +315,15 @@ fn calm(it: &Vehicle, left: f32) -> f32 {
     bends.fold((2.0 * SOFTLY * left).sqrt(), f32::min)
 }
 
+/// Whether it stands where it was to go, or as close to that as it can get.
+pub(super) fn is_there(it: &Vehicle) -> bool {
+    let left = it.path.length() - it.front();
+    let held_up = it.stands > STUCK || it.path.ends && left < SHORT && it.stands > HELD_UP;
+    it.speed < 0.06 && (it.path.ends && left < 1.6 || held_up)
+}
+
 /// How many metres are left until its front end is there.
-fn still_ahead(map: &Map<'_>, it: &Vehicle) -> Option<f32> {
+pub(super) fn still_ahead(map: &Map<'_>, it: &Vehicle) -> Option<f32> {
     let guide = it.hired.as_ref()?.guide.as_ref()?;
     let laid = it.path.length() - it.front() - 1.0;
     let (way, forward, along) = it.path.end();

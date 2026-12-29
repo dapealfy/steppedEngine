@@ -11,7 +11,7 @@ use crate::STEP;
 use crate::car::Car;
 use crate::crowd::bones::Posture;
 use crate::crowd::ragdoll::{FALLS, Ragdoll, Thud};
-use crate::crowd::rise::{Held, Rise, Upwards};
+use crate::crowd::rise::{Rise, Upwards};
 use crate::crowd::tumble::own;
 use crate::crowd::{Gait, frame};
 
@@ -28,6 +28,10 @@ const DEADLY: f32 = 19.0;
 /// and one that comes closer than that to whoever lies there may touch them.
 const TOUCHED: f32 = 0.46;
 const STIRRED: f32 = 1.25;
+/// A car that is faster than this still rolls, in metres a second.
+const ROLLS: f32 = 0.3;
+/// Whatever is no wider than that to each side has two wheels, in metres.
+const LIGHT: f32 = 0.55;
 
 /// Somebody who does not stand on their feet.
 pub(super) enum Down {
@@ -76,7 +80,9 @@ impl Streets {
             self.leaves.extend(it.come_to_rest());
         }
         for (number, place, hit) in hits {
-            self.mind_hit(number, place, hit.speed, hit.car.is_some() && hit.car == player);
+            let own = hit.car.is_some() && hit.car == player;
+            self.mind_hit(number, place, hit.speed, own);
+            self.hit_report(number, place, own, hit.speed > DEADLY - 4.0);
         }
     }
 
@@ -99,7 +105,7 @@ impl Streets {
     /// Right before the physics moves on as well: cars whose wheels roll over somebody
     /// climb over them, and take hold of them. `also` is somebody who is not one of them.
     pub fn roll_over(&mut self, around: &mut Surroundings, cars: &mut [Car], also: Option<&Ragdoll>) {
-        for car in cars.iter_mut().filter(|it| it.kind.class != Class::Boat) {
+        for car in cars.iter_mut().filter(|it| !matches!(it.kind.class, Class::Boat | Class::Aircraft)) {
             let (place, reach) = (car.now.0, car.kind.body.z + 1.4);
             let mut lifts = [0.0_f32; 4];
             let mut treads = None;
@@ -260,6 +266,10 @@ impl Passerby {
     }
 
     /// Goes limp, because something hits them.
+    pub(super) fn knocked_out(&mut self, around: &mut Surroundings, push: Vec2) {
+        self.fall(around, Hit { car: None, speed: 5.0, push });
+    }
+
     fn fall(&mut self, around: &mut Surroundings, hit: Hit) {
         let steering = self.steering;
         let bones = self.figure.bones.clone();
@@ -295,6 +305,7 @@ impl Passerby {
     fn go_limp(&mut self, ragdoll: Ragdoll, speed: f32) {
         self.pinned = 0.0;
         self.hurt = self.hurt.max(speed);
+        self.contact.is_out();
         self.down = Some(Down::Falls(Box::new(ragdoll)));
         self.circle = None;
         (self.dodge.1, self.flees, self.stares, self.startled.1, self.braces) = (0.0, 0.0, 0.0, 0.0, 0.0);
@@ -331,7 +342,12 @@ impl Passerby {
     fn rests(&mut self) -> f32 {
         let stays = ((self.hurt - HARMLESS) / (DEADLY - HARMLESS)).clamp(0.0, 0.92);
         self.gone = self.gone || self.luck.chance(stays);
-        if self.gone { f32::INFINITY } else { self.luck.between(1.1, 2.6) + 0.16 * self.hurt.min(18.0) }
+        if self.gone {
+            return f32::INFINITY;
+        }
+        // Whoever was only dragged out of their car wants it back at once.
+        let [least, most] = if self.owns.is_some() && self.hurt <= FALLS { [0.3, 0.9] } else { [1.1, 2.6] };
+        self.luck.between(least, most) + 0.16 * self.hurt.min(18.0)
     }
 
     /// How they are drawn.
@@ -372,8 +388,18 @@ impl Passerby {
             Down::Lies { posture, left } => {
                 *left -= seconds;
                 self.figure.hold(posture.clone(), &self.steering, self.level, true, seconds);
-                // Not under a car, nor where there is no room to stand.
-                let covered = || sight.cars.iter().any(|it| (it.level - self.level).abs() < 1.6 && it.out(self.steering.place, 0.6).is_some());
+                // Not under a car, not this close to one that still rolls, and not where there is
+                // no room to stand. A car that stands beside them does not keep them down: one
+                // that is parked there, or that has hit them and stopped, may stand for good. Nor does
+                // the motorbike that they have fallen with, even if it lies on them.
+                let covered = || {
+                    sight.cars.iter().any(|it| {
+                        let rolls = it.velocity.length() > ROLLS;
+                        let beside = if rolls { 0.6 } else { 0.0 };
+                        let near = (it.level - self.level).abs() < 1.6 && it.out(self.steering.place, beside).is_some();
+                        near && (rolls || it.half.x > LIGHT)
+                    })
+                };
                 if *left <= 0.0 {
                     let rises = if covered() { None } else { self.get_up(sight) };
                     match rises {
@@ -384,7 +410,7 @@ impl Passerby {
             }
             Down::Rises { rise, last } => {
                 let mut placed = Vec::new();
-                *last = rise.update(seconds).posture(&bones, self.level, &mut placed);
+                *last = rise.update(seconds, self.level, &mut placed);
                 self.figure.hold(last.clone(), &self.steering, self.level, true, seconds);
                 if rise.is_done() {
                     let level = self.level;
@@ -413,7 +439,7 @@ impl Passerby {
     fn get_up(&mut self, sight: &Sight<'_>) -> Option<Down> {
         let bones = self.figure.bones.clone();
         let old = self.steering;
-        let up = Upwards::from(sight.around, self.figure.joints(), (old.place, old.heading), self.level, bones.measures.scale)?;
+        let up = Upwards::from(sight.around, self.figure.joints(), (old.place, old.heading), self.level, bones.measures.scale, &[])?;
         self.steering = Steering { place: up.place, heading: up.heading, ..Steering::default() };
         self.level = up.level;
         let level = self.level;
@@ -421,7 +447,7 @@ impl Passerby {
         let mut gait = Gait::new(&bones, self.figure.gait.manner, &self.steering, |_| level);
         gait.update(&bones, &self.steering, &Gesture::default(), |_| level, STEP, &mut stood);
         let slow = self.luck.between(0.88, 1.12) * (1.0 + 0.025 * self.hurt.min(14.0));
-        let rise = Rise::new(&bones, Held::of(&up.lies, level), Held::of(&stood, level), up.on_the_back, slow);
+        let rise = Rise::new(&bones, [&up.lies, &stood], level, up.on_the_back, slow);
         // Seen from there they still lie where they did.
         (self.figure.now, self.figure.placed) = (frame(&self.steering), up.lies);
         self.figure.before = self.figure.now;

@@ -35,17 +35,21 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
     const BRIGHTEST = 26.0;
     let uv = (vec2f(id.xy) + 0.5) / vec2f(textureDimensions(made));
     let texel = 1.0 / vec2f(textureDimensions(finer));
-    var sum = vec3f(0.0);
+    var sum = vec4f(0.0);
     var weights = 0.0;
     for (var i = 0; i < 4; i++) {
         let corner = vec2f(vec2i(i & 1, i >> 1u)) * 2.0 - 1.0;
         let c = min(textureSampleLevel(finer, smooth_sampler, uv + corner * texel, 0.0).rgb, vec3f(BRIGHTEST));
         // Single bright points count less, or they would flicker.
-        let weight = 1.0 / (1.0 + 0.25 * dot(c, BRIGHT));
-        sum += c * weight;
+        let luminance = dot(c, BRIGHT);
+        let weight = 1.0 / (1.0 + 0.25 * luminance);
+        // Keep the full colour for exposure. Alpha carries only the bright
+        // part, selected before filtering so a small glint still spreads.
+        let highlight = luminance * smoothstep(0.42, 1.45, luminance);
+        sum += vec4f(c, highlight) * weight;
         weights += weight;
     }
-    textureStore(made, id.xy, vec4f(max(sum / weights, vec3f(0.0)), 1.0));
+    textureStore(made, id.xy, max(sum / weights, vec4f(0.0)));
 }
 
 // Half as wide and high again. The taps overlap, so that nothing jumps from one
@@ -54,15 +58,15 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
 fn shrink(@builtin(global_invocation_id) id: vec3u) {
     let uv = (vec2f(id.xy) + 0.5) / vec2f(textureDimensions(made));
     let texel = 1.0 / vec2f(textureDimensions(finer));
-    var sum = 0.125 * textureSampleLevel(finer, smooth_sampler, uv, 0.0).rgb;
+    var sum = 0.125 * textureSampleLevel(finer, smooth_sampler, uv, 0.0);
     for (var i = 0; i < 4; i++) {
         let corner = vec2f(vec2i(i & 1, i >> 1u)) * 2.0 - 1.0;
         let side = vec2f(corner.x + corner.y, corner.x - corner.y);
-        sum += 0.125 * textureSampleLevel(finer, smooth_sampler, uv + corner * texel, 0.0).rgb;
-        sum += 0.03125 * textureSampleLevel(finer, smooth_sampler, uv + 2.0 * corner * texel, 0.0).rgb;
-        sum += 0.0625 * textureSampleLevel(finer, smooth_sampler, uv + side * texel, 0.0).rgb;
+        sum += 0.125 * textureSampleLevel(finer, smooth_sampler, uv + corner * texel, 0.0);
+        sum += 0.03125 * textureSampleLevel(finer, smooth_sampler, uv + 2.0 * corner * texel, 0.0);
+        sum += 0.0625 * textureSampleLevel(finer, smooth_sampler, uv + side * texel, 0.0);
     }
-    textureStore(made, id.xy, vec4f(sum, 1.0));
+    textureStore(made, id.xy, sum);
 }
 
 // Back up again: every glow takes in the wider ones below it.
@@ -70,15 +74,16 @@ fn shrink(@builtin(global_invocation_id) id: vec3u) {
 fn spill(@builtin(global_invocation_id) id: vec3u) {
     let uv = (vec2f(id.xy) + 0.5) / vec2f(textureDimensions(made));
     let texel = 1.0 / vec2f(textureDimensions(wider));
-    var sum = 0.25 * textureSampleLevel(wider, smooth_sampler, uv, 0.0).rgb;
+    var sum = 0.25 * textureSampleLevel(wider, smooth_sampler, uv, 0.0);
     for (var i = 0; i < 4; i++) {
         let corner = vec2f(vec2i(i & 1, i >> 1u)) * 2.0 - 1.0;
         let side = 0.5 * vec2f(corner.x + corner.y, corner.x - corner.y);
-        sum += 0.0625 * textureSampleLevel(wider, smooth_sampler, uv + corner * texel, 0.0).rgb;
-        sum += 0.125 * textureSampleLevel(wider, smooth_sampler, uv + side * texel, 0.0).rgb;
+        sum += 0.0625 * textureSampleLevel(wider, smooth_sampler, uv + corner * texel, 0.0);
+        sum += 0.125 * textureSampleLevel(wider, smooth_sampler, uv + side * texel, 0.0);
     }
-    let own = textureLoad(finer, vec2i(id.xy), 0).rgb;
-    textureStore(made, id.xy, vec4f(mix(own, sum, 0.66), 1.0));
+    let own = textureLoad(finer, vec2i(id.xy), 0);
+    // The bright part reaches further than the softening of fine detail.
+    textureStore(made, id.xy, mix(own, sum, vec4f(0.66, 0.66, 0.66, 0.79)));
 }
 
 // How wide the squares are whose fastest pixel is looked for. Matches output.wgsl and
@@ -192,8 +197,9 @@ fn adapt() {
         }
     }
     let seen = exp2(sum / max(weights, 1e-5));
-    // Where only lamps shine, their light is already made for the screen.
-    let wanted = select(clamp(pow(USUAL / seen, 0.40), 0.85, 1.4), 1.0, frame.lens.z > 0.5);
+    // Where only lamps shine, their light is already made for the screen. And rain makes a dark day, to eyes as well.
+    let widest = mix(1.4, 1.25, frame.weather.y * smoothstep(0.0, 0.12, frame.day.y));
+    let wanted = select(clamp(pow(USUAL / seen, 0.40), 0.85, widest), 1.0, frame.lens.z > 0.5);
     let passed = frame.time - eye.time;
     // A picture has no moment before it, and neither has a sudden change of place.
     let at_once = frame.lens.x > 0.5 || eye.exposure <= 0.0 || passed < 0.0 || passed > 1.5;

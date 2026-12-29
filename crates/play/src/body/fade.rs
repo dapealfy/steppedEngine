@@ -27,6 +27,26 @@ impl Rest {
     }
 }
 
+/// A number that goes where it shall be, and neither starts nor stops all at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Follow {
+    pub now: f32,
+    speed: f32,
+}
+
+impl Follow {
+    pub fn at(now: f32) -> Self {
+        Self { now, speed: 0.0 }
+    }
+
+    /// One step of the physics, if about half of the way takes `half` seconds.
+    pub fn go(&mut self, goal: f32, half: f32) {
+        let mut rest = Rest { off: Vec3::X * (self.now - goal), speed: Vec3::X * self.speed };
+        rest.fade(half);
+        (self.now, self.speed) = (goal + rest.off.x, rest.speed.x);
+    }
+}
+
 /// What is left of older moves in a posture.
 #[derive(Clone, Debug)]
 pub struct Fade {
@@ -103,6 +123,19 @@ mod tests {
             }
         }
         assert!(before < 1e-3);
+    }
+
+    #[test]
+    fn what_follows_a_goal_starts_softly_and_gets_there() {
+        let mut it = Follow::at(1.0);
+        let (mut before, mut speed) = (it.now, 0.0_f32);
+        for step in 1..=60 {
+            it.go(3.0, 0.1);
+            let now = (it.now - before) / STEP;
+            assert!(now >= -1e-4 && (now - speed).abs() < 6.5, "after {step} steps from {speed} to {now} a second");
+            (before, speed) = (it.now, now);
+        }
+        assert!((it.now - 3.0).abs() < 1e-2, "{}", it.now);
     }
 
     #[test]

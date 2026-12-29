@@ -1,0 +1,11 @@
+{
+ "about": "Cakes on a board of wood.",
+ "made": "by hand",
+ "script": "shelf",
+ "side": 512,
+ "triangles": 950,
+ "boxes": 0,
+ "beside": 0.014,
+ "shares": [1, 1, 1, 1],
+ "least": 8
+}

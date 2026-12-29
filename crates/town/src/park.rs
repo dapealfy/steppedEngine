@@ -360,7 +360,7 @@ pub fn square(kit: &mut Kit<'_>, lot: &Lot) {
     let mut dice = Dice::new(lot.seed).fork(3);
     let (half, depth) = (0.5 * lot.width, lot.depth);
     let least = lot.width.min(depth);
-    kit.yard(lot, Paint::new(look::PAVERS, [136, 131, 123]).aged(0.45));
+    kit.yard(lot, Paint::new(look::PAVERS, [122, 117, 109]).aged(0.45));
     kit.way_in(-1.5, 1.5);
     let paras = Paint::new(look::PARAS, [104, 101, 95]).aged(0.6);
     let masonry = Masonry { body: paras.shaded(0.92), trim: paras, foot: paras.shaded(0.85) };
@@ -441,13 +441,14 @@ impl Kit<'_> {
         if kit.sees(0.3) {
             let wide = 0.12;
             kit.outline(half, y, wide);
-            kit.level([-half.x, -0.5 * wide, half.x, 0.5 * wide], y, 0.95, WHITE);
+            // Where lines cross, one lies on the other.
+            kit.level([-half.x, -0.5 * wide, half.x, 0.5 * wide], y + 0.004, 0.95, WHITE);
             let size = (half.x / 34.0).min(half.y / 52.0);
-            kit.circle(Vec3::Y * y, 9.15 * size, wide);
+            kit.circle(Vec3::Y * (y + 0.008), 9.15 * size, wide);
             for end in [-1.0, 1.0] {
-                for (wide_half, deep) in [(20.2 * size, 16.5 * size), (9.2 * size, 5.5 * size)] {
+                for (wide_half, deep, above) in [(20.2 * size, 16.5 * size, 0.004), (9.2 * size, 5.5 * size, 0.008)] {
                     let middle = vec3(0.0, 0.0, end * (half.y - 0.5 * deep));
-                    kit.at(middle, 0.0).outline(vec2(wide_half, 0.5 * deep), y, wide);
+                    kit.at(middle, 0.0).outline(vec2(wide_half, 0.5 * deep), y + above, wide);
                 }
             }
         }
@@ -458,10 +459,14 @@ impl Kit<'_> {
 
     /// The frame of a goal, open to the back of the origin.
     fn goal(&mut self) {
+        let (half, high, deep) = (3.66, 2.44, 1.7);
+        for side in [-1.0, 1.0] {
+            self.firm_post(vec3(side * half, 0.0, 0.0), [0.12, high]);
+        }
+        self.firm_sheet([vec3(-half, high, -0.7), vec3(half, high, -0.7), vec3(half, 0.1, -deep), vec3(-half, 0.1, -deep)], 0.1, true);
         if !self.sees(1.0) {
             return;
         }
-        let (half, high, deep) = (3.66, 2.44, 1.7);
         for side in [-1.0, 1.0] {
             let x = side * half;
             self.tube(&[vec3(x, -0.2, 0.0), vec3(x, high, 0.0)], &[0.06], self.sides(8), WHITE);
@@ -497,12 +502,16 @@ impl Kit<'_> {
     }
 
     /// A net across the origin, along x.
-    fn net(&mut self, half: f32, low: f32, high: f32) {
+    pub(crate) fn net(&mut self, half: f32, low: f32, high: f32) {
         let steel = Paint::new(look::PAINT, [64, 78, 88]).with([90, 0, 0]);
-        if self.sees(0.9) {
-            for side in [-1.0, 1.0] {
-                self.tube(&[vec3(side * half, 0.0, 0.0), vec3(side * half, high + 0.08, 0.0)], &[0.05], self.sides(8), steel);
+        for foot in [-1.0, 1.0].map(|side| vec3(side * half, 0.0, 0.0)) {
+            self.firm_post(foot, [0.1, high]);
+            if self.sees(0.9) {
+                self.tube(&[foot, foot + Vec3::Y * (high + 0.08)], &[0.05], self.sides(8), steel);
             }
+        }
+        if low < 0.5 {
+            self.solid(vec3(-half, low, -0.03), vec3(half, high, 0.03), true);
         }
         if self.sees(0.4) {
             self.beam(vec3(-half, high, 0.0), vec3(half, high, 0.0), 0.02, 0.07, WHITE);
@@ -545,6 +554,7 @@ impl Kit<'_> {
         let steel = Paint::new(look::PAINT, [70, 96, 80]).with([60, 0, 0]);
         for end in [-1.0, 1.0] {
             let z = end * (half.y - 0.2);
+            self.solid(vec3(-half.x + 0.1, 0.0, z - 0.04), vec3(half.x - 0.1, 2.8, z + 0.04), true);
             if self.sees(0.9) {
                 for post in 0..=4 {
                     let x = -half.x + 0.1 + (2.0 * half.x - 0.2) * post as f32 / 4.0;
@@ -566,6 +576,9 @@ impl Kit<'_> {
                 self.at(vec3(end * 11.1, 0.0, 0.0), 0.0).outline(vec2(2.9, 2.45), 0.104, 0.06);
                 self.circle(vec3(end * 8.2, 0.104, 0.0), 1.8, 0.06);
             }
+        }
+        for end in [-1.0, 1.0] {
+            self.firm_post(vec3(end * 14.9, 0.0, 0.0), [0.18, 2.9]);
         }
         if !self.sees(1.0) {
             return;
@@ -601,9 +614,10 @@ impl Kit<'_> {
     fn stage(&mut self, half: Vec2, lot: &Lot, dice: &mut Dice) {
         let front = -half.y;
         let wide = (0.45 * half.x).min(38.0);
-        let paving = Paint::new(look::PAVERS, [148, 143, 134]).aged(0.45);
+        let paving = Paint::new(look::PAVERS, [124, 119, 111]).aged(0.45);
         self.block(vec3(-wide, -0.5, front + 2.0), vec3(wide, 0.10, front + 18.0), paving);
         // White and red squares along its edge.
+        self.solid(vec3(-wide, 0.0, front + 17.98), vec3(wide, 0.24, front + 18.22), true);
         if self.sees(0.4) {
             let count = 44;
             for one in 0..count {
@@ -656,6 +670,8 @@ impl Kit<'_> {
         let mut dice = Dice::new(piece.seed);
         match piece.kind {
             PieceKind::Bench => {
+                self.solid(vec3(-0.85, 0.0, -0.24), vec3(0.85, 0.46, 0.22), true);
+                self.solid(vec3(-0.85, 0.46, 0.15), vec3(0.85, 0.87, 0.28), true);
                 if !self.sees(0.5) {
                     return;
                 }
@@ -678,6 +694,8 @@ impl Kit<'_> {
             PieceKind::Lamp => {
                 let bulbs = Lamp::new(Vec3::Y * 3.55, vec3(1.0, 0.72, 0.42) * 5.0, 11.0);
                 self.glows(Lamp { starts: (piece.seed % 97) as f32 / 97.0, ..bulbs });
+                self.firm_post(Vec3::ZERO, [0.3, 0.6]);
+                self.firm_post(Vec3::ZERO, [0.11, 3.5]);
                 if !self.sees(1.3) {
                     return;
                 }
@@ -692,6 +710,7 @@ impl Kit<'_> {
                 }
             }
             PieceKind::Bin => {
+                self.firm_post(Vec3::ZERO, [0.42, 0.88]);
                 if !self.sees(0.5) {
                     return;
                 }
@@ -711,6 +730,7 @@ impl Kit<'_> {
             }
             PieceKind::Playground => self.playground(&mut dice),
             PieceKind::Stone => {
+                self.firm_post(Vec3::ZERO, [0.46, 1.15]);
                 if !self.sees(1.2) {
                     return;
                 }
@@ -725,6 +745,13 @@ impl Kit<'_> {
     /// Swings, a slide and a seesaw on sand.
     fn playground(&mut self, dice: &mut Dice) {
         self.level([-5.0, -4.0, 5.0, 4.0], 0.05, 0.95, Paint::new(look::EARTH, [186, 164, 126]));
+        // The frames of the swings, the ladder of the slide and the slide, and the seesaw.
+        for x in [-4.2, -0.6] {
+            self.solid(vec3(x - 0.05, 0.0, -0.9), vec3(x + 0.05, 1.8, 0.9), true);
+        }
+        self.solid(vec3(2.3, 0.0, 1.4), vec3(2.9, 1.9, 2.2), true);
+        self.firm_slab(vec3(2.6, 1.95, 1.4), vec3(2.6, 0.38, -1.9), 0.6, 0.3, true);
+        self.firm_slab(vec3(-0.9, 0.31, -2.4), vec3(2.1, 0.81, -2.4), 0.2, 0.2, true);
         if !self.sees(1.0) {
             return;
         }

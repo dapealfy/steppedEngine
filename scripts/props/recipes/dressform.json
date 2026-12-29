@@ -1,0 +1,13 @@
+{
+ "about": "A long blue dress with white flowers on a dress form that stands on three wooden legs, 1.62 m high.",
+ "high": 1.62,
+ "triangles": 6000,
+ "side": 1024,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bac2-2551-76d8-be85-417822b0b08e",
+  "textured": "01a2bac5-038d-71a8-b103-d1b8b135a50e",
+  "prompt": "A dress form mannequin as market stalls use: a headless female torso of off-white fabric on a wooden tripod stand, 1.65 m tall in all, wearing a long loose summer dress with thin shoulder straps, royal blue with a white floral batik print, the skirt falling straight to just above the legs of the stand."
+ }
+}

@@ -4,6 +4,8 @@
 use glam::{Quat, Vec3};
 use rapier3d::math::{Pose, Rotation, Vector};
 
+use crate::STEP;
+
 pub fn to_physics(it: Vec3) -> Vector {
     Vector::new(it.x, it.y, it.z)
 }
@@ -49,6 +51,16 @@ pub fn turn_between(from: f32, to: f32) -> f32 {
 /// Moves towards a value at a given rate, without overshooting it.
 pub fn approach(from: f32, to: f32, step: f32) -> f32 {
     from + (to - from).clamp(-step, step)
+}
+
+/// One step of the physics of something that hangs from a place, so far below it, and swings there: where
+/// it was after the last two steps.
+pub fn dangle([before, now]: [Vec3; 2], from: Vec3, long: f32) -> [Vec3; 2] {
+    if now.distance(from) > 3.0 {
+        return [from - Vec3::Y * long; 2];
+    }
+    let swings = now + 0.985 * (now - before) - Vec3::Y * 9.81 * STEP * STEP;
+    [now, from + (swings - from).normalize_or(Vec3::NEG_Y) * long]
 }
 
 /// The share of the way to go that a soft follower covers in `seconds`, if it

@@ -6,6 +6,8 @@ use studio_core::Sun;
 
 /// So many degrees high the sun no longer lights even the clouds, and the moon begins to.
 const HANDOVER: f32 = -2.2;
+/// And until it is so much higher again, whatever it gives then is not to be told from nothing.
+const HARDLY: f32 = 0.3;
 /// So low the moon is as bright as it gets.
 const MOONLIT: f32 = -12.0;
 
@@ -29,8 +31,10 @@ pub struct Heavens {
     pub late: f32,
     /// 1 for a sun that is about to rise, 0 for one that has set.
     pub dawn: f32,
-    /// Neither sun nor moon has any light to speak of.
+    /// Neither sun nor moon has any light to speak of, and the shadows are those of the moon already.
     pub between: bool,
+    /// The same, and also right after the sun has taken over from the moon in the morning.
+    pub faint: bool,
 }
 
 /// From 0 to 1 as something goes from one number to another, without edges.
@@ -60,6 +64,7 @@ impl Heavens {
             late: asleep[0] + (asleep[1] - asleep[0]) * dawn,
             dawn,
             between: height < HANDOVER && moonlit < 0.06,
+            faint: height < HANDOVER + HARDLY && moonlit < 0.06,
         }
     }
 
@@ -105,6 +110,10 @@ mod tests {
             assert!((now.night - before.night).abs() < 0.02 && (now.moonlit - before.moonlit).abs() < 0.02);
             before = now;
         }
+        // In the morning it is the other way round.
+        let morning = |step: i32| Heavens::of(Sun { azimuth: 95.0, elevation: -4.0 + 0.005 * step as f32 });
+        let [moon, sun] = (1..800).map(|step| [morning(step - 1), morning(step)]).find(|[last, now]| last.light() != last.sun && now.light() == now.sun).unwrap();
+        assert!(moon.faint && sun.faint && !morning(800).faint, "nobody sees from where the light comes as the sun takes over");
         assert_eq!((before.moonlit, before.night, before.lamps), (1.0, 1.0, 1.0));
         assert!(before.moon.y > 0.35 && before.moon.dot(before.sun) < -0.6, "it stands across from the sun");
     }

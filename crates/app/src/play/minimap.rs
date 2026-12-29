@@ -10,6 +10,7 @@ mod icons;
 pub(super) mod inks;
 mod legend;
 pub(super) mod mobile;
+mod patrols;
 
 use std::cell::RefCell;
 
@@ -18,13 +19,15 @@ use egui::{
     Align2, Color32, CursorIcon, FontId, Key, Painter, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, TextureHandle, Ui, pos2, vec2,
 };
-use glam::Vec2;
+use glam::{Vec2, Vec3Swizzles};
 use studio_core::{BuildingKind, Scene};
 use studio_play::phone::Press;
 use studio_play::pocket::Address;
 use studio_play::story::{Pin, What};
 use studio_play::{Land, Rice, Status};
 
+use super::pad::caps::{Hands, hands};
+use super::{hint, pad};
 use icons::{Icons, Kind};
 use inks::{DUSK, Inks};
 
@@ -41,7 +44,9 @@ const FRAME_INK: Color32 = Color32::from_rgb(17, 21, 30);
 
 /// Metres of ground from the top to the bottom of the full map as it opens.
 const AROUND: f32 = 900.0;
-/// The frame around the small map, its round corners and the strip for the name.
+/// How far the small map stays from the edges of the window, the frame around it, its round corners
+/// and the strip for the name.
+const ASIDE: f32 = 18.0;
 const FRAME: f32 = 3.0;
 const ROUND: f32 = 11.0;
 const STRIP: f32 = 22.0;
@@ -50,8 +55,14 @@ const TILT: f32 = 52.0;
 /// How large the signs are on the small map and on the full one.
 const SMALL_SIGN: f32 = 19.0;
 const SIGN: f32 = 23.0;
+/// How large the dot of somebody is who races against him, on the small map.
+const RACER: f32 = 4.7;
 /// Seconds in which the small map comes and goes.
 const COMES: f32 = 0.25;
+/// How far a stick that is tilted all the way moves over the full map in a second, in what one sees of it, and how fast a
+/// trigger brings it closer.
+const PANS: f32 = 0.95;
+const ZOOMS: f32 = 2.1;
 
 #[derive(Default)]
 pub(super) struct Minimap {
@@ -72,6 +83,8 @@ pub(super) struct Minimap {
     goal: Option<Vec2>,
     /// How much of the small map one sees, from 0 to 1. It is only there while it is needed.
     shown: f32,
+    /// What he does to the full map with a controller, and how far he has held the button that leaves Play.
+    pad: (pad::Chart, f32),
 }
 
 /// The ground, ready to be drawn.
@@ -142,6 +155,18 @@ impl MapView {
         self.constrain(world);
     }
 
+    /// The same with a controller. What is in the middle of the picture stays there while it comes closer.
+    fn steer(&mut self, wants: &pad::Chart, world: f32, player: Vec2, seconds: f32) {
+        self.centre += wants.pans * PANS * self.span(world) * seconds;
+        self.constrain(world);
+        if wants.zooms != 0.0 {
+            self.zoom_by((ZOOMS * wants.zooms * seconds).exp(), self.centre, world);
+        }
+        if wants.finds {
+            self.locate(player, world);
+        }
+    }
+
     fn navigate(&mut self, ui: &Ui, rect: Rect, world: f32, player: Vec2) -> Option<Vec2> {
         let canvas = ui.interact(rect, ui.scope_id().with("atlas"), Sense::click_and_drag());
         let click = canvas
@@ -163,16 +188,16 @@ impl MapView {
         let map = self.projection(rect, world);
         self.centre -= Vec2::new(drag.x, drag.y) / map.scale;
         self.constrain(world);
+        if pressed(ui, Key::Num0) {
+            *self = Self::default();
+        } else if pressed(ui, Key::Home) {
+            self.locate(player, world);
+        } else if pressed(ui, Key::Plus) || pressed(ui, Key::Equals) {
+            self.zoom_in(player, world);
+        } else if pressed(ui, Key::Minus) {
+            self.zoom_by(0.5, self.centre, world);
+        }
         ui.input(|input| {
-            if input.key_pressed(Key::Num0) {
-                *self = Self::default();
-            } else if input.key_pressed(Key::Home) {
-                self.locate(player, world);
-            } else if input.key_pressed(Key::Plus) || input.key_pressed(Key::Equals) {
-                self.zoom_in(player, world);
-            } else if input.key_pressed(Key::Minus) {
-                self.zoom_by(0.5, self.centre, world);
-            }
             // egui separates pinch / command-scroll from ordinary wheel motion.
             let factor = input.zoom_delta() * (input.smooth_scroll_delta().y * 0.006).exp();
             if factor != 1.0 {
@@ -189,6 +214,11 @@ impl MapView {
             })
             .filter(|p| p.abs().max_element() <= world * 0.5)
     }
+}
+
+/// A key goes down for the full map, and not for a word that he types over it.
+fn pressed(ui: &Ui, key: Key) -> bool {
+    !ui.ctx().egui_wants_keyboard_input() && ui.input(|it| it.key_pressed(key))
 }
 
 /// How the ground lies on a map: seen from straight above, or leaning back like
@@ -314,6 +344,30 @@ impl Projection {
         self.centre.distance_squared(point) <= (self.radius + extent).powi(2)
     }
 
+    /// The part of a straight line on the ground that may be in the picture. What lies behind the eye that looks at a
+    /// leaning map has no place in it, and a line there would lead somewhere else.
+    fn clip(&self, from: Vec2, to: Vec2) -> Option<[Vec2; 2]> {
+        let (way, off) = (to - from, from - self.centre);
+        let (long, along) = (way.length_squared(), way.dot(off));
+        let within = along * along - long * (off.length_squared() - self.radius.powi(2));
+        if long < 1e-6 || within <= 0.0 {
+            return None;
+        }
+        let (mut first, mut last) = (((-along - within.sqrt()) / long).max(0.0), ((-along + within.sqrt()) / long).min(1.0));
+        if self.tilted() {
+            // How far behind the middle of the map its ends are, and how far they may be at most.
+            let behind = |it: Vec2| self.rotation.rotate(it - self.centre).y * self.scale;
+            let (starts, grows, most) = (behind(from), behind(to) - behind(from), 0.55 / self.shrink);
+            if grows.abs() > 1e-6 {
+                let edge = (most - starts) / grows;
+                (first, last) = if grows > 0.0 { (first, last.min(edge)) } else { (first.max(edge), last) };
+            } else if starts > most {
+                return None;
+            }
+        }
+        (first < last).then(|| [from + way * first, from + way * last])
+    }
+
     /// The picture of the whole world, as far as it is in view: in small squares
     /// of the screen, so that a leaning map comes out right.
     fn terrain(&self, painter: &Painter, texture: &TextureHandle, world: f32) {
@@ -371,10 +425,13 @@ fn places(scene: &Scene, land: &Land) -> Vec<Place> {
             Rental => Kind::Scooter,
             PickUp => Kind::Ride,
             MiniMart => Kind::Shop,
+            ClothesShop => Kind::Clothes,
+            FastFood => Kind::Food,
+            FleaMarket => Kind::Market,
             Airport => Kind::Airport,
             Harbour => Kind::Harbour,
             Monument | Statue => Kind::Landmark,
-            Temple => Kind::Temple,
+            Temple | CliffTemple => Kind::Temple,
             _ => return None,
         };
         // What was placed by hand has a name of its own.
@@ -387,7 +444,10 @@ fn places(scene: &Scene, land: &Land) -> Vec<Place> {
         };
         Some(Place { kind, at, name })
     };
-    land.settled.lots.iter().filter_map(place).collect()
+    let fish = land.settled.facts.iter().filter_map(|it| it.market).map(|it| Place { kind: Kind::Fish, at: it.xz(), name: Kind::Fish.label().into() });
+    let surf = studio_play::surfing::spots(land).into_iter().map(|(at, name)| Place { kind: Kind::Surf, at, name: format!("{name} Surf Beach") });
+    let races = studio_play::racing::spots(land).into_iter().map(|(at, name)| Place { kind: Kind::Race, at, name: format!("{name} Bike Race") });
+    land.settled.lots.iter().filter_map(place).chain(fish).chain(surf).chain(races).collect()
 }
 
 /// Draws the land with all that is built on it, and returns what of its roads is in view.
@@ -443,8 +503,8 @@ fn room(rect: Rect, margin: f32) -> Rect {
     Rect::from_min_max(rect.min + vec2(margin, margin), rect.max - vec2(margin, margin + 0.6 * STRIP))
 }
 
-/// The signs to draw, without those that would lie on top of more important ones.
-/// What the story shows waits at the edge of the small map if it is further away.
+/// The signs to draw, without those that would lie on top of more important ones. On the small map there is only what
+/// really lies within it.
 fn signs<'a>(places: &'a [Place], pins: &'a [Pin], map: &Projection, expanded: bool, size: f32) -> Vec<Sign<'a>> {
     let mut signs: Vec<Sign> = pins
         .iter()
@@ -453,10 +513,12 @@ fn signs<'a>(places: &'a [Place], pins: &'a [Pin], map: &Projection, expanded: b
                 What::Goal => Kind::Mission,
                 What::Scooters => Kind::Scooter,
                 What::RydeGo => Kind::Ride,
+                What::Dealer => Kind::Guns,
             };
-            let at = if expanded { map.at(pin.place) } else { map.held(pin.place, room(map.rect, 0.5 * size + 1.0)) };
-            Sign { kind, at, name: &pin.name, story: true }
+            Sign { kind, at: map.at(pin.place), name: &pin.name, story: true }
         })
+        // What is not on the small map yet is not on it: only the way leads there.
+        .filter(|it| expanded || room(map.rect, 0.5 * size + 1.0).contains(it.at))
         .collect();
     // The story marks these itself.
     let told = |kind: Kind| {
@@ -489,6 +551,11 @@ impl Minimap {
         self.expanded = !self.expanded;
         self.view = MapView::default();
         self.opened = self.expanded;
+    }
+
+    /// What he does with a controller, until the map is drawn next.
+    pub fn steer(&mut self, chart: pad::Chart, leaving: f32) {
+        self.pad = (chart, leaving);
     }
 
     /// Opens the full map for his mark, or shuts it again. With M he only looks at it.
@@ -537,9 +604,14 @@ impl Minimap {
         }
     }
 
-    /// Right edge of the map, so the driving hints can fit alongside it. The small map is only
-    /// there while he drives for RydeGo or has put a mark of his own on it, and for a moment
-    /// when he has `asked` for it.
+    /// Where he wants to go, if he has said so: his own mark on the map, or the last goal of the story.
+    pub fn target(&self) -> Option<Vec2> {
+        self.gps.target
+    }
+
+    /// The small map is there whenever something on it shows him where to go: a mark of his own, his
+    /// work for RydeGo, whoever comes for him, the police, or what the story has put on it. Without any
+    /// of that it only comes for a moment when he has `asked` for it.
     pub fn draw(
         &mut self,
         ui: &Ui,
@@ -548,11 +620,14 @@ impl Minimap {
         status: Status,
         heading: f32,
         asked: bool,
-    ) -> f32 {
+    ) {
         let land = play.land();
         let whole = ui.max_rect();
         let world = land.heights.size();
-        let wanted = asked || play.pocket.pin().is_some() || self.gps.target.is_some_and(|it| Some(it) != self.goal);
+        let police = play.wanted();
+        // Nor is it there in the picture of the camera that films him on his way, unless he races.
+        let leads = self.gps.target.is_some() || !play.pins().is_empty() || police.is_some();
+        let wanted = asked || play.is_racing() || leads && !play.is_cinematic();
         let seconds = ui.input(|it| it.stable_dt).min(0.1);
         self.shown = (self.shown + if wanted { seconds } else { -seconds } / COMES).clamp(0.0, 1.0);
         let mut painter = ui.painter().clone();
@@ -575,22 +650,24 @@ impl Minimap {
                     self.gps.set(place);
                 }
             }
+            let wants = std::mem::take(&mut self.pad.0);
+            self.view.steer(&wants, world, status.place, seconds);
             if self.picks {
                 let seconds = ui.input(|it| it.stable_dt).min(0.1);
                 self.choice.follow(&mut self.view, whole, world, play.pocket.mark(), seconds);
-            } else if ui.input(|i| i.key_pressed(Key::Backspace) || i.pointer.secondary_clicked()) {
+            } else if wants.clears || pressed(ui, Key::Backspace) || ui.input(|i| i.pointer.secondary_clicked()) {
                 self.gps = guidance::Gps::default();
+            } else if wants.goes {
+                let scale = self.view.projection(whole, world).scale;
+                self.gps.set(snap(places, self.view.centre, scale));
             }
-            if ui.input(|i| i.key_pressed(Key::L)) {
+            if wants.folds || pressed(ui, Key::L) {
                 self.legend_shut = !self.legend_shut;
             }
             self.view.projection(whole, world)
         } else {
-            let available = whole.width().min(whole.height());
-            let high = (available * 0.22).clamp(96.0, 170.0).min(available * 0.36);
-            let size = vec2((1.65 * high).min(whole.width() - 36.0), high);
-            let rect = Rect::from_min_size(whole.left_bottom() + vec2(18.0 + FRAME, -18.0 - FRAME - high), size);
-            let outer = rect.expand(FRAME);
+            let outer = corner(whole);
+            let rect = outer.shrink(FRAME);
             let shadow = Shadow { offset: [0, 4], blur: 18, spread: 0, color: Color32::from_black_alpha(120) };
             painter.add(shadow.as_shape(outer, ROUND + FRAME));
             painter.rect_filled(outer, ROUND + FRAME, FRAME_INK);
@@ -600,6 +677,10 @@ impl Minimap {
 
         let chart = painter.with_clip_rect(map.rect);
         let runs = lay(&chart, &map, self.ground.as_ref(), land);
+        let clock = ui.input(|it| it.time) as f32;
+        if let Some(police) = &police {
+            patrols::circle(&chart, &map, police, clock);
+        }
 
         let pins = play.pins();
         // It shows the way there once. Afterwards the player may choose another one.
@@ -613,9 +694,13 @@ impl Minimap {
             goal.into_iter().for_each(|it| self.gps.set(it));
         }
         // The way to his mark is the only one that counts while he looks for a place for it.
-        let advice = self.gps.follow(ui.ctx(), scene, play).filter(|_| !self.picks);
+        let race = play.race_way();
+        let advice = self.gps.follow(ui.ctx(), scene, play).filter(|_| !self.picks && race.is_none());
         if self.picks {
             self.choice.way(&chart, &map, play);
+        } else if let Some(line) = &race {
+            // There is only one way as long as he races.
+            guidance::way(&chart, &map, line);
         } else {
             self.gps.route(&chart, &map, status.place);
         }
@@ -653,16 +738,17 @@ impl Minimap {
         }
         // Where the player wants to go. The goal of the story has its own sign.
         if let Some(target) = self.gps.target.filter(|&it| Some(it) != goal && !self.picks) {
-            let at = if self.expanded {
-                map.at(target)
-            } else {
-                // A pin stands on its tip, so it needs room above.
-                let mut free = room(map.rect, 10.0);
-                free.min.y += 15.0;
-                map.held(target, free)
-            };
-            self.icons.borrow_mut().draw(&chart, Kind::Destination, at, size + 3.0, map.flat(at));
+            let at = map.at(target);
+            // A pin stands on its tip, so it needs room above. As long as it is not on the small map the way that
+            // leads there is enough.
+            let mut free = room(map.rect, 10.0);
+            free.min.y += 15.0;
+            if self.expanded || free.contains(at) {
+                self.icons.borrow_mut().draw(&chart, Kind::Destination, at, size + 3.0, map.flat(at));
+            }
         }
+        patrols::dots(&chart, &map, play, clock);
+        racers(&chart, &map, play);
         // On the leaning map the player's mark lies flat on it, as the signs do.
         if self.expanded {
             marker(&chart, status.heading - rotation, 1.0, |offset| player + offset);
@@ -670,7 +756,6 @@ impl Minimap {
             marker(&chart, status.heading - rotation, 1.15, |offset| map.lay(offset));
         }
 
-        let clock = ui.input(|it| it.time) as f32;
         if self.picks {
             self.choice.mark(&chart, &map, play, clock);
         }
@@ -686,9 +771,13 @@ impl Minimap {
             kinds.sort();
             kinds.dedup();
             let corner = whole.left_bottom() + vec2(14.0, -52.0);
-            let legend = legend::draw(ui, corner, &mut self.icons.borrow_mut(), &kinds, &mut self.legend_shut);
-            // The name of what the pointer is on.
-            let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|&at| !legend.contains(at));
+            let legend = legend::draw(ui, corner, &mut self.icons.borrow_mut(), &kinds, police.is_some(), &mut self.legend_shut);
+            // The name of what the pointer is on, or what lies in the middle for whoever has a controller.
+            let cross = (hands() != Hands::Keys && !self.picks).then(|| whole.center());
+            if let Some(at) = cross {
+                crosshair(painter, at);
+            }
+            let pointer = cross.or_else(|| ui.input(|i| i.pointer.hover_pos()).filter(|&at| !legend.contains(at)));
             if let Some(sign) = pointer.and_then(|at| signs.iter().find(|it| !it.story && it.at.distance(at) < 0.6 * size)) {
                 let galley = painter.layout_no_wrap(sign.name.to_owned(), FontId::proportional(13.0), INK);
                 let tip = Rect::from_center_size(sign.at - vec2(0.0, size + 6.0), galley.size() + vec2(18.0, 10.0));
@@ -740,16 +829,10 @@ impl Minimap {
                 painter.text(panel.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, left, FontId::proportional(14.0), ACCENT);
             }
             let clear = Rect::from_min_size(panel.right_top() + vec2(6.0, 0.0), vec2(60.0, 32.0));
-            if self.expanded && self.gps.target.is_some() && button(ui, clear, "Clear", 13.0) {
+            let points = hands() == Hands::Keys;
+            if self.expanded && points && self.gps.target.is_some() && button(ui, clear, "Clear", 13.0) {
                 self.gps = guidance::Gps::default();
             }
-        }
-        if self.expanded {
-            map.rect.right()
-        } else if self.shown > 0.0 {
-            map.rect.right() + FRAME
-        } else {
-            whole.left()
         }
     }
 
@@ -776,12 +859,17 @@ impl Minimap {
             self.toggle();
         }
         let mut edge = inset.right_bottom();
+        // Without a pointer nobody can press these.
+        let points = hands() == Hands::Keys;
         for (label, width, font) in [
             ("+", 36.0, 22.0),
             ("−", 36.0, 22.0),
             ("Locate", 66.0, 13.0),
             ("Fit", 44.0, 13.0),
-        ] {
+        ]
+        .into_iter()
+        .filter(|_| points)
+        {
             let area = Rect::from_min_size(edge - vec2(width, 36.0), vec2(width, 36.0));
             if button(ui, area, label, font) {
                 match label {
@@ -793,17 +881,54 @@ impl Minimap {
             }
             edge.x -= width + 4.0;
         }
-        if let Some(hint) = hint_area(rect) {
-            card(painter, hint, 9.0);
-            let does = if self.picks { "Click or arrow keys to move the mark" } else { "Click to route   ·   Right-click to clear" };
-            painter.text(
-                hint.center(),
-                Align2::CENTER_CENTER,
-                format!("{does}   ·   Scroll to zoom   ·   Drag to pan"),
-                FontId::proportional(12.0),
-                GREY,
-            );
+        if let Some(area) = hint_area(rect) {
+            card(painter, area, 9.0);
+            let words = match (points, self.picks) {
+                (true, true) => "[Click] or [Arrow keys] move the mark   [Scroll] zoom   [Drag] pan",
+                (true, false) => "[Click] route   [Right-click] clear   [Scroll] zoom   [Drag] pan",
+                (false, true) => "[Arrow keys] move the mark   [Mouse] pan   [|LT] [|RT] zoom",
+                (false, false) => "[|A] route   [|X] clear   [|Y] locate   [|RB] legend   [|LT] [|RT] zoom",
+            };
+            hint::centred(painter, area.center(), hint::keyed(words, &FontId::proportional(12.0), GREY));
         }
+        // Leaving Play takes a while, so that nobody does it by accident.
+        if self.pad.1 > 0.0 {
+            let area = Rect::from_center_size(inset.center_bottom() - vec2(20.0, 62.0), vec2(236.0, 34.0));
+            card(painter, area, 9.0);
+            hint::centred(painter, area.center() - vec2(0.0, 1.0), hint::keyed("Hold [View] to leave Play", &FontId::proportional(13.0), INK));
+            let line = Rect::from_min_size(area.left_bottom() + vec2(10.0, -5.0), vec2(self.pad.1 * (area.width() - 20.0), 2.0));
+            painter.rect_filled(line, 1.0, ACCENT);
+        }
+    }
+}
+
+/// The others in a race, each in the colour of their bike. On the small map there are only those who are really that close.
+fn racers(painter: &Painter, map: &Projection, play: &studio_play::Play) {
+    let mut free = room(map.rect, RACER + 1.0);
+    free.max.y -= 0.4 * STRIP;
+    for (place, [r, g, b]) in play.race_dots() {
+        let at = map.at(place);
+        if !map.tilted() || free.contains(at) {
+            patrols::face(painter, at, if map.tilted() { RACER } else { 1.3 * RACER }, Color32::from_rgb(r, g, b));
+        }
+    }
+}
+
+/// Where the small map is, with its frame.
+pub fn corner(whole: Rect) -> Rect {
+    let available = whole.width().min(whole.height());
+    let high = (available * 0.22).clamp(96.0, 170.0).min(available * 0.36);
+    let size = vec2((1.65 * high).min(whole.width() - 2.0 * ASIDE), high) + egui::Vec2::splat(2.0 * FRAME);
+    Rect::from_min_size(whole.left_bottom() + vec2(ASIDE, -ASIDE - size.y), size)
+}
+
+/// What a controller points with on the full map: always the middle of it.
+fn crosshair(painter: &Painter, at: Pos2) {
+    for (width, colour) in [(4.4, Color32::from_black_alpha(130)), (2.0, Color32::WHITE)] {
+        for way in [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)] {
+            painter.line_segment([at + 7.0 * way, at + 17.0 * way], Stroke::new(width, colour));
+        }
+        painter.circle_filled(at, 0.6 * width, colour);
     }
 }
 
@@ -823,7 +948,7 @@ fn covered(whole: Rect, story: bool) -> Vec<Rect> {
         Rect::from_min_size(inset.right_top() - vec2(128.0, 0.0), vec2(128.0, 36.0)),
         Rect::from_min_size(inset.right_bottom() - vec2(194.0, 36.0), vec2(194.0, 36.0)),
         // The legend.
-        Rect::from_min_max(pos2(whole.left(), whole.bottom() - 330.0), pos2(whole.left() + 325.0, whole.bottom())),
+        Rect::from_min_max(pos2(whole.left(), whole.bottom() - 356.0), pos2(whole.left() + 325.0, whole.bottom())),
     ];
     covered.extend(hint_area(whole));
     if story {
@@ -905,9 +1030,9 @@ fn caption(painter: &Painter, rect: Rect, text: String, size: f32, ink: Color32)
     );
 }
 
+/// The key that opens the full map, and shuts it.
 fn key(painter: &Painter, at: Pos2) {
-    painter.rect(Rect::from_center_size(at, vec2(17.0, 16.0)), 4.0, HOVER, Stroke::new(1.0, RIM), StrokeKind::Inside);
-    painter.text(at, Align2::CENTER_CENTER, "M", FontId::monospace(11.0), INK);
+    hint::centred(painter, at, hint::keyed("[M]", &FontId::proportional(13.0), INK));
 }
 
 /// Only on the full map: what a length on it stands for.
@@ -1045,6 +1170,24 @@ mod tests {
     }
 
     #[test]
+    fn a_line_to_somewhere_far_away_points_there() {
+        let rect = Rect::from_min_size(pos2(20.0, 500.0), vec2(264.0, 160.0));
+        let map = Projection::new(rect, Vec2::ZERO, 160.0, 0.0).lean();
+        for step in 0..24 {
+            let way = Vec2::from_angle(std::f32::consts::TAU * step as f32 / 24.0);
+            let [from, to] = map.clip(Vec2::ZERO, way * 3000.0).unwrap().map(|it| map.at(it));
+            assert!(from.distance(map.anchor) < 0.01);
+            // It leaves the picture where the place itself would, were it closer.
+            let near = map.at(way * 20.0) - from;
+            assert!((to - from).normalized().dot(near.normalized()) > 0.999, "{way}");
+            assert!(!rect.shrink(1.0).contains(to), "{way}: it ends at {to:?}");
+        }
+        // Nothing of a line that passes far behind him, or somewhere else.
+        assert_eq!(map.clip(Vec2::new(-4000.0, 900.0), Vec2::new(4000.0, 900.0)), None);
+        assert_eq!(map.clip(Vec2::new(5000.0, 0.0), Vec2::new(5000.0, 900.0)), None);
+    }
+
+    #[test]
     fn zoom_keeps_the_anchor_and_stops_at_street_and_world_scale() {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0));
         let world = 8192.0;
@@ -1084,13 +1227,13 @@ mod tests {
         let place = |kind, x| Place { kind, at: Vec2::new(x, 0.0), name: String::new() };
         let places = [place(Kind::Shop, 5.0), place(Kind::Club, 0.0), place(Kind::Fuel, 60.0)];
         let pin = |what, x| Pin { place: Vec2::new(x, 0.0), what, name: String::new() };
-        // The story's goal, far away, waits at the edge.
-        let pins = [pin(What::Goal, -900.0)];
-        let shown = signs(&places, &pins, &map, false, 19.0);
-        let kinds: Vec<Kind> = shown.iter().map(|it| it.kind).collect();
-        assert_eq!(kinds, [Kind::Mission, Kind::Club, Kind::Fuel]);
-        assert!(rect.contains(shown[0].at));
-        assert_eq!(shown[0].at.y, rect.center().y);
+        let kinds = |pins: &[Pin], expanded: bool| signs(&places, pins, &map, expanded, 19.0).iter().map(|it| it.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(&[pin(What::Goal, -70.0)], false), [Kind::Mission, Kind::Club, Kind::Fuel]);
+        // Nothing waits at the edge of the small map that is further away, the story's goal least of all.
+        for beyond in [-900.0, -101.0, -95.0] {
+            assert_eq!(kinds(&[pin(What::Goal, beyond), pin(What::Dealer, -beyond)], false), [Kind::Club, Kind::Fuel], "{beyond}");
+        }
+        assert_eq!(kinds(&[pin(What::Goal, -900.0)], true)[0], Kind::Mission);
         // A click beside a sign takes its place.
         assert_eq!(snap(&places, Vec2::new(64.0, 3.0), 1.0), Vec2::new(60.0, 0.0));
         assert_eq!(snap(&places, Vec2::new(30.0, 40.0), 1.0), Vec2::new(30.0, 40.0));

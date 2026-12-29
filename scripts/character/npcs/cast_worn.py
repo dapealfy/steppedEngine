@@ -352,12 +352,14 @@ class Garment:
         """`like` is the garment that it begins with, whose picture gets the upper `high` of the new one."""
         self.name, self.out, self.build = name, out, build
         self.part = Part(os.path.join(out, f"{like}.part"))
-        self.basis = Basis(cache, "male")
+        self.basis = Basis(cache, self.part.header["sex"])
         self.body = self.basis.places + build * self.basis.heavier
         lists, header = self.part.lists, self.part.header
         header.update(name=name, size=list(SIZE), shines=0.0, fabric=[0.0, 0.0, 0.0], dyed=0.0, cut=cut)
         worn = lists["places"] + build * lists["heavier"].astype(float)
-        self.old = read_picture(os.path.join(out, f"{like}.png"))
+        # What only the story wears has a picture of its colours and one of its folds.
+        pictures = [os.path.join(out, f"{like}{it}.png") for it in ("-colour", "")]
+        self.old = read_picture(next(it for it in pictures if os.path.exists(it)))
         weights = np.stack([np.where(lists["bones"] == bone, lists["weights"], 0.0).sum(1) for bone in range(len(NAMES))], 1)
         self.places, self.normals, self.uv, self.weights = [worn], [lists["normals"].astype(float)], [lists["uv"] * [1.0, high]], [weights]
         self.heavier, self.off, self.wet = [lists["heavier"].astype(float)], [lists["off"].astype(float)], [np.zeros(len(worn))]

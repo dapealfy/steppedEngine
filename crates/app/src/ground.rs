@@ -6,6 +6,7 @@ use std::sync::Arc;
 use studio_core::{
     Gpu, HeightField, Id, Lake, Network, Pool, River, Road, Scene, Terrain, Waterfall,
 };
+use studio_render::Settled;
 
 /// Height samples along each side of a draft. Few enough to follow a slider.
 const DRAFT_RESOLUTION: u32 = 1025;
@@ -178,6 +179,13 @@ impl Ground {
         }
         self.fill_lakes(scene);
         self.drafting || pending
+    }
+
+    /// Levels the full terrain for the towns, once these stand on it. Returns whether that changed anything.
+    pub fn level(&mut self, gpu: &Gpu, settled: &Settled) -> bool {
+        let changed = settled.levelled().is_some_and(|to| self.terrain.level(gpu, to));
+        self.revision += u64::from(changed);
+        changed
     }
 
     /// Builds the full terrain at once and waits for its heights.

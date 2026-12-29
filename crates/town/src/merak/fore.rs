@@ -125,25 +125,25 @@ fn bowl(kit: &mut Kit<'_>, foot: Vec3) {
     kit.fan(&rim, Vec3::Y, 1.0, coals);
     kit.lamp(foot + Vec3::Y * 1.7, vec3(1.0, 0.42, 0.13) * 11.2, 18.0);
     if kit.sees(1.1) {
-        fire(&mut kit.little(), foot + Vec3::Y * 1.0);
+        fire(&mut kit.little(), foot + Vec3::Y * 1.0, 1.0);
     }
 }
 
-/// Tongues of fire. They sway and leap: see `flickering` in town.wgsl.
-fn fire(kit: &mut Kit<'_>, foot: Vec3) {
+/// Tongues of fire, about `size` metres high. They sway and leap: see `flickering` in town.wgsl.
+pub(crate) fn fire(kit: &mut Kit<'_>, foot: Vec3, size: f32) {
     let sides = kit.sides(9);
     let rings = if kit.near() { 9 } else { 4 };
     for tongue in 0..11 {
-        let away = 0.40 * (tongue as f32 / 11.0).sqrt();
+        let away = 0.40 * size * (tongue as f32 / 11.0).sqrt();
         let middle = foot + vec3((2.4 * tongue as f32).cos(), 0.0, (2.4 * tongue as f32).sin()) * away;
-        let tall = 1.25 - 1.9 * away;
+        let tall = 1.25 * size - 1.9 * away;
         let paint = Paint::new(look::NEON, [255, 140, 40]).with([(100.0 * tall) as u8, 150, tail::FLAME]);
         let own = tongue as f32 * 1.7 + foot.x;
         let corners: Vec<Vec<u32>> = (0..=rings)
             .map(|ring| {
                 let up = ring as f32 / rings as f32;
                 // As slender as a leaf, and widest a little above its foot.
-                let radius = 0.30 * (up + 0.10).sqrt() * (1.0 - up).powf(0.9);
+                let radius = 0.30 * size * (up + 0.10).sqrt() * (1.0 - up).powf(0.9);
                 let round = |side: usize| Vec2::from_angle(side as f32 / sides as f32 * TAU);
                 (0..=sides)
                     .map(|side| (round(side) * radius, vec3(round(side).x, 0.35, round(side).y)))

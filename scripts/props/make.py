@@ -27,14 +27,20 @@ model stands in recipes/NAME.json:
     triangles            how many the finest version has: 12000 if nothing is said
     side                 pixels along each side of its picture: 1024 if nothing is said, or 512 or 2048
     boxes                how many boxes at most are solid for people and cars: 3 if nothing is said, 0 for none
+    solid                [[[x, y, z], [x, y, z]], ...]: these boxes instead, in metres and with y up, for things like
+                         a rack, in which there is more air than wood
     cut                  [[[x, y, z], [x, y, z]], ...]: what lies in these boxes goes, in metres and Blender's axes
     stretch              [["x", from, to, more], ...]: makes what lies between two places longer by so many metres
     lid                  [height above the water, half width]: closes an open boat, so that no sea is seen inside
     dye                  [[r, g, b], [r, g, b]]: what has the first colour gets the second one, from 0 to 255
     colour, bright       a colour of our own instead of the model's, and how much brighter it gets
+    stone                {"colour": [r, g, b], "dirt": 1, "moss": 1, "keeps": 0}: the thing is of old stone, black with algae
+                         and green with moss. See aged.py
     rough, metal         [from, to]: into which range its roughness goes. metal: the same everywhere
     made                 "by hand": models/NAME.py builds it, in metres and turned the right way
+    script               the name of that script if it builds several models, such as all the fish
     from                 the free model it is made of: assets/downloads/FROM/model.gltf
+    like                 another prop that is made of the same model
     without              names of materials: what is made of them goes, such as the glass over the face of a clock
     wipe                 [[picture, [left, top, right, bottom], [left, top]], ...]: covers a part of one of its
                          pictures, such as the name of a maker, with another part of it as large. "turned" at the end
@@ -42,6 +48,11 @@ model stands in recipes/NAME.json:
     beside               how far, in metres, NAME.low.glb may lie beside NAME.glb, where it is much plainer
     stays                true: its origin stays where it was built, for what somebody holds. Or else it is the middle
                          of its foot
+    rows                 for goods on a board: {"count": [across, deep, up], "apart": the same in metres, "loose": metres,
+                         "turn": degrees, "gone": [[one, back, level], ...]}. The same thing stands there so many
+                         times, and all of them share one picture. See `beside_each_other` in bake.py
+    shares, least        how many triangles the versions have, as shares of the finest, and how many at least: for
+                         something as plain as a tin, of which there are many
     tripo                where it comes from, for the record
 
 The results are assets/town/props/NAME.prop with the versions for all distances and their pictures, and NAME.json
@@ -75,13 +86,13 @@ def blender(script, *words):
 
 
 def model_of(name, recipe):
-    return DOWNLOADS / recipe["from"] / "model.gltf" if "from" in recipe else MODELS / f"{name}.glb"
+    return DOWNLOADS / recipe["from"] / "model.gltf" if "from" in recipe else MODELS / f"{recipe.get('like', name)}.glb"
 
 
 def make(name):
     print(name, flush=True)
     recipe = json.loads((RECIPES / f"{name}.json").read_text())
-    words = json.dumps({key: value for key, value in recipe.items() if key not in ("about", "tripo", "from")})
+    words = json.dumps({key: value for key, value in recipe.items() if key not in ("about", "tripo", "from", "like")})
     lines = blender("bake.py", name, model_of(name, recipe), words, PROPS)
     index = next(it for it in lines if it.startswith("index: "))
     (PROPS / f"{name}.json").write_text(json.dumps(json.loads(index[7:]), separators=(", ", ": ")) + "\n")
@@ -91,7 +102,8 @@ def build(name):
     """Builds a model that is made by hand, and makes a prop of it."""
     MODELS.mkdir(parents=True, exist_ok=True)
     print(name, flush=True)
-    blender(f"models/{name}.py", MODELS / f"{name}.glb")
+    script = json.loads((RECIPES / f"{name}.json").read_text()).get("script", name)
+    blender(f"models/{script}.py", MODELS / f"{name}.glb")
     make(name)
 
 

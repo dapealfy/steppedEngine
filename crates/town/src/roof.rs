@@ -187,8 +187,7 @@ impl Kit<'_> {
             return;
         }
         self.upright(from, to, a.y - 0.17, a.y - 0.005, [0.75, 0.9], roof.board);
-        let tiled = matches!(roof.cover.look, look::TILES | look::FINE_TILES);
-        if self.near() && tiled {
+        if self.near() && roof.cover.look == look::TILES {
             // Each tile ends in a small arch.
             let long = from.distance(to);
             let along = (b - a) / long;
@@ -267,10 +266,10 @@ impl Kit<'_> {
                 self.slope_under([corners[0] - down, corners[1] - down], [ends[0] - down, ends[1] - down], paint);
                 self.slope_under([corners[2] - down, corners[3] - down], [ends[1] - down, ends[0] - down], paint);
             }
-            // The gables stand on the walls, a little inside the edge of the roof.
+            // The gables stand on the walls, a little inside the edge of the roof, and reach down over them.
             let slope = roof.rise / hz;
             for side in [-1.0, 1.0] {
-                let x = walls.x * side;
+                let x = (walls.x + 0.006) * side;
                 let foot = eaves + (hz - walls.y) * slope - 0.06;
                 let low = [at(x, eaves - 0.25, -walls.y), at(x, eaves - 0.25, walls.y)];
                 let rise = [at(x, foot, -walls.y), at(x, foot, walls.y), at(x, top - 0.06, 0.0)];
@@ -323,7 +322,9 @@ impl Kit<'_> {
     /// A flat roof behind a low wall: `[x0, z0, x1, z1]`.
     pub fn flat(&mut self, [x0, z0, x1, z1]: [f32; 4], top: f32, wall: f32, floor: Paint, paint: Paint) {
         self.level([x0, z0, x1, z1], top, 0.85, floor);
-        let around = [vec2(x0, z0), vec2(x1, z0), vec2(x1, z1), vec2(x0, z1)];
+        // The low wall reaches a little down over the walls below, and stands a hair in front of them.
+        let lip = 0.002;
+        let around = [vec2(x0 - lip, z0 - lip), vec2(x1 + lip, z0 - lip), vec2(x1 + lip, z1 + lip), vec2(x0 - lip, z1 + lip)];
         if wall < 0.05 {
             return;
         }

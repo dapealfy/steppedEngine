@@ -19,6 +19,8 @@ pub(crate) enum Hand {
     Marker,
     /// With a brush.
     Brush,
+    /// Lines in Balinese script, each of them written as one letter: P is "Pos Polisi".
+    Bali,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +40,7 @@ fn letters(hand: Hand) -> &'static HashMap<char, Letter> {
         Hand::Heavy => "heavy",
         Hand::Marker => "marker",
         Hand::Brush => "brush",
+        Hand::Bali => "bali",
     };
     &LETTERS[name]
 }

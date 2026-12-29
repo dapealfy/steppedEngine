@@ -134,7 +134,18 @@ fn dragged(seat: &Seat, bones: &Bones, exit: &Exit, time: f32, gaze: f32) -> Hel
         ),
         curl: 0.2,
     };
-    let keys = [(0.06, sits), (0.32, grabbed), (0.58, on_the_sill), (0.80, outside_of_it), (1.03, stumbles)];
+    // The leg next to the door comes out first, and the rest of them turns after it: nobody is
+    // pulled out over their own knees.
+    let turns = Held {
+        hips: sits.hips.lerp(on_the_sill.hips, 0.45),
+        pelvis: faces(40.0) * sits.pelvis,
+        chest: faces(50.0) * tilts(8.0) * sits.chest,
+        head: faces(66.0) * sits.head,
+        feet: both(stands(near, at(edge + 0.10, sill + 0.10, 0.50), 55.0, 10.0), sits.feet[far]),
+        hands: grabbed.hands,
+        curl: 0.75,
+    };
+    let keys = [(0.06, sits), (0.30, grabbed), (0.46, turns), (0.60, on_the_sill), (0.80, outside_of_it), (1.03, stumbles)];
     let next = keys.iter().position(|it| it.0 > time).unwrap_or(keys.len() - 1).max(1);
     let ((start, a), (end, b)) = (&keys[next - 1], &keys[next]);
     a.toward(b, ((time - start) / (end - start)).clamp(0.0, 1.0))

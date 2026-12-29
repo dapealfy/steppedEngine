@@ -137,6 +137,21 @@ impl Body {
             bow = 0.30 * 4.0 * go * (1.0 - go);
             yaw = facing * (1.0 - ease(0.34, 0.70, phase));
             twist = -side * TWISTS * early[1 - first] * (1.0 - ease(0.30, 0.62, phase));
+        } else if boarding.is_some_and(|it| it.deck) {
+            // Up from the helm and a step to where he stands on the deck, or back.
+            let sits = goal.hips.y - car.kind.seat[1].y < STANDS;
+            let way = |foot: usize, share: f32| {
+                let (from, to) = (plant(foot), goal.ankles[foot]);
+                step(from, to, share, (0.3 * from.distance(to)).min(0.13))
+            };
+            ankles[first] = way(first, ease(0.14, 0.58, phase));
+            ankles[1 - first] = way(1 - first, ease(0.50, 0.92, phase));
+            let sink = ease(if sits { 0.36 } else { 0.12 }, 0.96, phase);
+            let high = outside.y + HIPS;
+            hips = outside.lerp(goal.hips, ease(0.10, 0.84, phase)).with_y(high + (goal.hips.y - high) * sink);
+            early = [ease(0.52, 0.94, phase); 2];
+            bow = if sits { 0.42 } else { 0.05 } * 4.0 * sink * (1.0 - sink);
+            yaw = 0.0;
         } else {
             // Onto the rim, over it with the other foot, and then down.
             let rim = car.kind.body.y;
@@ -177,7 +192,8 @@ impl Body {
             let hand = hangs.lerp(goal.wrists[foot], early[foot]);
             upper.reach(&mut pose, &placed, arm, hand, turn * twist * vec3(0.55 * left, -0.9, -0.6), None);
         }
-        Some(self.finished(pose, now, standing, if holds_it { 1.0 } else { ease(0.0, 0.14, phase) }))
+        let blends = if boarding.is_some_and(|it| it.deck) { 0.36 } else { 0.14 };
+        Some(self.finished(pose, now, standing, if holds_it { 1.0 } else { ease(0.0, blends, phase) }))
     }
 
     /// Somebody behind whoever rides a scooter, or on the way there: over the seat with the leg

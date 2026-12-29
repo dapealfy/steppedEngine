@@ -2,7 +2,9 @@
 //! first there, and where one can turn off into which other road.
 
 use glam::Vec2;
-use studio_core::{Network, RoadKind, Timing, Way, mark};
+use studio_core::{BuildingKind, Network, RoadKind, Timing, Way, mark};
+use studio_town::toll::APART;
+use studio_town::{Crowd, Lot};
 
 /// Roads that are narrower than this from their middle to their edge are for people on
 /// foot and for motorbikes, in metres.
@@ -16,7 +18,9 @@ const AT_ONCE: f32 = 5.0;
 const ROOM: f32 = 14.0;
 /// Roads that pass above each other do not meet.
 const STOREY: f32 = 2.5;
-
+/// So many metres before the middle of a toll gate everybody begins to move over to the middle of one of its lanes. Closer
+/// than the second distance they are between its islands.
+const TOLL: [f32; 2] = [26.0, 8.0];
 /// The lanes of one direction. The first is at the kerb, on the left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lanes {
@@ -32,10 +36,10 @@ impl Lanes {
         let fit = |inner: f32, outer: f32, count: usize| Self { count, width: (outer - inner) / count as f32, inner };
         let as_many = |room: f32, wide: f32| (room / wide).round().max(1.0) as usize;
         if way.one_way {
-            let room = 2.0 * (way.half - 0.6);
-            fit(0.6 - way.half, way.half - 0.6, as_many(room, 3.4))
+            let edge = way.half - if way.kind == RoadKind::Highway { 0.75 } else { 0.6 };
+            fit(-edge, edge, as_many(2.0 * edge, 3.4))
         } else if way.kind == RoadKind::Highway {
-            if way.half < 6.0 { fit(0.0, way.half - 0.75, 1) } else { fit(0.95, way.half - 1.7, 2) }
+            fit(0.95, way.half - 1.7, 2)
         } else if way.median > 0.0 {
             let (inner, outer) = (way.median + 0.32, way.half - 0.6);
             fit(inner, outer, as_many(outer - inner, 3.0))
@@ -53,7 +57,7 @@ pub fn offset(way: &Way, forward: bool, lane: usize) -> f32 {
     let lanes = Lanes::of(way);
     let lane = lane.min(lanes.count - 1);
     if way.one_way {
-        return -(way.half - 0.6) + lanes.width * (lane as f32 + 0.5);
+        return lanes.inner + lanes.width * (lane as f32 + 0.5);
     }
     let away = if is_tight(way) { 0.45 } else { lanes.inner + lanes.width * ((lanes.count - lane) as f32 - 0.5) };
     if forward { -away } else { away }
@@ -90,16 +94,31 @@ pub fn brisk(way: &Way) -> f32 {
     }
 }
 
+/// The most that [`busy`] says of any road.
+pub const BUSIEST: f32 = 24.0;
+
 /// How much traffic belongs on it: so many cars on a kilometre.
 pub fn busy(way: &Way) -> f32 {
     match way.kind {
         RoadKind::Highway if way.half < 6.0 => 7.0,
         RoadKind::Highway => 20.0,
         RoadKind::Main => 11.0,
-        RoadKind::Street if way.half > 5.0 => 24.0,
+        RoadKind::Street if way.half > 5.0 => BUSIEST,
         RoadKind::Street => 12.0,
         RoadKind::Lane => 3.0,
     }
+}
+
+/// How many times as much traffic as elsewhere is around a place. It thins out behind the edges of a town.
+pub fn times(crowds: &[Crowd], place: Vec2) -> f32 {
+    const EDGE: f32 = 150.0;
+    let there = |it: &Crowd| 1.0 + (it.times - 1.0) * (1.0 - (it.middle.distance(place) - it.reach) / EDGE).clamp(0.0, 1.0);
+    crowds.iter().map(there).max_by(|a, b| (a - 1.0).abs().total_cmp(&(b - 1.0).abs())).unwrap_or(1.0)
+}
+
+/// How full the streets are with so many times as much of it: from 0 as they usually are to 1 in the largest towns.
+pub fn fullness(times: f32) -> f32 {
+    (0.5 * (times - 1.0)).clamp(0.0, 1.0)
 }
 
 /// A road at a junction.
@@ -137,9 +156,27 @@ pub struct Passing {
     pub node: usize,
 }
 
+/// A toll gate on a road, so many metres from its beginning.
+#[derive(Clone, Copy, Debug)]
+pub struct Toll {
+    way: usize,
+    along: f32,
+}
+
+impl Toll {
+    /// Those that stand on the roads.
+    pub fn all(roads: &Network, lots: &[Lot]) -> Vec<Self> {
+        let gates = lots.iter().filter(|it| it.kind == BuildingKind::TollGate);
+        gates.filter_map(|it| roads.at(it.middle())).map(|it| Self { way: it.way, along: it.along }).collect()
+    }
+}
+
 /// Where all roads that cars use meet.
 #[derive(Clone, Debug, Default)]
 pub struct Junctions {
+    /// Directional road closures reported by local traffic.
+    pub blocked: Vec<(usize, f32)>,
+    pub tolls: Vec<Toll>,
     pub nodes: Vec<Node>,
     /// The junctions of every road, in order.
     pub ways: Vec<Vec<Passing>>,
@@ -185,7 +222,7 @@ impl Junctions {
         for passings in &mut ways {
             passings.sort_by(|a, b| a.from.total_cmp(&b.from));
         }
-        let mut junctions = Self { nodes, ways };
+        let mut junctions = Self { nodes, ways, ..Self::default() };
         junctions.find_next(roads);
         junctions
     }
@@ -246,8 +283,13 @@ impl Junctions {
     /// Where one can leave a junction after having got there along a road, with how far
     /// one has to turn for it, in radians, to the right.
     pub fn exits(&self, node: usize, way: usize, forward: bool) -> impl Iterator<Item = (&Arm, f32)> {
+        self.exits_anywhere(node, way, forward).filter(|it| it.0.leaves)
+    }
+
+    /// The same with those that lead nowhere, for whoever has something to do there.
+    pub fn exits_anywhere(&self, node: usize, way: usize, forward: bool) -> impl Iterator<Item = (&Arm, f32)> {
         let from = self.arrival(node, way, forward).map(|it| -it.out);
-        self.nodes[node].arms.iter().filter(|it| it.leaves).filter_map(move |it| {
+        self.nodes[node].arms.iter().filter_map(move |it| {
             let from = from?;
             if it.way == way && it.forward != forward {
                 return None;
@@ -255,6 +297,33 @@ impl Junctions {
             let turn = from.perp_dot(it.out).atan2(from.dot(it.out));
             (turn.abs() < 2.35).then_some((it, turn))
         })
+    }
+
+    /// Where somebody goes who would be so far to the right of the middle of a road at a place on it: at a toll gate
+    /// through the middle of one of its lanes. And whether they are between its islands there.
+    pub fn through_toll(&self, way: usize, along: f32, aside: f32) -> (f32, bool) {
+        let gates = self.tolls.iter().filter(|it| it.way == way);
+        let away = gates.map(|it| (it.along - along).abs()).fold(f32::INFINITY, f32::min);
+        let t = ((TOLL[0] - away) / (TOLL[0] - TOLL[1])).clamp(0.0, 1.0);
+        let lane = if aside.abs() < APART { 0.5 * APART } else { 1.5 * APART };
+        (aside + (lane.copysign(aside) - aside) * t * t * (3.0 - 2.0 * t), away < TOLL[1])
+    }
+
+    /// Whether a place on a road is so close to a toll gate that nobody gets around anything there.
+    pub fn is_at_toll(&self, roads: &Network, way: usize, place: Vec2) -> bool {
+        let gates = self.tolls.iter().filter(|it| it.way == way);
+        gates.map(|it| roads.ways[way].course.at(it.along).place).any(|it| it.distance(place) < TOLL[0])
+    }
+
+    /// Where somebody begins to change lanes who has so many metres of a road ahead of them, and needs so many of those
+    /// for it: how far ahead that is. Nothing if there is only room for it at a toll gate.
+    pub fn changes_lanes(&self, (way, forward, along): (usize, bool, f32), metres: f32, over: f32) -> Option<f32> {
+        let usual = 0.35 * (metres - over);
+        let toward = if forward { 1.0 } else { -1.0 };
+        let mut gates = self.tolls.iter().filter(|it| it.way == way).map(|it| (it.along - along) * toward);
+        let Some(gate) = gates.find(|it| usual + over > it - TOLL[0] && usual < it + TOLL[0]) else { return Some(usual) };
+        let (before, behind) = (gate - TOLL[0] - over, gate + TOLL[0]);
+        if before > 0.0 { Some(before) } else { (behind + over < metres).then_some(behind) }
     }
 
     /// Whether one can drive on from a place on a road at all.

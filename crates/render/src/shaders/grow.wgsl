@@ -33,6 +33,24 @@
 @group(2) @binding(8) var<storage, read_write> uses: array<Use>;
 @group(2) @binding(9) var<storage, read_write> counters: Counters;
 
+// A tree that somebody has knocked over in Play: where it grows, east and south, and how
+// it is turned around that place. Matches felled.rs.
+struct Lying {
+    place: vec2f,
+    pad: vec2f,
+    tip: vec4f,
+}
+
+// All of them are within `reach` of a place.
+struct Felled {
+    around: vec2f,
+    reach: f32,
+    count: u32,
+    trees: array<Lying, 64>,
+}
+
+@group(2) @binding(10) var<uniform> felled: Felled;
+
 fn height_sample(at: vec2i) -> f32 {
     let last = vec2i(textureDimensions(heights)) - 1;
     return textureLoad(heights, clamp(at, vec2i(0), last), 0).r;
@@ -147,13 +165,33 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
-// Adds something to every view that sees it.
-fn show(it: Instance, views: u32) {
+// Adds something to every view that sees it. A tree that was knocked over lies where
+// it stood.
+fn show(grown: Instance, views: u32) {
+    var it = grown;
+    var air = wind_at(it.position.xz);
+    if felled.count > 0u && distance(it.position.xz, felled.around) < felled.reach {
+        for (var i = 0u; i < felled.count; i++) {
+            let away = it.position.xz - felled.trees[i].place;
+            if dot(away, away) < 1e-4 {
+                let tip = felled.trees[i].tip;
+                it.turn = vec4f(
+                    tip.w * it.turn.xyz + it.turn.w * tip.xyz + cross(tip.xyz, it.turn.xyz),
+                    tip.w * it.turn.w - dot(tip.xyz, it.turn.xyz),
+                );
+                // Close to the ground there is not much of it.
+                air *= 0.3;
+                break;
+            }
+        }
+    }
     let model = models[it.model];
     let middle = it.position + turned(it.turn, model.centre) * it.scale;
     let radius = model.radius * it.scale;
     let away = max(distance(middle, frame.eye) - radius * 0.5, 0.1);
-    let pixels = model.height * it.scale / away * growth.pixels;
+    // While the picture is drawn smaller for a moment, trees look as usual, or all of them would change
+    // at once. Grass gets thinner, because it is what costs the most.
+    let pixels = model.height * it.scale / away * select(growth.usual, growth.pixels, model.blades.x > 0.0);
     var index = 0xffffffffu;
     for (var view = 0u; view < VIEWS; view++) {
         if ((views >> view) & 1u) == 0u {
@@ -175,14 +213,15 @@ fn show(it: Instance, views: u32) {
                 version = select(model.versions - 1u, SHEET, model.sheet >= 0.0);
             }
         } else {
-            version = model.shadows[view - 1u];
+            let class_of_map = growth.classes[view - 1u];
+            version = model.shadows[class_of_map];
             if version == NONE {
                 continue;
             }
             // Where one can tell leaf from leaf, each has to be shaded by those in
             // front of it, so the tree that throws the shadow is the one that is seen.
-            if view == 1u && version == 1u && pixels >= model.needs[0] {
-                version = 0u;
+            if class_of_map == 0u && version == 1u {
+                version = u32(pixels < model.needs[0]) + u32(pixels < model.needs[1]);
             }
         }
         if index == 0xffffffffu {
@@ -190,7 +229,11 @@ fn show(it: Instance, views: u32) {
             if index >= growth.most_instances {
                 return;
             }
-            instances[index] = it;
+            var kept = it;
+            // All corners of a plant ask how the wind is there, so that is worked out once. And the
+            // fewer pixels a tuft is high, the fewer of its blades blades.wgsl draws.
+            kept.more = bitcast<f32>(pack2x16float(vec2f(air, min(pixels, 6e4))));
+            instances[index] = kept;
         }
         let list = (view * MODELS + it.model) * VERSIONS + version;
         let slot = atomicAdd(&counters.uses, 1u);
@@ -204,13 +247,20 @@ fn show(it: Instance, views: u32) {
 // How far a plant can stand outside its own square, in squares. Matches plants.rs.
 const STRAY = 0.32;
 
+// What a tuft of grass has in the place of a tone: before the point how dry the sward is and
+// how long its blades get, both in sixteen steps, and behind it which of its greens it
+// has. blades.wgsl takes that apart again.
+fn tone_of(sward: Sward, long: f32) -> f32 {
+    return floor(sward.dry * 15.99) + 16.0 * floor(clamp(long, 0.0, 1.0) * 15.99) + 0.999 * sward.tone;
+}
+
 @compute @workgroup_size(16, 16)
 fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u) {
     let tile = tiles[group.x];
     let it = plantings[tile.planting];
-    // The low four bits are view flags. Export supplies a sampling stride
+    // The lowest bits are one for each view. Export supplies a sampling stride
     // instead, visiting one original candidate per block on very dense layers.
-    let stride = i32(tile.views >> 4u);
+    let stride = i32(tile.views >> VIEWS);
     var cell = vec2i(tile.x, tile.z) * 16 + vec2i(local.xy);
     if stride > 1 {
         let offset = scramble(bitcast<vec2u>(cell) + vec2u(it.seed)) % vec2u(u32(stride));
@@ -248,7 +298,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     // In parks somebody mows the grass, and nothing else comes up by itself.
     let town = lots_at(p);
     if town.lawn > 0.5 {
-        if it.habit == RICE || models[chosen].height > 0.6 || growth.turves == 0u || odds.y > 0.62 {
+        if it.habit == RICE || models[chosen].height > 0.6 || growth.turves == 0u {
             return;
         }
         chosen = growth.turf + u32(fract(more.x * 7.0) * f32(growth.turves));
@@ -285,7 +335,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     let model = models[chosen];
     let tall = model.height * size;
     let beside = min(max(0.11 * tall, 0.6 * min(model.radius * size, 2.0)), 3.2);
-    let room = room_beside_roads(p);
+    let room = room_beside_roads(p, pavement_back(town));
     if room.x < beside * (0.6 + 0.8 * odds.x) || (tall > 1.5 && room.y < beside + 1.0) {
         return;
     }
@@ -299,6 +349,21 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     }
     if it.habit == RICE && lots < 2.6 {
         return;
+    }
+    // Grass follows the sward: none where it is bare, short where people walk or mow, and
+    // the long kind only where the rest is long as well.
+    var tone = odds.y;
+    if model.blades.x > 0.0 {
+        let walked = walked_beside(min(lots, room.x));
+        let sward = sward_at(p, walked, town.lawn);
+        let chance = fract(vec2f(37.0, 91.0) * odds.x);
+        let bare = max(sward.bare, packed_between(p, lots, town.urban) * (1.0 - 0.7 * town.lawn));
+        if chance.x < bare || (model.height > 0.6 && chance.y > 0.1 + 0.9 * sward.long) {
+            return;
+        }
+        // A lawn is mown, and whatever people walk on stays short.
+        let long = mix(mix(0.25, 1.0, sward.long), 0.5, town.lawn) * (1.0 - 0.5 * sward.bare) * (1.0 - 0.4 * walked);
+        tone = tone_of(sward, long);
     }
     if it.habit != RICE && has_fields() && field_shares(p).g > 0.05 {
         // Between paddies only grass grows, on their banks, and a palm here and
@@ -356,7 +421,7 @@ fn grow(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local
     }
     let shown = size * smoothstep(0.0, 0.2, left - luck.y);
     let position = vec3f(p.x, height, p.y) - up * it.sink;
-    show(Instance(position, shown, turn, chosen, odds.y, place.x, 0.0), tile.views);
+    show(Instance(position, shown, turn, chosen, tone, place.x, 0.0), tile.views);
 }
 
 // Adds what was placed by hand.
@@ -366,14 +431,17 @@ fn place(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     var it = objects[id.x];
-    if it.pad > 0.0 {
+    if it.more > 0.0 {
         // What grows in gardens ends as far away as what grows wild.
-        let reach = models[it.model].reach * it.scale * it.pad;
+        let reach = models[it.model].reach * it.scale * it.more;
         let left = 1.0 - smoothstep(0.75 * reach, reach, distance(it.position, frame.eye));
         if left <= 0.0 {
             return;
         }
         it.scale *= left;
+    }
+    if models[it.model].blades.x > 0.0 {
+        it.tone = tone_of(sward_at(it.position.xz, 0.0, 1.0), 0.7);
     }
     show(it, (1u << VIEWS) - 1u);
 }

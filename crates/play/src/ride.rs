@@ -16,13 +16,14 @@ use studio_assets::crowd::Passers;
 use studio_town::Mesh;
 
 use crate::body::{Doorway, Riding};
-use crate::crowd::{Chauffeur, Mien};
+use crate::car::Car;
+use crate::crowd::{Chauffeur, Cue, Helmet, Limb, Mien, Said};
 use crate::damage::Damage;
 use crate::door::ease;
 use crate::kinds::Kind;
 use crate::math::{heading_of, smoothing, turn_between, way_of};
 use crate::person::WALK;
-use crate::traffic::{Order, Vehicle};
+use crate::traffic::{Order, Traffic, Vehicle};
 use crate::{Make, Play, STEP};
 
 pub use gaze::Gaze;
@@ -43,6 +44,10 @@ const NEAR: f32 = 3.4;
 const CALLS: f32 = 9.0;
 /// Before he gets off, both sit still for a moment.
 const RESTS: f32 = 0.5;
+/// Seconds after he has sat down until somebody says something, and what they have talked who have
+/// said goodbye.
+const SETTLES: f32 = 1.6;
+const PARTED: usize = usize::MAX;
 /// They wait for him at the kerb for so many seconds, and for so many once he is further away
 /// than that many metres: before he has got on, and after he has got off.
 const WAITS: [[f32; 2]; 2] = [[240.0, 20.0], [60.0, 5.0]];
@@ -131,6 +136,8 @@ pub(crate) struct Fare {
     /// How he sits there in this frame.
     pose: Option<Pose>,
     begun: bool,
+    /// How often they have spoken to each other, and seconds until the next time.
+    talks: (usize, f32),
 }
 
 /// Somebody of the library as they are drawn: their frame, and how their bones have moved.
@@ -150,11 +157,34 @@ struct Crossing {
     seconds: f32,
 }
 
+const BIKE: (&str, [u8; 3]) = ("Lebah", [34, 34, 38]);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PassingRide {
+    pub driver: &'static str,
+    pub passenger: bool,
+}
+
+impl PassingRide {
+    /// Keep the same crew when a scooter comes back into view or switches to full physics.
+    pub fn on(key: u32, kind: &Kind) -> Option<Self> {
+        if !kind.name.ends_with(BIKE.0) {
+            return None;
+        }
+        let mut luck = crate::crowd::Luck::new(u64::from(key) ^ 0x7269_6465);
+        luck.chance(0.25).then(|| Self { driver: *luck.pick(&["udin", "tini"]), passenger: luck.chance(0.5) })
+    }
+
+    pub fn paint(self) -> [u8; 3] {
+        BIKE.1
+    }
+}
+
 impl Ride {
     /// What comes: the first of these makes that there is, and in which colour.
     fn makes(self) -> &'static [(&'static str, [u8; 3])] {
         match self {
-            Self::Bike => &[("Lebah", [34, 34, 38])],
+            Self::Bike => &[BIKE],
             Self::Car => &[("Kotori", [236, 236, 232]), ("Semut", [236, 236, 232]), ("Kogane", [236, 236, 232])],
         }
     }
@@ -259,6 +289,7 @@ impl Play {
             sways: Vec2::ZERO,
             pose: None,
             begun: false,
+            talks: (0, SETTLES),
         });
         true
     }
@@ -403,6 +434,12 @@ impl Play {
         car.map(|it| it.shown(self.behind / STEP).0)
     }
 
+    /// The car in which somebody else drives him. On a scooter he hears nothing but the wind.
+    pub(crate) fn is_driven_in(&self) -> Option<&Car> {
+        let fare = self.fare.as_ref().filter(|it| it.seated && it.ride == Ride::Car)?;
+        self.cars.iter().find(|it| it.key == fare.key)
+    }
+
     /// He sits behind or beside somebody who drives him.
     pub(crate) fn is_carried(&self) -> bool {
         self.fare.as_ref().is_some_and(|it| it.seated && it.crossing.is_none())
@@ -477,6 +514,12 @@ impl Play {
 
     /// One step of the physics: how far all of that comes.
     pub(crate) fn tend_ride(&mut self) {
+        let is_theirs = |fare: &Fare| self.traffic.as_ref().is_none_or(|it| it.hired(fare.key).is_some());
+        if let Some(key) = self.fare.as_ref().filter(|it| !is_theirs(it)).map(|it| it.key) {
+            // Somebody has shot at it. It is a car like all others now, and nobody waits for him any more.
+            self.hands_over_driver(key);
+            self.cancel_ride();
+        }
         let Some(mut fare) = self.fare.take() else { return };
         let Some(mut traffic) = self.traffic.take() else { return };
         let land = self.around.land.clone();
@@ -628,10 +671,48 @@ impl Play {
     pub(crate) fn move_ride(&mut self, seconds: f32) {
         let share = self.share();
         let Some(mut fare) = self.fare.take() else { return };
+        self.small_talk(&mut fare, seconds);
         if let Some(it) = self.traffic.as_ref().and_then(|it| it.hired(fare.key)) {
             self.seat_both(&mut fare, it, share, seconds);
         }
         self.fare = Some(fare);
+    }
+
+    /// On a trip of his own whoever drives him asks how he is. He answers, and they tell him something
+    /// now and then, until they say goodbye.
+    fn small_talk(&mut self, fare: &mut Fare, seconds: f32) {
+        let Some(streets) = &mut self.streets else { return };
+        fare.driver.speaks(streets, seconds);
+        let films = self.story.as_ref().is_some_and(|it| it.leads());
+        let (count, rests) = &mut fare.talks;
+        if !self.pocket.has_booked() || films || !fare.seated || *count == PARTED {
+            return;
+        }
+        *rests -= seconds;
+        if fare.stage == Stage::Alights {
+            fare.driver.tells(Cue::Bye, streets);
+            *count = PARTED;
+        } else if *rests <= 0.0 && fare.stage == Stage::Rides && !fare.there {
+            let (lasts, pause) = match *count {
+                0 => (fare.driver.tells(Cue::HowAreYou, streets), 0.3),
+                1 => (self.talk.begins("fine").unwrap_or(0.0), 0.35),
+                2 => (fare.driver.tells(Cue::Fine, streets), 12.0),
+                _ => (fare.driver.tells(streets.small_talk(*count - 3), streets), 26.0),
+            };
+            (*count, *rests) = (*count + 1, lasts + pause);
+        }
+    }
+
+    /// What whoever drives him says, for the ears.
+    pub(crate) fn chauffeur_says(&self) -> Option<Said> {
+        let driver = &self.fare.as_ref()?.driver;
+        let said = Said::of(driver.says()?, driver.head().transform_point3(EYES), false)?;
+        Some(Said { drives_him: true, ..said })
+    }
+
+    /// The same in words.
+    pub(crate) fn chauffeur_tells(&self) -> Option<&str> {
+        self.streets.as_ref()?.words(self.fare.as_ref()?.driver.says()?)
     }
 
     fn seat_both(&self, fare: &mut Fare, it: &Vehicle, share: f32, seconds: f32) {
@@ -681,7 +762,7 @@ impl Play {
         } else {
             let doorway = crossing.map(|crossing| {
                 let panel = crossing.door.map(|part| (&it.damage.parts[part], Some(opened(&it.damage, part, phase))));
-                Doorway { side: 1.0, outside: crossing.outside, panel, haul: None }
+                Doorway { side: 1.0, outside: crossing.outside, panel, haul: None, enters: crossing.on }
             });
             it.seat(share).and_then(|seat| body.passenger((&seat, it.kind.body.y - 0.065), &riding, doorway.as_ref(), phase, standing))
         };
@@ -715,6 +796,22 @@ impl Play {
         self.fare.as_ref().is_some_and(|it| it.ride == Ride::Bike && it.pose.is_some())
     }
 
+    /// How far away a bullet from there meets whoever drives him or comes for him, the number of what they drive, and
+    /// where it hits them.
+    pub(crate) fn driver_in_the_way(&self, from: Vec3, way: Vec3) -> Option<(f32, u32, Limb)> {
+        let fare = self.fare.as_ref().filter(|it| it.begun)?;
+        fare.driver.in_the_way(from, way).map(|(far, limb)| (far, fare.key, limb))
+    }
+
+    /// They are somebody of the streets from now on, in the car or on the scooter with that number, if they drive that.
+    pub(crate) fn hands_over_driver(&mut self, key: u32) {
+        let Some(fare) = self.fare.take_if(|it| it.key == key && !it.seated) else { return };
+        if let Some(streets) = &mut self.streets {
+            let helmet = (fare.ride == Ride::Bike).then_some(Helmet { colour: helmet::ORANGE, size: 1.0 });
+            streets.takes_in(key, fare.driver, helmet);
+        }
+    }
+
     /// The door that he goes through, and the helmets of both.
     pub(crate) fn show_ride(&self, cars: &mut [CarPose], mesh: &mut Mesh, moved: &mut dyn FnMut(u32, Mat4) -> Mat4) {
         let Some(fare) = &self.fare else { return };
@@ -737,6 +834,7 @@ impl Play {
         if fare.ride == Ride::Bike {
             let player = fare.pose.as_ref().and_then(|it| self.body.as_ref()?.head(it));
             let driver = fare.begun.then(|| fare.driver.head());
+            let player = player.map(|it| helmet::on(it, helmet::OWN));
             for (number, head) in [driver, player].into_iter().enumerate() {
                 if let Some(head) = head {
                     helmet::add(mesh, None, [head, moved(u32::MAX - number as u32, head)]);
@@ -755,13 +853,16 @@ impl Play {
         }
     }
 
+    /// What he sits in while somebody else drives him.
+    pub(crate) fn carrier(&self) -> Option<&Vehicle> {
+        carrier(self.fare.as_ref(), self.traffic.as_ref())
+    }
+
     /// What the camera follows while he rides along: how it is drawn, how fast it goes, and how
     /// fast it turns to the right.
     pub(crate) fn follow_ride(&mut self, seconds: f32) -> bool {
         let share = self.share();
-        let Some(it) = self.fare.as_ref().filter(|it| it.seated && it.crossing.is_none()).and_then(|fare| self.traffic.as_ref()?.hired(fare.key)) else {
-            return false;
-        };
+        let Some(it) = carrier(self.fare.as_ref(), self.traffic.as_ref()) else { return false };
         let (_, turn, place) = it.shown(share).to_scale_rotation_translation();
         let velocity = turn * Vec3::Z * it.speed;
         let yaw = -it.steered().tan() * it.speed / it.kind.wheelbase();
@@ -775,6 +876,11 @@ const EYES: Vec3 = vec3(0.0, 0.085, 0.09);
 /// What is added to the number of a scooter for the helmet of whoever rides it.
 const HELMETS: u32 = 1 << 30;
 
+fn carrier<'a>(fare: Option<&Fare>, traffic: Option<&'a Traffic>) -> Option<&'a Vehicle> {
+    let fare = fare.filter(|it| it.seated && it.crossing.is_none())?;
+    traffic?.hired(fare.key)
+}
+
 /// Where something of the world is in the frame of a vehicle.
 fn own(it: &Vehicle, place: Vec3) -> Vec3 {
     own_place(it.now(), place)
@@ -785,4 +891,4 @@ fn own_place((place, turn): (Vec3, Quat), at: Vec3) -> Vec3 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

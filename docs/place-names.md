@@ -175,4 +175,6 @@ These only say what a thing is, and stayed: Jalan Merdeka, Jalan Veteran, Jalan 
 - Invented for chapter 1, all in Macanraja: Warung Komang, the old cinema Bioskop Utara with the films on its posters, and the
   pawnshop Gadai Jaya.
 - The mini markets are called cicak and NYALA 24, and the gas stations SULUH (`scripts/make-stores.py`). A web search in December 2026 found no real shops of these names.
+- The clothes shops are called 60second, Arigon, Trigger and Nirwana Culture (`crates/town/src/boutique.rs`). The user chose these names in December 2026; their signs were drawn for the game.
+- The restaurants for burgers and fried chicken are called KILAT (`crates/town/src/store/diner.rs`), and the priest who founded Pura Luhur Ulukarang, on the board beside its avenue, Empu Karang (`crates/town/src/cliff_temple/car_park.rs`). Both are invented; a web search in December 2026 found neither a chain nor a priest of that name.
 - Source titles of recordings in `assets/sounds.json` still name Bali: they credit the real recordings.

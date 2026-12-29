@@ -5,7 +5,7 @@ use studio_core::Gpu;
 
 const TIME: u64 = size_of::<u64>() as u64;
 /// How many passes a detailed measurement can tell apart.
-const PARTS: u32 = 32;
+const PARTS: u32 = 40;
 
 /// Times the GPU from the start of a frame's first pass to the end of its last.
 ///

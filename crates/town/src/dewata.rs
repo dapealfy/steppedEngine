@@ -104,8 +104,12 @@ fn flower(k: &mut Kit<'_>, centre: Vec2, radius: f32, z: f32) {
 pub fn monument(k: &mut Kit<'_>) {
     let grey = Paint::new(look::STONE, [90, 86, 80]);
     // Clip the outer tiles to an oval plinth.
+    let outside = |x: i32, z: i32| vec2(x as f32 / 10., z as f32 / 6.).length() >= 1.;
     for i in -10..10 {
         for j in -6..6 {
+            if [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].into_iter().all(|(x, z)| outside(x, z)) {
+                continue;
+            }
             let corner = |x: i32, z: i32| {
                 let v = vec2(x as f32 / 10., z as f32 / 6.);
                 let p = v / v.length().max(1.);

@@ -1,0 +1,49 @@
+{
+  "about": "What the people of the story say when the player greets them between two scenes. It is written like prologue-lines.json, which explains the words, and spoken by scripts/voices/eleven.py. An id says who answers and to what: `hello` is for any greeting, `news` for Rafael's question how business is, `bye` for his goodbye. crates/play/src/story/chat.rs takes the one that was not heard for longest, and says since when he knows whom.",
+  "who": {
+    "nyoman": "Nyoman",
+    "gede": "Gede",
+    "komang": "Komang",
+    "rusli": "Rusli",
+    "lex": "Lex",
+    "darma": "Darma"
+  },
+  "lines": [
+    { "id": "known_nyoman_hello_1", "who": "nyoman", "how": "calm", "feel": "dry humour, friendly, teasing", "text": "Hello, my friend. Lost, or just early?" },
+    { "id": "known_nyoman_hello_2", "who": "nyoman", "how": "calm", "feel": "pleasantly surprised, amused", "text": "Ah, a face! I was starting to talk to the scooters." },
+    { "id": "known_nyoman_news_1", "who": "nyoman", "how": "calm", "feel": "dry, a little sore about it", "text": "Slow. All the young ones have an app now." },
+    { "id": "known_nyoman_news_2", "who": "nyoman", "how": "calm", "feel": "content, dry, laughing at himself", "text": "I sit here and watch the road. It pays terribly." },
+    { "id": "known_nyoman_bye_1", "who": "nyoman", "how": "calm", "feel": "kind, slow", "text": "Take it slow. The road isn't going anywhere." },
+
+    { "id": "known_gede_hello_1", "who": "gede", "how": "calm", "feel": "friendly, a little amused", "text": "Ah, it's you. No ticket today?" },
+    { "id": "known_gede_hello_2", "who": "gede", "how": "calm", "feel": "fatherly, warm, pleased", "text": "Hello, son. Still here? Good." },
+    { "id": "known_gede_news_1", "who": "gede", "how": "calm", "feel": "slow, dry, content", "text": "The boat goes out, the boat comes back. That's business." },
+    { "id": "known_gede_news_2", "who": "gede", "how": "calm", "feel": "calm, content", "text": "Calm sea, not many people. Just how I like it." },
+    { "id": "known_gede_bye_1", "who": "gede", "how": "calm", "feel": "dry, kind, smiling", "text": "Hang on to that ticket. It's still good tomorrow." },
+    { "id": "known_gede_bye_2", "who": "gede", "how": "calm", "feel": "fatherly, practical", "text": "Go and eat something, son." },
+
+    { "id": "known_komang_hello_1", "who": "komang", "how": "calm", "feel": "dry, strict, warm underneath", "text": "You again. Did you eat?" },
+    { "id": "known_komang_hello_2", "who": "komang", "how": "calm", "feel": "strict, dry, short", "text": "Hm. Wipe your feet." },
+    { "id": "known_komang_news_1", "who": "komang", "how": "calm", "feel": "dry, matter of fact", "text": "The rice sells. The customers talk too much." },
+    { "id": "known_komang_news_2", "who": "komang", "how": "calm", "feel": "deadpan, dry", "text": "Good enough. Nobody's died of my chili yet." },
+    { "id": "known_komang_bye_1", "who": "komang", "how": "calm", "feel": "impatient, warm underneath", "text": "Go on, go. This rice won't cook itself." },
+    { "id": "known_komang_bye_2", "who": "komang", "how": "calm", "feel": "strict, a little worried", "text": "Drive carefully. That's my son's scooter." },
+
+    { "id": "known_rusli_hello_1", "who": "rusli", "how": "calm", "feel": "loud, jovial, teasing", "text": "Ha! My strong man! Still got both arms?" },
+    { "id": "known_rusli_hello_2", "who": "rusli", "how": "calm", "feel": "loud, pleased, laughing", "text": "There he is! Good man!" },
+    { "id": "known_rusli_news_1", "who": "rusli", "how": "calm", "feel": "loud, jovial, complaining for fun", "text": "Fish, fish, and more fish! I even dream about fish!" },
+    { "id": "known_rusli_news_2", "who": "rusli", "how": "calm", "feel": "loud, good-humoured", "text": "Good! The boat's full, and my back's broken!" },
+    { "id": "known_rusli_bye_1", "who": "rusli", "how": "calm", "feel": "loud, quick, business", "text": "Go on, go! Fish don't wait for anybody!" },
+
+    { "id": "known_lex_hello_1", "who": "lex", "how": "calm", "feel": "amused, unhurried, fond", "text": "Ah. Just Rafael." },
+    { "id": "known_lex_hello_2", "who": "lex", "how": "calm", "feel": "dry, friendly, busy with something", "text": "Hello, partner. Mind the dust." },
+    { "id": "known_lex_news_1", "who": "lex", "how": "calm", "feel": "dry, ironic", "text": "What business? I've got an echo, and ventilation." },
+    { "id": "known_lex_news_2", "who": "lex", "how": "calm", "feel": "deadpan, cheerful underneath", "text": "Splendid. I've only been electrocuted once." },
+    { "id": "known_lex_bye_1", "who": "lex", "how": "calm", "feel": "dry, amused", "text": "Off you go. One of us should look busy." },
+
+    { "id": "known_darma_hello_1", "who": "darma", "how": "calm", "feel": "soft, precise, polite", "text": "Yes, yes. Did you forget something?" },
+    { "id": "known_darma_news_1", "who": "darma", "how": "calm", "feel": "soft, slow, polite", "text": "Quiet. Everything in here is waiting for somebody." },
+    { "id": "known_darma_news_2", "who": "darma", "how": "calm", "feel": "soft, gentle, without judging", "text": "People bring me what they love. I just keep it for a while." },
+    { "id": "known_darma_bye_1", "who": "darma", "how": "calm", "feel": "polite, businesslike", "text": "Tomorrow afternoon, please. All of it." }
+  ]
+}

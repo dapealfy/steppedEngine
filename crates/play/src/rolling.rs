@@ -21,6 +21,43 @@ pub struct Rolling {
     pub minds: bool,
 }
 
+/// Whoever walks along it is so far away from it, and goes around it that far from its corners, in metres.
+const BESIDE: f32 = 0.22;
+const AROUND: f32 = 0.52;
+
+/// Where somebody on foot goes first who wants to get from one place to another one: straight there, or to a
+/// corner of what stands in the way, on the shortest way around all of that.
+pub fn past(cars: &[Rolling], from: Vec2, to: Vec2) -> Vec2 {
+    let clear = |a: Vec2, b: Vec2| !cars.iter().any(|it| it.blocks(a, b));
+    if clear(from, to) {
+        return to;
+    }
+    // From the end of the way back to its beginning, and always on from whichever corner is closest to the end.
+    let free = |it: &Vec2| cars.iter().all(|car| car.out(*it, BESIDE).is_none());
+    let mut open: Vec<(Vec2, f32)> = (cars.iter().flat_map(Rolling::corners).filter(free))
+        .map(|it| (it, if clear(it, to) { it.distance(to) } else { f32::INFINITY }))
+        .collect();
+    let mut best = (to, f32::INFINITY);
+    while let Some(index) = (0..open.len()).min_by(|a, b| open[*a].1.total_cmp(&open[*b].1)) {
+        let (corner, left) = open.swap_remove(index);
+        if left.is_infinite() {
+            break;
+        }
+        // Whoever has got to a corner goes on to the next one, which is no further away from the end.
+        let whole = from.distance(corner) + left;
+        if whole < best.1 - 0.01 && clear(from, corner) {
+            best = (corner, whole);
+        }
+        for it in &mut open {
+            let whole = it.0.distance(corner) + left;
+            if whole < it.1 && clear(it.0, corner) {
+                it.1 = whole;
+            }
+        }
+    }
+    best.0
+}
+
 impl Rolling {
     /// Where it is after so many seconds, if it goes on like this.
     pub fn after(&self, seconds: f32) -> Self {
@@ -39,7 +76,7 @@ impl Rolling {
     }
 
     /// Half of how long it is along an axis.
-    fn reach(&self, axis: Vec2) -> f32 {
+    pub fn reach(&self, axis: Vec2) -> f32 {
         self.half.y * self.ahead.dot(axis).abs() + self.half.x * right_of(self.ahead).dot(axis).abs()
     }
 
@@ -66,6 +103,40 @@ impl Rolling {
             }
         };
         Some(right * own.x + self.ahead * own.y)
+    }
+
+    /// Where a place is as seen from it: to its right, and ahead of its middle. Whoever touches it stands
+    /// right beside it.
+    fn beside(&self, at: Vec2) -> Vec2 {
+        let own = vec2((at - self.place).dot(right_of(self.ahead)), (at - self.place).dot(self.ahead));
+        let near = self.half + BESIDE;
+        let left = near - own.abs();
+        match (left.x > 0.0 && left.y > 0.0, left.x < left.y) {
+            (false, _) => own,
+            (true, true) => vec2((near.x + 0.01).copysign(own.x), own.y),
+            (true, false) => vec2(own.x, (near.y + 0.01).copysign(own.y)),
+        }
+    }
+
+    /// Whether it stands in the way of whoever walks straight on from one place to another one.
+    pub(crate) fn blocks(&self, from: Vec2, to: Vec2) -> bool {
+        let (from, near) = (self.beside(from), self.half + BESIDE);
+        let way = self.beside(to) - from;
+        let span = |a: f32, way: f32, near: f32| {
+            if way.abs() < 1e-4 {
+                return if a.abs() < near { (0.0, 1.0) } else { (1.0, 0.0) };
+            }
+            let (one, two) = ((-near - a) / way, (near - a) / way);
+            (one.min(two), one.max(two))
+        };
+        let (x, y) = (span(from.x, way.x, near.x), span(from.y, way.y, near.y));
+        x.0.max(y.0).max(0.0) < x.1.min(y.1).min(1.0)
+    }
+
+    /// Where one goes around it.
+    fn corners(&self) -> [Vec2; 4] {
+        let (right, ahead) = (right_of(self.ahead) * (self.half.x + AROUND), self.ahead * (self.half.y + AROUND));
+        [right + ahead, ahead - right, -right - ahead, right - ahead].map(|it| self.place + it)
     }
 
     /// How fast it moves at a place on it.
@@ -126,6 +197,37 @@ impl Tread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_wants_to_the_other_side_of_a_car_goes_around_it() {
+        let (place, ahead, half) = (vec2(10.0, 5.0), vec2(0.6, 0.8), vec2(0.9, 2.2));
+        let car = Rolling { key: 1, place, level: 0.0, velocity: Vec2::ZERO, ahead, half, turns: 0.0, minds: false };
+        let right = right_of(ahead);
+        let door = place - right * 1.4 + ahead * 0.3;
+        for start in [right * 1.2, right * 1.0 - ahead * 2.0, right * 3.0 + ahead * 4.0, ahead * 2.5, ahead * -2.4] {
+            let (mut at, mut walked) = (place + start, 0.0);
+            while at.distance(door) > 0.05 && walked < 14.0 {
+                at += (past(&[car], at, door) - at).clamp_length_max(0.05);
+                walked += 0.05;
+                assert!(car.out(at, 0.05).is_none(), "through the car at {at}");
+            }
+            assert!(at.distance(door) < 0.06, "from {start} he only gets to {at}");
+        }
+    }
+
+    #[test]
+    fn whoever_stands_between_several_cars_finds_the_way_out() {
+        let car = |x: f32, z: f32, ahead: Vec2| Rolling { key: 1, place: vec2(x, z), level: 0.0, velocity: Vec2::ZERO, ahead, half: vec2(0.9, 2.2), turns: 0.0, minds: false };
+        // Three sides of a yard, which is only open to the south.
+        let cars = [car(-2.6, 0.0, Vec2::Y), car(2.6, 0.0, Vec2::Y), car(0.0, -2.6, Vec2::X)];
+        let (goal, mut at, mut walked) = (vec2(0.5, -6.0), Vec2::ZERO, 0.0);
+        while at.distance(goal) > 0.05 && walked < 25.0 {
+            at += (past(&cars, at, goal) - at).clamp_length_max(0.05);
+            walked += 0.05;
+            assert!(cars.iter().all(|it| it.out(at, 0.05).is_none()), "through a car at {at}");
+        }
+        assert!(at.distance(goal) < 0.06, "he only gets to {at}");
+    }
 
     #[test]
     fn a_wheel_rises_over_what_lies_below_it() {

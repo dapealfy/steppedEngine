@@ -23,6 +23,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>GCSupportsControllerUserInteraction</key><true/>
+    <key>GCSupportedGameControllers</key>
+    <array><dict><key>ProfileName</key><string>ExtendedGamepad</string></dict></array>
 </dict>
 </plist>
 PLIST

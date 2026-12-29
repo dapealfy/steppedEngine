@@ -1,0 +1,13 @@
+{
+ "about": "A pole of bamboo with nine white dreamcatchers side by side, as it hangs, 2.2 m long.",
+ "wide": 2.2,
+ "triangles": 6000,
+ "side": 1024,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-7494-709d-8739-b5e8fb236f3e",
+  "textured": "01a2bb18-43da-700e-b269-3f9a1984e9f7",
+  "prompt": "A bamboo pole 2 m long with nine white macrame dreamcatchers and macrame wall hangings of different sizes hanging from it closely side by side, with knotted patterns, long cotton fringes, tassels and feathers reaching down 1.2 m, all white and cream. A single object, hanging flat."
+ }
+}

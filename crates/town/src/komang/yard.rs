@@ -7,7 +7,7 @@ use glam::{Vec2, Vec3, vec2, vec3};
 
 use super::room::GARDEN;
 use super::stall::bucket;
-use super::{BLACK, CONCRETE, CREAM, DEEP, FLOOR, GREEN, HALF, HOUSE, IRON, PLANK, STEEL, TERRACE, WHITE};
+use super::{BLACK, CONCRETE, CREAM, DEEP, FLOOR, GREEN, HALF, HOUSE, IRON, PLANK, STEEL, TERRACE};
 use crate::Prop;
 use crate::dice::Dice;
 use crate::home::garden;
@@ -223,7 +223,7 @@ fn washing(kit: &mut Kit<'_>) {
             };
             let middle = line(x + 0.5 * wide);
             let mut kit = kit.at(middle, 0.0);
-            hangs(&mut kit, piece, Paint::new(look::CLOTH, colour).aged(0.3), own + index as f32 * 1.7);
+            hangs(&mut kit.hanging(0.0), piece, Paint::new(look::CLOTH, colour).aged(0.3), own + index as f32 * 1.7);
             if kit.near() {
                 for side in [-0.38, 0.38] {
                     kit.block(vec3(side * wide - 0.006, -0.05, -0.012), vec3(side * wide + 0.006, 0.025, 0.012), PLANK.shaded(1.4));
@@ -298,19 +298,8 @@ fn traces(kit: &mut Kit<'_>) {
     // A small offering before each of the doors, and one in the middle of the way in.
     for (x, z) in [(1.13, 12.15), (1.13, 15.35), (-4.1, 3.0), (-0.1, 2.75)] {
         let y = if x > 0.0 { FLOOR } else { 0.015 };
-        offering(&mut kit.at(vec3(x, y, z), 0.3 * z));
+        kit.prop(Prop::Canang, vec3(x, y, z), 0.3 * z);
     }
-}
-
-/// A tray of palm leaf with petals and a stick of incense.
-fn offering(kit: &mut Kit<'_>) {
-    let leaf = Paint::new(look::LEAF, [128, 156, 62]).aged(0.1);
-    kit.block(vec3(-0.06, 0.0, -0.06), vec3(0.06, 0.012, 0.06), leaf.shaded(0.8));
-    for (index, colour) in [[236, 98, 148], [250, 214, 66], [244, 240, 232], [226, 70, 60], [250, 170, 60]].into_iter().enumerate() {
-        let at = Vec2::from_angle(index as f32 * 1.26) * 0.030;
-        kit.lathe(vec3(at.x, 0.012, at.y), &[(0.0, 0.0), (0.017, 0.006), (0.012, 0.014), (0.0, 0.016)], 7, Paint { colour, ..leaf });
-    }
-    kit.tube(&[vec3(0.01, 0.015, 0.0), vec3(0.03, 0.17, 0.01)], &[0.0016], 4, Paint { colour: [176, 50, 40], ..WHITE });
 }
 
 /// A round cage for a bird that hangs below the iron.

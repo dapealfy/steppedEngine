@@ -1,0 +1,23 @@
+{
+ "about": "A crowned demon of grey stone who kneels with his club beside a gate and keeps evil out, 1.6 m high with his pedestal. His sash is yellow.",
+ "high": 1.6,
+ "triangles": 9000,
+ "side": 1024,
+ "boxes": 1,
+ "stone": {
+  "colour": [
+   122,
+   117,
+   107
+  ],
+  "dirt": 0.9,
+  "moss": 0.8,
+  "keeps": 0.1,
+  "paint": true
+ },
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1b-c742-7423-9b22-220101540349",
+  "prompt": "A Balinese temple gate guardian statue, a stout crowned demon with bulging eyes and fangs, kneeling on one knee and holding a heavy club in front of its chest, carved from weathered grey stone with deep traditional Balinese ornament, a black and white chequered cloth wrapped around its waist with a yellow sash, on a square carved stone plinth, moss and lichen in the hollows, realistic"
+ }
+}

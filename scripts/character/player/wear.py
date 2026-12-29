@@ -1,5 +1,5 @@
-"""Makes of the blue shirt that hangs on him what he wears: its outside goes to where the lining has
-fallen, its hems are turned inside, and every place learns which bones it goes along with.
+"""Makes of the blue shirt that lies on him what he wears: its outside goes to where the lining has
+gone, its hems are turned inside, and every place learns which bones it goes along with.
 
     wear.py
 
@@ -25,6 +25,8 @@ unit = lambda a: a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-12
 ramp = lambda x, a, b: (lambda s: s * s * (3 - 2 * s))(np.clip((x - a) / (b - a), 0, 1))
 # Tripo's cloth is so thick, and this much is left of it. How far a hem is turned inside.
 THICK, LEFT, HEM = 0.0056, 0.0014, 0.022
+# Where its sleeve and its side meet under his left arm.
+UNDER = (0.190, 0.0, 1.235)
 
 
 def normals(p, t):
@@ -51,7 +53,7 @@ flat, t = A['V'], A['T']
 v0, v1, lt = H['v0'], H['v'], H['t']
 was = flat * H['size'] + H['at']
 
-# How each place of the lining has turned while it fell.
+# How each place of the lining has turned on its way.
 def frames(p):
     e = unit(p[lt[:, 1]] - p[lt[:, 0]])
     n = unit(np.cross(e, p[lt[:, 2]] - p[lt[:, 0]]))
@@ -121,10 +123,13 @@ for k in np.unique(label[rim[:, 0]]):
     print('  rim', ['neck', 'hem', 'sleeve'][which], len(ids), 'corners, middle', m.round(3), 'wide', np.ptp(p, 0).round(3))
     kind[ids] = which
 rim = rim[(kind[rim] > 0).all(1)]
-ids = np.unique(rim)
+# How far away the hems are along the cloth: a sleeve ends close to his side, which has no hem there.
 far = np.full(len(v), 9.0)
-for a in range(0, len(v), 1024):
-    far[a:a + 1024] = np.sqrt(((v[a:a + 1024, None] - v[ids][None]) ** 2).sum(2).min(1))
+far[np.unique(rim)] = 0
+long = np.linalg.norm(v[E[:, 0]] - v[E[:, 1]], axis=1)
+for _ in range(16):
+    np.minimum.at(far, E[:, 0], far[E[:, 1]] + long)
+    np.minimum.at(far, E[:, 1], far[E[:, 0]] + long)
 folded = np.nonzero((far[t] < HEM).all(1))[0]
 inner = t[folded]
 own = np.unique(inner)
@@ -223,7 +228,7 @@ for s in range(0, len(o), 256):
     lo = np.sqrt(d2.min(1, keepdims=True))
     g = np.exp(-((np.sqrt(d2) - lo) ** 2) / (2 * 0.012**2)) * np.clip(c / 0.5, 0, 1)
     w[s:s + 256] = g @ W / np.maximum(g.sum(1, keepdims=True), 1e-9)
-w = even(w, 22, LE)
+w = even(w, 12, LE)
 S = np.load(f'{WORK}/clothes/shorts/fit.npz')
 i = np.nonzero(o[:, 2] < 1.15)[0]
 g = np.zeros((len(i), W.shape[1]))
@@ -234,6 +239,11 @@ for s in range(0, len(i), 512):
 share = (1 - ramp(o[i, 2], 0.99, 1.12))[:, None]
 w[i] = w[i] * (1 - share) + g * share
 under = even(w, 7, LE)
+# Under his arms the cloth goes over from the trunk to the arm as slowly as his skin does, or it tears there when an
+# arm goes up.
+pit = 1 - ramp(np.linalg.norm((o - [0, 0, UNDER[2]]) * [1, 0.6, 1] - np.sign(o[:, :1]) * [UNDER[0], 0, 0], axis=1), 0.05, 0.10)[:, None]
+for _ in range(90):
+    under += pit * (even(under, 1, LE) - under)
 c = lt[face]
 w = mix_of(under, c, first)
 # around the collar whatever is close to each other goes the same way

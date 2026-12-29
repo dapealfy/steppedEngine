@@ -64,6 +64,8 @@ pub(super) struct Gestures {
 #[derive(Default)]
 pub(super) struct Hand {
     gestures: Option<Gestures>,
+    /// How he sits down somewhere, how he sits there, and how he gets up again.
+    sits: Option<[Act; 3]>,
     /// Seconds that it has been out, that its camera has been on, and how far his arm is
     /// stretched out.
     since: f32,
@@ -91,6 +93,14 @@ impl Pocket {
     /// Lets him hold it as he does in the films.
     pub fn teach(&mut self, acts: &Acts) {
         self.hand.gestures = acts.find("rafael", "read").map(|it| Gestures { reads: it.clone() });
+        if let [Some(down), Some(rests), Some(up)] = ["sit_down", "sit", "stand_up"].map(|it| acts.find("rafael", it)) {
+            self.hand.sits = Some([down.clone(), rests.clone(), up.clone()]);
+        }
+    }
+
+    /// How he sits down on something, how he sits there, and how he gets up again.
+    pub(crate) fn sits(&self) -> Option<[Act; 3]> {
+        self.hand.sits.clone()
     }
 
     /// Between his eyes, in his own frame, and how far the camera has come to them. The player sees
@@ -264,20 +274,22 @@ impl Play {
         }
     }
 
-    /// How much slower the view turns while the player looks through a long lens.
+    /// How much slower the view turns while the player looks through a long lens, or aims.
     pub(crate) fn turns_slower(&self, look: Vec2) -> Vec2 {
-        look * self.finder.map_or(1.0, |it| (it.view.fov / 0.96).min(1.0))
+        look * self.finder.map_or(1.0 - 0.45 * self.weapon.near(), |it| (it.view.fov / 0.96).min(1.0))
     }
 
     /// So many metres away is what the picture is about, and so blurred is everything else, while
-    /// he takes a picture of himself.
+    /// he takes a picture of himself, sees clothes on himself or watches a show, or as it ends, and
+    /// while he is filmed from far away.
     pub fn portrait(&self) -> Option<(f32, f32)> {
-        self.finder.and_then(|it| it.selfie).map(|away| (away, 0.0035))
+        let selfie = self.finder.and_then(|it| it.selfie).map(|away| (away, 0.0035));
+        self.sharp_on_clothes().or(selfie).or_else(|| self.sharp_at_show()).or_else(|| self.seen_ending()?.1).or_else(|| self.cinema.sharp())
     }
 
     /// All that shines without belonging to the island.
     pub fn lamps(&self) -> Vec<Lamp> {
         let told = self.story.iter().flat_map(|it| it.lamps());
-        told.chain(self.pocket.glow()).collect()
+        told.chain(self.pocket.glow()).chain(self.firelight()).chain(self.shot_lights()).chain(self.trace_lights()).chain(self.stage_lights()).chain(self.searchlight()).collect()
     }
 }

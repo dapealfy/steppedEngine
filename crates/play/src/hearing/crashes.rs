@@ -1,5 +1,5 @@
 //! What one hears of crashes: metal that crumples or rubs along something, glass
-//! that bursts, and parts that fall on the road.
+//! that bursts, parts that fall on the road, and small trees that are knocked over.
 
 use glam::{Vec2, Vec3, vec2};
 
@@ -7,6 +7,7 @@ use super::survey::Sum;
 use super::{CLEAR, Hearing, Noise};
 use crate::car::Car;
 use crate::damage::News;
+use crate::felled::Rustle;
 use crate::loose::Landed;
 use crate::math::smoothing;
 
@@ -77,6 +78,33 @@ impl Hearing {
     /// Parts that have just hit the ground.
     pub fn land(&mut self, landed: impl IntoIterator<Item = Landed>) {
         self.blows.landed.extend(landed);
+    }
+
+    /// Small trees that have just been hit, or have come down. There is no recording of
+    /// wood that breaks, so one hears twigs and leaves: steps in dry leaves, higher for
+    /// the twigs that snap and deeper for the crown that sweeps down, and a dull knock on
+    /// the trunk. The larger the tree, the louder and the deeper.
+    pub fn rustle(&mut self, trees: &[Rustle]) {
+        for it in trees {
+            let large = ((it.tall - 3.0) / 5.0).clamp(0.0, 1.0);
+            let stout = (it.thick / 0.14).clamp(0.3, 1.0);
+            if it.lands {
+                self.call_near("step_leaves", it.at, 7.0 + 4.0 * large, CLEAR, 0.62 - 0.14 * large, 1.2);
+                self.call_near("step_grass", it.at, 3.0 + 4.0 * large, CLEAR, 0.55, 1.2);
+                self.call_near("step_hard", it.at, 1.0 + 5.0 * stout, 700.0, 0.6, 1.0);
+            } else {
+                self.call_near("step_leaves", it.at, 8.0 + 3.0 * large, CLEAR, 1.3, 0.8);
+                self.call_near("step_leaves", it.at, 5.0 + 3.0 * large, CLEAR, 0.8, 1.0);
+                self.call_near("door", it.at, -2.0 + 6.0 * stout, 1500.0, 1.5 - 0.4 * stout, 1.2);
+            }
+        }
+    }
+
+    /// The barrier of a toll gate that a car has just broken off: a short high crack, and the dull knock on the car.
+    pub fn snaps(&mut self, at: Vec3) {
+        self.call_near("door", at, 7.0, CLEAR, 2.1, 1.0);
+        self.call_near("door", at, 5.0, CLEAR, 1.45, 1.0);
+        self.call_near("step_hard", at, 6.0, 2200.0, 0.7, 1.0);
     }
 
     /// Lets all of that be heard, `seconds` after the last time.

@@ -9,8 +9,13 @@ use studio_core::Lamp;
 use super::chest::chest;
 use super::{Brand, FRAME, GLASS, STEEL, STEP, WHITE, enamel, goods, part};
 use crate::dice::Dice;
-use crate::mesh::{Detail, Kit, Paint, look, out_of};
-use crate::props::Prop;
+use crate::lamplit::{LINES_APART, Stands, tubes_in, walls_of};
+use crate::leaf::{Door, Make};
+use crate::lettering::Hand;
+use crate::masks::{disc, ribbon};
+use crate::mesh::{Detail, Kit, Paint, floor, look, room};
+use crate::props::{Dye, Prop};
+use crate::rack::{Back, Goods, Rack, Stuff};
 
 pub struct Shop<'a> {
     pub brand: &'a Brand,
@@ -35,28 +40,41 @@ const LINTEL: f32 = 2.3;
 /// The wall below the glass, and how wide what stands at both ends of the front is.
 const SILL: f32 = 0.38;
 const PILLAR: f32 = 0.4;
-/// The band in the colour of the shop that runs around the room below its ceiling.
+/// Above this the wall behind the counter has the colour of the shop.
 const BAND: f32 = 2.25;
 /// Half of the way that leads from the door to the fridges.
 const AISLE: f32 = 0.95;
 /// Baskets stand behind the glass on the left of the door.
 const BASKETS: Vec3 = vec3(-2.6, 0.0, 0.45);
-/// How deep fridges are, and shelves on a wall.
+/// How deep and how high fridges are.
 const FRIDGES: f32 = 0.74;
-const SHELF: f32 = 0.5;
-const SHELVES: [Prop; 3] = [Prop::SnackShelf, Prop::NoodleShelf, Prop::SoapShelf];
-/// How high up and how far behind their middle two of them have an empty board over the goods.
-const HEADS: [Option<[f32; 2]>; 3] = [Some([1.36, -0.119]), Some([1.40, -0.093]), None];
+const FRIDGE_TOP: f32 = 2.05;
+/// The boards of wood above them end here.
+const SLATS_TOP: f32 = 2.64;
+/// Racks in the middle of the room, and those along its walls: how deep and how high they are, and their boards.
+const ISLAND: f32 = 0.43;
+const ISLAND_HIGH: f32 = 1.62;
+const ISLAND_BOARDS: [f32; 5] = [0.15, 0.47, 0.78, 1.08, 1.36];
+const SHELF: f32 = 0.45;
+const SHELF_HIGH: f32 = 2.04;
+const SHELF_BOARDS: [f32; 6] = [0.15, 0.50, 0.84, 1.16, 1.47, 1.77];
+/// What the boards of a brand say about shelves, in that order.
+const SHELVES: [Goods; 3] = [Goods::Snacks, Goods::Kitchen, Goods::Washing];
+/// How deep the baskets at the end of a row are.
+const ENDS: f32 = 0.36;
 
 /// Pixels of the page of goods.
-const PACKS: [f32; 4] = [0.0, 0.0, 1024.0, 512.0];
 const PAPERS: [f32; 4] = [0.0, 768.0, 512.0, 1024.0];
 const PAY: [f32; 4] = [768.0, 768.0, 1024.0, 896.0];
 
-const TILES: Paint = Paint::new(look::FLOOR, [226, 224, 217]).aged(0.1);
-const PLASTER: Paint = Paint::new(look::PLASTER, [224, 221, 212]).aged(0.35);
+pub(super) const TILES: Paint = Paint::new(look::FLOOR, [184, 179, 168]).aged(0.15);
+/// Pale tiles, walls and ceiling of the room. Nothing in there is as bright as its lamps, or one would see no shape.
+pub(super) const CERAMIC: Paint = Paint::new(look::FLOOR, [188, 185, 176]).aged(0.1);
+pub(super) const PLASTERED: Paint = Paint::new(look::PAINT, [216, 211, 199]).aged(0.05).with([36, room::ROLLED, 0]);
+pub(super) const CEILED: Paint = Paint::new(look::PAINT, [226, 223, 214]).aged(0.0).with([8, 0, 0]);
+pub(super) const PLASTER: Paint = Paint::new(look::PLASTER, [212, 206, 193]).aged(0.35);
 const GRANITE: Paint = Paint::new(look::PAINT, [58, 60, 64]).aged(0.2).with([140, 0, 0]);
-const PAPER: Paint = Paint::new(look::PAINT, [236, 236, 230]).aged(0.05).with([10, 0, 0]);
+const PAPER: Paint = Paint::new(look::PAINT, [222, 219, 208]).aged(0.05).with([10, 0, 0]);
 /// Its lamps are always on.
 pub const TUBE: Paint = Paint::new(look::LAMP, [255, 251, 242]).with([1, 0, 0]);
 const BULB: Paint = Paint::new(look::LAMP, [255, 244, 222]);
@@ -99,6 +117,7 @@ impl Shop<'_> {
         kit.register(self.counter() + Vec3::Y * 1.05, self.brand.shirt);
         self.customers(kit);
         self.lamps(kit);
+        kit.hang_two(Vec3::ZERO, DOOR - 0.04, LINTEL, Door::new(Make::Framed, FRAME), 0.0);
         if kit.detail == Detail::Distant {
             self.far_away(kit);
             return;
@@ -201,7 +220,7 @@ impl Shop<'_> {
     fn walk(&self, kit: &mut Kit<'_>) {
         let (half, out) = (self.half, -Self::WALK);
         kit.level([-half, out, half, 0.0], 0.0, 0.7, TILES);
-        let kerb = Paint::new(look::CONCRETE, [166, 163, 154]).aged(0.5);
+        let kerb = Paint::new(look::CONCRETE, [146, 143, 134]).aged(0.5);
         for (from, to) in [(vec2(-half, 0.0), vec2(-half, out)), (vec2(-half, out), vec2(half, out)), (vec2(half, out), vec2(half, 0.0))] {
             kit.upright(from, to, -STEP - 0.05, 0.0, [0.7, 0.9], kerb);
         }
@@ -251,7 +270,7 @@ impl Shop<'_> {
         }
     }
 
-    /// Two leaves that stand open behind the glass next to them.
+    /// The frame of the door, and what hangs beside it.
     fn door(&self, kit: &mut Kit<'_>) {
         {
             let mut kit = kit.little();
@@ -261,22 +280,8 @@ impl Shop<'_> {
             }
             kit.block_shaded(vec3(-DOOR, LINTEL, -0.09), vec3(DOOR, LINTEL + 0.16, 0.12), FRAME, [0.6, 0.6], true);
             kit.block_shaded(vec3(-DOOR, CEILING - 0.05, -0.04), vec3(DOOR, CEILING, 0.04), FRAME, [0.6, 0.6], true);
-            for side in [-1.0f32, 1.0] {
-                let (a, b) = (side * (DOOR + 0.03), side * (2.0 * DOOR - 0.06));
-                let (from, to) = (a.min(b), a.max(b));
-                for x in [from, to - 0.05] {
-                    kit.block(vec3(x, 0.02, 0.11), vec3(x + 0.05, LINTEL, 0.15), FRAME);
-                }
-                for y in [0.02, LINTEL - 0.06] {
-                    kit.block(vec3(from, y, 0.112), vec3(to, y + 0.06, 0.148), FRAME);
-                }
-            }
         }
         kit.pane(vec2(-DOOR, 0.0), vec2(DOOR, 0.0), LINTEL + 0.16, CEILING, 0.6, GLASS);
-        for side in [-1.0f32, 1.0] {
-            let (a, b) = (side * (DOOR + 0.03), side * (2.0 * DOOR - 0.06));
-            kit.pane(vec2(a.min(b), 0.13), vec2(a.max(b), 0.13), 0.02, LINTEL, 0.5, GLASS);
-        }
         // When it is open, on both sides of the glass, and a mat to wipe one's feet on.
         let (x, y) = (DOOR + 0.42, 1.28);
         self.sheet(kit, x, y, vec2(0.52, 0.52 * (self.brand.door[3] - self.brand.door[1]) / 256.0), self.brand.door);
@@ -309,97 +314,90 @@ impl Shop<'_> {
     /// What is behind the glass.
     fn room(&self, kit: &mut Kit<'_>) {
         let (inner, hall) = (self.inner(), self.hall());
+        let stands = self.in_the_way();
+        for &(low, high) in &stands {
+            kit.solid(low, high, true);
+        }
+        let stands: Vec<Stands> = stands.iter().map(|(low, high)| Stands::new([low.x, low.z, high.x, high.z], high.y)).collect();
+        let area = [-inner, 0.0, inner, hall];
         // The shader has to know where its lamps are, since it mirrors them.
-        let room = [self.lamps_across() as u8, (10.0 * inner) as u8, (10.0 * hall) as u8];
-        kit.indoors().level([-inner, 0.0, inner, hall], 0.0, 0.95, TILES.with(room));
-        self.solids(kit);
+        let (lines, lamps) = tubes_in([inner, hall], hall - FRIDGES);
+        let lines = [floor::LINES + 2 - (lines % 2) as u8, lines as u8];
+        let size = [floor::CERAMIC + lines[0], (10.0 * inner) as u8, (10.0 * hall) as u8];
+        kit.lit_floor(area, 0.0, &[&stands[..], &walls_of(area, CEILING)].concat(), CERAMIC.with(size));
         if kit.detail == Detail::Far {
             return;
         }
         let kit = &mut kit.indoors();
-        self.walls(kit);
-        self.ceiling(kit);
+        self.walls(kit, &stands);
+        self.ceiling(kit, usize::from(lines[1]), &lamps);
         self.till(kit);
         self.beside_the_door(kit);
         self.shelves(kit);
         self.fridges(kit);
     }
 
-    /// Where nobody walks. Cameras look past shelves and over the counter.
-    fn solids(&self, kit: &mut Kit<'_>) {
+    /// The lowest and the highest corner of all that nobody walks through. Cameras look past it. Racks and fridges are
+    /// solid by themselves.
+    fn in_the_way(&self) -> Vec<(Vec3, Vec3)> {
         let (inner, hall, offer) = (self.inner(), self.hall(), self.offer());
-        kit.solid(vec3(-inner, 0.0, hall - FRIDGES), vec3(inner, 2.1, hall), true);
-        kit.solid(vec3(-inner, 0.0, 0.5), vec3(0.45 - inner, 2.2, 3.4), true);
-        kit.solid(offer + vec3(-0.66, 0.0, -0.18), offer + vec3(0.66, 0.9, 0.54), true);
-        kit.solid(BASKETS + vec3(-0.24, 0.0, -0.17), BASKETS + vec3(0.24, 0.65, 0.17), true);
+        let cold = if self.pays_out() { self.first_fridge() } else { -inner };
+        let mut all = vec![
+            (vec3(cold, 0.0, hall - FRIDGES), vec3(inner, FRIDGE_TOP, hall)),
+            (vec3(-inner, 0.0, 0.5), vec3(0.45 - inner, 2.2, 3.4)),
+            (offer + vec3(-0.24, 0.0, -0.80), offer + vec3(0.24, 0.9, 0.80)),
+            (BASKETS + vec3(-0.24, 0.0, -0.17), BASKETS + vec3(0.24, 0.65, 0.17)),
+        ];
         for (prop, place, turn) in self.stands() {
-            let half = prop.size() * vec3(0.5, 0.0, 0.5);
-            kit.at(place, turn).solid(-half, half + prop.size() * Vec3::Y, true);
+            // All of them look along x.
+            debug_assert!((turn.abs() - FRAC_PI_2).abs() < 0.01);
+            let half = 0.5 * vec3(prop.size().z, 0.0, prop.size().x);
+            all.push((place - half, place + half + prop.size() * Vec3::Y));
         }
         for row in self.rows() {
-            let half = 0.5 * row.wide;
-            kit.solid(vec3(row.x - half, 0.0, row.from), vec3(row.x + half, 1.6, row.to), true);
+            all.push((vec3(row.x[0], 0.0, row.from - row.begins()), vec3(row.x[1], row.high(), row.to)));
         }
+        if self.pays_out() {
+            let half = 0.5 * Prop::CashMachine.size() * vec3(1.0, 2.0, 1.0);
+            let place = self.cash_machine();
+            all.push((place - half * vec3(1.0, 0.0, 1.0), place + half));
+        }
+        all
     }
 
-    fn walls(&self, kit: &mut Kit<'_>) {
+    fn walls(&self, kit: &mut Kit<'_>, stands: &[Stands]) {
         let (inner, hall) = (self.inner(), self.hall());
         let around = [vec2(-inner, 0.05), vec2(-inner, hall), vec2(inner, hall), vec2(inner, 0.05)];
         for pair in around.windows(2) {
-            kit.upright(pair[0], pair[1], 0.0, BAND, [0.55, 0.8], WHITE);
-            kit.upright(pair[0], pair[1], BAND + 0.04, CEILING, [0.85, 0.85], enamel(self.brand.main, 60));
-            kit.upright(pair[0], pair[1], BAND, BAND + 0.04, [0.85, 0.85], enamel(self.brand.trim, 60));
-            if kit.near() {
-                let out = out_of(pair[0], pair[1]) * 0.012;
-                kit.little().upright(pair[0] + out, pair[1] + out, 0.0, 0.1, [0.5, 0.6], enamel([74, 76, 80], 60));
-            }
+            let pair = [pair[0], pair[1]];
+            kit.lit_wall(pair, [0.0, CEILING], [0.0, CEILING], stands, PLASTERED);
+            kit.skirting(pair, 0.0, 0.09, enamel([176, 178, 177], 110));
         }
+        // Behind the counter it has the colour of the shop, with a line below it.
+        let [near, far] = [0.3, 3.45];
+        kit.block_shaded(vec3(-inner, BAND + 0.04, near), vec3(0.02 - inner, CEILING - 0.02, far), enamel(self.brand.main, 60), [0.86, 0.80], false);
+        kit.block_shaded(vec3(-inner, BAND, near), vec3(0.03 - inner, BAND + 0.04, far), enamel(self.brand.trim, 60), [0.86, 0.86], true);
         // The pillars at both ends of the front, from inside.
         for (from, to) in [(PILLAR - THICK - inner, -inner), (inner, inner - PILLAR + THICK)] {
             kit.upright(vec2(from, THICK + 0.005), vec2(to, THICK + 0.005), 0.0, CEILING, [0.5, 0.7], WHITE);
         }
     }
 
-    fn lamps_across(&self) -> usize {
-        ((2.0 * self.inner() - 0.6) / 2.4) as usize + 1
-    }
-
-    /// White boards in a grid, with long lamps among them. Matches `ceiling_mirrored` in
-    /// rooms.wgsl.
-    fn ceiling(&self, kit: &mut Kit<'_>) {
+    /// Smooth and white, with long lamps below it.
+    fn ceiling(&self, kit: &mut Kit<'_>, lines: usize, lamps: &[[f32; 4]]) {
         let (inner, hall) = (self.inner(), self.hall());
-        kit.ceiling([-inner, 0.0, inner, hall], CEILING, 0.8, WHITE);
+        kit.lit_ceiling([-inner, 0.0, inner, hall], CEILING, lamps, CEILED);
+        kit.tubes(lamps, CEILING);
         let mut kit = kit.little();
         if kit.near() {
-            let line = enamel([186, 188, 190], 40);
-            for index in 1..(2.0 * inner / 0.6) as usize {
-                let x = -inner + 0.6 * index as f32;
-                kit.ceiling([x - 0.012, 0.0, x + 0.012, hall], CEILING - 0.004, 0.8, line);
-            }
-            for index in 1..(hall / 0.6) as usize {
-                let z = 0.6 * index as f32;
-                kit.ceiling([-inner, z - 0.012, inner, z + 0.012], CEILING - 0.005, 0.8, line);
-            }
-        }
-        let (across, along) = (self.lamps_across(), ((hall - 0.6) / 1.8) as usize + 1);
-        for column in 0..across {
-            for row in 0..along {
-                let x = (column as f32 - 0.5 * (across as f32 - 1.0)) * 2.4;
-                let z = 1.2 + 1.8 * row as f32;
-                if z + 0.6 < hall - 0.2 {
-                    kit.ceiling([x - 0.3, z - 0.6, x + 0.3, z + 0.6], CEILING - 0.008, 1.0, TUBE);
-                }
-            }
-        }
-        if kit.near() {
-            // Between the lamps hang what cools the air, and two cameras.
-            let x = if across % 2 == 0 { 2.4 } else { 3.6 };
-            for (x, z) in [(-x, 3.9), (x, 3.9), (-x, 7.5), (x, 7.5)] {
-                if z + 1.0 < hall {
+            // Between the lines hang what cools the air, and a camera.
+            let x = LINES_APART * if lines.is_multiple_of(2) { 1.0 } else { 1.5 };
+            for (x, z) in [(-x, 3.3), (x, 3.3), (-x, 6.3), (x, 6.3)] {
+                if z + 1.0 < hall - FRIDGES {
                     cooler(&mut kit.at(vec3(x, CEILING, z), 0.0));
                 }
             }
-            for (x, z) in [(1.2 - inner, 0.6), (0.0, hall - FRIDGES - 0.6)] {
+            for (x, z) in [(1.2 - inner, 0.6), (0.3 * self.half, hall - FRIDGES - 0.5)] {
                 let dome = [(0.075, 0.0), (0.075, -0.02), (0.055, -0.06), (0.0, -0.08)];
                 kit.lathe(vec3(x, CEILING, z), &dome, 10, enamel([22, 22, 25], 200));
             }
@@ -411,10 +409,9 @@ impl Shop<'_> {
         let (inner, brand) = (self.inner(), self.brand);
         let [(prop, counter, turn), ..] = self.stands();
         kit.prop_shaded(prop, counter, turn, -0.9);
-        // A cupboard with cigarettes behind glass above it.
+        // A cupboard, and cigarettes on narrow boards above it.
         kit.block_shaded(vec3(-inner, 0.0, 0.55), vec3(0.42 - inner, 0.92, 3.35), WHITE, [0.5, 0.8], false);
-        kit.block_shaded(vec3(-inner, 1.02, 0.6), vec3(0.28 - inner, 2.2, 3.3), WHITE, [0.7, 0.8], true);
-        kit.picture(vec2(0.285 - inner, 0.63), vec2(0.285 - inner, 3.27), 1.05, 2.17, part(PACKS), goods(true));
+        smokes(&mut kit.at(vec3(-inner, 1.02, 0.6), -FRAC_PI_2), 2.7, &self.dice.fork(24));
         // Over it the name of the shop, and what is hot.
         let x = 0.03 - inner;
         let wide = brand.menu.map_or(2.6, |_| 1.35);
@@ -423,27 +420,8 @@ impl Shop<'_> {
         let middle = 0.5 * (BAND + 0.04 + CEILING);
         kit.printed_name(&brand.board, [vec2(x, 0.45), vec2(x, 0.45 + long)], middle - 0.5 * high, middle + 0.5 * high);
         if let Some(menu) = brand.menu {
-            kit.block_shaded(vec3(-inner, BAND + 0.03, 1.95), vec3(0.1 - inner, CEILING - 0.02, 3.27), FRAME, [0.7, 0.8], true);
+            kit.block_shaded(vec3(-inner, BAND + 0.03, 1.95), vec3(0.1 - inner, CEILING - 0.026, 3.27), FRAME, [0.7, 0.8], true);
             kit.picture(vec2(0.105 - inner, 1.97), vec2(0.105 - inner, 3.25), BAND + 0.05, CEILING - 0.04, part(menu), brand.lit());
-        }
-        self.hanging(kit, vec3(counter.x + 0.1, 2.3, counter.z), 1.5, turn, brand.till);
-    }
-
-    /// A board on two wires, printed on both sides. With `turn` 0 one side looks to the door.
-    fn hanging(&self, kit: &mut Kit<'_>, foot: Vec3, wide: f32, turn: f32, cell: [f32; 4]) {
-        if !kit.sees(0.2 * wide) {
-            return;
-        }
-        let high = wide * (cell[3] - cell[1]) / (cell[2] - cell[0]);
-        let mut kit = kit.at(foot, turn);
-        let half = 0.5 * wide;
-        for side in [-1.0, 1.0] {
-            let (from, to) = (vec2(-side * half, -0.012 * side), vec2(side * half, -0.012 * side));
-            kit.picture(from, to, 0.0, high, part(cell), self.brand.lit());
-        }
-        let mut kit = kit.little();
-        for x in [-0.8 * half, 0.8 * half] {
-            kit.tube(&[vec3(x, high, 0.0), vec3(x, CEILING - foot.y, 0.0)], &[0.004], 3, FRAME);
         }
     }
 
@@ -455,21 +433,12 @@ impl Shop<'_> {
         chest(kit, ice, turn, &mut self.dice.fork(21));
         kit.prop_shaded(coffee, place, way, -0.85);
         baskets(&mut kit.at(BASKETS, 0.08), self.brand.trim);
-        // A little pyramid of cartons on offer.
-        let (kind, middle) = (dice.below(4), self.offer());
-        for (row, count) in [3, 2, 1].into_iter().enumerate() {
-            for index in 0..count {
-                let x = (index as f32 - 0.5 * (count as f32 - 1.0)) * 0.44;
-                let which = if row == 2 { (kind + 1) % 4 } else { kind };
-                carton(kit, middle + vec3(x, 0.29 * row as f32, 0.0), dice.range(-0.08, 0.08), which);
-                if row == 0 {
-                    carton(kit, middle + vec3(x, 0.0, 0.36), dice.range(-0.05, 0.05), kind);
-                }
-            }
-        }
+        // What is on offer looks to the way from the door.
+        let middle = self.offer();
+        water(&mut kit.at(middle, FRAC_PI_2), &mut dice);
         if let Some(aisles) = &self.brand.aisles {
-            self.hanging(kit, vec3(ice.x, 2.35, ice.z), 1.5, FRAC_PI_2, aisles.ice);
-            self.hanging(kit, vec3(middle.x + 0.1, 2.35, middle.z), 1.7, 0.0, aisles.offers);
+            hanging(kit, vec3(ice.x, 2.35, ice.z), [1.5, FRAC_PI_2], CEILING, aisles.ice, self.brand.lit());
+            hanging(kit, vec3(middle.x, 2.35, middle.z), [1.7, FRAC_PI_2], CEILING, aisles.offers, self.brand.lit());
             let x = 0.02 - inner;
             kit.picture(vec2(x, 3.5), vec2(x, 5.2), 2.5, 2.686, part(aisles.coffee), self.brand.lit());
         }
@@ -480,11 +449,11 @@ impl Shop<'_> {
         kit.picture(vec2(inner - 0.01, 1.85), vec2(inner - 0.01, 0.75), 1.58, 2.13, part(PAY), goods(false));
     }
 
-    /// The rows of shelves in the middle, two on each side of the way from the door, and those
+    /// The rows of racks in the middle, two on each side of the way from the door, and those
     /// along both walls.
     fn rows(&self) -> Vec<Row> {
         let (inner, back) = (self.inner(), self.hall() - FRIDGES - 1.45);
-        let wide = 0.86;
+        let wide = 2.0 * ISLAND;
         let room = inner - SHELF - AISLE;
         let count = (room / (wide + 1.25)).floor().max(1.0);
         let gap = room / count - wide;
@@ -493,14 +462,21 @@ impl Shop<'_> {
             let from = if side < 0.0 { 4.3 } else { 2.95 };
             for index in 0..count as usize {
                 let x = side * (AISLE + 0.5 * wide + index as f32 * (wide + gap));
-                rows.push(Row { x, wide, from, to: back, kind: RowKind::Both });
+                // Two of three begin with baskets.
+                let baskets = (rows.len() + self.dice.fork(33).below(3)) % 3 != 2;
+                let from = from + if baskets { ENDS } else { 0.0 };
+                rows.push(Row { x: [x - ISLAND, x + ISLAND], from, to: back, kind: RowKind::Both, baskets });
             }
             // Those on the walls end where the doors of the fridges still open.
-            let from = if side < 0.0 { 5.1 } else { 2.1 };
-            let kind = if side < 0.0 { RowKind::Right } else { RowKind::Left };
-            rows.push(Row { x: side * (inner - 0.5 * SHELF), wide: SHELF, from, to: back + 0.58, kind });
+            let from = if side < 0.0 { 5.1 } else { 2.2 };
+            let (x, kind) = if side < 0.0 { ([-inner, SHELF - inner], RowKind::Right) } else { ([inner - SHELF, inner], RowKind::Left) };
+            rows.push(Row { x, from, to: back + 0.58, kind, baskets: false });
         }
-        rows.retain(|it| it.to - it.from > 1.65);
+        for row in &mut rows {
+            // What is left over goes to the way in front of the fridges.
+            row.to = row.from + Rack::fitting(row.to - row.from);
+        }
+        rows.retain(|it| it.to - it.from > 1.1);
         rows
     }
 
@@ -508,93 +484,246 @@ impl Shop<'_> {
         let (rows, start) = (self.rows(), self.dice.fork(30).below(6));
         for (index, row) in rows.iter().enumerate() {
             // Each begins with something else than the one before it.
-            let before = rows[..index].iter().filter(|it| it.kinds() == row.kinds()).count();
-            let first = (start + before) % row.kinds();
+            let first = (start + index) % SHELVES.len();
+            let dice = self.dice.fork(31 + index as u32);
             match row.kind {
                 RowKind::Both => {
-                    self.side_of_row(kit, row, -1.0, first);
-                    self.side_of_row(kit, row, 1.0, first + 1);
-                    self.end_of_row(kit, row, index, first);
+                    self.side_of_row(kit, row, -1.0, first, &dice.fork(1));
+                    self.side_of_row(kit, row, 1.0, first + 1, &dice.fork(2));
+                    self.ends_of_row(kit, row, [index, first], &dice);
+                    kit.at(vec3(row.x[0], row.high(), row.from), -FRAC_PI_2).heaps([row.to - row.from, row.x[1] - row.x[0]], &dice.fork(4));
                 }
-                RowKind::Left => self.side_of_row(kit, row, -1.0, first),
-                RowKind::Right => self.side_of_row(kit, row, 1.0, first),
+                RowKind::Left => self.side_of_row(kit, row, -1.0, first, &dice),
+                RowKind::Right => self.side_of_row(kit, row, 1.0, first, &dice),
             }
         }
     }
 
-    /// Shelves of all kinds next to each other, as many as there is room for, which look to
-    /// the left (-1) or to the right (1).
-    fn side_of_row(&self, kit: &mut Kit<'_>, row: &Row, face: f32, first: usize) {
-        let mut kinds = Vec::new();
-        let mut long = 0.0;
-        for index in first.. {
-            let kind = index % row.kinds();
-            let size = SHELVES[kind].size();
-            if long + size.x > row.to - row.from {
-                break;
-            }
-            kinds.push((kind, size, long + 0.5 * size.x));
-            long += size.x;
+    /// The side of a row that looks to the left (-1) or to the right (1), with goods of all
+    /// kinds, beginning with one of them at the door.
+    fn side_of_row(&self, kit: &mut Kit<'_>, row: &Row, face: f32, first: usize, dice: &Dice) {
+        let long = row.to - row.from;
+        let parts = (long / 2.3).round().max(1.0) as usize;
+        let mut kinds: Vec<usize> = (0..parts).map(|it| (first + it) % SHELVES.len()).collect();
+        // Seen from the front, that begins on the other side on the right wall.
+        if face < 0.0 {
+            kinds.reverse();
         }
-        let start = 0.5 * (row.from + row.to - long);
-        for (kind, size, along) in kinds {
-            let x = row.x + face * 0.5 * (row.wide - size.z);
-            let mut kit = kit.at(vec3(x, 0.0, start + along), face * FRAC_PI_2);
-            kit.prop_shaded(SHELVES[kind], Vec3::ZERO, 0.0, -0.9);
-            if let (Some(aisles), Some([y, z])) = (&self.brand.aisles, HEADS[kind])
-                && kit.sees(0.3)
-            {
-                let (cell, half) = (aisles.shelves[kind], 0.5 * size.x - 0.05);
+        let goods: Vec<Goods> = kinds.iter().map(|it| SHELVES[*it]).collect();
+        let island = row.kind == RowKind::Both;
+        let back = if island { 0.5 * (row.x[0] + row.x[1]) } else if face > 0.0 { row.x[0] } else { row.x[1] };
+        let mut kit = kit.at(vec3(back, 0.0, if face > 0.0 { row.from } else { row.to }), -face * FRAC_PI_2);
+        let (deep, boards): (f32, &[f32]) = if island { (ISLAND, &ISLAND_BOARDS) } else { (SHELF, &SHELF_BOARDS) };
+        let behind = match (island, face > 0.0) {
+            (false, _) => Back::Panel,
+            (true, true) => Back::Grid,
+            (true, false) => Back::Open,
+        };
+        kit.rack(&Rack { long, deep, boards, high: row.high(), stuff: Stuff::STEEL, back: behind, goods: &goods }, dice);
+        if let (Some(aisles), false) = (&self.brand.aisles, island) {
+            // A board over each kind says what it is.
+            let part_long = long / parts as f32;
+            for (index, kind) in kinds.iter().enumerate() {
+                let cell = aisles.shelves[*kind];
+                let half = 0.5 * (part_long - 0.12).min(1.7);
                 let high = 2.0 * half * (cell[3] - cell[1]) / (cell[2] - cell[0]);
-                kit.picture(vec2(half, z), vec2(-half, z), y, y + high, part(cell), self.brand.hung());
+                let middle = part_long * (index as f32 + 0.5);
+                kit.block_shaded(vec3(middle - half - 0.02, row.high() + 0.04, -0.05), vec3(middle + half + 0.02, row.high() + 0.08 + high, -0.015), WHITE, [0.8, 0.9], true);
+                kit.picture(vec2(middle - half, -0.052), vec2(middle + half, -0.052), row.high() + 0.06, row.high() + 0.06 + high, part(cell), self.brand.hung());
             }
         }
     }
 
-    /// The end of a row that looks to the door: a board that says what is there, over a poster.
-    fn end_of_row(&self, kit: &mut Kit<'_>, row: &Row, index: usize, first: usize) {
-        let (half, z) = (0.5 * row.wide, row.from - 0.01);
-        kit.block_shaded(vec3(row.x - half, 0.0, row.from - 0.005), vec3(row.x + half, 1.62, row.from + 0.03), enamel(self.brand.main, 70), [0.6, 0.9], false);
-        let cell = self.brand.posters[(index + 1) % self.brand.posters.len()];
-        kit.picture(vec2(row.x - 0.3, z), vec2(row.x + 0.3, z), 0.45, 1.35, part(cell), self.brand.hung());
+    /// Both ends of a row. At that one which looks to the door there are baskets full of chips, or a poster, and over it
+    /// hangs a board that says what is there.
+    fn ends_of_row(&self, kit: &mut Kit<'_>, row: &Row, [index, first]: [usize; 2], dice: &Dice) {
+        let (x, z) = (0.5 * (row.x[0] + row.x[1]), row.from - 0.032);
+        kit.block_shaded(vec3(row.x[0], 0.0, row.to + 0.002), vec3(row.x[1], ISLAND_HIGH - 0.02, row.to + 0.03), WHITE, [0.5, 0.95], true);
+        if row.baskets {
+            let goods = if dice.fork(5).chance(0.75) { Goods::Chips } else { Goods::Washing };
+            kit.at(vec3(row.x[0], 0.0, row.from), 0.0).baskets([row.x[1] - row.x[0], ENDS, ISLAND_HIGH - 0.02], goods, &dice.fork(6));
+        } else {
+            kit.block_shaded(vec3(row.x[0], 0.0, row.from - 0.03), vec3(row.x[1], ISLAND_HIGH + 0.02, row.from - 0.002), enamel(self.brand.main, 70), [0.5, 0.95], true);
+            let cell = self.brand.posters[(index + 1) % self.brand.posters.len()];
+            kit.picture(vec2(x - 0.3, z), vec2(x + 0.3, z), 0.45, 1.35, part(cell), self.brand.hung());
+        }
         if let Some(aisles) = &self.brand.aisles {
-            self.hanging(kit, vec3(row.x, 2.32, row.from + 0.4), 1.7, 0.0, aisles.shelves[first]);
+            hanging(kit, vec3(x, 2.32, row.from + 0.4), [1.7, 0.0], CEILING, aisles.shelves[first], self.brand.lit());
         }
     }
 
-    /// A wall of fridges at the back, and the door for those who fill them.
+    /// How long the wall of fridges at the back is, whose doors come in pairs, and where it begins.
+    fn cold(&self) -> f32 {
+        ((2.0 * self.inner() - 1.0) / 1.44).floor() * 1.44
+    }
+
+    fn first_fridge(&self) -> f32 {
+        self.inner() - 0.05 - self.cold()
+    }
+
+    /// In some shops a cash machine stands in the corner beside the fridges, in others there is a door for those who
+    /// fill them.
+    fn pays_out(&self) -> bool {
+        self.dice.fork(52).chance(0.6)
+    }
+
+    fn cash_machine(&self) -> Vec3 {
+        vec3(0.5 * (self.first_fridge() - self.inner()), 0.0, self.hall() - 0.03 - 0.5 * Prop::CashMachine.size().z)
+    }
+
     fn fridges(&self, kit: &mut Kit<'_>) {
         let (inner, hall, brand) = (self.inner(), self.hall(), self.brand);
-        let size = Prop::Fridge.size();
-        let count = ((2.0 * inner - 1.0) / size.x) as usize;
-        let front = hall - FRIDGES;
-        let from = inner - 0.05 - count as f32 * size.x;
-        for index in 0..count {
-            let x = from + (index as f32 + 0.5) * size.x;
-            let place = vec3(x, 0.0, hall - 0.5 * size.z);
-            kit.prop_shaded(Prop::Fridge, place, PI, -1.0);
-            doors(&mut kit.at(place, PI));
+        let (front, long, from) = (hall - FRIDGES, self.cold(), self.first_fridge());
+        kit.at(vec3(from, 0.0, hall - 0.02), 0.0).fridges(long, FRIDGES - 0.02, FRIDGE_TOP, &self.dice.fork(50));
+        // The wall over them, with boards of wood on it.
+        let paid = self.pays_out();
+        let left = if paid { from - 0.02 } else { -inner };
+        kit.lit_wall([vec2(left, front + 0.03), vec2(inner, front + 0.03)], [FRIDGE_TOP, CEILING], [0.0, CEILING], &[], PLASTERED);
+        slats(&mut kit.at(vec3(from, 0.0, front + 0.03), 0.0), long, &self.dice.fork(53));
+        let signs = (long / 2.88).round().max(1.0);
+        for index in 0..signs as usize {
+            let x = from + long * (index as f32 + 0.5) / signs;
+            bottle(&mut kit.at(vec3(x, 0.5 * (FRIDGE_TOP + SLATS_TOP), front - 0.03), 0.0), enamel(brand.main, 120));
         }
-        // The wall over them, with a long lit board.
-        let top = size.y;
-        kit.upright(vec2(-inner, front + 0.03), vec2(inner, front + 0.03), top, BAND, [0.8, 0.85], WHITE);
-        kit.upright(vec2(-inner, front + 0.03), vec2(inner, front + 0.03), BAND, CEILING, [0.85, 0.85], enamel(brand.main, 60));
-        let [left, up, right, down] = brand.drinks;
-        let high = 0.44;
-        let wide = high * (right - left) / (down - up);
-        let middle = 0.5 * (from + inner);
-        let y = 0.5 * (BAND + CEILING - high);
-        kit.picture(vec2(middle - 0.5 * wide, front + 0.02), vec2(middle + 0.5 * wide, front + 0.02), y, y + high, part(brand.drinks), brand.lit());
-        // The corner beside them, with its door.
-        kit.upright(vec2(-inner, front), vec2(from - 0.02, front), 0.0, top, [0.6, 0.8], WHITE);
-        kit.upright(vec2(from - 0.02, front), vec2(from - 0.02, hall), 0.0, top, [0.5, 0.7], WHITE);
+        if paid {
+            // One sees the side of the first fridge and of what is above it.
+            kit.upright(vec2(from - 0.02, front + 0.03), vec2(from - 0.02, hall), FRIDGE_TOP, CEILING, [0.8, 0.8], WHITE);
+            let place = self.cash_machine();
+            kit.prop_shaded(Prop::CashMachine, place, PI, -0.85);
+            kit.picture(vec2(place.x - 0.36, hall - 0.01), vec2(place.x + 0.36, hall - 0.01), 1.98, 2.34, part(PAY), goods(false));
+            if kit.near() {
+                camera(&mut kit.at(vec3(from - 0.34, 2.62, hall), 0.0));
+            }
+            return;
+        }
+        kit.upright(vec2(-inner, front), vec2(from - 0.02, front), 0.0, FRIDGE_TOP, [0.6, 0.8], WHITE);
+        kit.upright(vec2(from - 0.02, front), vec2(from - 0.02, hall), 0.0, FRIDGE_TOP, [0.5, 0.7], WHITE);
         let x = 0.5 * (from - inner);
-        if from + inner > 0.95 {
-            let mut kit = kit.little();
-            kit.block(vec3(x - 0.42, 0.0, front - 0.03), vec3(x + 0.42, 2.02, front), enamel([150, 156, 160], 70));
-            kit.block(vec3(x + 0.28, 0.98, front - 0.08), vec3(x + 0.36, 1.02, front - 0.03), STEEL);
+        let mut kit = kit.little();
+        kit.block(vec3(x - 0.42, 0.0, front - 0.03), vec3(x + 0.42, 2.02, front), enamel([150, 156, 160], 70));
+        kit.block(vec3(x + 0.28, 0.98, front - 0.08), vec3(x + 0.36, 1.02, front - 0.03), STEEL);
+    }
+}
+
+/// Boards of wood in different tones above the fridges, one over the other with dark gaps between them, so long. Its frame
+/// begins at their left end, on the floor, and -z looks into the room.
+fn slats(kit: &mut Kit<'_>, long: f32, dice: &Dice) {
+    const TONES: [[u8; 3]; 6] = [[178, 138, 104], [160, 120, 88], [194, 154, 120], [142, 104, 76], [186, 144, 108], [206, 168, 134]];
+    const HIGH: f32 = 0.049;
+    let (low, high) = (FRIDGE_TOP + 0.01, SLATS_TOP);
+    let deep = 0.05;
+    let behind = Paint::new(look::PAINT, [46, 32, 24]).aged(0.0).with([20, 0, 0]);
+    if !kit.near() {
+        return kit.block_shaded(vec3(0.0, low, -deep), vec3(long, high, 0.0), Paint::new(look::WOOD, TONES[0]), [0.8, 0.9], true);
+    }
+    kit.block_shaded(vec3(0.0, low, 0.012 - deep), vec3(long, high, 0.0), behind, [0.6, 0.7], true);
+    let mut kit = kit.little();
+    let parts = (long / 2.88).round().max(1.0) as usize;
+    let count = ((high - low) / (HIGH + 0.0075)) as usize;
+    let step = (high - low) / count as f32;
+    for part in 0..parts {
+        let [from, to] = [part, part + 1].map(|it| long * it as f32 / parts as f32);
+        let mut dice = dice.fork(part as u32);
+        for row in 0..count {
+            let y = low + step * row as f32;
+            let wood = Paint::new(look::WOOD, dice.pick(&TONES)).aged(0.12);
+            let (from, to) = (from + 0.004, to - 0.004);
+            kit.upright(vec2(from, -deep), vec2(to, -deep), y, y + HIGH, [0.84, 0.90], wood);
+            kit.ceiling([from, -deep, to, 0.012 - deep], y, 0.5, wood);
         }
     }
+}
+
+/// A round sign with the outline of a bottle, held by two screws. Its frame begins in its middle.
+fn bottle(kit: &mut Kit<'_>, paint: Paint) {
+    if !kit.sees(0.5) {
+        return;
+    }
+    const RADIUS: f32 = 0.262;
+    disc(kit, Vec2::ZERO, Vec2::splat(RADIUS), [-0.018, 0.016], [paint, STEEL]);
+    if !kit.near() {
+        return;
+    }
+    let mut kit = kit.little();
+    let white = enamel([244, 244, 240], 90);
+    // Its right half from its cap down to its foot, for a bottle that is 2 high.
+    let half = [(0.10, 0.99), (0.115, 0.86), (0.10, 0.74), (0.20, 0.55), (0.285, 0.34), (0.285, 0.10), (0.235, -0.06), (0.285, -0.24), (0.295, -0.86), (0.23, -0.96)];
+    let right = half.iter().map(|&(x, y)| vec2(x, y));
+    let left = half.iter().rev().map(|&(x, y)| vec2(-x, y));
+    let mut line: Vec<Vec2> = right.chain(left).map(|it| it * 0.185).collect();
+    line.push(line[0]);
+    ribbon(&mut kit, &line, &[0.0125], [-0.023, 0.005], [white, white]);
+    for y in [0.72, 0.86] {
+        ribbon(&mut kit, &[vec2(-0.11, y) * 0.185, vec2(0.11, y) * 0.185], &[0.010], [-0.023, 0.005], [white, white]);
+    }
+    let label = [vec2(-0.16, 0.26), vec2(0.16, 0.26), vec2(0.16, -0.20), vec2(-0.16, -0.20), vec2(-0.16, 0.26)].map(|it| it * 0.185);
+    ribbon(&mut kit, &label, &[0.0085], [-0.023, 0.005], [white, white]);
+    for x in [-0.80, 0.80] {
+        disc(&mut kit, vec2(x * RADIUS, 0.0), Vec2::splat(0.011), [-0.025, 0.007], [STEEL, STEEL]);
+    }
+}
+
+/// Cigarettes behind the counter, on narrow boards so long. In the frame of a rack.
+pub(crate) fn smokes(kit: &mut Kit<'_>, long: f32, dice: &Dice) {
+    const DEEP: f32 = 0.22;
+    const HIGH: f32 = 1.18;
+    const APART: f32 = 0.155;
+    let mut kit = kit.indoors();
+    if !kit.near() {
+        return kit.block_shaded(vec3(0.0, 0.0, -DEEP), vec3(long, HIGH, 0.0), enamel([150, 140, 134], 30), [0.6, 0.8], true);
+    }
+    let boards: Vec<f32> = (0..7).map(|it| 0.03 + APART * it as f32).collect();
+    kit.boards([long, DEEP, HIGH], &boards, 0.014, [WHITE, WHITE.shaded(0.9)]);
+    kit.block_shaded(vec3(0.0, HIGH - 0.02, -DEEP), vec3(long, HIGH, 0.0), WHITE, [0.8, 0.9], true);
+    for x in [0.0, 0.5 * long - 0.01, long - 0.02] {
+        kit.block_shaded(vec3(x, 0.0, -DEEP), vec3(x + 0.02, HIGH, 0.0), WHITE, [0.7, 0.85], false);
+    }
+    for (row, &y) in boards.iter().enumerate() {
+        let light = 0.76 + 0.2 * y / HIGH;
+        for (side, from) in [0.02, 0.5 * long + 0.01].into_iter().enumerate() {
+            let mut dice = dice.fork((10 * row + side) as u32);
+            kit.fill([from, from + 0.5 * long - 0.03], vec3(0.0, y, 0.02 - DEEP), [DEEP - 0.04, APART - 0.016], Goods::Smokes, light, &mut dice);
+        }
+    }
+}
+
+/// Red crates full of bottles of water on top of empty ones, with a price that somebody wrote by hand, and cartons beside
+/// them. They look to -z.
+fn water(kit: &mut Kit<'_>, dice: &mut Dice) {
+    let red = Some(Dye::Colour([176, 38, 28]));
+    let empty = Prop::PlasticCrate.size();
+    for index in 0..4 {
+        let x = -0.50 + 0.52 * (index % 2) as f32;
+        kit.prop_there(Prop::PlasticCrate, vec3(x, empty.y * (index / 2) as f32, 0.0), PI + dice.range(-0.02, 0.02), -0.8, red);
+    }
+    for x in [-0.475, -0.005] {
+        kit.prop_shaded(Prop::WaterCrate, vec3(x, 2.0 * empty.y, -0.02), PI + dice.range(-0.03, 0.03), -0.92);
+    }
+    for index in 0..3 {
+        let turn = if index < 2 { dice.range(-0.04, 0.04) } else { dice.range(-0.2, 0.2) };
+        kit.prop_shaded(Prop::Carton, vec3(0.55, Prop::Carton.size().y * index as f32, -0.03), PI + turn, -0.84);
+    }
+    if !kit.near() {
+        return;
+    }
+    // A sheet of paper with the price, tied to the upper crate.
+    let mut kit = kit.little();
+    let (low, high, z) = (2.0 * empty.y - 0.14, 2.0 * empty.y + 0.12, -0.5 * empty.z - 0.016);
+    kit.upright(vec2(-0.45, z), vec2(-0.02, z), low, high, [0.88, 0.92], PAPER);
+    kit.upright(vec2(-0.45, z - 0.001), vec2(-0.02, z - 0.001), low, low + 0.035, [0.9; 2], enamel([206, 62, 32], 40));
+    let ink = Paint::new(look::PAINT, [22, 24, 34]).aged(0.0).with([10, 0, 0]);
+    for (words, size, up) in [("AIR 1,5 L", [0.055, 0.36], 0.205), ("4K", [0.115, 0.36], 0.105)] {
+        kit.centred(Hand::Marker, words, size, &|it| vec3(it.x - 0.235, low + up + it.y, z - 0.002), Vec3::NEG_Z, ink);
+    }
+}
+
+/// A white camera that looks into the room from a wall.
+fn camera(kit: &mut Kit<'_>) {
+    let (white, glass) = (enamel([226, 227, 224], 80), enamel([18, 19, 22], 230));
+    kit.block(vec3(-0.035, -0.045, -0.02), vec3(0.035, 0.045, 0.0), white);
+    kit.tube(&[vec3(0.0, 0.0, -0.02), vec3(0.0, 0.02, -0.07)], &[0.011], 6, white);
+    kit.tube(&[vec3(0.0, 0.035, -0.03), vec3(0.03, 0.0, -0.16)], &[0.034, 0.036], 10, white);
+    kit.tube(&[vec3(0.030, 0.0, -0.16), vec3(0.031, -0.001, -0.164)], &[0.029], 10, glass);
 }
 
 /// Which sides of a row one takes things from.
@@ -605,25 +734,49 @@ enum RowKind {
     Right,
 }
 
-/// Shelves that run into the shop.
+/// Racks that run into the shop: from where to where along both walls and from the door.
 #[derive(Clone, Copy, Debug)]
 struct Row {
-    x: f32,
-    wide: f32,
+    x: [f32; 2],
     from: f32,
     to: f32,
     kind: RowKind,
+    /// At its end there are baskets that look to the door.
+    baskets: bool,
 }
 
 impl Row {
-    /// How many of the `SHELVES` stand in it. Those with soap are too deep to stand back to back.
-    fn kinds(&self) -> usize {
-        if self.kind == RowKind::Both { 2 } else { SHELVES.len() }
+    fn high(&self) -> f32 {
+        if self.kind == RowKind::Both { ISLAND_HIGH } else { SHELF_HIGH }
+    }
+
+    /// So much before its racks it begins.
+    fn begins(&self) -> f32 {
+        if self.baskets { ENDS } else { 0.0 }
+    }
+}
+
+/// A board on two wires below a ceiling, printed on both sides: a cell of a page, so wide, and turned by so much. With 0
+/// one side looks to the door.
+pub(super) fn hanging(kit: &mut Kit<'_>, foot: Vec3, [wide, turn]: [f32; 2], ceiling: f32, cell: [f32; 4], paint: Paint) {
+    if !kit.sees(0.2 * wide) {
+        return;
+    }
+    let high = wide * (cell[3] - cell[1]) / (cell[2] - cell[0]);
+    let mut kit = kit.at(foot, turn);
+    let half = 0.5 * wide;
+    for side in [-1.0, 1.0] {
+        let (from, to) = (vec2(-side * half, -0.012 * side), vec2(side * half, -0.012 * side));
+        kit.picture(from, to, 0.0, high, part(cell), paint);
+    }
+    let mut kit = kit.little();
+    for x in [-0.8 * half, 0.8 * half] {
+        kit.tube(&[vec3(x, high, 0.0), vec3(x, ceiling - foot.y, 0.0)], &[0.004], 3, FRAME);
     }
 }
 
 /// A flat box in the ceiling that blows cold air to all four sides.
-fn cooler(kit: &mut Kit<'_>) {
+pub(super) fn cooler(kit: &mut Kit<'_>) {
     kit.block_shaded(vec3(-0.475, -0.035, -0.475), vec3(0.475, 0.0, 0.475), WHITE, [0.8, 0.8], true);
     let (slot, grille) = (enamel([64, 68, 72], 20), enamel([176, 180, 182], 40));
     kit.ceiling([-0.27, -0.27, 0.27, 0.27], -0.037, 0.7, grille);
@@ -633,14 +786,6 @@ fn cooler(kit: &mut Kit<'_>) {
     }
     for turn in 0..4 {
         kit.at(Vec3::ZERO, turn as f32 * FRAC_PI_2).ceiling([-0.33, 0.36, 0.33, 0.42], -0.037, 0.6, slot);
-    }
-}
-
-/// The panes in both doors of a fridge.
-fn doors(kit: &mut Kit<'_>) {
-    let z = 0.26;
-    for (from, to) in [(-0.625, -0.055), (0.055, 0.625)] {
-        kit.glass([vec3(from, 0.2, z), vec3(to, 0.2, z), vec3(to, 1.63, z), vec3(from, 1.63, z)], Vec3::Z, 0.9, GLASS);
     }
 }
 
@@ -675,21 +820,4 @@ fn baskets(kit: &mut Kit<'_>, colour: [u8; 3]) {
             kit.level([-foot.x, -foot.y, foot.x, foot.y], y - high + 0.004, 0.4, dark);
         }
     }
-}
-
-/// A carton of one of the four kinds on the page of goods.
-fn carton(kit: &mut Kit<'_>, foot: Vec3, turn: f32, which: usize) {
-    if !kit.sees(0.4) {
-        return;
-    }
-    let mut kit = kit.at(foot, turn);
-    let (x, z, high) = (0.21, 0.16, 0.285);
-    let left = 256.0 * which as f32;
-    let front = part([left, 512.0, left + 256.0, 768.0]);
-    let around = [vec2(-x, -z), vec2(x, -z), vec2(x, z), vec2(-x, z)];
-    for side in 0..4 {
-        kit.picture(around[side], around[(side + 1) % 4], 0.0, high, front, goods(false));
-    }
-    let top = Paint::new(look::PAINT, [196, 154, 106]).aged(0.2).with([10, 0, 0]);
-    kit.level([-x, -z, x, z], high, 0.95, top);
 }

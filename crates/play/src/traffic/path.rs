@@ -3,6 +3,7 @@
 //! ahead, so that everybody can see where everybody else is about to go.
 
 use std::collections::VecDeque;
+use std::f32::consts::PI;
 
 use glam::Vec2;
 use studio_core::{Network, RoadKind, Timing, Way, right_of};
@@ -20,11 +21,22 @@ const SIDEWAYS: f32 = 2.3;
 const REACHES: f32 = 6.5;
 /// It takes so many metres to change lanes.
 const CHANGES: f32 = 30.0;
+/// Nobody goes faster than this between the islands of a toll gate, in metres a second.
+const TOLL: f32 = 8.0;
 /// The same from the lane to the kerb, how many more one goes along that, and back into the
 /// lane.
 const PULLS_IN: f32 = 26.0;
 const ALONG: f32 = 7.0;
 const PULLS_OUT: f32 = 22.0;
+/// Whoever turns round in a road swings out to the other side before that, by no more than so many radians, and comes no
+/// further over its edges than so many metres. So much of the road beyond the bend has to be free of junctions.
+const SWINGS: f32 = 0.75;
+const OVER: f32 = 0.6;
+const FREE: f32 = 3.0;
+/// Whoever wants to go another way all of a sudden needs so many metres before the next junction for that.
+const SETTLES: f32 = 16.0;
+/// So far along a road, in metres, somebody looks who wants to know whether it leads away from something.
+const LEADS: f32 = 40.0;
 
 /// A place on the path of the front wheels.
 #[derive(Clone, Copy, Debug)]
@@ -85,14 +97,52 @@ pub struct Path {
     pub ends: bool,
     /// It is laid for somebody who is on their way with a passenger.
     pub brisk: bool,
+    /// Where something is that it leads away from, wherever it can.
+    pub shuns: Option<Vec2>,
     /// How much closer to the kerb than the middle of the lane it leads, in metres.
     left: f32,
+}
+
+/// How somebody turns round in a road: which one that is, whether they have come along it from its beginning, how far
+/// along it they start with that and how far to the right of its middle, the lane that they go back in, how tight the
+/// bend is, and how far they swing out before it, in radians.
+#[derive(Clone, Copy, Debug)]
+struct Loop {
+    way: usize,
+    forward: bool,
+    along: f32,
+    from: f32,
+    lane: usize,
+    radius: f32,
+    swings: f32,
+}
+
+impl Loop {
+    /// How far one turns in it altogether, first to the left and then to the right, in radians.
+    fn all(&self) -> f32 {
+        PI + 2.0 * self.swings
+    }
+
+    /// How far to the right of the middle of the road one is after so much of that, how far ahead of where it began, and
+    /// which way one faces, all as one has come along the road.
+    fn after(&self, turned: f32) -> (f32, f32, f32) {
+        if turned < self.swings {
+            return (self.from - self.radius * (1.0 - turned.cos()), self.radius * turned.sin(), -turned);
+        }
+        let ((sin, cos), faces) = (self.swings.sin_cos(), turned - 2.0 * self.swings);
+        (self.from + self.radius * (2.0 * cos - 1.0 - faces.cos()), self.radius * (2.0 * sin + faces.sin()), faces)
+    }
 }
 
 /// What it takes to lay a path.
 pub struct Map<'a> {
     pub roads: &'a Network,
     pub junctions: &'a Junctions,
+}
+
+/// How many of so many metres it takes to change lanes on them.
+fn changes(metres: f32) -> f32 {
+    CHANGES.min(0.8 * metres).max(0.1)
 }
 
 /// Where somebody goes along a lane, to the right of the middle of the road as that runs: so many
@@ -121,6 +171,7 @@ impl Path {
             tip: Tip { way, forward, along, aside, lane },
             ends: false,
             brisk: false,
+            shuns: None,
             left,
         };
         let first = path.on_road(map, way, forward, along, aside, 0.0);
@@ -231,6 +282,95 @@ impl Path {
         self.smooth(first);
     }
 
+    /// Forgets where it leads from so many metres on, or a little later if a junction is too close there, so that it is laid
+    /// anew. Returns whether it does.
+    pub fn think_again(&mut self, map: &Map<'_>, at: f32) -> bool {
+        let settles = |it: &Spot| {
+            let next = self.gates.iter().find(|gate| gate.to > it.at);
+            next.is_none_or(|gate| !gate.going && gate.from - it.at > SETTLES)
+        };
+        let Some(index) = self.spots.iter().position(|it| it.at > at && it.way.is_some() && settles(it)) else { return false };
+        let spot = self.spots[index];
+        let Some((way, road)) = spot.way.map(|it| (it, &map.roads.ways[it])) else { return false };
+        let Some((along, _)) = road.course.nearest(spot.place) else { return false };
+        let forward = road.course.at(along).ahead.dot(spot.ahead) > 0.0;
+        let aside = if forward { spot.aside } else { -spot.aside };
+        let off = |lane: &usize| (offset(road, forward, *lane) - aside).abs();
+        let lane = (0..Lanes::of(road).count).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(0);
+        self.spots.truncate(index + 1);
+        self.gates.retain(|it| it.to < spot.at);
+        self.tip = Tip { way, forward, along, aside, lane };
+        self.ends = false;
+        true
+    }
+
+    /// How one can turn round in the road at a place on it, if one can: with front wheels that need a bend of such a
+    /// radius at least, and so many metres from the middle to the sides.
+    fn about(&self, map: &Map<'_>, at: f32, (tightest, wide): (f32, f32)) -> Option<Loop> {
+        let start = self.at(at);
+        let way = start.way?;
+        let road = &map.roads.ways[way];
+        if road.one_way || road.median > 0.0 || road.kind == RoadKind::Highway || map.junctions.is_at_toll(map.roads, way, start.place) {
+            return None;
+        }
+        let (along, across) = road.course.nearest(start.place)?;
+        let forward = road.course.at(along).ahead.dot(start.ahead) > 0.0;
+        let toward = if forward { 1.0 } else { -1.0 };
+        let from = toward * across;
+        let apart = |lane: usize| toward * lane_of(road, !forward, lane, self.left) - from;
+        // Into the lane that asks for the smallest detour.
+        let off = |lane: &usize| (apart(*lane) - 2.0 * tightest).abs();
+        let lane = (0..Lanes::of(road).count).min_by(|a, b| off(a).total_cmp(&off(b)))?;
+        let radius = tightest.max(0.5 * apart(lane));
+        let swings = (0.5 * apart(lane) / radius).clamp(0.0, 1.0).acos().min(SWINGS);
+        let it = Loop { way, forward, along, from, lane, radius, swings };
+        let (left, right) = (it.after(swings).0, it.after(it.all()).0);
+        let room = road.half + OVER - wide;
+        let ahead = radius * (1.0 + 2.0 * swings.sin()) + FREE;
+        let (low, high) = if forward { (along - FREE, along + ahead) } else { (along - ahead, along + FREE) };
+        let free = low > 0.0 && high < road.course.length && map.junctions.ways[way].iter().all(|it| it.to < low || it.from > high);
+        (left > -room && right < room && free && map.junctions.leads_on(way, !forward, along)).then_some(it)
+    }
+
+    /// Whether somebody could turn round in the road there.
+    pub fn can_turn_back(&self, map: &Map<'_>, at: f32, needs: (f32, f32)) -> bool {
+        self.about(map, at, needs).is_some()
+    }
+
+    /// Leads it round in the road at a place on it, and back to where it came from. Returns whether there is room for that.
+    pub fn turn_back(&mut self, map: &Map<'_>, at: f32, needs: (f32, f32)) -> bool {
+        let Some(it) = self.about(map, at, needs) else { return false };
+        let road = &map.roads.ways[it.way];
+        let toward = if it.forward { 1.0 } else { -1.0 };
+        let start = self.at(at);
+        let kept = self.spots.partition_point(|spot| spot.at < at - 0.05);
+        self.spots.truncate(kept);
+        self.spots.push_back(start);
+        self.gates.retain(|gate| gate.to < at);
+        let begun = self.spots.len();
+        let count = (it.radius * it.all() / FINE).ceil() as usize;
+        for step in 1..=count {
+            let turned = it.all() * step as f32 / count as f32;
+            let (right, ahead, faces) = it.after(turned);
+            let station = road.course.at(it.along + toward * ahead);
+            self.spots.push_back(Spot {
+                place: station.place + right_of(station.ahead) * (toward * right),
+                height: station.height,
+                // At its end the road says where it leads.
+                ahead: if step == count { station.ahead * -toward } else { Vec2::ZERO },
+                at: at + it.radius * turned,
+                most: self.pace(road),
+                way: None,
+                aside: if faces.cos() > 0.0 { right } else { -right },
+            });
+        }
+        let (right, ahead, _) = it.after(it.all());
+        self.tip = Tip { way: it.way, forward: !it.forward, along: it.along + toward * ahead, aside: toward * right, lane: it.lane };
+        self.ends = false;
+        self.smooth(begun);
+        true
+    }
+
     /// From its end to the kerb, where somebody stops. So many metres are left.
     fn pull_in(&mut self, map: &Map<'_>, stop: &Stop, metres: f32) {
         let begun = self.spots.len();
@@ -286,9 +426,10 @@ impl Path {
         let begun = self.spots.len();
         let from = self.length();
         let next = map.junctions.next(way, forward, along);
+        let shuns = self.shuns;
         let choice = next.and_then(|it| {
             let known = guide.and_then(|guide| guide.best(map, it.node, way, forward));
-            known.or_else(|| choose(map, it.node, way, forward, luck)).map(|exit| (it, exit))
+            known.or_else(|| choose(map, it.node, (way, forward), shuns, luck)).map(|exit| (it, exit))
         });
         let Some((next, (exit, turn))) = choice else {
             // Nobody gets any further than this.
@@ -303,8 +444,14 @@ impl Path {
             self.ends = true;
             return;
         };
+        // From here on everything counts in the direction that one drives.
+        let edge = if forward { next.from } else { next.to };
+        let (enters, leaves) = ((edge - along) * toward, exit.edge);
+        let room = enters - REACHES;
         let lanes = Lanes::of(road).count;
-        let lane = if turn < -0.7 {
+        let lane = if map.junctions.changes_lanes((way, forward, along), room, changes(room)).is_none() {
+            lane.min(lanes - 1)
+        } else if turn < -0.7 {
             0
         } else if turn > 0.7 && !road.one_way {
             lanes - 1
@@ -312,9 +459,6 @@ impl Path {
             lane.min(lanes - 1)
         };
         let wanted = lane_of(road, forward, lane, self.left);
-        // From here on everything counts in the direction that one drives.
-        let edge = if forward { next.from } else { next.to };
-        let (enters, leaves) = ((edge - along) * toward, exit.edge);
         let arrival = map.junctions.arrival(next.node, way, forward);
         let stop = arrival.map_or(enters - 1.5, |it| (it.stop - along) * toward);
         let yields = arrival.is_some_and(|it| it.yields);
@@ -372,8 +516,8 @@ impl Path {
         let length = map.roads.ways[way].course.length;
         let toward = if forward { 1.0 } else { -1.0 };
         let from = self.length();
-        let changes = CHANGES.min(0.8 * metres).max(0.1);
-        let starts = 0.35 * (metres - changes);
+        let changes = changes(metres);
+        let starts = map.junctions.changes_lanes((way, forward, along), metres, changes).unwrap_or(0.0);
         let count = (metres / STEP).ceil().max(1.0);
         for step in 1..=count as usize {
             let far = metres * step as f32 / count;
@@ -390,13 +534,14 @@ impl Path {
     fn on_road(&self, map: &Map<'_>, way: usize, forward: bool, along: f32, aside: f32, at: f32) -> Spot {
         let road = &map.roads.ways[way];
         let station = road.course.at(along);
+        let (aside, at_toll) = map.junctions.through_toll(way, along, aside);
         let (ahead, own) = if forward { (station.ahead, aside) } else { (-station.ahead, -aside) };
         Spot {
             place: station.place + right_of(station.ahead) * aside,
             height: station.height,
             ahead,
             at,
-            most: self.pace(road),
+            most: if at_toll { TOLL } else { self.pace(road) },
             way: Some(way),
             aside: own,
         }
@@ -469,8 +614,16 @@ struct Bend {
     most: f32,
 }
 
-/// Which way to go at a junction: mostly straight on, and rather along big roads.
-fn choose<'a>(map: &Map<'a>, node: usize, way: usize, forward: bool, luck: &mut Luck) -> Option<(&'a Arm, f32)> {
+/// How much rather somebody leaves a junction by a road who wants to get away from something: 1 if it leads straight away
+/// from there, and next to nothing if it leads towards it.
+fn escapes(map: &Map<'_>, arm: &Arm, danger: Vec2) -> f32 {
+    let from = map.roads.ways[arm.way].course.at(arm.edge).place;
+    let gains = ((from + arm.out * LEADS).distance(danger) - from.distance(danger)) / LEADS;
+    (0.5 + 0.5 * gains).max(0.05).powi(4)
+}
+
+/// Which way to go at a junction: mostly straight on, and rather along big roads, but away from what one is afraid of.
+fn choose<'a>(map: &Map<'a>, node: usize, (way, forward): (usize, bool), shuns: Option<Vec2>, luck: &mut Luck) -> Option<(&'a Arm, f32)> {
     let junctions: &'a Junctions = map.junctions;
     let small = map.roads.ways[way].kind == RoadKind::Lane;
     let worth = |(arm, turn): &(&Arm, f32)| {
@@ -482,9 +635,19 @@ fn choose<'a>(map: &Map<'a>, node: usize, way: usize, forward: bool, luck: &mut 
             RoadKind::Lane if small => 0.5,
             RoadKind::Lane => 0.12,
         };
-        road * if turn.abs() < 0.7 { 1.0 } else if *turn < 0.0 { 0.5 } else { 0.42 }
+        let turns = if turn.abs() < 0.7 { 1.0 } else if *turn < 0.0 { 0.5 } else { 0.42 };
+        road * turns * shuns.map_or(1.0, |danger| escapes(map, arm, danger))
     };
-    let exits: Vec<(&'a Arm, f32)> = junctions.exits(node, way, forward).collect();
+    let mut exits: Vec<(&'a Arm, f32)> = junctions.exits(node, way, forward).collect();
+    // Commit only at a junction that has a legal alternative. Drivers already
+    // on the affected street still brake or pass using the local driver rules.
+    if !junctions.blocked.is_empty() {
+        let open = |(arm,_): &(&Arm,f32)| !junctions.blocked.iter().any(|&(road,at)| {
+            let ahead=(at-arm.edge)*if arm.forward {1.0} else {-1.0};
+            arm.way==road && (0.0..arm.room.min(120.0)).contains(&ahead)
+        });
+        if exits.iter().any(open) { exits.retain(open); }
+    }
     let mut left = luck.share() * exits.iter().map(worth).sum::<f32>();
     for it in &exits {
         left -= worth(it);

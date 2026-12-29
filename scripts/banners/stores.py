@@ -303,7 +303,7 @@ def nyala_posters():
     b.product("croissants", 50, 84, wide=90, shadow=(0, 3, 3, 0.35))
     b.box(0, 118, 100, 150, PLUM)
     b.text(50, 126, "TIAP PAGI JAM 5", "archivo", LAMP, wide=80)
-    b.text(50, 140, "mulai 7,5K", "archivo", WHITE, wide=62)
+    b.text(50, 140, "mulai 8K", "archivo", WHITE, wide=62)
     c = poster(LAMP)
     c.rays(50, 82, 18, (255, 222, 120), 0.9)
     c.product("boba", 50, 86, tall=84, shadow=(0, 2, 3, 0.35))
@@ -408,13 +408,13 @@ BOARDS = ["MINUMAN DINGIN", "MAKANAN RINGAN", "MIE & SEMBAKO", "SABUN & RUMAH", 
 
 def cicak_page():
     stripe = [(0.0, 0.045, DEEP), (0.93, 1.0, SUN)]
-    items = [("fried_chicken", "AYAM KRISPI", "9K"), ("iced_coffee", "ES KOPI SUSU", "12K"), ("donuts", "DONAT", "6,5K")]
+    items = [("fried_chicken", "AYAM KRISPI", "9K"), ("iced_coffee", "ES KOPI SUSU", "12K"), ("donuts", "DONAT", "7K")]
     return shop_page("cicak", stripe, cicak_posters(), (TEAL, SUN, DEEP), "black", items, BOARDS)
 
 
 def nyala_page():
     stripe = [(0.0, 0.05, LAMP), (0.95, 1.0, LAMP)]
-    items = [("burger", "BURGER MALAM", "18K"), ("latte", "KOPI PANAS", "10K"), ("croissants", "ROTI HANGAT", "7,5K")]
+    items = [("burger", "BURGER MALAM", "18K"), ("latte", "KOPI PANAS", "10K"), ("croissants", "ROTI HANGAT", "8K")]
     return shop_page("nyala", stripe, nyala_posters(), (PLUM, LAMP, DUSK), "archivo", items, BOARDS)
 
 
@@ -430,7 +430,7 @@ def prices():
         flame(pen, (50 * ad.unit, (27 + dy * 23) * ad.unit), by * 23 * ad.unit, 0.07)
         ad.lay(colour, mask)
     ad.text(50, 63, "SULUH", "black", SNOW, wide=78, slant=0.16)
-    rows = [("SULUH 90", "10,2K", (74, 160, 84)), ("SULUH 92", "12,8K", (60, 120, 206)), ("SULUH 98", "14,6K", (206, 48, 44)), ("SOLAR", "13,4K", (230, 186, 40))]
+    rows = [("SULUH 90", "10K", (74, 160, 84)), ("SULUH 92", "13K", (60, 120, 206)), ("SULUH 98", "15K", (206, 48, 44)), ("SOLAR", "14K", (230, 186, 40))]
     for index, (what, price, colour) in enumerate(rows):
         y = 78 + 36 * index
         ad.box(4, y, 96, y + 33, (16, 17, 20), 2.5)
@@ -581,7 +581,7 @@ def cigarettes():
         letters, x = face("heavy", 12 * scale), 14 * scale
         while x < image.width - 40 * scale:
             pen.rounded_rectangle((x, top + high * 0.835, x + 52 * scale, top + high * 0.965), 3 * scale, fill=(255, 230, 90))
-            pen.text((x + 26 * scale, top + high * 0.90), f"{dice.randint(18, 42)}{dice.choice(('K', ',5K'))}", font=letters, fill=INK, anchor="mm")
+            pen.text((x + 26 * scale, top + high * 0.90), f"{dice.randint(18, 42)}K", font=letters, fill=INK, anchor="mm")
             x += dice.randint(66, 92) * scale
         shade = Image.fromarray(np.linspace(150, 0, int(high * 0.22)).astype(np.uint8)[:, None].repeat(image.width, 1))
         image.paste((10, 10, 12), (0, int(top)), shade)

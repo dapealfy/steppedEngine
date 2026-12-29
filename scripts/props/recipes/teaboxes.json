@@ -1,0 +1,11 @@
+{
+ "about": "Boxes of jasmine tea.",
+ "made": "by hand",
+ "script": "wares",
+ "side": 256,
+ "boxes": 0,
+ "beside": 0.004,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [3, 4, 2], "apart": [0.089, 0.063, 0.105], "loose": 0.002, "turn": 2.5, "seed": 11, "gone": [[1, 0, 1]]}
+}

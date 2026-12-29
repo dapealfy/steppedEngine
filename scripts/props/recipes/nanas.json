@@ -1,0 +1,9 @@
+{
+ "about": "The hand grenade, with its lever and without its pin.",
+ "made": "by hand",
+ "script": "guns",
+ "stays": true,
+ "triangles": 3800,
+ "side": 512,
+ "boxes": 0
+}

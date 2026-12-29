@@ -28,6 +28,8 @@ const PALM: f32 = 0.052;
 const LOWER: f32 = 0.030;
 /// What else has to be in the picture: his fingers at its left side, and how far it sways.
 const AROUND: Vec2 = vec2(0.055, 0.036);
+/// So far to the left of where it is held its left edge gets, as it is a little tilted and sways.
+const SWAYS: f32 = 0.007;
 /// Seconds in which his thumb goes to a key, and back.
 const TAPS: [f32; 2] = [0.045, 0.16];
 /// It stays there for so long at least.
@@ -163,6 +165,11 @@ fn tall() -> f32 {
 
 fn across(window: Vec2) -> f32 {
     tall() * window.x / window.y
+}
+
+/// How much of the right side of a window that is so high his phone covers while he holds it.
+pub fn wide(high: f32) -> f32 {
+    high * (2.0 * HALF.x + PALM + SWAYS) / tall()
 }
 
 /// Only the lower right part of the window is drawn anew: the lens for that, and the whole pixel at

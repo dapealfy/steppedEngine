@@ -14,13 +14,20 @@ pub(super) enum Kind {
     Mission,
     /// Where the player wants to go: a pin, with its tip on the spot.
     Destination,
+    Race,
     Airport,
+    Surf,
+    Fish,
     Harbour,
     Scooter,
     Ride,
+    Guns,
     Landmark,
     Club,
     Fuel,
+    Clothes,
+    Food,
+    Market,
     Shop,
     Temple,
 }
@@ -38,11 +45,18 @@ impl Kind {
             Self::Destination => [255, 164, 36],
             Self::Scooter => [38, 166, 76],
             Self::Ride => [255, 122, 26],
+            Self::Guns => [104, 112, 48],
             Self::Airport => [92, 112, 154],
+            Self::Race => [58, 62, 72],
+            Self::Surf => [0, 184, 204],
+            Self::Fish => [20, 150, 196],
             Self::Harbour => [30, 68, 128],
             Self::Landmark => [156, 104, 58],
             Self::Club => [170, 60, 198],
             Self::Fuel => [22, 116, 232],
+            Self::Clothes => [220, 70, 122],
+            Self::Food => [208, 42, 36],
+            Self::Market => [120, 166, 38],
             Self::Shop => [10, 146, 138],
             Self::Temple => [178, 70, 48],
         };
@@ -56,11 +70,18 @@ impl Kind {
             Self::Destination => "Destination",
             Self::Scooter => "Scooter rental",
             Self::Ride => "RydeGo pick-up",
+            Self::Guns => "Gun dealer",
             Self::Airport => "Airport",
+            Self::Race => "Bike race",
+            Self::Surf => "Surfing",
+            Self::Fish => "Fish market",
             Self::Harbour => "Harbour",
             Self::Landmark => "Landmark",
             Self::Club => "Night club",
             Self::Fuel => "Gas station",
+            Self::Clothes => "Clothes shop",
+            Self::Food => "Fast food",
+            Self::Market => "Flea market",
             Self::Shop => "Mini mart",
             Self::Temple => "Temple",
         }
@@ -208,12 +229,52 @@ fn glyph(kind: Kind) -> Vec<(Part, bool)> {
             ink(Block(v(0.46, 0.44), v(0.78, 0.80), 0.09)),
             ink(Block(v(-0.22, -0.86), v(0.22, -0.66), 0.07)),
         ],
+        // A pistol.
+        Kind::Guns => vec![
+            ink(Block(v(-0.84, -0.62), v(0.96, -0.20), 0.06)),
+            ink(Block(v(-0.78, -0.74), v(-0.60, -0.56), 0.02)),
+            ink(Block(v(0.76, -0.74), v(0.88, -0.56), 0.02)),
+            ink(shape(&[(-0.84, -0.13), (0.62, -0.13), (0.62, 0.06), (-0.08, 0.08), (-0.28, 0.86), (-0.86, 0.86), (-0.66, 0.12), (-0.84, 0.02)])),
+            ink(line(&[(0.42, 0.02), (0.36, 0.32), (0.18, 0.40), (-0.14, 0.38)], 0.065)),
+        ],
+        // A chequered flag on its pole.
+        Kind::Race => {
+            let mut parts = vec![ink(Block(v(-0.88, -0.94), v(-0.68, 1.0), 0.08)), ink(Block(v(-0.74, -0.88), v(0.96, 0.32), 0.03))];
+            let square = |index: usize| {
+                let low = v(-0.60 + 0.375 * (index % 4) as f32, -0.82 + 0.36 * (index / 4) as f32);
+                cut(Block(low, low + v(0.375, 0.36), 0.0))
+            };
+            parts.extend((0..12_usize).filter(|it| (it % 4 + it / 4) % 2 == 1).map(square));
+            parts
+        }
         // A plane from above.
         Kind::Airport => vec![ink(shape(&[
             (0.0, -1.0), (0.14, -0.84), (0.16, -0.30), (1.0, 0.18), (1.0, 0.40), (0.16, 0.16),
             (0.13, 0.60), (0.42, 0.80), (0.42, 0.98), (0.0, 0.86), (-0.42, 0.98), (-0.42, 0.80),
             (-0.13, 0.60), (-0.16, 0.16), (-1.0, 0.40), (-1.0, 0.18), (-0.16, -0.30), (-0.14, -0.84),
         ]))],
+        // A wave that breaks to the left.
+        Kind::Surf => vec![
+            ink(shape(&[
+                (1.04, 0.82), (1.00, 0.30), (0.88, -0.14), (0.64, -0.50), (0.30, -0.74), (-0.10, -0.82), (-0.48, -0.72), (-0.76, -0.46),
+                (-0.86, -0.14), (-0.62, -0.28), (-0.36, -0.30), (-0.14, -0.18), (-0.02, 0.04), (-0.04, 0.28), (-0.22, 0.46), (-0.54, 0.56),
+                (-1.04, 0.58), (-1.04, 0.82),
+            ])),
+            // Two lines of the water that goes up in it.
+            cut(line(&[(0.40, 0.62), (0.48, 0.22), (0.38, -0.18), (0.14, -0.46)], 0.055)),
+            cut(line(&[(0.72, 0.62), (0.76, 0.28), (0.68, -0.04)], 0.055)),
+        ],
+        // A fish that swims to the left.
+        Kind::Fish => vec![
+            ink(shape(&[
+                (-1.04, 0.02), (-0.80, -0.26), (-0.46, -0.44), (-0.08, -0.48), (0.28, -0.32), (0.56, -0.08),
+                (1.02, -0.50), (0.88, 0.02), (1.02, 0.54), (0.56, 0.12), (0.28, 0.36), (-0.08, 0.52), (-0.46, 0.48),
+                (-0.80, 0.30),
+            ])),
+            ink(shape(&[(-0.30, -0.42), (0.06, -0.80), (0.26, -0.30)])),
+            cut(Disc(v(-0.62, -0.08), 0.10)),
+            cut(line(&[(-0.32, -0.30), (-0.22, 0.02), (-0.32, 0.34)], 0.055)),
+        ],
         // An anchor.
         Kind::Harbour => {
             let mut parts = vec![
@@ -257,6 +318,38 @@ fn glyph(kind: Kind) -> Vec<(Part, bool)> {
                 0.10,
             )),
             ink(Block(v(0.58, -0.44), v(0.90, -0.10), 0.08)),
+        ],
+        // A shirt.
+        Kind::Clothes => vec![
+            ink(shape(&[
+                (-0.36, -0.76), (0.36, -0.76), (1.02, -0.36), (0.76, 0.12), (0.52, -0.02), (0.52, 0.86), (-0.52, 0.86),
+                (-0.52, -0.02), (-0.76, 0.12), (-1.02, -0.36),
+            ])),
+            cut(Disc(v(0.0, -0.82), 0.25)),
+        ],
+        // A burger.
+        Kind::Food => vec![
+            ink(shape(&[
+                (-0.92, -0.16), (-0.88, -0.42), (-0.70, -0.68), (-0.38, -0.84), (0.0, -0.89), (0.38, -0.84), (0.70, -0.68), (0.88, -0.42),
+                (0.92, -0.16),
+            ])),
+            ink(line(&[(-0.86, 0.08), (-0.58, 0.20), (-0.30, 0.06), (0.0, 0.20), (0.30, 0.06), (0.58, 0.20), (0.86, 0.08)], 0.085)),
+            ink(Block(v(-0.90, 0.42), v(0.90, 0.86), 0.18)),
+            cut(line(&[(-0.44, -0.50), (-0.36, -0.58)], 0.05)),
+            cut(line(&[(-0.05, -0.56), (0.05, -0.56)], 0.05)),
+            cut(line(&[(0.36, -0.58), (0.44, -0.50)], 0.05)),
+        ],
+        // A tent with a pointed roof and a hem of scallops.
+        Kind::Market => vec![
+            ink(shape(&[
+                (0.0, -1.0), (0.16, -0.54), (0.50, -0.22), (0.98, -0.04), (0.98, 0.24), (-0.98, 0.24), (-0.98, -0.04),
+                (-0.50, -0.22), (-0.16, -0.54),
+            ])),
+            ink(Disc(v(-0.65, 0.24), 0.33)),
+            ink(Disc(v(0.0, 0.24), 0.33)),
+            ink(Disc(v(0.65, 0.24), 0.33)),
+            ink(Block(v(-0.86, 0.2), v(-0.68, 0.94), 0.04)),
+            ink(Block(v(0.68, 0.2), v(0.86, 0.94), 0.04)),
         ],
         // A shopping bag.
         Kind::Shop => vec![
@@ -359,7 +452,7 @@ mod tests {
     #[test]
     fn every_sign_is_solid_in_the_middle_and_clear_at_the_corners() {
         use Kind::*;
-        for kind in [Mission, Destination, Airport, Harbour, Scooter, Ride, Landmark, Club, Fuel, Shop, Temple] {
+        for kind in [Mission, Destination, Airport, Surf, Fish, Harbour, Scooter, Ride, Landmark, Club, Fuel, Clothes, Food, Market, Shop, Temple] {
             for side in [8, 40] {
                 let image = picture(kind, side);
                 assert_eq!(image.pixels()[0].a(), 0, "{kind:?}");

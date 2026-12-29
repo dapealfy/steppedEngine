@@ -41,7 +41,7 @@ impl Sheet<'_, '_> {
     }
 
     fn shape(&mut self, outline: &[(f32, f32)], colour: [u8; 3]) {
-        self.lift += 0.0006;
+        self.lift += 0.0008;
         let places: Vec<Vec3> = outline.iter().map(|&(x, y)| self.at(vec2(x, y))).collect();
         self.kit.fan(&places, Vec3::NEG_Z, 0.6, Self::paint(colour));
     }
@@ -53,7 +53,7 @@ impl Sheet<'_, '_> {
 
     /// A band along a line, as wide at both of its ends and in its middle as it says.
     fn band(&mut self, line: &[Vec2], widths: [f32; 3], colour: [u8; 3]) {
-        self.lift += 0.0006;
+        self.lift += 0.0008;
         let last = line.len() - 1;
         let edge = |it: usize, side: f32| {
             let along = (line[(it + 1).min(last)] - line[it.saturating_sub(1)]).normalize_or(Vec2::X);
@@ -68,7 +68,7 @@ impl Sheet<'_, '_> {
     }
 
     fn words(&mut self, text: &str, size: f32, [x, y]: [f32; 2], colour: [u8; 3]) {
-        self.lift += 0.0006;
+        self.lift += 0.0008;
         let (turn, wide, lift) = (self.turn, self.wide, self.lift);
         self.kit.centred(Hand::Brush, text, [size * wide, 0.9 * wide], &|it| (turn.rotate(it + vec2(x, y) * wide)).extend(-lift), Vec3::NEG_Z, Self::paint(colour));
     }

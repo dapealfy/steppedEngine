@@ -1,14 +1,16 @@
 //! Cars to drive: Rapier's ray-cast vehicle, with suspension, brakes, a
 //! handbrake, a reverse gear and steering that turns as far as the tyres can
 //! hold at each speed. What sets one make apart from another is in kinds.rs. A
-//! scooter drives like a car, and a boat in its own way.
+//! scooter drives like a car, a boat in its own way, and a helicopter flies.
 //!
 //! The car counts in its own frame: z ahead, y up and x to the left.
 
+mod aircraft;
 mod boat;
 mod scooter;
 
 use std::f32::consts::PI;
+use std::sync::Arc;
 
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::control::{DynamicRayCastVehicleController, WheelTuning};
@@ -17,12 +19,14 @@ use studio_assets::cars::{Class, Part, PartPose, Role};
 
 use crate::crash::Motion;
 use crate::damage::{Damage, Hold};
-use crate::kinds::{Kind, LOCK, Make, SETTLED};
+use crate::fire::{FLAT, Fire};
+use crate::kinds::{Kind, LOCK, Make, Relief, SETTLED};
 use crate::land::{Surroundings, kind};
 use crate::math::{approach, from_physics, from_pose, pose, smoothing, to_physics};
 use crate::rolling::{Rolling, Tread};
 use crate::water::{self, Soaked, Splasher};
 
+pub use aircraft::{Flight, ROTOR, TAIL};
 pub use boat::HELM;
 pub use scooter::{ROLLS, leaning, turned};
 
@@ -34,7 +38,7 @@ const SPRINGS: f32 = 27.0;
 const FIRM: f32 = 0.12;
 const ENDS: f32 = 0.2;
 /// Backwards every car pushes less, and stays slow.
-const REVERSE_PUSH: f32 = 0.57;
+pub(crate) const REVERSE_PUSH: f32 = 0.57;
 const TOP_REVERSE: f32 = 7.0;
 /// Of the brakes, front and back, and of the handbrake on each back wheel, in
 /// newtons for every kilogram of the car.
@@ -66,6 +70,10 @@ const CLIMBS: f32 = 0.12;
 const CREEPS: f32 = 0.12;
 const STAYS: f32 = 0.05;
 const STEADY: f32 = 0.25;
+/// Once it goes no faster than this, in metres a second, whatever has rolled on without a driver
+/// is held again, and so many metres away from whoever left it: beyond that there is soon no ground.
+const ROLLS_OUT: f32 = 0.7;
+const ROLLS_TO: f32 = 110.0;
 /// How much further the steering wheel turns than the wheels. Real ones turn further
 /// than any key could turn them in time.
 pub const GEARED: f32 = 4.5;
@@ -82,6 +90,10 @@ pub struct Pedals {
     pub holds: bool,
     /// Steering that follows a stick at once, or keys that turn the wheel bit by bit.
     pub smooth_steering: bool,
+    /// Whether somebody flies it, if it is a helicopter, and whether they want it to rise, which is
+    /// 1, or to sink, which is -1.
+    pub flies: bool,
+    pub lift: f32,
 }
 
 impl Pedals {
@@ -100,6 +112,8 @@ pub struct Car {
     /// Which model it is, in the order in which the renderer has them.
     pub model: usize,
     pub damage: Damage,
+    /// Whether it burns, and how far that has got.
+    pub fire: Fire,
     /// Litres in its tank.
     pub fuel: f32,
     /// How far its shape is pushed in at the front and at the back.
@@ -143,8 +157,15 @@ pub struct Car {
     falls: f32,
     /// Somebody has held a scooter in their hands in the last step.
     in_hands: bool,
+    /// Whoever drove it has jumped out, and nobody holds its wheels for so many seconds more.
+    pub(crate) rolls: f32,
     /// How high the water stood where it carries a boat, at the last step.
     levels: [Option<f32>; boat::COLUMNS],
+    /// How a helicopter flies.
+    pub flight: Flight,
+    /// What one can stand on of it, and whether the player does.
+    pub(crate) relief: Arc<Relief>,
+    pub(crate) carries_him: bool,
 }
 
 /// How a car moves that was on its way before the physics took it over.
@@ -181,7 +202,7 @@ impl Car {
         let boat = kind.class == Class::Boat;
         let collider = ColliderBuilder::new(shape_of(kind, [0.0; 2]))
             .density(0.0)
-            .friction(if boat { 0.16 } else { 0.4 })
+            .friction(if boat { 0.16 } else if kind.class == Class::Aircraft { 0.55 } else { 0.4 })
             // What has fallen off it does not touch it again.
             .collision_groups(InteractionGroups::new(Group::GROUP_3, Group::ALL, InteractionTestMode::And))
             .restitution(0.12)
@@ -222,6 +243,7 @@ impl Car {
             collider,
             model: make.model,
             damage: Damage::none(kind, make.parts.clone()),
+            fire: Fire::default(),
             fuel: crate::service::found(kind),
             crushed: [0.0; 2],
             vehicle,
@@ -245,7 +267,11 @@ impl Car {
             leans: [0.0; 2],
             falls: 0.0,
             in_hands: false,
+            rolls: 0.0,
             levels: [None; boat::COLUMNS],
+            flight: Flight::default(),
+            relief: make.relief.clone(),
+            carries_him: false,
         }
     }
 
@@ -273,6 +299,15 @@ impl Car {
         car
     }
 
+    /// What happens to its pedals while nobody drives it: it is held fast, but not before one that
+    /// somebody has jumped out of has rolled out, or is so far `away` from him that the ground soon
+    /// ends there.
+    pub fn left_alone(&mut self, away: f32, dt: f32) -> Pedals {
+        let rolls = self.speed.abs() > ROLLS_OUT && away < ROLLS_TO;
+        self.rolls = if rolls { (self.rolls - dt).max(0.0) } else { 0.0 };
+        if self.rolls > 0.0 { Pedals::default() } else { Pedals::held() }
+    }
+
     /// How others see it who have to mind it.
     pub fn rolling(&self, around: &Surroundings) -> Rolling {
         let (velocity, spin) = (around.world.bodies.get(self.body))
@@ -297,7 +332,16 @@ impl Car {
         if self.kind.class == Class::Boat {
             return self.sail(around, pedals, splasher, clock);
         }
-        let push = if self.reverse { -0.6 * pedals.brake } else { pedals.throttle };
+        if self.kind.class == Class::Aircraft {
+            self.blows_down(around, splasher, clock);
+        }
+        let push = if self.kind.class == Class::Aircraft {
+            0.0
+        } else if self.reverse {
+            -0.6 * pedals.brake
+        } else {
+            pedals.throttle
+        };
         let steering = -self.steering * LOCK;
         let mut soaked = self.soaked;
         water::swim(around, self, (push, steering), &mut soaked, splasher, clock);
@@ -311,6 +355,9 @@ impl Car {
         }
         if self.kind.class == Class::Boat {
             return self.steer_boat(around, pedals, dt);
+        }
+        if self.kind.class == Class::Aircraft {
+            return self.fly(around, pedals, dt);
         }
         let world = &mut around.world;
         let body = &world.bodies[self.body];
@@ -369,9 +416,12 @@ impl Car {
         let steering = -self.steering * lock;
 
         let bent = self.damage.bent;
+        let flat = if self.fire.is_burnt() { FLAT } else { 0.0 };
         let hangs = kind.hangs();
         for (index, wheel) in self.vehicle.wheels_mut().iter_mut().enumerate() {
             let front = index < 2;
+            // Without a wheel it lies on what held that.
+            wheel.radius = if self.damage.lost[index] { 0.45 * kind.radius(index) } else { kind.radius(index) - flat };
             wheel.steering = if front { steering } else { 0.0 } + bent[index].steers;
             wheel.chassis_connection_point_cs = to_physics(hangs[index] + bent[index].shift);
             let pressed = SUSPENSION - wheel.raycast_info().suspension_length;
@@ -491,7 +541,10 @@ impl Car {
                 self.lean(yaw, crate::STEP);
             }
         }
-        let stands = self.contact().iter().filter(|it| it.0).count() as f32 / 4.0;
+        let stands = match self.kind.class {
+            Class::Aircraft => self.shades_below(),
+            _ => self.contact().iter().filter(|it| it.0).count() as f32 / 4.0,
+        };
         self.shades = approach(self.shades, stands, 0.12);
     }
 
@@ -514,8 +567,11 @@ impl Car {
 
     /// Each wheel in the car's frame: its middle, how far it has rolled, and how far it is steered.
     /// A scooter has both of them on each axle in its middle, and a boat has none, but it
-    /// steers as well.
+    /// steers as well. For a helicopter they are the ends of its skids.
     pub fn wheels(&self) -> [(Vec3, f32, f32); 4] {
+        if self.kind.class == Class::Aircraft {
+            return self.kind.wheels.map(|it| (it, 0.0, 0.0));
+        }
         if self.kind.class == Class::Boat {
             return std::array::from_fn(|index| (self.kind.wheels[index], 0.0, if index < 2 { -self.steering * HELM } else { 0.0 }));
         }
@@ -566,12 +622,18 @@ impl Car {
     /// Where each part is, compared to the new car. Those that have fallen off are not
     /// there.
     pub fn parts(&self) -> Vec<Option<PartPose>> {
+        if self.kind.class == Class::Aircraft {
+            return self.parts_in_flight();
+        }
         parts_of(self.kind, &self.damage, self.wheels())
     }
 
     /// How many wheels touch something, and the hardest jolt of a suspension in
     /// this step, in metres.
     pub fn contact(&self) -> [(bool, f32); 4] {
+        if self.kind.class == Class::Aircraft {
+            return [(self.flight.stands, SETTLED); 4];
+        }
         let wheels = self.vehicle.wheels();
         std::array::from_fn(|index| {
             let info = wheels[index].raycast_info();
@@ -600,6 +662,8 @@ impl Car {
     /// traffic keeps left.
     pub fn door(&self) -> Vec3 {
         let (place, turn) = self.now;
+        // A helicopter has skids beside its body.
+        let place = if self.kind.class == Class::Aircraft { place - turn * Vec3::X * 0.12 } else { place };
         place + turn * vec3(-self.kind.body.x - 0.53, 0.05 - self.kind.ride(), 0.25)
     }
 
@@ -704,10 +768,13 @@ pub fn hull_of(kind: &Kind) -> ColliderBuilder {
 }
 
 /// The body and the cabin as two boxes with round edges, the body shorter by what
-/// was crushed of it in front and behind. A boat has a keel and a bow.
+/// was crushed of it in front and behind. A boat has a keel and a bow, and a helicopter
+/// a tail and skids.
 pub fn shape_of(kind: &Kind, [front, back]: [f32; 2]) -> SharedShape {
-    if kind.class == Class::Boat {
-        return boat::shape_of(kind);
+    match kind.class {
+        Class::Boat => return boat::shape_of(kind),
+        Class::Aircraft => return aircraft::shape_of(kind),
+        _ => {}
     }
     let part = |at: Vec3, half: Vec3, round: f32| {
         let box_ = SharedShape::round_cuboid(half.x - round, half.y - round, half.z - round, round);

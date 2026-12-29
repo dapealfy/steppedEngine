@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use bytemuck::{Pod, Zeroable};
-use studio_assets::ground::{GroundIndex, MATERIALS};
+use studio_assets::ground::{GroundIndex, MATERIALS, Prepared};
 use studio_assets::{Format, Pack};
 use studio_core::Gpu;
 use wgpu::util::DeviceExt;
@@ -58,7 +58,8 @@ impl Surfaces {
         Self::new(gpu, &colours, &normals, &materials.collect::<Vec<_>>())
     }
 
-    /// Loads what `prepare-assets` has made.
+    /// Loads what `prepare-assets` has made: the scans, and the grass that was drawn for them
+    /// if it is there.
     pub fn load(gpu: &Gpu, path: &Path) -> Result<Self, String> {
         let needed = wgpu::Features::TEXTURE_COMPRESSION_BC;
         if !gpu.device.features().contains(needed) {
@@ -66,12 +67,15 @@ impl Surfaces {
         }
         let mut pack: Pack<GroundIndex> = Pack::open(path)?;
         let (side, levels) = (pack.about.side, pack.about.levels);
-        let layers = pack.about.layers.len() as u32;
+        let scans = pack.about.layers.len() as u32;
         let fits = side.is_power_of_two() && side <= 4096 && levels == side.ilog2() + 1;
-        if !fits || layers == 0 || pack.about.materials.len() != MATERIALS.len() {
+        if !fits || scans == 0 || pack.about.materials.len() != MATERIALS.len() {
             let path = path.display();
             return Err(format!("{path} was made by another version of the app"));
         }
+        let drawn = Pack::<GroundIndex>::open(&path.with_file_name(studio_assets::sward::FILE));
+        let mut drawn = drawn.ok().filter(|it| (it.about.side, it.about.levels) == (side, levels));
+        let layers = scans + drawn.as_ref().map_or(0, |it| it.about.layers.len() as u32);
         let texture = |label, format| {
             let descriptor = descriptor(label, format, side, levels, layers);
             gpu.device.create_texture(&descriptor)
@@ -79,9 +83,13 @@ impl Surfaces {
         let colours = texture("colours", wgpu::TextureFormat::Bc7RgbaUnormSrgb);
         let normals = texture("normals", wgpu::TextureFormat::Bc5RgUnorm);
         for layer in 0..layers {
+            let (pack, own) = match &mut drawn {
+                Some(drawn) if layer >= scans => (drawn, layer - scans),
+                _ => (&mut pack, layer),
+            };
             for (texture, format, block) in [
-                (&colours, Format::Colour, 2 * layer),
-                (&normals, Format::Pair, 2 * layer + 1),
+                (&colours, Format::Colour, 2 * own),
+                (&normals, Format::Pair, 2 * own + 1),
             ] {
                 upload(gpu, texture, layer, format, &pack.read(block as usize)?)?;
             }
@@ -91,17 +99,19 @@ impl Surfaces {
                 .poll(wgpu::PollType::wait_indefinitely())
                 .map_err(|error| error.to_string())?;
         }
-        let materials: Vec<Material> = pack
-            .about
-            .materials
-            .iter()
-            .map(|it| Material {
-                colour: it.colour,
-                roughness: it.roughness,
-                near: [it.near.0 as f32, it.near.1],
-                far: [it.far.0 as f32, it.far.1],
-            })
-            .collect();
+        let material = |it: &Prepared, first: u32| Material {
+            colour: it.colour,
+            roughness: it.roughness,
+            near: [(first + it.near.0) as f32, it.near.1],
+            far: [(first + it.far.0) as f32, it.far.1],
+        };
+        let mut materials: Vec<Material> = pack.about.materials.iter().map(|it| material(it, 0)).collect();
+        // What was drawn takes the place of the scan with the same name.
+        for it in drawn.iter().flat_map(|it| &it.about.materials) {
+            if let Some(index) = MATERIALS.iter().position(|known| known.name == it.name) {
+                materials[index] = material(it, scans);
+            }
+        }
         Ok(Self::new(gpu, &colours, &normals, &materials))
     }
 

@@ -20,6 +20,12 @@ fn lots_at(p: vec2f) -> Lots {
     return Lots(texel.r * 12.0 - 4.0, clamp(urban, 0.0, 1.0), lawn);
 }
 
+// How far a pavement reaches from the edge of the asphalt: between the houses of a town as far as these stand back, and
+// elsewhere as wide as it was built. That matches PAVEMENT in sidewalk.rs of studio-core.
+fn pavement_back(near: Lots) -> f32 {
+    return 1.75 + 1.15 * smoothstep(6.0, 3.0, near.room) * smoothstep(0.12, 0.30, near.urban) * (1.0 - near.lawn);
+}
+
 fn room_beside_lots(p: vec2f) -> f32 {
     return lots_at(p).room;
 }

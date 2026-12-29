@@ -17,6 +17,8 @@ pub struct Drive {
     /// How many of them there are in the streets, compared to the others.
     pub often: f32,
     pub paints: &'static [[u8; 3]],
+    /// Only the police has it.
+    pub police: bool,
 }
 
 /// A family car with front-wheel drive.
@@ -32,6 +34,7 @@ const CAR: Drive = Drive {
     engine: 0.7,
     often: 1.0,
     paints: &[],
+    police: false,
 };
 
 /// How a boat lies in the water, and how it moves on it.
@@ -86,6 +89,7 @@ pub const DRIVES: &[Drive] = &[
         engine: 0.35,
         often: 1.5,
         paints: &[[28, 66, 128], [24, 112, 76], [196, 92, 24], [126, 26, 30], [70, 148, 178]],
+        police: false,
     },
     // A small pickup, just as weak.
     Drive {
@@ -100,6 +104,7 @@ pub const DRIVES: &[Drive] = &[
         engine: 0.4,
         often: 2.0,
         paints: &[[226, 226, 220], [44, 74, 120], [128, 152, 160], [30, 32, 36], [46, 92, 72]],
+        police: false,
     },
     // A family car with rear-wheel drive.
     Drive {
@@ -148,6 +153,7 @@ pub const DRIVES: &[Drive] = &[
         engine: -0.6,
         often: 0.8,
         paints: &[[236, 196, 40], [232, 232, 228], [196, 30, 34], [58, 60, 64], [86, 168, 176]],
+        police: false,
     },
     // A small car of the nineties.
     Drive {
@@ -292,6 +298,7 @@ pub const DRIVES: &[Drive] = &[
         engine: -0.35,
         often: 0.12,
         paints: &[[196, 14, 22], [232, 190, 30], [16, 17, 19], [232, 232, 230], [40, 92, 44]],
+        police: false,
     },
     // Light and low, for narrow roads.
     Drive {
@@ -306,6 +313,7 @@ pub const DRIVES: &[Drive] = &[
         engine: -0.35,
         often: 0.2,
         paints: &[[222, 170, 20], [30, 90, 170], [190, 18, 24], [196, 198, 202], [16, 17, 20]],
+        police: false,
     },
     // Made for rallies: all of its wheels push.
     Drive {
@@ -441,6 +449,7 @@ pub const DRIVES: &[Drive] = &[
         engine: 0.6,
         often: 0.2,
         paints: &[[214, 38, 32], [236, 232, 220], [28, 84, 156], [240, 190, 40]],
+        police: false,
     },
     // An automatic scooter. The weight of whoever rides it is part of it, and it holds the
     // road less firmly than a car.
@@ -456,6 +465,7 @@ pub const DRIVES: &[Drive] = &[
         engine: -0.4,
         often: 15.0,
         paints: &[[40, 134, 152], [176, 24, 30], [230, 228, 220], [26, 28, 32], [222, 148, 26], [214, 128, 146]],
+        police: false,
     },
     // A jukung with a motor of fifteen horsepower at its side.
     Drive {
@@ -491,6 +501,57 @@ pub const DRIVES: &[Drive] = &[
         top: 23.0,
         often: 0.0,
         paints: &[[222, 92, 22], [62, 66, 72], [26, 46, 92], [178, 24, 28], [214, 212, 204]],
+        ..CAR
+    },
+    // The SUV of the police, whose engine has a turbocharger. It keeps up with ordinary cars, but
+    // not with those that are made for speed.
+    Drive {
+        name: "Suryaka Rimba Patroli",
+        mass: 1420.0,
+        high: 0.55,
+        power: 128_000.0,
+        push: 6_400.0,
+        top: 57.0,
+        grip: [1.72, 1.87],
+        often: 0.0,
+        paints: &[[236, 238, 236]],
+        police: true,
+        ..CAR
+    },
+    // The scooter of the police, with twice the engine of the one it is made from.
+    Drive {
+        name: "Suryaka Lebah Patroli",
+        mass: 192.0,
+        high: 0.35,
+        power: 18_500.0,
+        push: 1_150.0,
+        front: 0.0,
+        top: 37.0,
+        grip: [1.32, 1.48],
+        engine: -0.4,
+        often: 0.0,
+        paints: &[[236, 238, 236]],
+        police: true,
+    },
+    // The helicopter of the police, which flies on its own and not by any of this.
+    Drive {
+        name: "Falkstad Elang",
+        mass: 1750.0,
+        often: 0.0,
+        paints: &[[236, 238, 236]],
+        police: true,
+        ..CAR
+    },
+    // The same for tourists, and for whoever takes it: see car/aircraft.rs.
+    Drive {
+        name: "Falkstad Elang Wisata",
+        mass: 1750.0,
+        power: 480_000.0,
+        top: 58.0,
+        // Behind its mast.
+        engine: -0.2,
+        often: 0.0,
+        paints: &[[166, 20, 24], [16, 60, 118], [10, 98, 96]],
         ..CAR
     },
 ];

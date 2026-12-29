@@ -380,7 +380,7 @@
     },
     {
       "id": "supper", "about": "He pays the first part of his rent, gets a name, and finds out whose the bags are.", "sun": [272, 4], "sun_to": [273, 3], "quiet": true,
-      "pays": [{ "what": "Rent, Ibu Komang", "rusos": 100000 }],
+      "pays": [{ "what": "Rent, Komang", "rusos": 100000 }],
       "cast": [
         { "who": "rafael", "stand": "komang.table 0 0 0.30", "face": "komang.table 0 0 5", "act": "table", "holds": [], "gaze": "komang.table 0 0.8 0.7", "mood": "tired" },
         { "who": "komang", "stand": "komang.table 1.0 0 0.95", "face": "komang.table 0 0 0.3", "act": "crossed", "gaze": "rafael.head", "mood": "strict" },
@@ -436,7 +436,7 @@
           "say": [{ "line": "supper_6", "after": 1.3 }], "rest": 0.4
         },
         {
-          "about": "What she writes: Rafael Saja.", "seconds": 5, "eye": "komang -0.26 1.52 0.07", "eye_to": "komang -0.24 1.48 0.10", "look": "komang 0.04 1.10 0.34",
+          "about": "What she writes: Just Rafael.", "seconds": 5, "eye": "komang -0.26 1.52 0.07", "eye_to": "komang -0.24 1.48 0.10", "look": "komang 0.04 1.10 0.34",
           "lens": 40, "blur": 0.5, "does": [{ "who": "komang", "act": "jots", "from": 0.9, "gaze": "nothing" }],
           "sounds": [{ "play": "pen", "at": 0.3, "of": "komang.hand", "level": -7 }],
           "say": [{ "line": "supper_7", "after": 1.9 }], "rest": 0.7
@@ -661,7 +661,7 @@
       ]
     },
     {
-      "id": "rusli", "about": "The foreman on the pier has work for somebody thin.", "sun": [122, 28], "sun_to": [123, 29],
+      "id": "rusli", "about": "The foreman on the pier has work for somebody strong.", "sun": [122, 28], "sun_to": [123, 29],
       "cast": [
         { "who": "rusli", "stand": "harbour.rusli", "face": "harbour.rusli 1.0 0 2.8", "act": "none", "gaze": "rafael.head", "mood": "loud" },
         { "who": "rafael", "stand": "harbour.work 0.4 0 -2.4", "face": "harbour.rusli", "act": "none", "holds": [], "gaze": "rusli.head", "mood": "rested" },
@@ -763,13 +763,13 @@
         { "about": "He walks down the hall and counts the seats that are whole. We walk backwards before him.", "seconds": 6.4, "eye": "rafael 0.3 1.45 3.4", "look": "rafael.head", "along": true, "lens": 32, "blur": 0.5, "does": [{"who": "rafael", "stand": "utara.lot -2.0 0.15 26.0", "face": "utara.lot -2.0 0.15 10", "act": "seats", "then": "none", "gaze": "nothing", "mood": "counts"}], "say": [{"line": "utara_6", "after": 1.7}], "rest": 0.5 },
         { "about": "Nobody has done that for him before.", "seconds": 2.6, "eye": "utara.lot -0.9 2.2 31.0", "eye_to": "utara.lot -0.85 2.2 31.2", "look": "lex.head", "lens": 60, "blur": 1, "does": [{"who": "lex", "gaze": "rafael.head", "mood": "sees"}], "say": [{"line": "utara_7", "after": 0.5}], "rest": 0.4 },
         { "about": "Where else?", "seconds": 2.4, "eye": "utara.lot -1.3 1.5 20.4", "eye_to": "utara.lot -1.35 1.5 20.3", "look": "rafael.head", "lens": 50, "blur": 1, "does": [{"who": "rafael", "stand": "utara.lot -2.0 0.15 18.1", "face": "utara.lot -0.3 0.15 34", "act": "none", "gaze": "lex.head", "mood": "rested"}], "say": [{"line": "utara_8", "after": 0.5}], "rest": 0.5 },
-        { "about": "Lex has come down from the stage. What the hall costs, and what he has.", "seconds": 6, "eye": "rafael.head 0.42 0.06 -0.75", "look": "lex.head", "lens": 40, "blur": 0.8, "does": [{"who": "rafael", "stand": "utara.lot -1.5 0.15 23.6", "face": "utara.lot -1.5 0.15 24.54", "act": "none", "gaze": "lex.head"}, {"who": "lex", "stand": "utara.lot -1.5 0.15 24.54", "face": "utara.lot -1.5 0.15 23.6", "act": "none", "gaze": "rafael.head", "mood": "dry"}, {"who": "lex", "on": "utara_9", "at": 3.4, "act": "heart", "then": "none", "gaze": "nothing"}], "say": [{"line": "utara_9", "after": 0.5}], "rest": 0.8 },
+        { "about": "Lex has come down from the stage. What the hall costs, and what he has.", "seconds": 6, "eye": "rafael.head 0.42 0.06 -0.75", "look": "lex.head", "lens": 40, "blur": 0.8, "does": [{"who": "rafael", "stand": "utara.lot -1.5 0.15 23.6", "face": "utara.lot -1.5 0.15 24.54", "act": "none", "gaze": "lex.head"}, {"who": "lex", "stand": "utara.lot -1.5 0.15 24.54", "face": "utara.lot -1.5 0.15 23.6", "act": "none", "gaze": "rafael.head", "mood": "dry"}, {"who": "lex", "on": "utara_9", "at": 3.9, "act": "heart", "then": "none", "gaze": "nothing"}], "say": [{"line": "utara_9", "after": 0.5}], "rest": 0.8 },
         { "about": "And me?", "seconds": 2.2, "eye": "lex.head -0.42 0.06 -0.75", "look": "rafael.head", "lens": 40, "blur": 0.8, "does": [{"who": "lex", "gaze": "rafael.head"}], "say": [{"line": "utara_10", "after": 0.5}], "rest": 0.3 },
         { "about": "You carry things.", "seconds": 2.2, "eye": "rafael.head 0.42 0.06 -0.75", "look": "lex.head", "lens": 40, "blur": 0.8, "say": [{"line": "utara_11", "after": 0.4}], "rest": 0.5 },
         { "about": "Half.", "seconds": 2, "eye": "lex.head -0.42 0.06 -0.75", "look": "rafael.head", "lens": 58, "blur": 1, "does": [{"who": "rafael", "mood": "still"}], "say": [{"line": "utara_12", "after": 0.7}], "rest": 0.6 },
         { "about": "Half of what?", "seconds": 2, "eye": "rafael.head 0.42 0.06 -0.75", "look": "lex.head", "lens": 50, "blur": 0.8, "does": [{"who": "lex", "mood": "sly"}], "say": [{"line": "utara_13", "after": 0.4}], "rest": 0.4 },
         { "about": "Of everything.", "seconds": 2, "eye": "lex.head -0.42 0.06 -0.75", "look": "rafael.head", "lens": 58, "blur": 1, "say": [{"line": "utara_14", "after": 0.5}], "rest": 0.9 },
-        { "about": "He laughs for the first time in a long while, and they shake hands on it.", "seconds": 7, "out": 0.9, "eye": "utara.lot 1.9 1.5 23.9", "eye_to": "utara.lot 1.7 1.5 24.0", "look": "utara.lot -1.5 1.5 24.07", "lens": 28, "blur": 0.5, "does": [{"who": "lex", "mood": "laughs"}, {"who": "lex", "on": "utara_15", "at": 2.3, "act": "deals", "then": "none"}, {"who": "rafael", "on": "utara_15", "at": 2.3, "act": "deals", "then": "none", "mood": "thanks"}], "say": [{"line": "utara_15", "after": 0.8}], "rest": 3.6 }
+        { "about": "He laughs for the first time in a long while, and they shake hands on it.", "seconds": 7, "out": 0.9, "eye": "utara.lot 1.9 1.5 23.9", "eye_to": "utara.lot 1.7 1.5 24.0", "look": "utara.lot -1.5 1.5 24.07", "lens": 28, "blur": 0.5, "does": [{"who": "lex", "mood": "laughs"}, {"who": "lex", "on": "utara_15", "at": 3.9, "act": "deals", "then": "none"}, {"who": "rafael", "on": "utara_15", "at": 3.9, "act": "deals", "then": "none", "mood": "thanks"}], "say": [{"line": "utara_15", "after": 0.8}], "rest": 3.6 }
       ]
     },
     {
@@ -1082,7 +1082,7 @@
   ],
   "errands": [
     {
-      "id": "hungry", "day": { "from": 7.2, "pace": 0.2, "until": 9 },
+      "id": "hungry", "day": { "from": 6.7 },
       "steps": [
         {
           "goal": "Go to Warung Komang.", "to": "komang.front", "name": "Warung Komang", "within": 9
@@ -1095,13 +1095,13 @@
       "title": { "small": "Chapter 1", "large": "Something to eat", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 }
     },
     {
-      "id": "earn", "day": { "from": 8.5, "pace": 0.6, "until": 16.5 }, "weather": true,
+      "id": "earn", "day": { "from": 8.5 }, "weather": true,
       "steps": [
         { "goal": "Take the scooter in the yard and earn 50K with RydeGo Driver on your phone.", "earns": 50000 },
         {
           "goal": "Go back to Warung Komang.", "to": "komang.front", "name": "Warung Komang", "within": 9, "needs": 100000,
-          "without": "Ibu Komang wants 100K for the room. You have {}.",
-          "writes": [{ "from": "Ibu Komang", "text": "The rice is ready. Don't be late." }]
+          "without": "Komang wants 100K for the room. You have {}.",
+          "writes": [{ "from": "Komang", "text": "The rice is ready. Don't be late." }]
         }
       ],
       "cast": [
@@ -1120,11 +1120,11 @@
           "knows": [{ "name": "Kadek", "about": "RydeGo rider" }]
         }
       ],
-      "knows": [{ "name": "Ibu Komang", "about": "Landlady" }],
+      "knows": [{ "name": "Komang", "about": "Landlady" }],
       "title": { "small": "Chapter 1", "large": "Rides for money", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 }
     },
     {
-      "id": "dark", "day": { "from": 21.5, "pace": 0.1, "until": 23.5 },
+      "id": "dark", "day": { "from": 21.5, "until": 28.5 },
       "steps": [
         {
           "goal": "Let Bobby's car roll into the sea at the old boat ramp east of the town.", "to": "sinks.stop", "name": "Old boat ramp", "within": 14,
@@ -1147,12 +1147,12 @@
       "title": { "small": "Chapter 1", "large": "Get rid of the car", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 }
     },
     {
-      "id": "pier", "day": { "from": 6.8, "pace": 0.4 }, "bed": "komang.room.bed",
+      "id": "pier", "day": { "from": 6.8 }, "bed": "komang.room.bed",
       "title": { "small": "Chapter 1", "large": "Crates on the pier", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 },
       "steps": [
         {
           "goal": "Ask for Rusli on the pier.", "to": "harbour.rusli", "name": "Rusli, on the pier", "within": 5,
-          "writes": [{ "from": "Ibu Komang", "text": "Rent is due on Wednesday. Rusli on the pier pays by the crate, and he takes anybody with two arms. Breakfast first." }]
+          "writes": [{ "from": "Komang", "text": "Rent is due on Wednesday. Rusli on the pier pays by the crate, and he takes anybody with two arms. Breakfast first." }]
         }
       ],
       "cast": [
@@ -1165,7 +1165,7 @@
       ]
     },
     {
-      "id": "crates", "day": { "from": 8.0, "pace": 0.3 },
+      "id": "crates", "day": { "from": 8.0 },
       "steps": [
         {
           "goal": "Carry six crates from the boat to the truck.",
@@ -1186,7 +1186,7 @@
       ]
     },
     {
-      "id": "coffee", "day": {"from": 10.0, "pace": 0.3, "until": 12.5}, "weather": true, "bed": "komang.room.bed", "title": {"small": "Chapter 1", "large": "The old DJ", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62},
+      "id": "coffee", "day": {"from": 10.0}, "weather": true, "bed": "komang.room.bed", "title": {"small": "Chapter 1", "large": "The old DJ", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62},
       "steps": [
         { "goal": "Fetch two iced coffees at Warung Komang.", "to": "komang.front", "name": "Warung Komang", "within": 5, "writes": [{"from": "Unknown number", "text": "Rusli gave me your number. I found a room with a roof, and I need somebody who carries and does not drop. Bring two iced coffees to the Bioskop Utara. One is for you. L."}] },
         { "goal": "Bring the coffees to the Bioskop Utara.", "to": "utara.front", "name": "Bioskop Utara", "within": 5, "holds": ["coffees left"] }
@@ -1202,7 +1202,7 @@
       ]
     },
     {
-      "id": "half", "day": {"from": 11.2, "pace": 0.4, "until": 16.5}, "weather": true, "bed": "komang.room.bed", "knows": [{"name": "Lex", "about": "DJ, once"}],
+      "id": "half", "day": {"from": 11.2}, "weather": true, "bed": "komang.room.bed", "knows": [{"name": "Lex", "about": "DJ, once"}],
       "steps": [
         { "goal": "Bring 250K to Lex.", "to": "utara.lot -1.5 0.15 24.54", "name": "Lex, Bioskop Utara", "within": 3.2, "needs": 250000, "without": "The hall costs each of you 250K. You have {}: RydeGo Driver on your phone has work." }
       ],
@@ -1218,7 +1218,7 @@
       ]
     },
     {
-      "id": "speakers", "day": {"from": 11.6, "pace": 0.3, "until": 15}, "weather": true, "bed": "komang.room.bed", "title": {"small": "Chapter 1", "large": "Speakers from the pawnshop", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62},
+      "id": "speakers", "day": {"from": 11.6}, "weather": true, "bed": "komang.room.bed", "title": {"small": "Chapter 1", "large": "Speakers from the pawnshop", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62},
       "steps": [
         { "goal": "Find loudspeakers. The pawnshop has some.", "to": "gadai.front", "name": "Gadai Jaya", "within": 4 }
       ],
@@ -1236,9 +1236,9 @@
       ]
     },
     {
-      "id": "gently", "day": {"from": 12.4, "pace": 0.3, "until": 15}, "weather": true,
+      "id": "gently", "day": {"from": 12.4}, "weather": true,
       "steps": [
-        { "goal": "Drive Pak Darma's pickup with the loudspeakers to the Bioskop Utara, and gently.", "to": "utara.stop", "name": "Bioskop Utara", "within": 8, "rides": true, "without": "The loudspeakers are on Pak Darma's pickup.", "fragile": {"what": "A knock, loudspeakers", "costs": 50000, "knocked": "That was a hard knock. It costs you 50K.", "heard": "crate_2"} }
+        { "goal": "Drive Darma's pickup with the loudspeakers to the Bioskop Utara, and gently.", "to": "utara.stop", "name": "Bioskop Utara", "within": 8, "rides": true, "without": "The loudspeakers are on Darma's pickup.", "fragile": {"what": "A knock, loudspeakers", "costs": 50000, "knocked": "That was a hard knock. It costs you 50K.", "heard": "crate_2"} }
       ],
       "cast": [
         { "who": "rafael", "stand": "gadai.pickup -1.7 0 0.4", "face": "gadai.pickup", "holds": [], "mood": "still" },
@@ -1254,9 +1254,9 @@
       ]
     },
     {
-      "id": "stage", "day": {"from": 13.0, "pace": 0.3, "until": 15.5}, "weather": true, "title": {"small": "Chapter 1", "large": "The old cinema", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62},
+      "id": "stage", "day": {"from": 13.0}, "weather": true, "title": {"small": "Chapter 1", "large": "The old cinema", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62},
       "steps": [
-        { "goal": "Carry the loudspeakers from the pickup onto the stage, one after the other.", "carries": {"thing": "speaker", "from": "pickup 0 0 -2.9", "to": "utara.lot -0.3 0.15 32.5", "stacks": ["utara.stage 4.3 0 0.3", "utara.stage -4.3 0 0.3"], "what": "Loudspeaker, Pak Darma", "pays": 0, "costs": 50000, "counts": "Loudspeakers on the stage: {} of 2", "fallen": "It fell. That costs you 50K.", "heard": "crate", "held": "rafael 0 0.52 0.42"} }
+        { "goal": "Carry the loudspeakers from the pickup onto the stage, one after the other.", "carries": {"thing": "speaker", "from": "pickup 0 0 -2.9", "to": "utara.lot -0.3 0.15 32.5", "stacks": ["utara.stage 4.3 0 0.3", "utara.stage -4.3 0 0.3"], "what": "Loudspeaker, Darma", "pays": 0, "costs": 50000, "counts": "Loudspeakers on the stage: {} of 2", "fallen": "It fell. That costs you 50K.", "heard": "crate", "held": "rafael 0 0.52 0.42"} }
       ],
       "cast": [
         { "who": "rafael", "stand": "utara.pickup -1.7 0 0.4", "face": "utara.pickup", "holds": [], "mood": "rested" },
@@ -1272,7 +1272,7 @@
       ]
     },
     {
-      "id": "walls", "day": {"from": 14.6, "pace": 0.45, "until": 17.8}, "weather": true,
+      "id": "walls", "day": {"from": 14.6}, "weather": true,
       "steps": [
         { "goal": "Put up six posters in the town.", "posts": {"thing": "poster", "walls": ["poster.1", "poster.2", "poster.3", "poster.4", "poster.5", "poster.6"], "name": "A wall for a poster", "counts": "Posters on walls: {} of 6.", "near": "The nearest wall is {} m away.", "heard": "brush", "act": "pastes"} },
         { "goal": "Go back to the Bioskop Utara.", "to": "utara.front", "name": "Bioskop Utara", "within": 6, "holds": [] }
@@ -1291,7 +1291,7 @@
       ]
     },
     {
-      "id": "fuse", "sun": [300, -30],
+      "id": "fuse", "day": {"from": 21.1},
       "steps": [
         { "goal": "Find out why the lights went out. The fuse box is to the right of the stage.", "to": "utara.lot 8.45 0.15 35.5", "name": "Fuse box", "within": 2.4 }
       ],
@@ -1335,10 +1335,10 @@
       ]
     },
     {
-      "id": "roam", "day": { "from": 7.5, "pace": 0.5 }, "weather": true, "bed": "komang.room.bed",
+      "id": "roam", "day": { "from": 7.5 }, "weather": true, "bed": "komang.room.bed",
       "title": { "small": "Chapter 1", "large": "A room in Macanraja", "at": 1, "seconds": 4.6, "across": 1, "high": 0.62, "size": 0.62 },
       "steps": [
-        { "goal": "Chapter 1 ends here, and the story goes on soon. Press F at your bed to sleep and save." }
+        { "goal": "Chapter 1 ends here, and the story goes on soon. Press [F] at your bed to sleep and save." }
       ],
       "cast": [
         { "who": "rafael", "stand": "komang.room.bed 0 0 0.85", "face": "komang.room.bed 0 0 3", "mood": "rested" },

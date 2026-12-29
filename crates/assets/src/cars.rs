@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3, Vec4, vec3};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4, vec3};
 use serde::{Deserialize, Serialize};
 
 /// A corner of a triangle. Matches `CarCorner` in cars.wgsl.
@@ -41,6 +41,14 @@ pub mod stuff {
     pub const TAIL: u8 = 4;
     pub const BACK: u8 = 5;
     pub const BLINK: u8 = 6;
+    /// The blue lights of the police. Its roughness says in whose turn it flashes: see [`TURNS`].
+    pub const SIREN: u8 = 7;
+    /// A rotor that turns too fast for anybody to see its blades. Its `uv` says where a place is on
+    /// its disc, from 0 to 1 across it and along it.
+    pub const WHIRL: u8 = 8;
+    /// What stands for how rough a blue light is: those on the left, those on the right, and one
+    /// that flashes along with both.
+    pub const TURNS: [u8; 3] = [0, 1, 2];
 }
 
 /// What something is, which decides how it moves.
@@ -52,6 +60,8 @@ pub enum Class {
     Scooter,
     /// Floats, and never breaks.
     Boat,
+    /// Flies. That of the police goes where whoever flies it says, and no physics moves it.
+    Aircraft,
 }
 
 /// What a part does, which decides how it moves and how it breaks.
@@ -75,10 +85,16 @@ pub enum Role {
     Door,
     /// Front left, front right, back left, back right.
     Wheel(u8),
-    /// For a scooter all that turns with its handlebars, but not the wheel below them.
+    /// For a scooter all that turns with its handlebars, but not the wheel below them. The stick of
+    /// a helicopter.
     SteeringWheel,
-    /// The outboard motor of a boat, which turns when that is steered.
+    /// The outboard motor of a boat, which turns when that is steered, and the lever that lifts a
+    /// helicopter.
     Motor,
+    /// What turns above or at the tail of an aircraft, around its middle and its axis. There are
+    /// two for each: its blades, and the disc that one sees of them once they are fast, which is
+    /// on its blades. See [`rotors`].
+    Rotor,
     /// Closes an open boat at its rim. Nobody sees it, but it keeps the sea from being
     /// drawn inside the boat.
     Lid,
@@ -97,8 +113,8 @@ pub struct Part {
     /// The part that it is fixed to and goes along with, such as a door for its
     /// window, or [`NOTHING`].
     pub on: u8,
-    /// What it turns around: which way that points for a wheel or a steering wheel, and
-    /// where it is for a motor.
+    /// What it turns around: which way that points for a wheel, a steering wheel or a rotor, and
+    /// where it is for a motor, a lever and a stick.
     pub axis: Vec3,
 }
 
@@ -196,6 +212,28 @@ pub struct CarPose {
     pub shades: f32,
     /// How little is left of the tint of its windows, from 0 to 1.
     pub clear: f32,
+    /// How black a fire has burnt it, and how much its metal still glows from that, from 0 to 1.
+    pub burnt: Vec2,
+    /// How bright its blue lights flash, from 0 to 1, if it has some.
+    pub siren: f32,
+}
+
+/// Where each part of an aircraft is while its rotors have turned this far, the one above it and
+/// the one at its tail, in radians. As long as both are 0 they stand still and show their blades.
+pub fn rotors(parts: &[Part], angle: f32, tail: f32) -> Vec<Option<PartPose>> {
+    let turns = angle != 0.0 || tail != 0.0;
+    let pose = |part: &Part| {
+        let moved = match part.role {
+            Role::Rotor if (part.on == NOTHING) == turns => return None,
+            Role::Rotor => {
+                let turned = Quat::from_axis_angle(part.axis, if part.axis.y.abs() > 0.5 { angle } else { tail });
+                Mat4::from_rotation_translation(turned, part.middle()) * Mat4::from_translation(-part.middle())
+            }
+            _ => Mat4::IDENTITY,
+        };
+        Some(PartPose { moved, broken: 0.0, fold: 0.0 })
+    };
+    parts.iter().map(pose).collect()
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

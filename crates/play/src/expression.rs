@@ -7,6 +7,7 @@ use studio_assets::crowd::Face;
 use studio_assets::people::{Joint, PersonPose, Rig};
 
 use crate::crowd::{Luck, Mien};
+use crate::flutter::Flutter;
 use crate::math::smoothing;
 
 /// So many radians the eyes turn at most to each side, and up or down. What lies further away
@@ -47,6 +48,9 @@ pub(crate) struct Expression {
     pub says: Option<Vec2>,
     /// Between his eyes when he was drawn last, and how his head was turned.
     pub eyes: Option<(Vec3, Quat)>,
+    /// How much soot of an explosion there is on him, from 0 to 1.
+    pub soot: f32,
+    pub flutter: Flutter,
     luck: Luck,
     head: usize,
     /// Which way his eyes rest, in the world, for how many seconds more, and where that is
@@ -74,6 +78,8 @@ impl Expression {
             hat: false,
             says: None,
             eyes: None,
+            soot: 0.0,
+            flutter: Flutter::new(rig),
             luck: Luck::new(7),
             head: rig.and_then(|it| it.bone("Head")).unwrap_or(0),
             rests: Vec3::ZERO,
@@ -89,6 +95,7 @@ impl Expression {
 
     pub fn go_on(&mut self, seconds: f32) {
         self.mien.go_on(seconds);
+        self.flutter.go_on(seconds);
         self.passed = seconds;
         self.stays -= seconds;
         let (luck, speaks, says) = (&mut self.luck, self.mien.voice > 0.04, self.says);
@@ -133,8 +140,10 @@ impl Expression {
         let (turn, eyes) = (Quat::from_mat4(&now) * head.turn, now.transform_point3(head.place + head.turn * EYES));
         self.eyes = Some((eyes, turn));
         self.look(turn, eyes);
-        let (face, worn) = (self.face(), self.mien.worn);
-        PersonPose { model, now, before, bones, face, gaze: self.gaze, lips: self.lips.now.x, worn, hat: self.hat, unseen: false }
+        // The soot of an explosion on his skin, and what else that has done to it.
+        let (face, worn) = (self.face(), self.mien.worn.max(vec3(0.0, 0.6, 0.9) * self.soot));
+        let cloth = self.flutter.drape(&now, &bones);
+        PersonPose { model, now, before, bones, face, gaze: self.gaze, lips: self.lips.now.x, worn, hat: self.hat, dyed:false, unseen: false, cloth, clothes: Vec::new() }
     }
 
     /// Turns the eyes in a head that is turned like this, and has them there. While the head

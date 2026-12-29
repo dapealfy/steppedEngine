@@ -49,6 +49,7 @@ fn pool(kind: Kind) -> &'static [&'static str] {
         Kind::Ride => &RIDE,
         Kind::Street => &STREET,
         Kind::Trip => &SIGHT,
+        Kind::Incident => &["Is everyone okay?", "My bus goes right past there.", "Please stay back.", "Anyone know what happened before this?", "I can see my shop!", "You should have called me.", "I was just there!", "That's my street.", "Did anyone call for help?", "I heard the shouting from upstairs."],
         Kind::Crash => &CRASH,
     }
 }
@@ -95,6 +96,23 @@ pub fn sight(turn: usize) -> &'static str {
         "Every photo of it is too small.", "Showing my cousins around today.", "The light was just right.", "Still my favourite spot on the island."][turn % 8]
 }
 
+pub fn incident(what: studio_play::crowd::Incident, wet:bool, turn:usize, person:usize)->&'static str {
+    use studio_play::crowd::Incident::*;
+    let words:&[&str]=match what {
+        Fight=>&["I looked up from my noodles and a punch went past.", "who swings first in broad daylight??", "This is why I make my brother walk me home.", "Can someone get between these two before somebody gets hurt?", "I was going to crop the fight out but that's the whole video", "Two fists and zero sense.", "Anybody recognise the guy throwing punches?", "My hands were shaking so badly I nearly dropped this."],
+        Shove=>&["He actually put both hands on him.", "no way he just shoved him like that", "And here's where I decided to cross the road.", "Keep your hands to yourself. How hard is it?", "That push came out of nowhere.", "Please tell me they left it at that.", "Back up a bit, boys.", "One little push and the whole street stops."],
+        Collision=>&["Someone's down. Give them room.", "I didn't see the impact. I heard it.", "Slow down. People walk here.", "That could have been any one of us.", "I've never been so glad I missed the light.", "If you know the family please check on them.", "How many more before we get a crossing?", "Taking the long way home after this."],
+        Theft=>&["Wait. Whose ride was that?", "Somebody tell the owner which way they went.", "Got a few seconds of it before they took off.", "I thought they knew each other at first.", "Did anyone catch the plate?", "Checking my locks twice tonight.", "Owner's going to want this clip.", "that's one way to skip the taxi queue"],
+        Argument=>&["I walked past twice. Still arguing.", "Volume up if you want the neighbourhood gossip.", "Mum, this is why I missed your call.", "Someone get these two a referee.", "No idea who started it. Both very committed.", "The pavement has a live show today.", "Can you two take this inside?", "I only came out for milk 😭"],
+        Shooting=>&["Those were shots. Real ones.", "Everybody down here is running.", "I thought it was fireworks. It was not fireworks.", "I'm behind a parked car. Please stay away from this street.", "He just pulled out a gun in the middle of the day.", "My ears are still ringing.", "Somebody call the police, my hands won't stop shaking.", "Stay inside. All of you. I mean it."],
+        Blast=>&["Something just blew up.", "The windows shook all the way up here.", "I felt that in my chest.", "What WAS that?", "Smoke everywhere. I can't see the end of the street.", "Every car alarm on the island is going off.", "I'm okay. I'm okay. Just very loud.", "Nobody go near there, please."],
+        Trespass=>&["That gate is definitely closed to visitors.", "Someone's about to miss their flight.", "Security's got company.", "Wrong entrance, mate.", "Turns out those signs mean it.", "Airport queue just got interesting."],
+    };
+    let rain=&["All this in the pouring rain.", "sorry about the water on the lens", "We were all trying to stay dry and then this happened."];
+    let n=(turn+mixed(person))%(words.len()+if wet {rain.len()}else{0});
+    if n<words.len(){words[n]}else{rain[n-words.len()]}
+}
+
 pub fn crash(turn: usize) -> &'static str {
     ["This just happened right in front of me.", "Big bang, lots of glass. Drive carefully!", "Heard it before I saw it. Take another road.", "And that's why you keep your distance.",
         "Traffic is not moving. Now you know why.", "Somebody was in a hurry.", "Everybody out of the car, thank God.", "Five seconds earlier and that was me."][turn % 8]
@@ -112,8 +130,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn captions_cover_each_incident_without_repeating_the_first_six() {
+        use studio_play::crowd::Incident::*;
+        for what in [Fight,Shove,Theft,Collision,Argument,Trespass,Shooting,Blast] {
+            for wet in [true,false] {
+                let seen:std::collections::HashSet<_>=(0..6).map(|n|incident(what,wet,n,4)).collect();
+                assert_eq!(seen.len(),6);
+            }
+        }
+    }
+
+    #[test]
     fn nobody_repeats_what_somebody_else_has_written() {
-        for kind in [Kind::Party, Kind::Promo, Kind::Ride, Kind::Street, Kind::Trip, Kind::Crash] {
+        for kind in [Kind::Party, Kind::Promo, Kind::Ride, Kind::Street, Kind::Trip, Kind::Crash, Kind::Incident] {
             for seed in 0..60 {
                 let mut all: Vec<(String, String)> = Vec::new();
                 for _ in 0..crowd(kind, seed) {

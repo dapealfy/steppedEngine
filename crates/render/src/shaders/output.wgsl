@@ -2,7 +2,7 @@
 // colours that a screen can show. Follows frame.wgsl, motion.wgsl, spots.wgsl and tone.wgsl.
 
 @group(0) @binding(1) var scene: texture_2d<f32>;
-@group(0) @binding(2) var smooth_sampler: sampler;
+@group(0) @binding(2) var picture_sampler: sampler;
 
 @group(0) @binding(3) var depth: texture_depth_multisampled_2d;
 @group(0) @binding(4) var surface: texture_depth_2d;
@@ -21,23 +21,70 @@
 // How soft each pixel of the frame is, as it was drawn.
 @group(0) @binding(11) var unsharp: texture_2d<f32>;
 
-// Streaks cross the image at different rates with distance. Project the
-// prevailing wind onto camera right, and hide drops behind solid surfaces.
-fn drops(ray: vec3f, z: f32, layer: f32, wind: f32) -> f32 {
-    let fall = vec2f(wind, -8.5);
-    let side = normalize(frame.right);
-    let world = frame.eye + ray * layer;
-    let p = vec2f(dot(world, side), world.y);
-    let across = p.x - p.y * fall.x / fall.y;
-    let grid = vec2f(across * 6.0, (p.y - frame.time * fall.y) * 0.95);
-    let cell = floor(grid);
-    var h = fract(cell.xyx * vec3f(0.1031, 0.1030, 0.0973));
-    h += dot(h, h.yzx + 33.33);
-    let seed = fract((h.xxy + h.yzz) * h.zyx);
-    let delta = abs(fract(grid) - (0.15 + 0.7 * seed.xy));
-    let width = 0.012 + 0.004 * layer;
-    let streak = (1.0 - smoothstep(0.0, width, delta.x)) * (1.0 - smoothstep(0.0, 0.13, delta.y));
-    return streak * smoothstep(layer - 0.6, layer, z) * smoothstep(seed.z, seed.z + 0.1, frame.weather.w);
+// What bends the light on its way here: the shock of an explosion, a shell of pressed air that has come so
+// far from there, or hot air that rises so high and reaches so far to each side. Matches bend.rs.
+struct Bend {
+    place: vec3f,
+    reach: f32,
+    // 0 for a shock.
+    high: f32,
+    strong: f32,
+    pad: vec2f,
+}
+
+struct Bends {
+    count: vec4f,
+    all: array<Bend, 5>,
+}
+
+@group(0) @binding(12) var<uniform> bends: Bends;
+
+// Where in the picture the light comes from that gets here, and how much brighter a shock makes it: it whirls
+// up dust as it runs over the ground.
+fn bent(uv: vec2f) -> vec3f {
+    let count = i32(bends.count.x);
+    if count == 0 {
+        return vec3f(uv, 0.0);
+    }
+    let ray = frame.forward + frame.right * (uv.x * 2.0 - 1.0) + frame.up * (1.0 - uv.y * 2.0);
+    let across = normalize(frame.right);
+    let above = normalize(frame.up);
+    let far = away_at(uv);
+    let solid = frame.eye + ray * far;
+    var off = vec2f(0.0);
+    var dust = 0.0;
+    for (var i = 0; i < count; i++) {
+        let it = bends.all[i];
+        let to = it.place - frame.eye;
+        if it.high <= 0.0 {
+            // Where the shell runs over what is solid there, and where one looks along its rim.
+            let wide = 0.7 + 0.09 * it.reach;
+            let along = dot(to, ray) / dot(ray, ray);
+            let places = array(solid - it.place, frame.eye + ray * max(along, 0.0) - it.place);
+            for (var k = 0; k < 2; k++) {
+                let away = max(length(places[k]), 0.01);
+                let on = (away - it.reach) / wide;
+                let there = exp(-on * on) * it.strong * f32(k == 0 || (along > 0.0 && along < far));
+                off += vec2f(dot(places[k], across), dot(places[k], above)) / away * (there * on * 0.022);
+                dust += there * select(0.10, 0.55, k == 0);
+            }
+            continue;
+        }
+        // Closest to the middle of the hot air, which one looks through.
+        let along = dot(to.xz, ray.xz) / max(dot(ray.xz, ray.xz), 1e-4);
+        if along < 0.3 || along > far {
+            continue;
+        }
+        let at = frame.eye + ray * along - it.place;
+        let up = at.y / it.high;
+        let aside = length(at.xz) / (it.reach * (0.6 + 0.7 * clamp(up, 0.0, 1.0)));
+        let there = smoothstep(0.0, 0.12, up) * (1.0 - smoothstep(0.4, 1.0, up)) * (1.0 - smoothstep(0.3, 1.0, aside)) * it.strong;
+        let p = vec2f(dot(at.xz, across.xz), at.y - 2.8 * frame.time) * 1.7;
+        let waves = vec2f(sin(p.x * 3.1 + 2.3 * sin(p.y * 1.9)), sin(p.y * 4.1 + 2.1 * sin(p.x * 2.7 + 1.3 * frame.time)));
+        off += waves * there * 0.0028;
+    }
+    let to = uv + off * vec2f(0.5, -0.5) / vec2f(length(frame.right), length(frame.up));
+    return vec3f(clamp(to, vec2f(0.0), vec2f(1.0)), dust);
 }
 
 struct Varyings {
@@ -112,7 +159,7 @@ fn exposed(uv: vec2f, noise: f32) -> vec3f {
         var sum = vec3f(0.0);
         for (var i = 0; i < count; i++) {
             let at = (f32(i) + noise) / f32(count) - 0.5;
-            sum += textureSampleLevel(scene, smooth_sampler, uv + streak / size * at, 0.0).rgb;
+            sum += textureSampleLevel(scene, picture_sampler, uv + streak / size * at, 0.0).rgb;
         }
         return mix(sum / f32(count), sharp, still);
     }
@@ -159,9 +206,9 @@ fn focused(uv: vec2f, sharp: vec3f) -> vec3f {
     // Where this pixel of the window lies in the shaken frame. The outline of something sharp
     // is as smooth as the four samples of the four pixels around it can make it.
     let at = uv + vec2f(lens.shake_x, -lens.shake_y) * 0.5;
-    let soft = textureSampleLevel(unsharp, smooth_sampler, at, 0.0).r;
-    let far = textureSampleLevel(behind, smooth_sampler, uv, 0.0);
-    let near = textureSampleLevel(before, smooth_sampler, uv, 0.0);
+    let soft = textureSampleLevel(unsharp, picture_sampler, at, 0.0).r;
+    let far = textureSampleLevel(behind, picture_sampler, uv, 0.0);
+    let near = textureSampleLevel(before, picture_sampler, uv, 0.0);
     let light = mix(sharp, far.rgb / max(far.a, 1e-3), soft * smoothstep(0.02, 0.2, far.a));
     return near.rgb + (1.0 - near.a) * light;
 }
@@ -176,7 +223,7 @@ fn depths_apart(from_here: f32, there: f32) -> f32 {
 // A light unsharp mask, which never makes a pixel darker than its darkest neighbour or
 // brighter than its brightest.
 fn sharpened(uv: vec2f, strength: f32) -> vec3f {
-    let light = textureSampleLevel(scene, smooth_sampler, uv, 0.0).rgb;
+    let light = textureSampleLevel(scene, picture_sampler, uv, 0.0).rgb;
     let texel = 1.0 / vec2f(textureDimensions(scene));
     var low = light;
     var high = light;
@@ -184,7 +231,7 @@ fn sharpened(uv: vec2f, strength: f32) -> vec3f {
     for (var i = 0; i < 4; i++) {
         let way = vec2f(f32(i & 1) * 2.0 - 1.0, 0.0);
         let offset = select(way, way.yx, i >= 2) * texel;
-        let near = textureSampleLevel(scene, smooth_sampler, uv + offset, 0.0).rgb;
+        let near = textureSampleLevel(scene, picture_sampler, uv + offset, 0.0).rgb;
         around += near;
         low = min(low, near);
         high = max(high, near);
@@ -192,27 +239,10 @@ fn sharpened(uv: vec2f, strength: f32) -> vec3f {
     return clamp(light + strength * (light - 0.25 * around), low, high);
 }
 
-// Overcast air, and drops of rain in front of everything.
-fn weathered(clear: vec3f, uv: vec2f) -> vec3f {
-    var light = clear;
-    let pixel = vec2i(uv * vec2f(textureDimensions(depth)));
-    let d = max(textureLoad(depth, pixel, 0), textureLoad(surface, pixel, 0));
-    let z = frame.clouds.z / max(d, 1e-6);
-    let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let ray = frame.forward + frame.right * ndc.x + frame.up * ndc.y;
-    let grey = dot(light, vec3f(0.21, 0.72, 0.07));
-    light = mix(light, grey * vec3f(0.90, 0.98, 1.04), 0.48 * frame.weather.x);
-    let mist = 1.0 - exp(-z * (0.0008 * frame.weather.x + 0.006 * frame.weather.y));
-    // Once the sun is down, only what little light there is.
-    let dark = 1.0 - smoothstep(-0.14, 0.035, frame.day.y);
-    let sky = vec3f(0.48, 0.56, 0.65) * (1.0 - 0.32 * frame.weather.y) * (1.0 - 0.88 * dark);
-    light = mix(light, sky, mist * (0.67 * frame.weather.x + 0.19 * frame.weather.y));
-    if frame.weather.w > 0.0 {
-        let wind = dot(normalize(frame.right), vec3f(1.5, 0.0, 0.7));
-        let rain = drops(ray, z, 2.5, wind) + drops(ray, z, 5.5, wind) + drops(ray, z, 10.0, wind);
-        light = mix(light, vec3f(0.75, 0.85, 0.94) * (1.0 - 0.80 * dark), min(0.48, rain * 0.32));
-    }
-    return light;
+// Without the sun all colours are weaker. The haze of the rain is in the air (`mist` in sky_maps.wgsl), its clouds are in the
+// sky (light.wgsl), and its drops are in rain.wgsl. Matches `taken` in hand.wgsl.
+fn weathered(clear: vec3f) -> vec3f {
+    return mix(clear, dot(clear, vec3f(0.21, 0.72, 0.07)) * vec3f(0.95, 1.0, 0.99), 0.48 * frame.weather.x);
 }
 
 // The glare of the sun: in a lens, as in an eye, a little of so much light goes astray and
@@ -228,8 +258,14 @@ fn glare(uv: vec2f) -> vec3f {
     let wide = SUN_SHOWN * min(eye.at.w / NORMAL, 1.0);
     let rim = abs(away - SUN_SHOWN + wide) / wide;
     let far = away / SUN_SHOWN;
-    let round = 40.0 / ((1.0 + rim * rim) * (1.0 + rim * rim)) + 0.5 / (1.0 + far * far / 16.0);
-    return eye.sun.rgb * (round + flare(off, far));
+    let core = 40.0 / ((1.0 + rim * rim) * (1.0 + rim * rim)) + 0.5 / (1.0 + far * far / 16.0);
+    // Dazzle measures the visible fraction of the disc through foliage.
+    // Only that fraction can throw a broad veil across a silhouette.
+    let low = low_sun();
+    let radius = mix(0.076, 0.115, low);
+    let roll = 1.0 + away * away / (radius * radius);
+    let veil = mix(vec3f(0.78, 0.46, 0.86), vec3f(1.58, 1.36, 0.92), low);
+    return eye.sun.rgb * (core + flare(off, far) + clear_day() * veil / (roll * roll));
 }
 
 // The flare of a sun that is partly hidden, between leaves or behind the edge of a roof: a
@@ -259,21 +295,34 @@ fn develop(in: Varyings) -> @location(0) vec4f {
     if !sky_engine() {
         return vec4f(srgb(film(sharpened(in.uv, 0.3))) + (noise - 0.5) / 255.0, 1.0);
     }
-    return developed(in, exposed(in.uv, noise));
+    let way = bent(in.uv);
+    return developed(Varyings(in.position, way.xy), exposed(way.xy, noise) * (1.0 + way.z));
 }
 
 // The same for Play through a lens.
 @fragment
 fn develop_focused(in: Varyings) -> @location(0) vec4f {
-    return developed(in, focused(in.uv, exposed(in.uv, noise_at(in.position.xy))));
+    let way = bent(in.uv);
+    return developed(Varyings(in.position, way.xy), focused(way.xy, exposed(way.xy, noise_at(in.position.xy))) * (1.0 + way.z));
 }
 
 fn developed(in: Varyings, seen: vec3f) -> vec4f {
-    var light = seen;
     if frame.weather.x > 0.0 || frame.weather.y > 0.0 {
-        light = weathered(light, in.uv);
+        return printed(in, weathered(seen));
     }
-    light = mix(light, textureSampleLevel(glow, smooth_sampler, in.uv, 0.0).rgb, 0.05);
+    return printed(in, seen);
+}
+
+// What becomes of light on its way through the lens and on the film.
+fn printed(in: Varyings, seen: vec3f) -> vec4f {
+    var light = seen;
+    let halo = textureSampleLevel(glow, picture_sampler, in.uv, 0.0);
+    let daylight = clear_day() * (1.0 - frame.lens.z);
+    light = mix(light, halo.rgb, 0.05 - 0.026 * daylight);
+    // Tint the bloom with the local light. Roll off the very brightest
+    // sources so a reflection never erases the outline in front of it.
+    let hue = halo.rgb / max(dot(halo.rgb, BRIGHT), 0.05);
+    light += hue * daylight * (0.075 * halo.a / (1.0 + 0.52 * halo.a));
     if eye.sun.a > 0.002 {
         light += glare(in.uv);
     }
@@ -281,6 +330,22 @@ fn developed(in: Varyings, seen: vec3f) -> vec4f {
     if frame.day.w > 0.0 {
         light = by_night(light);
     }
-    let colour = srgb(stock(light));
+    var colour = srgb(stock(light));
+    if frame.film.w > 0.0 {
+        colour = drained(colour, in.uv);
+    }
     return vec4f(grainy(colour, in.position.xy), 1.0);
+}
+
+// As it ends for somebody the colours go, as on film that has been bleached: what is left is hard, and dark in the
+// corners. After that all of it turns as red as blood.
+fn drained(colour: vec3f, uv: vec2f) -> vec3f {
+    const MIDDLE = 0.42;
+    let gone = min(frame.film.w, 1.0);
+    let grey = dot(colour, BRIGHT);
+    let hard = clamp((grey - MIDDLE) * (1.0 + 0.42 * gone) + MIDDLE - 0.05 * gone, 0.0, 1.0);
+    let off = (uv - 0.5) * vec2f(frame.lens.y, 1.0) / length(0.5 * vec2f(frame.lens.y, 1.0));
+    let bleached = mix(colour, hard * vec3f(1.0, 0.975, 0.945), gone) * (1.0 - 0.55 * gone * dot(off, off));
+    let blood = vec3f(0.10, 0.0, 0.0) + hard * vec3f(1.05, 0.13, 0.10);
+    return mix(bleached, blood, max(frame.film.w - 1.0, 0.0));
 }

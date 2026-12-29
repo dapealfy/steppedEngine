@@ -1,0 +1,13 @@
+{
+ "about": "A chrome rail on wheels, packed from end to end with summer dresses in many prints, 1.62 m high.",
+ "high": 1.62,
+ "triangles": 9000,
+ "side": 2048,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-1de2-7547-a6b1-e14d085a7e41",
+  "textured": "01a2bb17-e000-7517-ac47-be91644bc567",
+  "prompt": "A chrome clothes rail on four small wheels as it stands at a street market in Bali, 1.5 m wide and 1.7 m tall, packed tightly from end to end with about thirty colourful summer dresses and kaftans on hangers: batik and flower prints in blue, red, yellow, green, pink, orange, purple and white, light cotton with soft folds. A single object."
+ }
+}

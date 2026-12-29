@@ -441,7 +441,8 @@ impl Kit<'_> {
                     }
                 }
                 let nail = [tip, tip + vec3(dx * 0.05, -0.2, -0.9), tip + vec3(0.0, -0.9, -1.3)];
-                limb(self, &nail, &[0.55, 0.38, 0.05], toes, metal.deep);
+                // It begins inside the round end of the toe.
+                limb(self, &nail, &[0.5, 0.38, 0.05], toes, metal.deep);
             }
             let heel = [ankle + vec3(0.0, -1.0, 1.0), ankle + vec3(side * 0.6, 1.0, 3.6), ankle + vec3(side * 0.6, -0.4, 4.8)];
             limb(self, &heel, &[1.1, 0.8, 0.2], toes, metal.green);

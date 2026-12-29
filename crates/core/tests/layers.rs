@@ -31,6 +31,26 @@ fn mountain(centre: Vec2) -> Layer {
     }))
 }
 
+/// Steep enough for walls of rock.
+fn cone(centre: Vec2) -> Layer {
+    Layer::new(LayerKind::Mountain(Mountain {
+        centre,
+        radius: 500.0,
+        height: 420.0,
+        steepness: 0.0,
+        ruggedness: 0.0,
+    }))
+}
+
+/// Walls of rock wherever the ground is as steep as that.
+fn cliffs(seed: u32, height: f32) -> Layer {
+    Layer {
+        seed,
+        mask: vec![MaskRule { from: 31.0, to: 90.0, fade: 9.0, ..MaskRule::new(MaskBy::Slope) }],
+        ..Layer::new(LayerKind::Cliffs(Cliffs { height, ..Default::default() }))
+    }
+}
+
 fn hills() -> Layer {
     Layer::new(LayerKind::Noise(Noise::new(NoiseStyle::Hills)))
 }
@@ -278,6 +298,98 @@ fn terraces_gather_heights_on_steps() {
 }
 
 #[test]
+fn ravines_run_down_a_mountain_and_leave_its_summit_and_its_foot_alone() {
+    let centre = vec2(96.0, -64.0);
+    let cone = Layer::new(LayerKind::Mountain(Mountain {
+        centre,
+        radius: 900.0,
+        height: 600.0,
+        steepness: 0.5,
+        ruggedness: 0.0,
+    }));
+    let ravines = |seed| Layer {
+        seed,
+        ..Layer::new(LayerKind::Ravines(Ravines {
+            centre,
+            radius: 600.0,
+            count: 8.0,
+            depth: 50.0,
+            cliffs: 20.0,
+            knobs: 4.0,
+        }))
+    };
+    let smooth = build_at(513, std::slice::from_ref(&cone));
+    let cut = build_at(513, &[cone.clone(), ravines(1)]);
+    let deeper = |field: &HeightField, at: Vec2| smooth.height(at.x, at.y) - field.height(at.x, at.y);
+    assert_eq!(deeper(&cut, centre), 0.0, "at the summit");
+    for at in [vec2(700.0, 0.0), vec2(0.0, -680.0), vec2(-440.0, 440.0)] {
+        assert_eq!(deeper(&cut, centre + at), 0.0, "beyond their reach");
+    }
+    // Half way down some places lie deep in a ravine, and most stand about as high as before.
+    let ring = |field: &HeightField| -> Vec<f32> {
+        let places = (0..360).map(|degrees| centre + Vec2::from_angle((degrees as f32).to_radians()) * 320.0);
+        places.map(|at| deeper(field, at)).collect()
+    };
+    let cuts = ring(&cut);
+    let deepest = cuts.iter().copied().fold(0.0, f32::max);
+    let shallow = cuts.iter().filter(|it| it.abs() < 15.0).count();
+    assert!(deepest > 25.0, "the deepest is {deepest} m");
+    assert!(shallow > 180, "only {shallow} of 360 places are left");
+    // Another seed puts them elsewhere.
+    assert_ne!(ring(&build_at(513, &[cone, ravines(2)])), cuts);
+}
+
+#[test]
+fn cliffs_break_steep_ground_into_walls_and_ledges() {
+    let centre = vec2(32.0, -64.0);
+    let cone = cone(centre);
+    // 2 m from sample to sample, as on the island.
+    let spacing = SIZE / 1024.0;
+    let smooth = build_at(1025, std::slice::from_ref(&cone));
+    let broken = build_at(1025, &[cone.clone(), cliffs(1, 40.0)]);
+    let steep = |field: &HeightField, at: Vec2| {
+        let rise = |way: Vec2| {
+            field.height(at.x + way.x, at.y + way.y) - field.height(at.x - way.x, at.y - way.y)
+        };
+        (rise(Vec2::X * spacing).hypot(rise(Vec2::Y * spacing)) / (2.0 * spacing)).atan().to_degrees()
+    };
+    // The shares of the flanks that are walls and ledges.
+    let flanks: Vec<Vec2> = (0..20_000)
+        .map(|step| centre + Vec2::from_angle(2.4 * step as f32) * 500.0 * (step as f32 / 20_000.0).sqrt())
+        .filter(|&at| steep(&smooth, at) > 40.0)
+        .collect();
+    let share = |field: &HeightField, degrees: &std::ops::Range<f32>| {
+        flanks.iter().filter(|&&at| degrees.contains(&steep(field, at))).count() as f32 / flanks.len() as f32
+    };
+    let (walls, ledges) = (60.0..90.0, 0.0..28.0);
+    assert_eq!((share(&smooth, &walls), share(&smooth, &ledges)), (0.0, 0.0));
+    let found = (share(&broken, &walls), share(&broken, &ledges));
+    assert!(found.0 > 0.15 && found.1 > 0.2, "{found:?}");
+    // The mountain is as high as before, and the level ground around it stays level.
+    assert_eq!(broken.range(), smooth.range());
+    for degrees in 0..360 {
+        let at = centre + Vec2::from_angle((degrees as f32).to_radians()) * 540.0;
+        assert_eq!(broken.height(at.x, at.y), 0.0, "beyond the foot, at {at}");
+    }
+    // No needles: once everything is taken away that is less than three samples wide, hardly
+    // anything is missing.
+    let side = broken.resolution();
+    let around = |heights: &[f32], pick: fn(f32, f32) -> f32| -> Vec<f32> {
+        let pick_at = |index: usize| {
+            let near = |at: usize| at.saturating_sub(1)..=(at + 1).min(side - 1);
+            let samples = near(index / side).flat_map(|z| near(index % side).map(move |x| z * side + x));
+            samples.map(|at| heights[at]).reduce(pick).unwrap()
+        };
+        (0..heights.len()).map(pick_at).collect()
+    };
+    let stands = around(&around(broken.heights(), f32::min), f32::max);
+    let missing = broken.heights().iter().zip(&stands).map(|(ground, stands)| ground - stands);
+    assert!(missing.fold(0.0, f32::max) < 0.6 * spacing + 0.001);
+    // Another seed puts them elsewhere.
+    assert!(build_at(1025, &[cone, cliffs(2, 40.0)]).heights() != broken.heights());
+}
+
+#[test]
 fn smoothing_removes_small_features_only() {
     let smoothing = Layer::new(LayerKind::Smoothing(Smoothing { radius: 40.0 }));
     let rough = build_at(1025, &[hills()]);
@@ -445,7 +557,10 @@ fn a_rebuilt_part_is_identical_to_a_full_build() {
         };
         let smoothing = Layer::new(LayerKind::Smoothing(Smoothing { radius: 9.0 }));
         let terraces = Layer::new(LayerKind::Terraces(Terraces::default()));
-        vec![hills(), sculpting(map), masked, smoothing, terraces]
+        // The first dab of the rounds below lies on the side of this mountain, and walls this high
+        // follow from ground that is far away.
+        let cone = cone(vec2(-60.0, -170.0));
+        vec![hills(), cone, sculpting(map), masked, cliffs(1, 100.0), smoothing, terraces]
     };
     let (mut map, mut painted) = (Raster::new(2049), Raster::new(2049));
     (1..4).for_each(|seed| dab(&mut map, seed, 12.0));

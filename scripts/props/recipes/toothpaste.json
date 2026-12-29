@@ -1,0 +1,11 @@
+{
+ "about": "Boxes of toothpaste.",
+ "made": "by hand",
+ "script": "wares",
+ "side": 256,
+ "boxes": 0,
+ "beside": 0.004,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [2, 4, 4], "apart": [0.19, 0.0445, 0.0405], "loose": 0.002, "turn": 2.5, "seed": 24, "gone": [[0, 0, 3], [1, 0, 3], [1, 1, 3]]}
+}

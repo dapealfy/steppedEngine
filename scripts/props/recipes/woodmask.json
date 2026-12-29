@@ -1,0 +1,13 @@
+{
+ "about": "A mask of dark wood for a wall: the calm face of a woman below a tall headdress of carved flowers and leaves, 0.36 m high.",
+ "high": 0.36,
+ "triangles": 2500,
+ "side": 1024,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bb01-c200-7043-b6f6-19de46c90877",
+  "textured": "01a2bb03-77e4-758e-900d-dd5e7e4e340d",
+  "prompt": "A carved wooden wall mask from Bali: the calm face of a woman with closed eyes and a tall carved headdress of flowers and leaves, 35 cm tall, dark brown polished wood with fine carving, flat at the back so that it hangs on a wall. A single object, upright."
+ }
+}

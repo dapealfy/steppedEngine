@@ -5,17 +5,31 @@
 //! A posture is told here by where the hips, the feet and the hands are. Knees and elbows
 //! follow from that, so feet and hands stay where they hold on to the ground.
 
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
+use rapier3d::parry::query::ShapeCastOptions;
+use rapier3d::prelude::*;
 use studio_assets::people::Joint;
 use studio_core::right_of;
 
 use super::bones::*;
-use super::gait::{bent, frame_of, turned_out};
-use super::streets::{free, room, surface};
-use crate::land::Surroundings;
-use crate::math::{heading_of, smoothing};
+use super::gait::{bent, turned_out};
+use super::streets::{clear_between, surface};
+use crate::land::{Surroundings, is_litter, no_door};
+use crate::limits::{arm_turned, leg_turned, within};
+use crate::math::{heading_of, smoothing, to_physics, turn_between};
+
+/// Radians a second that a joint of somebody turns on the average who begins to get up.
+const TURNS: f32 = 3.6;
+/// So high above the ground is the middle of a knee that lies on it, and so high that of anything else
+/// at least.
+const KNEE: f32 = 0.05;
+const LIMB: f32 = 0.03;
+/// Whoever lies below something crawls out from there, no further than the last of these, in metres, to the side where it is
+/// closest, and so many metres in a second.
+const OUT: [f32; 6] = [0.9, 1.2, 1.6, 2.0, 2.5, 3.0];
+const CRAWLS: f32 = 1.9;
 
 /// Where a foot or a hand is, how it is turned, and where the knee or the elbow points.
 #[derive(Clone, Copy, Debug)]
@@ -49,34 +63,37 @@ impl End {
 }
 
 impl Held {
-    /// How somebody holds themselves whose bones are there.
-    pub fn of(placed: &[Joint], level: f32) -> Self {
+    /// How somebody holds themselves whose bones are there. Knees and elbows point to where the axis
+    /// that they have lets them bend, also those of limbs that are straight.
+    pub fn of(bones: &Bones, placed: &[Joint], level: f32) -> Self {
         let down = Vec3::Y * level;
-        // The middle joint lies off the straight line between the others.
-        let end = |root: usize, middle: usize, end: usize| {
-            let [a, b, c] = [root, middle, end].map(|it| placed[it].place);
-            let along = (c - a).normalize_or(Vec3::NEG_Y);
-            let off = (b - a) - along * (b - a).dot(along);
-            let usual = placed[root].turn * if end >= THIGH[0] { Vec3::Z } else { Vec3::NEG_Z };
-            End { at: c - down, turn: placed[end].turn, bends: if off.length() > 0.012 { off.normalize() } else { usual } }
+        let end = |root: usize, end: usize, axis: Vec3| {
+            let way = (placed[end].place - placed[root].place).normalize_or(Vec3::NEG_Y);
+            let bends = way.cross(placed[root].turn * axis).normalize_or(Vec3::Z);
+            End { at: placed[end].place - down, turn: placed[end].turn, bends }
         };
         Self {
             hips: placed[HIPS].place - down,
             pelvis: placed[HIPS].turn,
             chest: placed[SPINE2].turn,
             head: placed[HEAD].turn,
-            feet: THIGH.map(|it| end(it, it + SHIN, it + FOOT)),
-            hands: SHOULDER.map(|it| end(it + ARM, it + FOREARM, it + HAND)),
+            feet: THIGH.map(|it| end(it, it + FOOT, Vec3::X)),
+            hands: [0, 1].map(|side| end(SHOULDER[side] + ARM, SHOULDER[side] + HAND, bones.arms[side].hinge)),
             curl: 0.3,
         }
     }
 
+    /// The chest goes along with the hips and the head with the chest: if each of them turned the
+    /// short way by itself, they could go round each other.
     pub fn toward(&self, other: &Self, share: f32) -> Self {
+        let pelvis = self.pelvis.slerp(other.pelvis, share);
+        let on = |from: [Quat; 2], to: [Quat; 2]| (from[0].inverse() * from[1]).slerp(to[0].inverse() * to[1], share);
+        let chest = pelvis * on([self.pelvis, self.chest], [other.pelvis, other.chest]);
         Self {
             hips: self.hips.lerp(other.hips, share),
-            pelvis: self.pelvis.slerp(other.pelvis, share),
-            chest: self.chest.slerp(other.chest, share),
-            head: self.head.slerp(other.head, share),
+            pelvis,
+            chest,
+            head: chest * on([self.chest, self.head], [other.chest, other.head]),
             feet: [0, 1].map(|it| self.feet[it].toward(&other.feet[it], share)),
             hands: [0, 1].map(|it| self.hands[it].toward(&other.hands[it], share)),
             curl: self.curl + (other.curl - self.curl) * share,
@@ -91,85 +108,109 @@ impl Held {
         let turns = &mut posture.turns;
         turns[HIPS] = self.pelvis;
         let spine = Quat::IDENTITY.slerp(self.pelvis.inverse() * self.chest, 1.0 / 3.0);
-        turns[SPINE..=SPINE2].fill(spine);
         let nape = self.chest.inverse() * self.head;
-        turns[NECK] = Quat::IDENTITY.slerp(nape, 0.45);
-        turns[HEAD] = turns[NECK].inverse() * nape;
-        bones.placed(&posture, placed);
-        posture
-    }
-
-    /// The bones for that, with the ground at `level`.
-    pub fn posture(&self, bones: &Bones, level: f32, placed: &mut Vec<Joint>) -> Posture {
-        let mut posture = self.trunk(bones, level, placed);
-        for side in 0..2 {
-            self.leg(bones, side, level, placed, &mut posture.turns);
-            self.arm(bones, side, level, placed, &mut posture.turns);
+        let neck = Quat::IDENTITY.slerp(nape, 0.45);
+        for (bone, turn) in [(SPINE, spine), (SPINE1, spine), (SPINE2, spine), (NECK, neck), (HEAD, neck.inverse() * nape)] {
+            turns[bone] = bones.limits.held(bone, turn);
         }
         bones.placed(&posture, placed);
         posture
     }
 
-    fn leg(&self, bones: &Bones, side: usize, level: f32, placed: &[Joint], turns: &mut [Quat]) {
-        let [thigh, shin, ankle] = [0, SHIN, FOOT].map(|it| THIGH[side] + it);
-        let foot = &self.feet[side];
-        let ahead = foot.bends.normalize_or(Vec3::Z);
-        let hip = placed[thigh].place;
-        let (knee, end) = bent(hip, foot.at + Vec3::Y * level, [bones.measures.thigh, bones.measures.shin], ahead);
-        let rest = [bones.at[shin] - bones.at[thigh], bones.at[ankle] - bones.at[shin]];
-        let upper = frame_of(knee - hip, ahead) * frame_of(rest[0], Vec3::Z).inverse();
-        let lower = frame_of(end - knee, ahead) * frame_of(rest[1], Vec3::Z).inverse();
-        turns[thigh] = placed[HIPS].turn.inverse() * upper;
-        turns[shin] = upper.inverse() * lower;
-        turns[ankle] = lower.inverse() * foot.turn;
+    /// The bones for that, with the ground at `level`. Knees and elbows point where they are told to
+    /// as far as their joints allow that.
+    pub fn posture(&self, bones: &Bones, level: f32, placed: &mut Vec<Joint>) -> Posture {
+        let mut posture = self.trunk(bones, level, placed);
+        // The hips of somebody who squats tip back as far as their thighs ask for it, and the back
+        // bends for that.
+        for _ in 0..2 {
+            let tips = |side: usize| {
+                let (bone, turn) = self.leg(bones, side, level, placed, self.feet[side].bends)[0];
+                bones.limits.tips(bone, turn)
+            };
+            let back = tips(0).max(tips(1));
+            if back < 1e-3 {
+                break;
+            }
+            posture = Self { pelvis: posture.turns[HIPS] * Quat::from_rotation_x(-back), ..*self }.trunk(bones, level, placed);
+        }
+        for side in 0..2 {
+            self.reach(bones, side, level, placed, &mut posture.turns);
+            let palm = vec3(0.0, 0.0, -SIDES[side]);
+            posture.turns[SHOULDER[side] + FINGERS] = Quat::from_axis_angle(palm, 0.85 * self.curl);
+            posture.turns[SHOULDER[side] + TIPS] = Quat::from_axis_angle(palm, self.curl);
+        }
+        bones.placed(&posture, placed);
+        posture
     }
 
-    fn arm(&self, bones: &Bones, side: usize, level: f32, placed: &[Joint], turns: &mut [Quat]) {
+    /// Bends a leg and an arm of somebody whose trunk is held like `placed`.
+    fn reach(&self, bones: &Bones, side: usize, level: f32, placed: &[Joint], turns: &mut [Quat]) {
+        let foot = &self.feet[side];
+        let leg = foot.at + Vec3::Y * level - placed[THIGH[side]].place;
+        let knee = bones.limits.steered(foot.bends, leg, |points| self.leg(bones, side, level, placed, points));
+        for (bone, turn) in self.leg(bones, side, level, placed, knee).into_iter().chain(self.grips(bones, side, level, placed)) {
+            turns[bone] = bones.limits.held(bone, turn);
+        }
+    }
+
+    /// The same for an arm alone.
+    pub fn grips(&self, bones: &Bones, side: usize, level: f32, placed: &[Joint]) -> [(usize, Quat); 3] {
+        let hand = &self.hands[side];
+        let arm = hand.at + Vec3::Y * level - placed[SHOULDER[side] + ARM].place;
+        let elbow = bones.limits.steered(hand.bends, arm, |points| self.arm(bones, side, level, placed, points));
+        self.arm(bones, side, level, placed, elbow).map(|(bone, turn)| (bone, bones.limits.held(bone, turn)))
+    }
+
+    /// Where the left and the right foot are, and then both hands.
+    fn ends(&self) -> [End; 4] {
+        [self.feet[0], self.feet[1], self.hands[0], self.hands[1]]
+    }
+
+    /// How thigh, shin and foot are turned if the knee points there.
+    fn leg(&self, bones: &Bones, side: usize, level: f32, placed: &[Joint], points: Vec3) -> [(usize, Quat); 3] {
+        let [thigh, shin, ankle] = [0, SHIN, FOOT].map(|it| THIGH[side] + it);
+        let foot = &self.feet[side];
+        let ahead = points.normalize_or(Vec3::Z);
+        let hip = placed[thigh].place;
+        let rest = [bones.at[shin] - bones.at[thigh], bones.at[ankle] - bones.at[shin]];
+        let turned = |at: Vec3| {
+            let (knee, end) = bent(hip, at, [bones.measures.thigh, bones.measures.shin], ahead);
+            [(rest[0], knee - hip), (rest[1], end - knee)].map(|(rest, now)| leg_turned(rest, now, end - hip, ahead))
+        };
+        let ball = (bones.at[ankle + 1] - bones.at[ankle]).with_y(-bones.measures.ankle);
+        let (at, sole) = bones.limits.heel(ankle, (foot.at + Vec3::Y * level, foot.turn), ([ball; 2], 0.0), |at, sole| turned(at)[1].inverse() * sole);
+        let [upper, lower] = turned(at);
+        [(thigh, placed[HIPS].turn.inverse() * upper), (shin, upper.inverse() * lower), (ankle, lower.inverse() * sole)]
+    }
+
+    /// How upper arm, forearm and hand are turned if the elbow points there.
+    fn arm(&self, bones: &Bones, side: usize, level: f32, placed: &[Joint], points: Vec3) -> [(usize, Quat); 3] {
         let first = SHOULDER[side];
         let [arm, fore, wrist] = [ARM, FOREARM, HAND].map(|it| bones.at[first + it]);
-        let (rest, rest_lower) = ((fore - arm).normalize(), (wrist - fore).normalize());
+        let rest_lower = (wrist - fore).normalize();
         let hand = &self.hands[side];
-        let out = hand.bends.normalize_or(Vec3::NEG_Z);
+        let out = points.normalize_or(Vec3::NEG_Z);
         let shoulder = placed[first + ARM].place;
         let (elbow, end) = bent(shoulder, hand.at + Vec3::Y * level, [arm.distance(fore), fore.distance(wrist)], out);
-        let (upper, lower) = ((elbow - shoulder).normalize_or(Vec3::NEG_Y), (end - elbow).normalize_or(Vec3::NEG_Y));
-        // The elbow bends around its hinge, away from where it points.
-        let hinge = bones.arms[side].hinge;
-        let axis = (out - upper * out.dot(upper)).cross(upper).normalize_or(Vec3::NEG_X);
-        // Of an arm that is folded up, that may be the wrong side of the upper arm.
-        let folds = upper.dot(lower) < 0.5 && upper.cross(lower).dot(axis) < 0.0;
-        let axis = if folds { -axis } else { axis };
-        let basis = |along: Vec3, axis: Vec3| Mat3::from_cols(along, axis, along.cross(axis));
-        let turned = Quat::from_mat3(&(basis(upper, axis) * basis(rest, hinge).transpose()));
-        let angle = upper.cross(lower).dot(axis).atan2(upper.dot(lower)).max(0.0);
-        // The arms of the models are bent a little already.
-        let usual = bones.arms[side].straight * rest_lower;
-        let usual = rest.cross(usual).dot(hinge).atan2(rest.dot(usual));
-        let folded = Quat::from_axis_angle(hinge, angle - usual) * bones.arms[side].straight;
+        let hanging = &bones.arms[side];
+        let [turned, folded] = arm_turned([fore - arm, wrist - fore], (hanging.hinge, hanging.straight), [elbow - shoulder, end - elbow], out);
         // The forearm takes on most of how the hand is turned around it.
         let wants = (turned * folded).inverse() * hand.turn;
         let twist = 2.0 * wants.xyz().dot(rest_lower).atan2(wants.w);
-        let twist = within(crate::math::turn_between(0.0, twist), 1.7);
+        let twist = within(turn_between(0.0, twist), 1.7);
         let roll = Quat::from_axis_angle(rest_lower, 0.75 * twist);
         let fore_turn = folded * roll;
-        turns[first + ARM] = placed[SPINE2].turn.inverse() * turned;
-        turns[first + FOREARM] = fore_turn;
         // No wrist bends further than this.
         let left = (turned * fore_turn).inverse() * hand.turn;
         let (axis, angle) = left.normalize().to_axis_angle();
-        let angle = crate::math::turn_between(0.0, angle);
-        turns[first + HAND] = Quat::from_axis_angle(axis, within(angle, 1.35));
-        let palm = vec3(0.0, 0.0, -SIDES[side]);
-        turns[first + FINGERS] = Quat::from_axis_angle(palm, 0.85 * self.curl);
-        turns[first + TIPS] = Quat::from_axis_angle(palm, self.curl);
+        let angle = turn_between(0.0, angle);
+        [
+            (first + ARM, placed[SPINE2].turn.inverse() * turned),
+            (first + FOREARM, fore_turn),
+            (first + HAND, Quat::from_axis_angle(axis, within(angle, 1.35))),
+        ]
     }
-}
-
-/// No joint turns further than that. Halfway round it could as well turn the other way: there it
-/// doesn't turn at all, so that it never leaps from one side to the other.
-fn within(turn: f32, most: f32) -> f32 {
-    const HALFWAY: f32 = 0.9;
-    turn.clamp(-most, most) * ((PI - turn.abs()) / HALFWAY).clamp(0.0, 1.0)
 }
 
 /// A foot that stands flat or, with its toes on the ground, is raised by so many degrees.
@@ -211,8 +252,40 @@ pub(super) struct Upwards {
 
 impl Upwards {
     /// For somebody of that size whose bones are at `lies` in a frame that stands at a place and
-    /// faces a heading, with the ground at `level`. None if there is no room for them.
-    pub fn from(around: &Surroundings, lies: &[Joint], (old, faces): (Vec2, f32), level: f32, size: f32) -> Option<Self> {
+    /// faces a heading, with the ground at `level`. Whatever has one of the bodies of `but` is not in
+    /// their way. None if there is no room for them.
+    pub fn from(around: &Surroundings, lies: &[Joint], (old, faces): (Vec2, f32), level: f32, size: f32, but: &[RigidBodyHandle]) -> Option<Self> {
+        let (on_the_back, facing) = Self::faces(lies, faces);
+        let ahead = facing * size * if on_the_back { 0.47 } else { 0.16 };
+        // On the same side of every wall.
+        let low = vec3(old.x, level + 0.45, old.y);
+        let clear = |to: &Vec2| {
+            let far = to.length();
+            let way = to.normalize_or(facing);
+            fits(around, old + *to, level + 0.15, but) && goes(around, low, way, far, but) > far - 0.05
+        };
+        let aside = right_of(facing) * 0.45;
+        let place = [ahead, Vec2::ZERO, 1.6 * ahead, aside, -aside, -ahead, 2.0 * aside, -2.0 * aside].into_iter().find(clear)? + old;
+        Some(Self::at(around, lies, (old, faces), (place, facing), (level, on_the_back)))
+    }
+
+    /// The same for somebody on whom something is that does not go away: at the closest place around where they fit in,
+    /// and to which no wall is in the way.
+    pub fn out_from(around: &Surroundings, lies: &[Joint], (old, faces): (Vec2, f32), level: f32) -> Option<Self> {
+        const WAYS: usize = 16;
+        let (on_the_back, facing) = Self::faces(lies, faces);
+        let low = vec3(old.x, level + 0.45, old.y);
+        let clear = |place: &Vec2| {
+            let even = surface(around, vec3(place.x, level + 0.8, place.y)).is_some_and(|it| (it - level).abs() < 0.4);
+            even && fits(around, *place, level + 0.15, &[]) && clear_between(around, low, vec3(place.x, level + 0.45, place.y))
+        };
+        let around_there = OUT.iter().flat_map(|far| (0..WAYS).map(move |way| old + Vec2::from_angle(TAU * way as f32 / WAYS as f32) * *far));
+        let place = std::iter::once(old).chain(around_there).find(clear)?;
+        Some(Self::at(around, lies, (old, faces), (place, facing), (level, on_the_back)))
+    }
+
+    /// Whether they lie on their back, and which way they will face who lie like that in a frame that faces a heading.
+    fn faces(lies: &[Joint], faces: f32) -> (bool, Vec2) {
         let turn = Quat::from_rotation_y(PI - faces);
         let (up, front) = (turn * lies[HIPS].turn * Vec3::Y, turn * lies[HIPS].turn * Vec3::Z);
         let on_the_back = front.y > -0.1;
@@ -226,16 +299,12 @@ impl Upwards {
         } else {
             vec2(-front.x, -front.z).normalize_or(Vec2::Y)
         };
-        let ahead = facing * size * if on_the_back { 0.47 } else { 0.16 };
-        // On the same side of every wall.
-        let low = vec3(old.x, level + 0.45, old.y);
-        let clear = |to: &Vec2| {
-            let far = to.length();
-            let way = to.normalize_or(facing);
-            free(around, old + *to, level + 0.15) && room(around, low, vec3(way.x, 0.0, way.y), far) > far - 0.05
-        };
-        let aside = right_of(facing) * 0.45;
-        let place = [ahead, Vec2::ZERO, 1.6 * ahead, aside, -aside, -ahead, 2.0 * aside, -2.0 * aside].into_iter().find(clear)? + old;
+        (on_the_back, facing)
+    }
+
+    /// They will stand at that place and face that way.
+    fn at(around: &Surroundings, lies: &[Joint], (old, faces): (Vec2, f32), (place, facing): (Vec2, Vec2), (level, on_the_back): (f32, bool)) -> Self {
+        let turn = Quat::from_rotation_y(PI - faces);
         let heading = heading_of(vec3(facing.x, 0.0, facing.y));
         let level = surface(around, vec3(place.x, level + 0.8, place.y)).unwrap_or(level);
         // The same bones as seen from where they will stand.
@@ -243,100 +312,25 @@ impl Upwards {
         let back = Quat::from_rotation_y(heading - PI);
         let into = Joint { turn: back, place: back * -vec3(place.x, 0.0, place.y) };
         let lies = lies.iter().map(|it| into.after(from.after(*it))).collect();
-        Some(Self { place, heading, level, on_the_back, lies })
+        Self { place, heading, level, on_the_back, lies }
     }
 }
 
-/// Somebody on their way up.
-pub struct Rise {
-    /// What they pass through, and when, in seconds from the beginning.
-    keys: Vec<(f32, Held)>,
-    time: f32,
-    shown: Even,
-    /// The same with knees and elbows where they are on their way around their limbs.
-    seen: Held,
-    limbs: Limbs,
-    knees: [Swivel; 2],
-    elbows: [Swivel; 2],
+/// Whether somebody fits in at a place, and how far they get from one at the height of their hips, up to `reach`, if neither
+/// litter nor whatever has one of these bodies is in their way.
+fn fits(around: &Surroundings, place: Vec2, level: f32, but: &[RigidBodyHandle]) -> bool {
+    let counts = |_: ColliderHandle, it: &Collider| !is_litter(it) && it.parent().is_none_or(|it| !but.contains(&it));
+    let queries = around.world.query_pipeline_with_filter(QueryFilter::default().exclude_sensors().predicate(&counts));
+    let middle = Pose::from_translation(to_physics(vec3(place.x, level + 1.0, place.y)));
+    queries.intersect_shape(middle, &Capsule::new_y(0.45, 0.30)).next().is_none()
 }
 
-/// Where legs and arms begin, as seen from the hips, and how long both parts of them are.
-#[derive(Clone, Copy, Debug)]
-struct Limbs {
-    hips: [Vec3; 2],
-    shoulders: [Vec3; 2],
-    legs: [f32; 2],
-    arms: [f32; 2],
-}
-
-impl Limbs {
-    fn of(bones: &Bones) -> Self {
-        let from = |bone: usize| bones.at[bone] - bones.at[HIPS];
-        let [arm, fore, wrist] = [ARM, FOREARM, HAND].map(|it| bones.at[SHOULDER[0] + it]);
-        Self {
-            hips: THIGH.map(from),
-            shoulders: SHOULDER.map(|it| from(it + ARM)),
-            legs: [bones.measures.thigh, bones.measures.shin],
-            arms: [arm.distance(fore), fore.distance(wrist)],
-        }
-    }
-
-    /// A leg and an arm of somebody who holds themselves like that. So far above the ground are the
-    /// middles of a knee and of an elbow that lie on it.
-    fn at(&self, held: &Held, side: usize) -> [Limb; 2] {
-        let [hip, shoulder] = [held.pelvis * self.hips[side], held.chest * self.shoulders[side]].map(|it| held.hips + it);
-        [Limb::new(hip, held.feet[side].at, self.legs, 0.05), Limb::new(shoulder, held.hands[side].at, self.arms, 0.035)]
-    }
-}
-
-/// A leg or an arm from its beginning to its end, around which its knee or its elbow can be.
-struct Limb {
-    way: Vec3,
-    up: Vec3,
-    aside: Vec3,
-    /// How far from its upper side that may be, if it could be below the ground.
-    most: Option<f32>,
-}
-
-impl Limb {
-    fn new(root: Vec3, end: Vec3, [upper, lower]: [f32; 2], above: f32) -> Self {
-        let way = (end - root).normalize_or(Vec3::NEG_Y);
-        let away = root.distance(end).clamp((upper - lower).abs() + 0.02, 0.9995 * (upper + lower));
-        let along = (upper * upper - lower * lower + away * away) / (2.0 * away);
-        let off = (upper * upper - along * along).max(1e-6).sqrt();
-        let up = Vec3::Y - way * way.y;
-        let rises = up.length();
-        let low = (above - root.y - way.y * along) / (off * rises).max(1e-6);
-        let up = up.normalize_or(way.any_orthonormal_vector());
-        Self { way, up, aside: way.cross(up), most: (low > -1.0).then(|| low.min(1.0).acos()) }
-    }
-
-    /// Goes around it from one side to another, by a share of that and no further than `fast`.
-    fn turned(&self, from: Vec3, to: Vec3, share: f32, fast: f32) -> Vec3 {
-        let across = |it: Vec3| it - self.way * it.dot(self.way);
-        let to = across(to).normalize_or(across(from).normalize_or(self.up));
-        let from = across(from).normalize_or(to);
-        let around = |it: Vec3| it.dot(self.aside).atan2(it.dot(self.up));
-        let (now, goal) = match self.most {
-            // Only over the top.
-            Some(most) => (around(from).clamp(-most, most), around(to).clamp(-most, most)),
-            None => (around(from), around(from) + crate::math::turn_between(around(from), around(to))),
-        };
-        let (sin, cos) = (now + ((goal - now) * share).clamp(-fast, fast)).sin_cos();
-        self.up * cos + self.aside * sin
-    }
-}
-
-/// Where a knee or an elbow points on its way to somewhere else, evened out twice.
-#[derive(Clone, Copy, Debug)]
-struct Swivel([Vec3; 2]);
-
-impl Swivel {
-    fn go_on(&mut self, limb: &Limb, goal: Vec3, share: f32, fast: f32) -> Vec3 {
-        self.0[0] = limb.turned(self.0[0], goal, share, 2.0 * fast);
-        self.0[1] = limb.turned(self.0[1], self.0[0], share, fast);
-        self.0[1]
-    }
+pub(super) fn goes(around: &Surroundings, from: Vec3, way: Vec2, reach: f32, but: &[RigidBodyHandle]) -> f32 {
+    let counts = |handle: ColliderHandle, it: &Collider| no_door(handle, it) && !is_litter(it) && it.parent().is_none_or(|it| !but.contains(&it));
+    let queries = around.world.query_pipeline_with_filter(QueryFilter::default().exclude_sensors().predicate(&counts));
+    let options = ShapeCastOptions { max_time_of_impact: reach, stop_at_penetration: false, ..ShapeCastOptions::default() };
+    let start = Pose::from_translation(to_physics(from));
+    queries.cast_shape(&start, to_physics(vec3(way.x, 0.0, way.y)), &Ball::new(0.23), options).map_or(reach, |(_, hit)| hit.time_of_impact)
 }
 
 /// How somebody holds themselves, evened out twice, so that nothing begins or ends with a jerk.
@@ -357,40 +351,165 @@ impl Even {
     }
 }
 
+/// Somebody on their way up.
+pub struct Rise {
+    bones: Bones,
+    /// What they pass through, and when, in seconds from the beginning.
+    keys: Vec<(f32, Held)>,
+    /// How they are bent as they lie there and at the first of those. Nothing of them holds on to the
+    /// ground until then, so every joint goes there by itself.
+    lies: [Posture; 2],
+    time: f32,
+    /// How they are bent, evened out twice joint by joint, so that nothing begins or ends with a jerk
+    /// and no joint ever goes further than it can.
+    shown: [Posture; 2],
+    /// The same for where their feet and hands are, which stay there while they hold on to the ground.
+    ends: [[End; 4]; 2],
+    /// Where their elbows pointed last, and how much of that is there to keep an arm above the ground.
+    elbows: [(Vec3, f32); 2],
+}
+
 impl Rise {
-    /// From how somebody lies to how they stand. Both are told in the frame of where they
-    /// will stand. `slow` stretches it.
-    pub fn new(bones: &Bones, lies: Held, stands: Held, on_the_back: bool, slow: f32) -> Self {
+    /// From how somebody lies to how they stand, whose bones are there as seen from where they will
+    /// stand, with the ground at `level`. `slow` stretches it.
+    pub fn new(bones: &Bones, [lies, stands]: [&[Joint]; 2], level: f32, on_the_back: bool, slow: f32) -> Self {
+        let stands = Held::of(bones, stands, level);
         let between = if on_the_back { from_the_back(bones, &stands) } else { from_the_front(bones, &stands) };
-        let mut keys = vec![(0.0, lies)];
-        keys.extend(between.into_iter().map(|(time, held)| (time * slow, held)));
-        let last = keys.last().map_or(0.0, |it| it.0);
-        keys.push((last + 0.42 * slow, stands));
-        let [knees, elbows] = [lies.feet, lies.hands].map(|it| it.map(|end| Swivel([end.bends; 2])));
-        Self { keys, time: 0.0, shown: Even::new(lies), seen: lies, limbs: Limbs::of(bones), knees, elbows }
+        let crawls = (lies[HIPS].place - between[0].1.hips).with_y(0.0).length() / CRAWLS;
+        let mut posture = bones.bent(lies);
+        posture.hips.y -= level;
+        let lies = [posture, between[0].1.posture(bones, 0.0, &mut Vec::new())];
+        // Whoever lies there twisted, or with an arm above their head, takes longer to begin, and so does
+        // whoever has to get out from under something first.
+        let far = lies[0].turns.iter().zip(&lies[1].turns).take(SWING).map(|(a, b)| a.angle_between(*b));
+        let first = slow * between[0].0;
+        let later = (far.fold(0.0, f32::max) / TURNS).max(crawls) - first;
+        let later = later.max(0.0);
+        let mut keys = vec![(0.0, stands)];
+        keys.extend(between.into_iter().map(|(time, held)| (time * slow + later, held)));
+        keys.push((keys[keys.len() - 1].0 + 0.42 * slow, stands));
+        let mut placed = Vec::new();
+        bones.placed(&lies[0], &mut placed);
+        let ends = Held::of(bones, &placed, 0.0).ends();
+        let elbows = [(ends[2].bends, 0.0), (ends[3].bends, 0.0)];
+        Self { bones: bones.clone(), keys, time: 0.0, shown: [lies[0].clone(), lies[0].clone()], lies, ends: [ends; 2], elbows }
     }
 
-    /// Moves on by `seconds`, and tells how they hold themselves then.
-    pub fn update(&mut self, seconds: f32) -> &Held {
-        const LAG: f32 = 0.075;
-        self.time += seconds;
+    /// How they would be bent by now if nothing of them was slow, and where their feet and hands are.
+    fn goal(&self, placed: &mut Vec<Joint>) -> (Posture, [End; 4]) {
         let next = self.keys.iter().position(|it| it.0 > self.time).unwrap_or(self.keys.len() - 1).max(1);
         let ((from, a), (to, b)) = (&self.keys[next - 1], &self.keys[next]);
-        let goal = a.toward(b, ((self.time - from) / (to - from).max(1e-3)).clamp(0.0, 1.0));
-        self.seen = *self.shown.go_on(&goal, LAG, seconds);
-        // Knees and elbows can go around so fast, in radians.
-        let (share, fast) = (smoothing(seconds, LAG), 12.0 * seconds);
-        for side in 0..2 {
-            let [leg, arm] = self.limbs.at(&self.seen, side);
-            self.seen.feet[side].bends = self.knees[side].go_on(&leg, goal.feet[side].bends, share, fast);
-            self.seen.hands[side].bends = self.elbows[side].go_on(&arm, goal.hands[side].bends, share, fast);
+        let share = ((self.time - from) / (to - from).max(1e-3)).clamp(0.0, 1.0);
+        if next > 1 {
+            let held = a.toward(b, share);
+            return (held.posture(&self.bones, 0.0, placed), held.ends());
         }
-        &self.seen
+        let posture = self.bones.between(&self.lies[0], &self.lies[1], share);
+        self.bones.placed(&posture, placed);
+        (posture, Held::of(&self.bones, placed, 0.0).ends())
+    }
+
+    /// Moves on by `seconds`, and tells how they are bent then, with the ground at `level`.
+    pub fn update(&mut self, seconds: f32, level: f32, placed: &mut Vec<Joint>) -> Posture {
+        const LAG: f32 = 0.075;
+        /// Seconds in which hands and feet get hold of the ground, and in which arms get out of it.
+        const GRASPS: f32 = 0.20;
+        const BEGINS: f32 = 0.30;
+        /// How much of that an arm gives up in a step at most, and how far its elbow swings around it, in radians.
+        const LETS_GO: f32 = 0.10;
+        const SWINGS: f32 = 0.12;
+        self.time += seconds;
+        let (goal, ends) = self.goal(placed);
+        let share = smoothing(seconds, LAG);
+        self.shown[0] = self.bones.between(&self.shown[0], &goal, share);
+        self.shown[1] = self.bones.between(&self.shown[1], &self.shown[0], share);
+        for (index, end) in ends.iter().enumerate() {
+            self.ends[0][index] = self.ends[0][index].toward(end, share);
+            self.ends[1][index] = self.ends[1][index].toward(&self.ends[0][index], share);
+        }
+        let mut posture = self.shown[1].clone();
+        self.bones.placed(&posture, placed);
+        // Nothing gets into the ground on the way. For their trunk and their legs all of them is higher
+        // then, but an arm goes over the ground by itself.
+        let deep = |bone: usize| if THIGH.contains(&(bone - SHIN)) { KNEE - placed[bone].place.y } else { LIMB - placed[bone].place.y };
+        let up = (SPINE..=HEAD).chain(THIGH[0]..SWING).map(deep).fold(0.0, f32::max);
+        posture.hips.y += up;
+        placed.iter_mut().for_each(|it| it.place.y += up);
+        let own = Held::of(&self.bones, placed, 0.0);
+        // Whoever lies on a hand pulls it out first.
+        let begins = (self.time / BEGINS).min(1.0);
+        for (side, (last, share)) in self.elbows.iter_mut().enumerate() {
+            let [shoulder, elbow, wrist] = [ARM, FOREARM, HAND].map(|it| SHOULDER[side] + it);
+            let deep = LIMB - placed[elbow].place.y.min(placed[wrist].place.y);
+            let wanted = begins * (deep / LIMB).clamp(0.0, 1.0);
+            *share += (wanted - *share).clamp(-LETS_GO, LETS_GO);
+            let mut hands = own.hands;
+            let hand = &mut hands[side];
+            if *share > 0.0 {
+                hand.at.y = hand.at.y.max(LIMB);
+                let long = [elbow, wrist].map(|it| self.bones.at[it].distance(self.bones.at[it - 1]));
+                let goal = over(placed[shoulder].place, hand.at, long, hand.bends, *last);
+                hand.bends = swung(hand.at - placed[shoulder].place, [*last, goal], SWINGS);
+            }
+            *last = hand.bends;
+            for (bone, turn) in (Held { hands, ..own }).grips(&self.bones, side, 0.0, placed).into_iter().filter(|_| *share > 0.0) {
+                posture.turns[bone] = self.bones.limits.between(bone, [posture.turns[bone], turn], *share);
+            }
+        }
+        self.bones.placed(&posture, placed);
+        let holds = ((self.time - self.keys[1].0) / GRASPS).clamp(0.0, 1.0);
+        if holds > 0.0 {
+            // Knees and elbows stay on the side on which they are.
+            let own = Held::of(&self.bones, placed, 0.0);
+            let there = |end: &End, index: usize| End { bends: end.bends, ..end.toward(&self.ends[1][index], holds) };
+            let held = Held { feet: [0, 1].map(|it| there(&own.feet[it], it)), hands: [0, 1].map(|it| there(&own.hands[it], 2 + it)), ..own };
+            (0..2).for_each(|side| held.reach(&self.bones, side, 0.0, placed, &mut posture.turns));
+        }
+        posture.hips.y += level;
+        self.bones.placed(&posture, placed);
+        posture
     }
 
     pub fn is_done(&self) -> bool {
         self.keys.last().is_none_or(|it| self.time > it.0 + 0.30)
     }
+
+    /// Whether they are so far up that they could walk on from there.
+    pub fn is_up(&self) -> bool {
+        self.keys.last().is_none_or(|it| self.time > it.0)
+    }
+}
+
+/// Where an elbow points that goes from the one side of an arm to the other, no further than `most` around
+/// it at once. It swings over the arm, for below it is the ground.
+fn swung(arm: Vec3, [from, to]: [Vec3; 2], most: f32) -> Vec3 {
+    let way = arm.normalize_or(Vec3::NEG_Y);
+    let up = Vec3::Y - way * way.y;
+    if up.length() < 0.05 {
+        return to;
+    }
+    let (up, aside) = (up.normalize(), way.cross(up).normalize());
+    let [from, to] = [from, to].map(|it| it.dot(aside).atan2(it.dot(up)));
+    let now = from + (to - from).clamp(-most, most);
+    up * now.cos() + aside * now.sin()
+}
+
+/// Where an elbow points that would point there, so that it stays above the ground: around the arm, which
+/// goes from the shoulder to the hand and whose parts are so long, on the side where it was `last`.
+fn over(shoulder: Vec3, hand: Vec3, [upper, lower]: [f32; 2], points: Vec3, last: Vec3) -> Vec3 {
+    let way = (hand - shoulder).normalize_or(Vec3::NEG_Y);
+    let far = shoulder.distance(hand).clamp((upper - lower).abs() + 0.02, 0.9995 * (upper + lower));
+    let along = (upper * upper - lower * lower + far * far) / (2.0 * far);
+    let least = (LIMB - shoulder.y - way.y * along) / (upper * upper - along * along).max(1e-6).sqrt();
+    let (points, up) = ((points - way * points.dot(way)).normalize_or(Vec3::Y), Vec3::Y - way * way.y);
+    let rises = up.length();
+    if points.y >= least || rises < 0.05 {
+        return points;
+    }
+    let (up, around) = (up / rises, (least / rises).clamp(-1.0, 1.0).acos());
+    let there = |around: f32| up * around.cos() + way.cross(up) * around.sin();
+    let (one, other) = (there(around), there(-around));
+    if one.dot(last) > other.dot(last) { one } else { other }
 }
 
 /// Knees up, up on the seat, over the feet, and up from there.
@@ -487,7 +606,48 @@ mod tests {
     use super::*;
     use crate::STEP;
 
-    /// Whoever a car has knocked down may lie there with their legs and arms in any way.
+    /// Nothing of whoever begins to get up leaps from how they lie there.
+    #[test]
+    fn whoever_is_told_by_hands_and_feet_is_bent_as_before() {
+        let path = studio_assets::library_folder().join(studio_assets::crowd::FILE);
+        let Ok(wardrobe) = studio_assets::crowd::wardrobe(&path) else { return };
+        let bones = Bones::new(&wardrobe.looks(1)[0]);
+        let mut worst = (0.0_f32, String::new());
+        for round in 0..400_u32 {
+            let mut lies = bones.limits.some_posture(round, bones.relaxed());
+            // The back bends evenly, knees and elbows do so around one axis, and nobody moves the
+            // hands and the collar bones of whoever lies there.
+            let (back, nape) = (lies.turns[SPINE], lies.turns[NECK]);
+            lies.turns[SPINE..=SPINE2].fill(back);
+            lies.turns[HEAD] = Quat::IDENTITY.slerp(nape, 0.55 / 0.45);
+            for side in 0..2 {
+                lies.turns[SHOULDER[side]] = Quat::IDENTITY;
+                let (knee, fore) = (THIGH[side] + SHIN, SHOULDER[side] + FOREARM);
+                let bends = |bone: usize| bones.limits.angles(bone, lies.turns[bone]).unwrap()[0].to_radians().max(0.02);
+                let (shin, folds) = (bends(knee), bends(fore));
+                let (hanging, along) = (bones.arms[side], (bones.at[fore + 1] - bones.at[fore]).normalize());
+                let rolls = 1.5 * (round as f32 * 0.7 + side as f32).sin();
+                lies.turns[knee] = Quat::from_rotation_x(shin);
+                lies.turns[fore] = Quat::from_axis_angle(hanging.hinge, folds) * hanging.straight * Quat::from_axis_angle(along, rolls);
+                lies.turns[SHOULDER[side] + HAND] = Quat::IDENTITY;
+            }
+            let (mut placed, mut again) = (Vec::new(), Vec::new());
+            bones.placed(&lies, &mut placed);
+            Held::of(&bones, &placed, 0.0).posture(&bones, 0.0, &mut again);
+            for bone in (ARM..HAND).flat_map(|it| SHOULDER.map(|first| first + it)).chain([0, SHIN, FOOT].into_iter().flat_map(|it| THIGH.map(|first| first + it))) {
+                let off = placed[bone].turn.angle_between(again[bone].turn).to_degrees();
+                if off > worst.0 {
+                    let angles = |turns: &[Quat]| bones.limits.angles(bone, turns[bone]);
+                    worst = (off, format!("bone {bone} in round {round}, {:.0?}", angles(&lies.turns)));
+                }
+            }
+        }
+        // The hand takes a part of how the forearm is turned.
+        assert!(worst.0 < 26.0, "{:.0} degrees: {}", worst.0, worst.1);
+    }
+
+    /// Whoever a car has knocked down may lie there with their legs and arms in any way that their
+    /// joints allow.
     #[test]
     fn no_knee_leaps_however_somebody_lies() {
         let path = studio_assets::library_folder().join(studio_assets::crowd::FILE);
@@ -496,7 +656,7 @@ mod tests {
         let mut placed = Vec::new();
         let mut stands = bones.relaxed();
         bones.placed(&stands, &mut placed);
-        let stood = Held::of(&placed, 0.0);
+        let stood = placed.clone();
         // Legs, hips and head, and the arms, which are quicker.
         let mut worst = [(0.0_f32, 0, 0, 0.0); 2];
         let mut deepest = (0.0_f32, 0, 0, 0.0);
@@ -514,17 +674,17 @@ mod tests {
                 stands.turns[SHOULDER[side] + ARM] = Quat::from_rotation_z(1.2 * of(4)) * Quat::from_rotation_x(1.5 * of(5));
                 stands.turns[SHOULDER[side] + FOREARM] = Quat::from_rotation_y(-SIDES[side] * (1.1 + of(6)));
             }
+            bones.limits.hold(&mut stands.turns);
             bones.placed(&stands, &mut placed);
-            // Nobody lies with their hands or feet in the ground.
-            let mut lies = Held::of(&placed, 0.0);
-            lies.feet.iter_mut().chain(&mut lies.hands).for_each(|it| it.at.y = it.at.y.max(0.06));
-            let mut rise = Rise::new(&bones, lies, stood, on_the_back, 1.0);
+            // They lie on the ground, not in it.
+            stands.hips.y += (0.05 - placed[..SWING].iter().map(|it| it.place.y).fold(f32::MAX, f32::min)).max(0.0);
+            bones.placed(&stands, &mut placed);
+            let mut rise = Rise::new(&bones, [&placed, &stood], 0.0, on_the_back, 1.0);
             let mut last: Option<Vec<Joint>> = None;
             let mut time = 0.0;
             while !rise.is_done() {
                 time += STEP;
-                let held = *rise.update(STEP);
-                held.posture(&bones, 0.0, &mut placed);
+                rise.update(STEP, 0.0, &mut placed);
                 for (bone, (a, b)) in last.iter().flatten().zip(&placed).enumerate() {
                     let far = a.place.distance(b.place);
                     let worst = &mut worst[usize::from((SHOULDER[0]..THIGH[0]).contains(&bone))];

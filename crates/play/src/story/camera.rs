@@ -31,6 +31,12 @@ pub struct Picture {
     pub blur: f32,
 }
 
+/// The lens, in millimetres, through which one sees as much in a window of that shape as with a field of view that is so wide
+/// from its lower to its upper edge.
+pub fn lens_of(fov: f32, shape: f32) -> f32 {
+    HALF_FILM / ((0.5 * fov).tan() * shape.min(WIDE))
+}
+
 #[derive(Default)]
 pub struct Operator {
     /// The way that the camera takes, once the shot has begun.

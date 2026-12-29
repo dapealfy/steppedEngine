@@ -2,8 +2,10 @@
 //! bridges on pillars with their parapets. They are made on the processor, so
 //! that an export can take them along as they are drawn.
 
+mod deck;
 mod sidewalk;
 
+pub use deck::Decks;
 pub use sidewalk::Worn;
 
 use std::ops::Range;
@@ -20,8 +22,8 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Corner {
     pub position: [f32; 3],
-    /// What it is made of: one of [`material`], and from the ninth bit on how
-    /// broken it is, up to 255.
+    /// What it is made of: one of [`material`], from the ninth bit on how broken it is,
+    /// up to 255, and from the seventeenth on which way a kerb or a pavement belongs to.
     pub material: u32,
     /// In signed bytes. The last one is not used.
     pub normal: [i8; 4],
@@ -41,7 +43,7 @@ pub mod material {
     /// The road on a bridge, which looks like the road on the ground.
     pub const DECK: u32 = 0;
     pub const CONCRETE: u32 = 1;
-    /// Painted black and white by turns.
+    /// Blocks of concrete that were painted black and white by turns once.
     pub const KERB: u32 = 2;
     pub const PAVING: u32 = 3;
     /// Pale concrete, as that of the parapets of a highway.
@@ -49,7 +51,7 @@ pub mod material {
     pub const STEEL: u32 = 5;
     /// The glass of a street lamp.
     pub const LAMP: u32 = 6;
-    /// A kerb without paint.
+    /// A narrow kerb that nobody ever painted.
     pub const EDGE: u32 = 7;
     /// The other kinds of pavement: see `Pavement` in road.rs.
     pub const BRICKS: u32 = 8;
@@ -443,10 +445,8 @@ impl Structures {
         const WINGS: f32 = 6.0;
         let way = &network.ways[index];
         let half = way.half;
-        let length = way.course.length;
         let first = self.indices.len();
-        let camber = |x: f32| 0.02 * ((x * x + 0.25).sqrt() - 0.5) - LIP;
-        let edge = -camber(half);
+        let edge = deck::top(half);
         let wall = half + TUNNEL_WALL;
         // The road lies on a deck from a little before the ground steps up.
         let mut slab: Vec<(Vec2, u32)> = vec![
@@ -457,14 +457,10 @@ impl Structures {
         ];
         for step in (0..8).rev() {
             let x = half * (step as f32 / 4.0 - 1.0);
-            slab.push((vec2(x, -camber(x)), material::DECK));
+            slab.push((vec2(x, deck::top(x)), material::DECK));
         }
         slab.push((vec2(-wall, edge), material::CONCRETE));
-        // It reaches beyond where the ground opens before each mouth.
-        let reach = TUNNEL_MOUTH + 0.5;
-        let deck = (inner.start - reach).max(0.0)..(inner.end + reach).min(length);
-        // Close together, so that walls on curves stay behind what is fixed to them.
-        self.sweep(&frames_every(way, deck, 2.0), &slab, true);
+        self.sweep(&deck::of_tunnel(way, &inner), &slab, true);
         // The walls and the ceiling, seen from inside.
         let shell = [
             (vec2(-wall, edge - 0.4), material::PALE),
@@ -634,21 +630,18 @@ impl Structures {
         ground: &HeightField,
         sea: Option<f32>,
     ) {
-        const LONGEST: f32 = 120.0;
         let way = &network.ways[index];
         let half = way.half;
         let highway = way.kind == RoadKind::Highway;
         // The deck reaches onto the ground at both ends, where it lies a hair above
         // the asphalt.
         let inner = range;
-        let range = (inner.start - DECK).max(0.0)..(inner.end + DECK).min(way.course.length);
-        let camber = |x: f32| 0.02 * ((x * x + 0.25).sqrt() - 0.5) - LIP;
         let mut top: Vec<(Vec2, u32)> = Vec::new();
         for step in (0..=8).rev() {
             let x = half * (step as f32 / 4.0 - 1.0);
-            top.push((vec2(x, -camber(x)), material::DECK));
+            top.push((vec2(x, deck::top(x)), material::DECK));
         }
-        let edge = -camber(half);
+        let edge = deck::top(half);
         let rim = half + BRIDGE_RIM;
         // A short one is a slab with low beams, which leaves room for the water.
         let short = !highway && inner.end - inner.start < 48.0;
@@ -705,11 +698,9 @@ impl Structures {
             })
         };
 
-        let mut from = range.start;
-        while from < range.end - 0.5 {
-            let to = (from + LONGEST).min(range.end);
+        for stations in deck::of_bridge(way, &inner) {
+            let (from, to) = (stations[0].along, stations[stations.len() - 1].along);
             let first = self.indices.len();
-            let stations = frames(way, from..to);
             self.sweep(&stations, &slab, true);
             for side in [1.0, -1.0] {
                 let aside = side * (half + 0.3);
@@ -723,7 +714,6 @@ impl Structures {
                 self.wall(network, index, from..to, 0.0, &BARRIER);
             }
             self.part(first, 6000.0);
-            from = to;
         }
 
         // Pillars as far apart as a span of the bridge, and a wall at each end.
@@ -1181,7 +1171,7 @@ mod tests {
         let tops: Vec<Vec2> = made
             .corners
             .iter()
-            .filter(|it| it.material == material::KERB && it.position[1] == high)
+            .filter(|it| it.material & 255 == material::KERB && it.position[1] == high)
             .map(|it| vec2(it.position[0], it.position[2]))
             .collect();
         // The kerb stands exactly on the edge of the road, round the dead ends too:
@@ -1199,7 +1189,7 @@ mod tests {
         let gaps = along.windows(2).map(|it| it[1] - it[0]);
         assert!(gaps.fold(0.0, f32::max) < 1.01);
         // One walks on top of it, and its face looks at the road.
-        for it in made.corners.iter().filter(|it| it.material == material::PAVING) {
+        for it in made.corners.iter().filter(|it| it.material & 255 == material::PAVING) {
             assert!(it.normal[1] > 114, "{:?}", it.normal);
         }
         // Round the corner it stays close to its circle.
@@ -1227,7 +1217,7 @@ mod tests {
         assert!(roads.at(vec2(0.0, 20.0)).is_none());
         assert!((network.at(vec2(0.5, 20.0)).unwrap().edge + 0.7).abs() < 1e-3);
         let made = Structures::new(&network, &HeightField::level(1024.0, 1025), None);
-        let kerbs = made.corners.iter().filter(|it| it.material == material::KERB && it.position[1] > 0.1);
+        let kerbs = made.corners.iter().filter(|it| it.material & 255 == material::KERB && it.position[1] > 0.1);
         let beside: Vec<Vec2> = kerbs.map(|it| vec2(it.position[0], it.position[2])).collect();
         // It stands on both sides of the street, but not across the path.
         assert!(beside.iter().any(|it| it.y > 3.7 && it.x > 8.0) && beside.iter().any(|it| it.y > 3.7 && it.x < -8.0));

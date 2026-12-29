@@ -66,7 +66,9 @@ pub fn steps(
                 ..step.clone()
             });
         }
+        let worn = (step.pass == Pass::Cliffs).then(|| step.worn());
         steps.push(step);
+        steps.extend(worn);
     }
     if !roads.is_empty() {
         steps.push(Step {
@@ -172,6 +174,18 @@ impl Step {
         self.own_map.as_ref().and_then(|map| map.painted())
     }
 
+    /// The step after one with cliffs, at the same places. How steep the ground is no longer says
+    /// where those are, now that there are walls and ledges.
+    fn worn(&self) -> Self {
+        let mut worn = Self { pass: Pass::Wear, margin: 3.0 * self.parameters.spacing, ..self.clone() };
+        for rule in &mut worn.parameters.mask {
+            if rule.by == MaskBy::Slope as u32 {
+                (rule.invert, rule.low, rule.high) = (0, -1.0, 91.0);
+            }
+        }
+        worn
+    }
+
     fn new(layer: &Layer, base: Parameters) -> Self {
         let mut parameters = Parameters {
             blend: layer.blend as u32,
@@ -273,6 +287,15 @@ impl Step {
                 [it.step, it.sharpness, it.unevenness, 0.0],
                 [0.0; 4],
             ),
+            LayerKind::Ravines(it) => {
+                let (a, b) = it.parameters();
+                (0, Pass::Ravines, a, b)
+            }
+            LayerKind::Cliffs(it) => {
+                // It asks how steep the ground is over this far.
+                margin = margin.max(0.75 * it.height + 2.0);
+                (0, Pass::Cliffs, it.parameters(), [0.0; 4])
+            }
             LayerKind::Smoothing(it) => {
                 margin = margin.max(it.radius);
                 (0, Pass::SmoothDown, [it.radius, 0.0, 0.0, 0.0], [0.0; 4])

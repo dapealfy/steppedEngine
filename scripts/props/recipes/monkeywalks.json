@@ -1,0 +1,12 @@
+{
+ "about": "A long-tailed macaque that walks on all fours, 0.62 m long, with its tail up.",
+ "long": 0.62,
+ "triangles": 5000,
+ "side": 512,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1b-e1b5-7782-9f28-d94e9e88a525",
+  "prompt": "An adult long-tailed macaque monkey walking on all four legs on flat ground, greyish brown fur with a paler belly, pinkish grey face with whiskers and a small pointed crest of hair on its head, very long tail raised in an arc behind it, natural realistic anatomy and proportions, short realistic fur, calm, full body, no base, no clothes"
+ }
+}

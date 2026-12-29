@@ -13,6 +13,7 @@ import bpy
 import numpy as np
 
 from places import WORK
+from marks import eyeball
 
 t0 = time.time()
 R = np.load(WORK + '/rig.npz')
@@ -21,14 +22,11 @@ v, t = (R['v'].astype('f8'), R['t'])
 shift = np.array([0.002, 0.057, 0.0])
 
 
-# Eyes: his old ones, behind Tripo's lids.
-EYE = np.array([0.0352, -0.0415, 1.6355])
+# Eyes: his old ones, behind the lids of the new body.
 eyes = []
-for side, s in (('L', 1), ('R', -1)):
-    ev = K[f'eye{side}_v'].astype('f8')
-    c = (ev.min(0) + ev.max(0)) / 2
-    at = EYE * [s, 1, 1] - shift
-    eyes.append((ev - c + at, K[f'eye{side}_t'], at, (ev.max(0) - ev.min(0)).max() / 2))
+for side in 'LR':
+    ev, at, size = eyeball(K, side)
+    eyes.append((ev, K[f'eye{side}_t'], at, size))
 
 
 # How open every place is to the light, with everything in the way.

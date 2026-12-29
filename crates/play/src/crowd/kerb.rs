@@ -119,7 +119,7 @@ impl Waiting {
             (self.leaves, self.meets) = (true, None);
             self.actor.pace = PACES[1];
             self.act(if thanks { Doing::Wave } else { Doing::Shrug });
-            self.speak(streets, if thanks { Cue::Hello } else { Cue::Scolds });
+            self.speak(streets, if thanks { Cue::Bye } else { Cue::Scolds });
             self.rests = 1.9;
         }
     }
@@ -133,7 +133,7 @@ impl Waiting {
     }
 
     fn speak(&mut self, streets: &mut Streets, cue: Cue) {
-        self.speech = Some(streets.voices.speak(self.throat, cue, &mut self.luck));
+        self.speech = streets.voices.speak(self.throat, cue, &mut self.luck);
     }
 
     /// The player is there now, and moves that fast. `carries` is whether their right hand is

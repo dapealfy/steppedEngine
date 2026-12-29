@@ -1,0 +1,9 @@
+{
+ "about": "The heavy pistol without its slide and its magazine. Its middle is that of the fist around it, and its muzzle is in front.",
+ "made": "by hand",
+ "script": "guns",
+ "stays": true,
+ "triangles": 6200,
+ "side": 512,
+ "boxes": 0
+}

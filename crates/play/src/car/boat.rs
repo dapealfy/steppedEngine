@@ -4,6 +4,7 @@
 
 use glam::{Quat, Vec2, Vec3, vec2, vec3};
 use rapier3d::prelude::*;
+use studio_assets::cars::Role;
 
 use super::{Car, Pedals};
 use crate::door::ease;
@@ -25,11 +26,16 @@ const DAMPS: f32 = 0.42;
 /// How fast it slows down that drifts, in every second: ahead, to the side, and ahead
 /// while somebody holds it or it lies at anchor.
 const DRIFTS: [f32; 3] = [0.14, 2.1, 1.1];
+/// The same ahead while nobody steers it but somebody stands on it: it runs out softly, and he keeps
+/// his feet.
+const RUNS_OUT: f32 = 0.36;
 /// Backwards it pushes less, and stays slow, in metres a second.
 const BACKWARDS: f32 = 0.42;
 const TOP_BACKWARDS: f32 = 3.4;
 /// Nobody holds on in a tighter bend than this, in metres a second squared.
 const TIGHTEST: f32 = 10.5;
+/// A wave that breaks pushes a boat as hard as a slope so steep at most, in metres for each metre.
+const STEEPEST: f32 = 0.6;
 
 /// A place where water carries a boat, on its lower side in its own frame: how much for
 /// every metre that it is deeper, and how high it is there.
@@ -123,7 +129,7 @@ impl Car {
         let (left, up, ahead) = (turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z);
         let velocity = from_physics(body.linvel());
         // At anchor it stays where it is.
-        let current = if self.ridden { land.current(vec2(place.x, place.z)) } else { Vec2::ZERO };
+        let current = if self.ridden { water::carries(&land, place, time) } else { Vec2::ZERO };
         let own = turn.inverse() * (velocity - vec3(current.x, 0.0, current.y));
         let fast = own.z.max(0.0);
 
@@ -182,12 +188,23 @@ impl Car {
         let holds = ((strongest - DRIFTS[0] * kind.mass * top) / (top * top)).max(0.0);
         let level = ahead.with_y(0.0).normalize_or(Vec3::Z);
         let aside = left.with_y(0.0).normalize_or(Vec3::X);
-        let drifts = if pedals.handbrake || !self.ridden { DRIFTS[2] } else { DRIFTS[0] };
+        let drifts = match (pedals.handbrake, self.ridden, self.carries_him) {
+            (false, false, true) => RUNS_OUT,
+            (false, true, _) => DRIFTS[0],
+            _ => DRIFTS[2],
+        };
         let gone = |rate: f32| rate * dt / (1.0 + rate * dt);
         let slows = gone(drifts + holds * own.z.abs() / kind.mass) * wet;
         let slips = gone(DRIFTS[1] + 0.12 * fast) * wet;
         let push = level * (pushes * bites * dt - own.z * slows * kind.mass) - aside * own.x * slips * kind.mass;
         body.apply_impulse(to_physics(push), true);
+        // It slides down a wave that breaks.
+        if self.ridden
+            && let Some((spot, depth)) = water::breaks(&land, place)
+        {
+            let slope = spot.slope(vec2(place.x, place.z), depth, time).clamp_length_max(STEEPEST);
+            body.apply_impulse(to_physics(vec3(-slope.x, 0.0, -slope.y) * (kind.mass * GRAVITY * wet * dt)), true);
+        }
 
         // Fast ones ride up on their own bow wave.
         let quick = own.z / 5.0;
@@ -217,6 +234,12 @@ impl Car {
         self.spray(around, splasher, (place, turn), (fast, throttle * bites), (time, dt));
     }
 
+    /// Where its propellers are, in its own frame: at the lower back end of each motor.
+    pub fn propellers(&self) -> Vec<Vec3> {
+        let motors = self.damage.parts.iter().filter(|it| it.role == Role::Motor);
+        motors.map(|it| vec3(it.axis.x, it.low.y, it.low.z)).collect()
+    }
+
     /// Two sheets of water beside a fast bow, and what its propeller stirs up.
     fn spray(
         &mut self,
@@ -229,26 +252,32 @@ impl Car {
         let (kind, land) = (self.kind, &around.land);
         let half = kind.body;
         let velocity = turn * Vec3::Z * fast;
-        let sheets = (17.0 * (fast - 2.2)).clamp(0.0, 230.0) * (half.x / 1.3).sqrt();
+        let sheets = (24.0 * (fast - 2.2)).clamp(0.0, 330.0) * (half.x / 1.3).sqrt();
         let count = |rate: f32, splasher: &mut Splasher| (rate * dt + splasher.luck()) as usize;
         for side in [1.0, -1.0] {
+            // A planing hull meets the water further back. Most of it flies there.
+            let from = 0.66 - 0.50 * (fast / kind.top).min(1.0);
+            let bow = place + turn * vec3(side * half.x * 0.88, 0.0, half.z * from);
+            if let Some(level) = water::surface(land, bow, time) {
+                splasher.spread(water::bow_wave(self.key, side, (bow, level), (velocity, turn * Vec3::X * side, fast), time + dt));
+            }
             for _ in 0..count(sheets, splasher) {
-                // A planing hull meets the water further back. Most of it flies there.
-                let from = 0.66 - 0.50 * (fast / kind.top).min(1.0);
                 let along = from - (from + 0.98) * splasher.luck().powi(2);
                 let at = place + turn * vec3(side * half.x * splasher.between(0.74, 0.98), 0.0, half.z * along);
                 let Some(level) = water::surface(land, at, time) else { continue };
                 let out = turn * Vec3::X * side;
-                let (wide, high) = ((0.24 * fast).min(2.7), (0.13 * fast).min(1.9));
+                let (wide, high) = ((0.28 * fast).min(4.0), (0.24 * fast).min(3.6));
                 let speed = velocity * splasher.between(0.40, 0.85)
                     + out * (wide * splasher.between(0.35, 1.0))
-                    + Vec3::Y * (high * splasher.between(0.25, 1.0));
-                let size = splasher.between(0.10, 0.27);
+                    + Vec3::Y * (high * splasher.luck().powf(1.5)).max(0.3);
+                let size = splasher.between(0.16, 0.40);
                 splasher.tear(Vec3 { y: level + 0.03, ..at }, speed, size, level);
             }
         }
+        let motors = self.propellers();
         for _ in 0..count(70.0 * stirs, splasher) {
-            let at = place + turn * vec3(half.x * splasher.between(-0.32, 0.32), 0.0, -half.z - splasher.between(0.1, 0.5));
+            let Some(motor) = motors.get((splasher.luck() * motors.len() as f32) as usize) else { break };
+            let at = place + turn * vec3(motor.x + splasher.between(-0.16, 0.16), 0.0, motor.z - splasher.between(0.0, 0.35));
             let Some(level) = water::surface(land, at, time) else { continue };
             let back = 0.45 * velocity - turn * Vec3::Z * splasher.between(0.2, 1.4);
             let speed = back + turn * Vec3::X * splasher.between(-0.6, 0.6) + Vec3::Y * splasher.between(0.4, 1.6);
@@ -303,6 +332,22 @@ mod tests {
             boat.swim(around, pedals, &mut splasher, (step as f32 * STEP, STEP));
             around.world.step();
             boat.settle(around);
+        }
+    }
+
+    #[test]
+    fn propellers_are_behind_the_boat_and_below_it() {
+        for make in boats() {
+            let (kind, mut around) = (make.kind, sea(6.0));
+            let propellers = launched(&mut around, &make).propellers();
+            assert!((1..=2).contains(&propellers.len()), "{} has {propellers:?}", kind.name);
+            for it in &propellers {
+                assert!(it.z < -0.6 * kind.body.z && it.y < 0.0, "{}: {it}", kind.name);
+            }
+            let middle = propellers.iter().map(|it| it.x).sum::<f32>() / propellers.len() as f32;
+            // Only the canoe has its motor beside it, on its right.
+            let beside = kind.hull.is_some_and(|it| it.float.is_some());
+            assert!(if beside { middle < -0.4 } else { middle.abs() < 0.1 }, "{}: {middle}", kind.name);
         }
     }
 
@@ -403,7 +448,7 @@ mod tests {
             roads: calm.roads.clone(),
             settled: calm.settled.clone(),
             pools: Vec::new(),
-            swell: Swell { waves: vec![wave] },
+            swell: Swell { waves: vec![wave], coasts: false },
             ..**calm
         });
         let mut boat = launched(&mut around, make);

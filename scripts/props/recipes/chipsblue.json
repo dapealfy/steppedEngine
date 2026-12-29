@@ -1,0 +1,11 @@
+{
+ "about": "Bags of small fried balls of dough.",
+ "made": "by hand",
+ "script": "mart",
+ "side": 512,
+ "boxes": 0,
+ "beside": 0.012,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [2, 4, 1], "apart": [0.176, 0.071, 0.25], "loose": 0.002, "turn": 2.5, "seed": 111}
+}

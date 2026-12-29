@@ -16,11 +16,12 @@ struct Car {
     // How bright its lamps are: ahead, behind, for going backwards, at the corners. There
     // 2 lights only those on the left and 3 only those on the right.
     lamps: vec4f,
-    // Where its wheels stand, in its own frame, and how thick they are, front left first.
-    feet: array<vec4f, 4>,
-    // Half of its width and length, where its middle is along it, and how much it shades
-    // the ground below.
-    below: vec4f,
+    // How high the road is below its wheels, in its own frame, and how firmly it stands on
+    // it, from 0 to 1. Then how black a fire has burnt it, and how much its metal still glows.
+    road: vec4f,
+    // How bright its blue lights are, and how much later than those of others they flash, as a
+    // part of a round.
+    siren: vec4f,
 }
 
 struct CarPart {
@@ -29,7 +30,8 @@ struct CarPart {
     // How broken it is, how high it buckles, 1 if it bends with the grid, and how clear its
     // glass is.
     state: vec4f,
-    // Where it begins along the car, and how long it is.
+    // Where it begins along the car, and how long it is. A wheel that turns below a car has
+    // its middle here, in the frame of the car, and how large it is around that.
     span: vec4f,
 }
 
@@ -53,6 +55,8 @@ const HEAD = 3u;
 const TAIL = 4u;
 const BACK = 5u;
 const BLINK = 6u;
+const SIREN = 7u;
+const WHIRL = 8u;
 const NO_PICTURE = 255u;
 
 struct CarCorner {
@@ -79,6 +83,8 @@ struct CarVaryings {
     @location(7) @interpolate(flat) car: u32,
     @location(8) @interpolate(flat) broken: f32,
     @location(9) @interpolate(flat) clear: f32,
+    // How bright the road is that it looks down at, as a part of what it is in the sun.
+    @location(10) road: f32,
 }
 
 fn pushed(car: Car, p: vec3f) -> vec4f {
@@ -130,6 +136,44 @@ fn standing(corner: CarCorner, car: Car, part: CarPart, shaded: bool) -> Standin
     return Standing(moved, faces, worn, crumpled);
 }
 
+// How much of its surroundings a place on a wheel sees that turns below a car. The arch hides
+// the sky from the top of it, what faces the middle of the car looks at its underside, and
+// the tread at the road or into the arch. A scooter has its wheels in the middle, between a
+// fork or below its engine, and they are open to both sides.
+fn in_arch(place: vec3f, faces: vec3f, wheel: vec4f) -> f32 {
+    let high = (place.y - wheel.y) / wheel.w;
+    let n = normalize(faces);
+    let outwards = select(n.x * sign(wheel.x), abs(n.x), abs(wheel.x) < 0.1);
+    let sees = mix(0.10, 1.0, smoothstep(-0.3, 0.7, outwards));
+    let arch = 1.0 - 0.65 * smoothstep(-0.15, 0.95, high);
+    let road = 0.7 + 0.3 * smoothstep(-1.0, -0.55, high);
+    return sees * arch * road;
+}
+
+// How bright the road is that a place on a car looks down at, as a part of what it would be
+// in the sun: the car gets that much light from below. Low places look at the road next to
+// them, higher ones further out, and what faces down looks at the road below the car.
+fn road_beside(world: vec3f, faces: vec3f, car: Car) -> f32 {
+    let up = car.place[1].xyz;
+    let high = max(dot(world - car.place[3].xyz, up) - car.road.x, 0.0);
+    let n = normalize(faces);
+    let there = world - up * high + (n - up * dot(n, up)) * (0.4 + 1.2 * high);
+    // A metre of it, so that no edge of a shadow shows on the car.
+    var lit = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let off = vec3f(f32(i & 1) - 0.5, 0.0, f32(i >> 1u) - 0.5) * 0.9;
+        lit += 0.25 * sun_at_a_glance(there + off, 0.05);
+    }
+    lit *= cloud_shadow(there);
+    let bright = vec3f(0.2126, 0.7152, 0.0722);
+    // What the sky sheds on level ground, as `skylight` has it.
+    let overhead = light.sky[0].rgb * 0.282095 + light.sky[1].rgb * 0.488603
+        - light.sky[6].rgb * 0.315392 - light.sky[8].rgb * 0.546274;
+    let sky = max(dot(overhead, bright), 0.0);
+    let sun = dot(light.sun, bright) * max(frame.sun.y, 0.0);
+    return (sky + sun * lit) / max(sky + sun, 1e-6);
+}
+
 // The number of an instance says which car it is, and for shadows which cascade.
 @vertex
 fn drive(corner: CarCorner, @builtin(instance_index) instance: u32) -> CarVaryings {
@@ -141,7 +185,15 @@ fn drive(corner: CarCorner, @builtin(instance_index) instance: u32) -> CarVaryin
     var out: CarVaryings;
     out.position = frame.view_projection * world;
     out.world = world.xyz;
-    out.normal = vec4f((car.place * vec4f(it.normal, 0.0)).xyz, corner.normal.w);
+    var open = corner.normal.w;
+    if part.state.z < 0.5 && part.span.w > 0.0 {
+        open *= in_arch(it.place, it.normal, part.span);
+    }
+    out.normal = vec4f((car.place * vec4f(it.normal, 0.0)).xyz, open);
+    out.road = 1.0;
+    if car.road.y > 0.0 {
+        out.road = mix(1.0, road_beside(world.xyz, out.normal.xyz, car), car.road.y);
+    }
     out.own = vec4f(corner.position, it.worn);
     out.faced = vec4f(corner.normal.xyz, it.crumpled);
     out.uv = corner.uv;
@@ -159,64 +211,6 @@ fn drive_shadow(corner: CarCorner, @builtin(instance_index) instance: u32) -> @b
     let part = car_parts[car.parts + corner.look.y];
     let it = standing(corner, car, part, false);
     return frame.cascades[instance & 7u].matrix * (car.place * vec4f(it.place, 1.0));
-}
-
-struct BelowVaryings {
-    @builtin(position) position: vec4f,
-    @location(0) world: vec3f,
-    // Where that is below the car: to the left and ahead.
-    @location(1) at: vec2f,
-    @location(2) @interpolate(flat) car: u32,
-}
-
-// A sheet on the ground that its wheels stand on, a little wider and longer than it.
-@vertex
-fn lie_below(@builtin(vertex_index) index: u32, @builtin(instance_index) instance: u32) -> BelowVaryings {
-    let car = cars[instance >> 3u];
-    let right = f32(index == 1u || index == 2u || index == 4u);
-    let back = f32(index == 2u || index == 4u || index == 5u);
-    let at = vec2f((car.below.x + 0.7) * (1.0 - 2.0 * right), car.below.z + (car.below.y + 0.7) * (1.0 - 2.0 * back));
-    let share = vec2f(car.feet[0].x - at.x, car.feet[0].z - at.y) / vec2f(car.feet[0].x - car.feet[1].x, car.feet[0].z - car.feet[2].z);
-    let front = mix(car.feet[0].y, car.feet[1].y, share.x);
-    let rear = mix(car.feet[2].y, car.feet[3].y, share.x);
-    let world = car.place * vec4f(at.x, mix(front, rear, share.y), at.y, 1.0);
-    // The road is never quite as flat, so the sheet is drawn as if it were closer.
-    let closer = frame.view_projection * vec4f(world.xyz + 0.12 * normalize(frame.eye - world.xyz), 1.0);
-    var out: BelowVaryings;
-    out.position = frame.view_projection * world;
-    out.position.z = closer.z / closer.w * out.position.w;
-    out.world = world.xyz;
-    out.at = at;
-    out.car = instance >> 3u;
-    return out;
-}
-
-// How much of the sky a strip hides whose edge is this far away, seen from below it.
-fn hidden_by(inside: f32, high: f32) -> f32 {
-    let t = inside / high;
-    return 0.5 + 0.5 * t / sqrt(1.0 + t * t);
-}
-
-// The sky does not reach the ground below a car, and nothing gets in where it stands.
-@fragment
-fn shade_below(in: BelowVaryings) -> @location(0) vec4f {
-    let car = cars[in.car];
-    let inside = car.below.xy - abs(in.at - vec2f(0.0, car.below.z));
-    let sky = 0.92 * hidden_by(inside.x, 0.30) * hidden_by(inside.y, 0.34);
-    var touched = 0.0;
-    for (var wheel = 0u; wheel < 4u; wheel++) {
-        let foot = car.feet[wheel];
-        let away = (in.at - foot.xz) / vec2f(0.5 * foot.w + 0.05, 0.17);
-        touched = max(touched, exp(-1.1 * dot(away, away)));
-    }
-    let up = vec3f(0.0, 1.0, 0.0);
-    let bright = vec3f(0.2126, 0.7152, 0.0722);
-    let around = dot(surroundings(up, 1.0), bright);
-    let sun = dot(light.sun, bright) * max(frame.sun.y, 0.0) * sun_reaches(in.world, up);
-    let dark = 1.0 - (1.0 - sky * around / max(around + sun, 1e-6)) * (1.0 - 0.8 * touched);
-    // It fades out towards the border of the sheet.
-    let border = smoothstep(-0.7, -0.35, min(inside.x, inside.y));
-    return vec4f(0.0, 0.0, 0.0, dark * border * car.below.w);
 }
 
 // Where a place lies on the side of the car that it belongs to, in metres.
@@ -261,6 +255,23 @@ fn pieces_of(at: vec2f) -> vec2f {
         }
     }
     return vec2f(number, second - first);
+}
+
+// As `surroundings` in a street, where the road throws back only so much of what it would in
+// the sun.
+fn around_car(n: vec3f, open: f32, road: f32) -> vec3f {
+    let ground = (1.0 - open * (0.5 + 0.5 * n.y)) * road;
+    let access = select(1.0, mix(0.42, 1.0, open), sky_engine());
+    return skylight(n) * open + (light.ground.rgb * ground + from_lamps(n)) * access;
+}
+
+// How bright a blue light of a car is at this moment, from 0 to 1: two short flashes on the left,
+// and then two on the right. `turn` is 0 for those on the left, 1 for those on the right and 2
+// for one that flashes along with both. Matches `flash` in cars.rs.
+fn flash(car: Car, turn: u32) -> f32 {
+    let at = fract(frame.time / 0.86 + car.siren.y);
+    let half = select(2.0 * fract(at + 0.5 * f32(turn)), fract(2.0 * at), turn == 2u);
+    return car.siren.x * f32(half < 0.24 || (half > 0.38 && half < 0.62));
 }
 
 // How bright the lamps at the back are while those ahead are on and nobody brakes.
@@ -363,6 +374,40 @@ fn shade_car(in: CarVaryings) -> @location(0) vec4f {
         }
     }
 
+    // Where it has burnt, the paint has come off in blisters, soot lies on everything, and what was
+    // hottest turns grey and rusty.
+    let burnt = car.road.z;
+    var embers = vec3f(0.0);
+    if burnt > 0.0 {
+        let grain = patches(at * 5.0 + 3.0) * 0.55 + patches(at * 17.0) * 0.30 + patches(at * 61.0) * 0.15;
+        // It begins at the bonnet and at the wheel beside the tank.
+        let hearth = min(distance(in.own.xyz, vec3f(0.0, 0.2, 1.5)), distance(in.own.xyz, vec3f(0.8, -0.1, -1.3)));
+        let eaten = burnt * 1.6 - 0.30 * hearth * (1.0 - burnt) - 0.62 * grain * (1.0 - 0.75 * burnt);
+        // Paint gets brown and dull before it goes.
+        let singed = smoothstep(-0.50, -0.02, eaten);
+        colour *= mix(vec3f(1.0), vec3f(0.30, 0.25, 0.22), singed);
+        coat *= 1.0 - 0.8 * singed;
+        let gone = smoothstep(-0.10, 0.12, eaten);
+        let ash = smoothstep(0.52, 0.80, grain) * smoothstep(0.7, 1.0, burnt);
+        let rust = smoothstep(0.50, 0.72, patches(at * 3.1 + 29.0)) * smoothstep(0.7, 1.0, burnt);
+        // Soot is as black as velvet, and paler where it is baked on or has been wiped by the flames.
+        let baked = smoothstep(0.38, 0.68, 0.6 * grain + 0.4 * patches(at * vec2f(1.7, 3.9) + 41.0));
+        var soot = mix(vec3f(0.0025, 0.0024, 0.0023), vec3f(0.017, 0.0145, 0.0125), baked);
+        soot = mix(soot, vec3f(0.052, 0.049, 0.046), 0.7 * ash);
+        soot = mix(soot, vec3f(0.046, 0.023, 0.014), 0.45 * rust);
+        colour = mix(colour, soot, gone);
+        roughness = mix(roughness, 0.88, gone);
+        metal *= 1.0 - gone;
+        coat *= 1.0 - gone;
+        flakes *= 1.0 - gone;
+        // What still glows sits in seams and along edges, and in a few spots elsewhere.
+        let seams = 1.0 - smoothstep(0.20, 0.70, open);
+        let some = smoothstep(0.56, 0.74, patches(at * 2.3 + 17.0));
+        let spots = smoothstep(0.60, 0.90, 0.55 * patches(at * 34.0 + 5.0) + 0.45 * patches(at * 97.0));
+        let hot = car.road.w * car.road.w * gone * spots * (0.9 * seams + 0.35 * some);
+        embers = vec3f(1.0, 0.13, 0.012) * (hot * mix(0.25, 0.9, dusk_now()));
+    }
+
     // Lamps: a clear cover in front of a mirror, and what shines behind it.
     var glow = vec3f(0.0);
     if stuff >= HEAD {
@@ -385,6 +430,16 @@ fn shade_car(in: CarVaryings) -> @location(0) vec4f {
             let around = 0.35 + exp(-dot(off, off) / 0.0060);
             glow = mix(vec3f(1.0, 0.80, 0.55), vec3f(1.0, 0.95, 0.86), min(bulb + 0.5 * around, 1.0))
                 * (on * thrown * (1.9 * around * (0.45 + 0.55 * facets) + 34.0 * bulb)) * whole;
+        } else if stuff == SIREN {
+            // Rows of small bright chips behind lenses, in a mirror each.
+            let cell = fract(at * 42.0) - 0.5;
+            let fine = 1.0 - smoothstep(0.004, 0.014, pixel);
+            let lens = mix(0.42, smoothstep(0.42, 0.30, length(cell)), fine);
+            colour = mix(vec3f(0.03), mix(vec3f(0.10, 0.11, 0.13), vec3f(0.62, 0.66, 0.72), lens), whole);
+            metal = 0.8 * whole;
+            roughness = 0.22;
+            let chip = mix(0.30, exp(-dot(cell, cell) / 0.018), fine);
+            glow = mix(vec3f(0.005, 0.05, 1.0), vec3f(0.14, 0.32, 1.0), chip) * (flash(car, in.look.z) * (1.6 + 30.0 * chip) * whole);
         } else {
             let grid = 0.72 + 0.28 * smoothstep(0.2, 0.5, abs(fract(at.x * 70.0) - 0.5)) * smoothstep(0.2, 0.5, abs(fract(at.y * 70.0) - 0.5));
             colour = mix(vec3f(0.06, 0.055, 0.05), colour * mix(grid, 0.8, smoothstep(0.003, 0.012, pixel)), whole);
@@ -409,11 +464,13 @@ fn shade_car(in: CarVaryings) -> @location(0) vec4f {
     let least = mix(vec3f(0.04 * (1.0 - select(0.0, coat, stuff == COLOURED))), colour, metal);
     let halfway = max(dot(view, normalize(view + frame.sun)), 0.0);
     var seen = light.sun * lit * (base / PI * max(dot(n, frame.sun), 0.0) + fresnel(least, halfway) * sun_gloss(n, view, roughness));
-    seen += base / PI * surroundings(n, open) * shade;
+    seen += base / PI * around_car(n, open, in.road) * shade;
     let ray = reflect(-view, n);
+    // What mirrors the road shows it as dark as it is there.
+    let down = mix(1.0, in.road, 1.0 - smoothstep(-0.25, 0.05, ray.y));
     // Rubber and rough plastic have no bright rim when one looks along them.
     let share = mix(fresnel(least, toward_eye) * mix(1.0, 0.55, roughness), least, smoothstep(0.55, 0.85, roughness));
-    seen += share * seen_in(ray, in.world, roughness) * shade;
+    seen += share * seen_in(ray, in.world, roughness) * shade * down;
     let fine = 1.0 - smoothstep(0.0005, 0.0016, pixel);
     if flakes > 0.0 && fine > 0.0 {
         // Each flake lies a little differently, and some of them flash. From further
@@ -423,13 +480,14 @@ fn shade_car(in: CarVaryings) -> @location(0) vec4f {
         let flash = pow(own, 24.0) * flakes * fine;
         seen += light.sun * lit * colour * flash * pow(max(dot(ray, frame.sun), 0.0), 6.0) * 0.8;
     }
+    glow += embers;
     if any(glow > vec3f(0.0)) {
         seen += glow * own_light();
     }
     if coat > 0.0 {
         // The clear coat on top mirrors everything sharply.
         let glaze = fresnel(vec3f(0.04), toward_eye).x * coat;
-        let mirror = mirrored(ray, in.world, 0.06) * mix(0.25, 1.0, smoothstep(0.15, 0.8, open)) * hidden;
+        let mirror = mirrored(ray, in.world, 0.06) * mix(0.25, 1.0, smoothstep(0.15, 0.8, open)) * hidden * down;
         let flare = light.sun * lit * fresnel(vec3f(0.04), halfway) * sun_gloss(n, view, 0.09) * coat;
         seen = seen * (1.0 - glaze) + mirror * glaze + flare + lamp_gloss(in.world, n, view, 0.12) * coat;
     }
@@ -442,6 +500,30 @@ fn shade_lid() -> @location(0) vec4f {
     return vec4f(0.0);
 }
 
+// A rotor that turns too fast to see its blades: a thin veil, closer to its hub a thicker one,
+// with the yellow tips of the blades around it. Four soft fans in it wander slowly, as they do in
+// films. They are of a grey that is lighter than a deep blue sky and darker than a cloud.
+fn whirl(in: CarVaryings, n: vec3f, away: f32) -> vec4f {
+    let at = in.uv * 2.0 - 1.0;
+    let far = length(at);
+    // Twice around for each blade there would be too fine for the small one in the fin.
+    let turn = atan2(at.y, at.x) - 5.0 * frame.time;
+    let fans = pow(0.5 + 0.5 * cos(4.0 * turn), 4.0);
+    let edge = 1.0 - smoothstep(0.985, 1.0, far);
+    // While the rotor gets faster there is less of it yet.
+    let covers = edge * smoothstep(0.02, 0.10, far) * (min(0.05 / max(far, 0.05), 0.35) + 0.05 + 0.30 * fans) * (1.0 - in.broken);
+    let tips = smoothstep(0.915, 0.925, far);
+    let colour = mix(vec3f(0.24, 0.245, 0.255), vec3f(0.50, 0.35, 0.06), 0.8 * tips);
+    let down = dot(n, frame.sun);
+    let sun = light.sun * sun_reaches(in.world, n) * max(down, -0.25 * down);
+    // The lights on the fin are so close that all of it would shine like the shade of a lamp.
+    let around = surroundings(n, 1.0);
+    under_lamps(in.world, n);
+    let seen = colour / PI * (mix(around, surroundings(n, 1.0), 0.15) + sun) * covers;
+    let air = air_until(on_screen(in.world), away);
+    return vec4f((seen * air.a + air.rgb * covers) * light.exposure, covers);
+}
+
 // Glass lies over what is behind it. The colour is already multiplied with how much
 // of that it covers.
 @fragment
@@ -450,6 +532,9 @@ fn shade_pane(in: CarVaryings) -> @location(0) vec4f {
     let away = length(offset);
     let view = offset / away;
     let n = toward(in.normal.xyz, in.world, view);
+    if in.look.x == WHIRL {
+        return whirl(in, n, away);
+    }
     under_lamps(in.world, n);
     let at = on_side(in.own.xyz, in.faced.xyz);
     let border = in.uv.x;
@@ -474,6 +559,14 @@ fn shade_pane(in: CarVaryings) -> @location(0) vec4f {
     // Tinted film takes most of the light away.
     let tinted = mix(dot(tint, vec3f(0.2126, 0.7152, 0.0722)), 0.90, in.clear);
     var covers = 1.0 - (1.0 - glaze) * tinted;
+    if tint.b - tint.r > 0.2 {
+        // The hoods over blue lights are dyed all through. Those lights stand behind them, and
+        // fill them with light when they flash.
+        let on = flash(cars[in.car], in.look.z) * (1.0 - in.broken);
+        covers = 1.0 - (1.0 - glaze) * mix(0.42, 0.25, on);
+        seen += (1.0 - glaze) * 0.55 * tint / PI * (surroundings(n, 1.0) + light.sun * lit * max(dot(n, frame.sun), 0.0));
+        seen += mix(vec3f(0.002, 0.030, 1.0), vec3f(0.01, 0.100, 1.0), toward_eye * toward_eye) * own_light() * (1.9 * on);
+    }
     let red = tint.r - tint.g;
     if red > 0.05 {
         // The plastic over tail lamps is deep red all through, more so with the light on.

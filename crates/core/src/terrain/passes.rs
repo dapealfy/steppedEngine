@@ -13,6 +13,10 @@ pub enum Pass {
     Noise,
     Shape,
     Terraces,
+    Ravines,
+    Cliffs,
+    /// Takes away what is too thin to stand. Comes after `Cliffs`.
+    Wear,
     SmoothAcross,
     SmoothDown,
     Sculpt,
@@ -74,6 +78,9 @@ pub struct Passes {
     noise: wgpu::ComputePipeline,
     shape: wgpu::ComputePipeline,
     terraces: wgpu::ComputePipeline,
+    ravines: wgpu::ComputePipeline,
+    cliffs: wgpu::ComputePipeline,
+    wear: wgpu::ComputePipeline,
     smooth_across: wgpu::ComputePipeline,
     smooth_down: wgpu::ComputePipeline,
     sculpt: wgpu::ComputePipeline,
@@ -140,7 +147,12 @@ impl Passes {
                 uniform(2, size_of::<Part>()),
             ],
         });
-        let source = concat!(include_str!("noise.wgsl"), include_str!("layers.wgsl"));
+        let source = concat!(
+            include_str!("noise.wgsl"),
+            include_str!("layers.wgsl"),
+            include_str!("ravines.wgsl"),
+            include_str!("cliffs.wgsl"),
+        );
         let layers = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("layers"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -174,6 +186,9 @@ impl Passes {
             noise: pipeline(&layers, &layer, "noise"),
             shape: pipeline(&layers, &layer, "shape"),
             terraces: pipeline(&layers, &layer, "terraces"),
+            ravines: pipeline(&layers, &layer, "ravines"),
+            cliffs: pipeline(&layers, &layer, "cliffs"),
+            wear: pipeline(&layers, &layer, "wear"),
             smooth_across: pipeline(&layers, &layer, "smooth_across"),
             smooth_down: pipeline(&layers, &layer, "smooth_down"),
             sculpt: pipeline(&layers, &layer, "sculpt"),
@@ -196,6 +211,9 @@ impl Passes {
             Pass::Noise => &self.noise,
             Pass::Shape => &self.shape,
             Pass::Terraces => &self.terraces,
+            Pass::Ravines => &self.ravines,
+            Pass::Cliffs => &self.cliffs,
+            Pass::Wear => &self.wear,
             Pass::SmoothAcross => &self.smooth_across,
             Pass::SmoothDown => &self.smooth_down,
             Pass::Sculpt => &self.sculpt,

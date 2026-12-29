@@ -29,12 +29,13 @@ const MAY_BE_OFF: [[f32; 4]; LEVELS] = [
     [0.0240, 1.60, 200.0, 0.90],
 ];
 /// How many triangles each version has at most, whatever that costs.
-const MOST: [(Kind, [usize; LEVELS]); 9] = [
+const MOST: [(Kind, [usize; LEVELS]); 10] = [
     (Kind::Body, [13_000, 6_000, 2_000, 700, 260]),
     (Kind::Head, [8_500, 3_400, 1_200, 420, 140]),
     // From close by they are drawn as they came.
     (Kind::Fine, [usize::MAX, 12_000, 3_200, 700, 200]),
     (Kind::Whole, [9_500, 4_200, 1_300, 420, 130]),
+    (Kind::Costume, [32_000, 12_000, 3_400, 800, 220]),
     (Kind::Garment, [7_500, 3_200, 950, 300, 90]),
     (Kind::Woven, [usize::MAX, 6_500, 1_500, 380, 100]),
     (Kind::Hands, [26_000, 8_000, 1_800, 480, 160]),
@@ -68,6 +69,8 @@ const NECK_CUT: f32 = 0.42;
 const CUT_OUT: [(&str, f32); 2] = [("f-blouse", 1.28), ("m-undershirt", 1.20)];
 /// What everybody can wear at the beach and nowhere else.
 const SWIMWEAR: [&str; 3] = ["f-swimsuit", "f-bikini-sport-0", "f-bikini-tropical-0"];
+/// What the men wear around their hips who sing for the fire dance.
+const SINGS: &str = "m-kecak-cloth";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -76,6 +79,8 @@ enum Kind {
     /// The head of somebody in the story.
     Fine,
     Whole,
+    /// Somebody who dances for others, all of them or half: carved masks, gold and fringes.
+    Costume,
     Garment,
     /// What only somebody in the story wears, their arms, and their chest in an open shirt.
     Woven,
@@ -690,30 +695,34 @@ pub fn prepare(from: &Path, to: &Path, pictures: Option<&Path>, tell: impl Fn(&s
     }
     let mut heads = of(&mut parts, &["head"]);
     let mut cast = of(&mut parts, &["cast"]);
+    let mut capped = of(&mut parts, &["capped"]);
     let mut hands = of(&mut parts, &["hands"]);
     let mut chests = of(&mut parts, &["chest"]);
     let mut garments = of(&mut parts, &["top", "below", "whole"]);
     let shoes = of(&mut parts, &["shoes"]);
     let by_name = |a: &Part, b: &Part| a.header.name.cmp(&b.header.name);
     heads.sort_by(by_name);
-    garments.sort_by(by_name);
-    // The people of the story come last.
+    garments.sort_by_key(|it| (mix::turn(&it.header.name), it.header.name.clone()));
+    // The people of the story come last, and behind them the police, who have heads like people in
+    // the streets, but only as much hair as there is room for below their caps.
     cast.sort_by(by_name);
-    let others = heads.len();
+    capped.sort_by(by_name);
+    let known = heads.len()..heads.len() + cast.len();
     heads.append(&mut cast);
+    heads.append(&mut capped);
 
     // Pictures: one for everybody's head and skin, and for clothes a whole one or half.
     let mut sheets: Vec<Image> = Vec::new();
     for (index, part) in heads.iter_mut().enumerate() {
         part.layer = sheets.len() as u32;
-        if index < others {
+        if !known.contains(&index) {
             part.stuff.fill(stuff::HEAD);
         }
         sheets.push(picture(&part.path, "", [SIDE, SIDE])?);
     }
     let mut free = None;
     // What only the people of the story wear has its pictures behind those of their heads.
-    let mut fine: Vec<PathBuf> = heads[others..].iter().map(|it| it.path.clone()).collect();
+    let mut fine: Vec<PathBuf> = heads[known.clone()].iter().map(|it| it.path.clone()).collect();
     for part in &mut garments {
         part.stuff.fill(if part.header.kind == "below" { stuff::BELOW } else { stuff::TOP });
         let size = part.header.size;
@@ -775,11 +784,11 @@ pub fn prepare(from: &Path, to: &Path, pictures: Option<&Path>, tell: impl Fn(&s
     let mut wardrobe_heads = Vec::new();
     let mut moves: Vec<Moves> = Vec::new();
     for (index, part) in heads.iter().enumerate() {
-        let laid = heap.lay(part, if index < others { Kind::Head } else { Kind::Fine })?;
+        let laid = heap.lay(part, if known.contains(&index) { Kind::Fine } else { Kind::Head })?;
         tell(&format!("{}: {} triangles, {} corners", part.header.name, count(&laid), laid.from.len()));
         let header = &part.header;
         let [left, right] = header.eyes[..] else { return Err(format!("{} lacks eyes", header.name)) };
-        let fine = (index >= others).then(|| (index - others) as u32).map(|layer| {
+        let fine = known.contains(&index).then(|| (index - known.start) as u32).map(|layer| {
             let &[a, b] = &header.balls[..] else { return Err(format!("{} lacks eyeballs", header.name)) };
             Ok(Fine { layer, first: moves.len() as u32, balls: [a, b], nose: header.nose, nape: header.nape, iris: header.iris })
         });
@@ -819,9 +828,17 @@ pub fn prepare(from: &Path, to: &Path, pictures: Option<&Path>, tell: impl Fn(&s
     let mut wardrobe_garments = Vec::new();
     for part in garments {
         // Fewer triangles would bend letters, and tear holes into collars.
-        let is_close = part.stuff.first() == Some(&stuff::WOVEN) || mix::is_worn_by_cast(&part.header.name);
-        let kind = if is_close { Kind::Woven } else { Kind::Garment };
-        let laid = heap.lay(&part, if part.header.kind == "whole" { Kind::Whole } else { kind })?;
+        let name = &part.header.name;
+        let is_close = part.stuff.first() == Some(&stuff::WOVEN) || mix::is_worn_by_cast(name);
+        let kind = match part.header.kind.as_str() {
+            // There are many of those who sing, and one of each of those who dance.
+            _ if name == SINGS => Kind::Garment,
+            _ if mix::is_of_show(name) => Kind::Costume,
+            "whole" => Kind::Whole,
+            _ if is_close => Kind::Woven,
+            _ => Kind::Garment,
+        };
+        let laid = heap.lay(&part, kind)?;
         tell(&format!("{}: {} triangles, {} corners", part.header.name, count(&laid), laid.from.len()));
         let skin = &skins[sexed(part.header.sex)];
         let ribs = part.header.bones.iter().skip(1).map(|it| Rib {
@@ -867,13 +884,15 @@ pub fn prepare(from: &Path, to: &Path, pictures: Option<&Path>, tell: impl Fn(&s
         let (skin, body) = (&skins[sexed(sex)], &bodies[sexed(sex)]);
         let nothing = Piece { corners: 0, levels: vec![[0, 0]; LEVELS] };
         let bare = heap.piece(body, |_, it| skin.is_foot(it.map(|it| skin.place[it] as usize)));
+        wardrobe_shoes.push(Shoes { sex, feet: Feet::Own, piece: nothing.clone(), skin: nothing.clone(), lift: 0.0 });
         wardrobe_shoes.push(Shoes { sex, feet: Feet::Bare, piece: nothing, skin: bare, lift: 0.0 });
     }
 
     let mut attires = Vec::new();
-    for sex in [Sex::Male, Sex::Female] {
+    let turn = |it: &(Option<usize>, Option<usize>)| [it.0, it.1].into_iter().flatten().map(|it| mix::turn(&worn[it].part.header.name)).max();
+    for (comes, sex) in (0..=2).flat_map(|it| [(it, Sex::Male), (it, Sex::Female)]) {
         let skin = &skins[sexed(sex)];
-        for (top, below) in together(&worn, sex) {
+        for (top, below) in together(&worn, sex).into_iter().filter(|it| turn(it) == Some(comes)) {
             let bodies = [&bodies[sexed(sex)], &own_bodies[sexed(sex)]];
             attires.push(attire(&mut heap, skin, bodies, &worn, (&own_chests, &hands), sex, (top, below)));
         }
@@ -1000,8 +1019,8 @@ fn together(worn: &[Worn], sex: Sex) -> Vec<(Option<usize>, Option<usize>)> {
         }
     }
     result.extend(of("whole").into_iter().map(|it| (Some(it), None)));
-    // At the beach men go without.
-    let shorts = of("below").into_iter().filter(|&it| worn[it].part.header.name == "m-board-shorts");
+    // At the beach men go without, and those who sing for the fire dance.
+    let shorts = of("below").into_iter().filter(|&it| ["m-board-shorts", SINGS].contains(&worn[it].part.header.name.as_str()));
     result.extend(shorts.map(|it| (None, Some(it))));
     result
 }
@@ -1066,7 +1085,8 @@ fn attire(
     });
     let mut shown = [None, None];
     let mut tuck = None;
-    if let (Some(over), Some(under)) = (over, under) {
+    // A head and a dress that lie beside each other hide nothing of each other.
+    if let (Some(over), Some(under)) = (over.filter(|it| !mix::is_of_show(&it.part.header.name)), under) {
         let name = &over.part.header.name;
         // Women wear most of their tops inside of what is below them, men theirs over it.
         let inside = sex == Sex::Female && !name.contains("bikini") && name != "f-vest-blouse";
@@ -1078,7 +1098,8 @@ fn attire(
             !it.into_iter().all(|it| is_deep(hidden.place[it] as usize))
         });
         shown[usize::from(!inside)] = Some(piece);
-        if !name.contains("bikini") {
+        // A belt holds the shirt of the police, so that nothing of it lies inside of anything.
+        if !name.contains("bikini") && !mix::is_of_police(name) {
             tuck = Some(Tuck { line: if inside { waist } else { hem }, top: inside });
         }
     }
@@ -1132,12 +1153,12 @@ mod tests {
         let Ok(crowd) = super::super::open(&crate::library_folder().join(super::super::FILE)) else { return };
         let it = &crowd.wardrobe;
         for sex in [Sex::Male, Sex::Female] {
-            assert_eq!(it.heads.iter().filter(|it| it.sex == sex && it.fine.is_none()).count(), 15);
-            assert_eq!(it.shoes.iter().filter(|it| it.sex == sex).count(), 4);
+            assert_eq!(it.heads.iter().filter(|it| it.sex == sex && it.fine.is_none() && !super::super::CAST.contains(&it.name.as_str())).count(), 15);
+            assert_eq!(it.shoes.iter().filter(|it| it.sex == sex).count(), 5);
         }
         // Without what only people of the story wear.
         let own = |of: Option<usize>| of.is_some_and(|of| mix::OWN.contains(&it.garments[of].name.as_str()));
-        let count = |sex| it.attires.iter().filter(|it| it.sex == sex && !own(it.top)).count();
+        let count = |sex| it.attires.iter().filter(|it| it.sex == sex && !own(it.top) && !own(it.below)).count();
         // Fifteen tops with five pairs of trousers, and one without a top.
         assert_eq!(count(Sex::Male), 76);
         // Four tops with four things below, ten that are worn alone, and two bikinis.

@@ -1,0 +1,11 @@
+{
+ "about": "Bags of nappies.",
+ "made": "by hand",
+ "script": "wares",
+ "side": 512,
+ "boxes": 0,
+ "beside": 0.022,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [1, 2, 1], "apart": [0.27, 0.13, 0.3], "loose": 0.002, "turn": 2.5, "seed": 26}
+}

@@ -3,8 +3,10 @@
 //! go on are read from the disk while they play, so they take hardly any memory.
 
 mod ears;
+mod made;
 mod master;
 mod motor;
+mod radio;
 mod tape;
 mod voices;
 
@@ -24,11 +26,14 @@ use studio_assets::voices::VoiceIndex;
 
 pub use ears::Placing;
 pub use motor::Motor;
+pub use radio::Aired;
 pub use tape::{RATE, Tape};
 
 use ears::Wishes;
+use made::Made;
 use master::{Keep, Master};
 use motor::{Chance, Driving, Recorded};
+use radio::{Radio, Unpacker};
 use voices::{Format, Once, Played, Reader, Ready, Tale, load};
 
 /// Longer than this, a sound is read from the disk while it plays.
@@ -66,6 +71,7 @@ pub struct Told {
     pub track: usize,
     /// Seconds since it began. That keeps it together with the picture.
     pub since: f32,
+    /// Its pitch is how fast the picture goes on.
     pub placing: Placing,
 }
 
@@ -109,9 +115,11 @@ pub struct Sounds<B: Backend = DefaultBackend> {
     /// What is said and played in the story, which is read when it begins, too.
     story: Option<Pack<StoryIndex>>,
     told: HashMap<u64, Arc<Wishes<6>>>,
-    /// Reads from the disk: a thread, or nobody else.
+    radio: Option<Radio>,
+    /// Reads from the disk: a thread, or nobody else. Songs are unpacked by another one.
     filling: Option<Filling>,
     reader: Option<Reader>,
+    unpacker: Option<Unpacker>,
 }
 
 impl Sounds {
@@ -135,6 +143,14 @@ impl Sounds {
         });
         Ok(sounds)
     }
+
+    /// Opens the songs of the radio as well.
+    pub fn open_radio(&mut self, library: &Path) -> Result<(), String> {
+        let (radio, unpacker) = Radio::open(library)?;
+        self.radio = Some(radio);
+        std::thread::spawn(move || unpacker.work());
+        Ok(())
+    }
 }
 
 impl Sounds<Tape> {
@@ -143,11 +159,20 @@ impl Sounds<Tape> {
         Self::with(library, seed)
     }
 
+    pub fn open_radio(&mut self, library: &Path) -> Result<(), String> {
+        let (radio, unpacker) = Radio::open(library)?;
+        (self.radio, self.unpacker) = (Some(radio), Some(unpacker));
+        Ok(())
+    }
+
     /// What is heard next, left and right in turn, [`RATE`] times a second.
     pub fn record(&mut self, sound: &mut [f32]) -> Result<(), String> {
         for part in sound.chunks_mut(2 * 512) {
             if let Some(reader) = &mut self.reader {
                 reader.fill()?;
+            }
+            if let Some(unpacker) = &mut self.unpacker {
+                unpacker.fill();
             }
             if let Some(manager) = &mut self.manager {
                 manager.backend_mut().record(part);
@@ -204,6 +229,11 @@ impl<B: Backend> Sounds<B> {
             manager.play(Ready(Box::new(voice))).map_err(|error| error.to_string())?;
             endless.insert(sound.name, Long { wishes, played, rate: sound.rate as f32 });
         }
+        for (name, voice) in made::all() {
+            let wishes = Arc::new(Wishes::new(Placing::SILENT.numbers()));
+            manager.play(Ready(Box::new(Made::new(voice, wishes.clone())))).map_err(|error| error.to_string())?;
+            endless.insert(name.to_owned(), Long { wishes, played: Arc::default(), rate: 1.0 });
+        }
         Ok(Self {
             manager: Some(manager),
             master,
@@ -217,8 +247,10 @@ impl<B: Backend> Sounds<B> {
             said: HashMap::new(),
             story: None,
             told: HashMap::new(),
+            radio: None,
             filling: None,
             reader: Some(reader),
+            unpacker: None,
         })
     }
 
@@ -288,6 +320,19 @@ impl<B: Backend> Sounds<B> {
             let (Ok(samples), Some(manager)) = (load(story.read(track.block)), &mut self.manager) else { continue };
             let _ = manager.play(Ready(Box::new(Tale::new(samples, format, track.circle, wishes))));
         }
+    }
+
+    /// The song that is on the radio from now on, if any is. Without its songs the radio is silent.
+    pub fn air(&mut self, aired: Option<Aired>) {
+        let voice = self.radio.as_mut().and_then(|it| it.air(aired));
+        if let (Some(voice), Some(manager)) = (voice, &mut self.manager) {
+            let _ = manager.play(Ready(Box::new(voice)));
+        }
+    }
+
+    /// The key of the song that one hears on the radio, and how many seconds after its beginning it is.
+    pub fn aired(&self) -> Option<(u64, f32)> {
+        self.radio.as_ref()?.heard()
     }
 
     pub fn set_rain(&self, rain: f32) {
@@ -492,9 +537,9 @@ mod tests {
         let mut pack = PackWriter::create(&file).unwrap();
         let samples = tone(300.0, 0.5, 1.0);
         let bytes: Vec<u8> = samples.iter().flat_map(|it| it.to_le_bytes()).collect();
-        let line = |block| Line { voice: 0, cue: "hello".into(), text: 0, block, frames: samples.len(), gain: 1.0, mouth: Vec::new() };
+        let line = |block| Line { voice: 0, cue: "hello".into(), words: "Hi!".into(), block, frames: samples.len(), gain: 1.0, mouth: Vec::new() };
         let lines = vec![line(pack.add(&bytes).unwrap())];
-        pack.finish(VoiceIndex { rate: RATE, voices: vec![Voice { name: "ann".into(), woman: true, people: String::new(), pitch: 1.0 }], lines }).unwrap();
+        pack.finish(VoiceIndex { rate: RATE, voices: vec![Voice { name: "ann".into(), woman: true, suits: Vec::new(), pitch: 1.0 }], lines }).unwrap();
         let mut sounds = open("said");
         sounds.open_voices(&file).unwrap();
         std::fs::remove_file(file).unwrap();
@@ -537,16 +582,18 @@ mod tests {
         sounds.open_story(&file).unwrap();
         std::fs::remove_file(file).unwrap();
         // In twentieths of a second, whether it is heard.
-        let mut heard = |track: usize, since: &dyn Fn(f32) -> Option<f32>| -> Vec<bool> {
+        let mut heard_at = |pitch: f32, track: usize, since: &dyn Fn(f32) -> Option<f32>| -> Vec<bool> {
             let mut all = Vec::new();
             for frame in 0..2 * SECOND + SECOND / 2 {
-                let told = since(frame as f32 / SECOND as f32).map(|since| Told { key: 1 + track as u64, track, since, placing: HERE });
+                let placing = Placing { pitch, ..HERE };
+                let told = since(frame as f32 / SECOND as f32).map(|since| Told { key: 1 + track as u64, track, since, placing });
                 sounds.tell(told.as_slice());
                 sounds.hear(&[], None);
                 all.extend(record(&mut sounds, FRAME));
             }
             all.chunks(2400).map(|it| strength(it) > 0.05).collect()
         };
+        let mut heard = |track: usize, since: &dyn Fn(f32) -> Option<f32>| heard_at(1.0, track, since);
         let once = heard(0, &|time| Some(time));
         assert!((10..=11).contains(&once.iter().filter(|it| **it).count()), "{once:?}");
         assert!(once[10] && !once[9] && !once[21], "{once:?}");
@@ -555,6 +602,52 @@ mod tests {
         // The picture jumps ahead, and later the scene is over.
         let jumps = heard(0, &|time| (time < 0.4).then_some(time + if time < 0.1 { 0.0 } else { 0.5 }));
         assert!(jumps[4] && jumps[6] && !jumps[10], "{jumps:?}");
+        // At a quarter of the pace the first half is over after two seconds.
+        let slow = heard_at(0.25, 0, &|time| Some(0.25 * time));
+        assert!(!slow[38] && slow[42] && slow[47], "{slow:?}");
+    }
+
+    #[test]
+    fn a_song_on_the_radio_is_unpacked_while_one_hears_it() {
+        let file = studio_assets::library_folder().join(studio_assets::radio::FILE);
+        let Ok(about) = studio_assets::radio::index(&file) else { return };
+        let mut sounds = open("radio");
+        sounds.open_radio(&file).unwrap();
+        let on = |key: u64, song: usize, since: f32| Some(Aired { key, song, since, placing: Placing { width: 1.0, ..HERE } });
+        let hear = |sounds: &mut Sounds<Tape>, aired: Option<Aired>, seconds: f32| -> Vec<f32> {
+            let frames = (seconds * SECOND as f32) as usize;
+            (0..frames).flat_map(|_| {
+                sounds.air(aired);
+                sounds.hear(&[], None);
+                record(sounds, FRAME)
+            }).collect()
+        };
+        assert_eq!(sounds.aired(), None);
+        for (song, own) in about.songs.iter().enumerate() {
+            // It begins in the middle, is as loud as the library, and tells how far it is.
+            let key = 1 + song as u64;
+            let heard = hear(&mut sounds, on(key, song, 60.0), 8.0);
+            let decibels = 20.0 * strength(&heard[48_000..]).log10();
+            assert!((-38.0..-22.0).contains(&decibels), "{}: {decibels:.1} dB", own.title);
+            assert!(heard.chunks(4800).skip(4).all(|it| strength(it) > 1e-4), "{} has a gap", own.title);
+            let (last, since) = sounds.aired().unwrap();
+            assert!(last == key && (67.4..68.1).contains(&since), "{}: {since} s", own.title);
+        }
+        // After its end nothing goes on, and it says the same again and again.
+        let (own, mut before) = (&about.songs[0], None);
+        let close = on(9, 0, own.seconds() - 1.0);
+        let ended = (0..60).find_map(|_| {
+            hear(&mut sounds, close, 0.5);
+            let now = sounds.aired();
+            now.filter(|_| std::mem::replace(&mut before, now) == now)
+        });
+        let (key, since) = ended.expect("it ends");
+        assert!(key == 9 && since > own.seconds() - 0.5, "{since} of {} s", own.seconds());
+        assert!(strength(&hear(&mut sounds, close, 0.5)) < 1e-4);
+        // Whoever turns it off hears nothing soon.
+        hear(&mut sounds, on(10, 0, 30.0), 1.0);
+        let fades = hear(&mut sounds, None, 1.0);
+        assert!(strength(&fades[24_000..]) < 1e-4 && sounds.aired().is_none());
     }
 
     #[test]

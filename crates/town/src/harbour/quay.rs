@@ -6,7 +6,7 @@ use glam::{Vec2, Vec3, vec2, vec3};
 use studio_core::Lamp;
 use studio_core::harbour::{BEACH, BED, CORNER, EAST, EDGE, KERB, PIER, PIER_HALF, QUAY, RAMP, SLOPE, TERRACES, WEST, east_wall, ground, west_wall};
 
-use super::signs;
+use super::{market, signs};
 use super::things::{BLUE_ROPE, ROPE};
 use super::traces::{bays, cast_anew, wear};
 use super::{CONCRETE, DAMP, GREY_STEEL, SLABS, SOIL, STONE, TAR, TIMBER, stall};
@@ -23,7 +23,7 @@ const PEOPLE: [(f32, f32, f32, [f32; 2]); 10] = [
     (-12.6, HALL, 97.4, [0.5, 0.9]),
     (-17.0, HALL, 94.4, [1.0, 0.2]),
     (11.3, QUAY, 100.7, [1.0, 0.0]),
-    (21.6, SHED, 88.6, [0.1, 1.0]),
+    (23.4, SHED, 88.6, [0.1, 1.0]),
     (24.3, SHED, 91.4, [-0.1, -1.0]),
     (-25.2, QUAY, 116.3, [0.2, 1.0]),
     (4.6, QUAY, 110.6, [0.6, 0.8]),
@@ -33,7 +33,7 @@ const PEOPLE: [(f32, f32, f32, [f32; 2]); 10] = [
 const PLAIN: Paint = SLABS.with([0, 0, 0]);
 const HALL: f32 = super::hall::FLOOR;
 /// The floor below the roof where fish is sold.
-const SHED: f32 = QUAY + 0.1;
+pub(super) const SHED: f32 = QUAY + 0.1;
 /// The bed of earth in front of the wall in the east: from where to where, and where its own low
 /// wall stands.
 const BANK: [f32; 2] = [49.8, 83.5];
@@ -290,7 +290,8 @@ fn bank(kit: &mut Kit<'_>) {
     }
 }
 
-/// Where the catch is sorted and sold: a roof of iron sheets on pipes, and tables of concrete.
+/// Where the catch is sorted and sold: a roof of iron sheets on pipes, tables of concrete, and the
+/// counter of the market in the west.
 fn fish_shed(kit: &mut Kit<'_>, dice: &mut Dice) {
     const AREA: [f32; 4] = [17.6, 84.0, 30.0, 96.0];
     let [x0, z0, x1, z1] = AREA;
@@ -326,13 +327,14 @@ fn fish_shed(kit: &mut Kit<'_>, dice: &mut Dice) {
         wall,
     );
     // What is solid and what shines has to be there from afar as well.
-    let tables = [87.2, 90.0, 92.8].map(|z| (vec3(x0 + 2.0, floor, z - 0.45), vec3(x1 - 2.4, floor + 0.82, z + 0.45)));
+    let tables = [87.2, 90.0, 92.8].map(|z| (vec3(x0 + 4.4, floor, z - 0.45), vec3(x1 - 2.4, floor + 0.82, z + 0.45)));
     for (low, high) in tables {
         kit.firm_box(low, high, true);
     }
     for (x, z, turn) in [(20.3, 85.3, 0.05), (22.0, 85.5, -0.1), (28.7, 88.8, FRAC_PI_2 + 0.07), (24.8, 95.0, 0.02)] {
         kit.fish(vec3(x, floor, z), turn, dice);
     }
+    market::market(kit, floor);
     let lights = [20.6, 26.8].map(|x| vec3(x, eaves + 0.1, 90.0));
     for light in lights {
         kit.lamp(light - Vec3::Y * 0.15, Lamp::WHITE * 4.0, 7.0);

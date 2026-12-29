@@ -1,6 +1,6 @@
 """What can be told about a voice without ears: how loud, high, fast, rough and clean it is.
 
-Used by same.py and story.py. All of it is plain numpy, so it runs anywhere and in no time."""
+Used by same.py, story.py and eleven.py. All of it is plain numpy, so it runs anywhere and in no time."""
 
 import re
 import wave
@@ -207,6 +207,15 @@ def fullness(sound, rate):
     slope, start = np.polyfit(late[some], tops[:, some].T, 1)
     out = (tops - late[None] * slope[:, None] - start[:, None])[:, (late > 1 / 330) & (late < 1 / 70)].max(1)
     return float(np.median(out[strong > np.percentile(strong, 95) - 15]))
+
+
+def toned(sound, rate):
+    """Which part of the vowels has a pitch at all, from 0 to 1: a clear voice 0.7 and more, a breathy one
+    half of them, a whisper none. Unlike fullness it does not mind a creaking voice."""
+    strong, high = strengths(sound, rate), melody(sound, rate)[0]
+    size = min(len(strong), len(high))
+    loud = strong[:size] > np.percentile(strong, 95) - 14
+    return float((high[:size][loud] > 0).mean())
 
 
 def ends(sound, rate):

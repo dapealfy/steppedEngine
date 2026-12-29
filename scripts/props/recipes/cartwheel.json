@@ -1,0 +1,9 @@
+{
+ "about": "A wheel of a food cart with spokes, 0.62 m high. Its axle runs from its front to its back.",
+ "made": "by hand",
+ "script": "cartwheel",
+ "triangles": 2600,
+ "side": 512,
+ "boxes": 0,
+ "stays": true
+}

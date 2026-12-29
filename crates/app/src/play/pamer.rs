@@ -43,6 +43,7 @@ pub enum Kind {
     Ride,
     Street,
     Crash,
+    Incident,
 }
 
 /// Where its picture is: in the archive, or in a file with that number.
@@ -116,6 +117,7 @@ impl Post {
                 (kind, place, words::selfie(outing, turn))
             }
             Subject::Sight(id) => (Kind::Trip, name(id).unwrap_or_else(near), words::sight(turn)),
+            Subject::Incident(what, wet) => (Kind::Incident, near(), words::incident(what, wet, turn, shot.person)),
             Subject::Crash => (Kind::Crash, near(), words::crash(turn)),
         };
         Self {
@@ -431,7 +433,7 @@ impl Pamer {
         if self.unseen < FORGETS + 1.0 {
             self.furnish(ctx);
         }
-        if play.status().loading || play.story().is_some_and(|it| it.leads()) || phone.films() {
+        if play.status().loading || play.is_filmed() || phone.films() {
             self.filming = None;
             return;
         }
@@ -476,6 +478,12 @@ impl Pamer {
             return;
         }
         let turn = self.feed.turn;
+        if self.calm>6.0 && let Some(shot)=play.street_shot() {
+            self.calm=0.0;
+            self.feed.turn+=1;
+            self.film(shot,true,world.scene,turn);
+            return;
+        }
         // A crash is news, but not every scratch of somebody who drives like that all day.
         let crash = if self.calm > 45.0 { play.onlooker(turn) } else { None };
         if let Some(shot) = crash {
@@ -509,7 +517,14 @@ impl Pamer {
     }
 
     fn film(&mut self, shot: Shot, moves: bool, scene: &Scene, turn: usize) {
-        let post = Post::of(&shot, moves, scene, turn);
+        let mut post = Post::of(&shot, moves, scene, turn);
+        // Walk the pool until we find the least recently used caption.
+        for offset in 1..=16 {
+            if !self.posts().iter().take(12).any(|p|p.caption==post.caption) {break;}
+            let next=Post::of(&shot,moves,scene,turn+offset);
+            let since=|text:&str|self.posts().iter().position(|p|p.caption==text).unwrap_or(usize::MAX);
+            if since(&next.caption)>since(&post.caption) {post.caption=next.caption;}
+        }
         self.filming = Some(Filming { post, shot, done: Vec::new(), comes: Vec::new(), since: 0.0 });
     }
 }

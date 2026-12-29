@@ -10,6 +10,7 @@ use studio_core::harbour::{LOWER, QUAY, UPPER};
 
 use crate::crowd::visible;
 use crate::math::heading_of;
+use crate::parked::Spot;
 use crate::{Play, STEP};
 
 /// They are there once the player is this close, and gone beyond the second distance.
@@ -39,8 +40,8 @@ const VEHICLES: [(&str, Vec3, f32, usize); 13] = [
 
 #[derive(Default)]
 pub struct Yard {
-    /// The keys of those that are there.
-    out: [Option<u32>; VEHICLES.len()],
+    /// What there is where each of them stands.
+    spots: [Spot; VEHICLES.len()],
     rest: f32,
     begun: bool,
 }
@@ -57,22 +58,15 @@ impl Play {
         let Some(lot) = land.settled.lots.iter().find(|it| it.kind == BuildingKind::Harbour) else { return };
         let middle = self.focus().0;
         let begun = std::mem::replace(&mut self.yard.begun, true);
-        let kept = [self.boarding.as_ref().map(|it| it.key), self.driving.map(|it| self.cars[it].key)];
         for (index, &(name, spot, turn, paint)) in VEHICLES.iter().enumerate() {
-            if let Some(key) = self.yard.out[index] {
-                let found = self.cars.iter().position(|it| it.key == key);
-                match found {
-                    Some(car) if self.cars[car].now.0.distance(middle) < THERE[1] || kept.contains(&Some(key)) => continue,
-                    Some(car) => self.clear_away(car),
-                    None => (),
-                }
-                self.yard.out[index] = None;
+            let at = lot.at(spot.x, spot.z);
+            let place = vec3(at.x, lot.level + spot.y, at.y);
+            self.yard.spots[index] = self.looks_after(self.yard.spots[index], place, THERE[1]);
+            if self.yard.spots[index] != Spot::New {
                 continue;
             }
             let Some(make) = self.makes.iter().position(|it| it.kind.name == name) else { continue };
             let kind = self.makes[make].kind;
-            let at = lot.at(spot.x, spot.z);
-            let place = vec3(at.x, lot.level + spot.y, at.y);
             let far = place.distance(middle);
             let room = if kind.class == Class::Scooter { 0.7 } else { 3.0 };
             let taken = self.cars.iter().any(|it| it.now.0.distance(place) < room);
@@ -84,15 +78,8 @@ impl Play {
             }
             let heading = heading_of(vec3(lot.into.x, 0.0, lot.into.y)) + turn;
             let key = self.put(make, place + Vec3::Y * 0.02, heading, kind.paints[paint % kind.paints.len()]);
-            self.yard.out[index] = Some(key);
+            self.yard.spots[index] = Spot::Holds(key);
         }
-    }
-
-    /// Takes one of the cars out of the world.
-    fn clear_away(&mut self, index: usize) {
-        let car = self.cars.remove(index);
-        self.around.world.remove_body(car.body);
-        self.driving = self.driving.map(|it| if it > index { it - 1 } else { it });
     }
 }
 

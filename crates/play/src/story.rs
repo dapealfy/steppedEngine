@@ -5,8 +5,8 @@
 mod band;
 mod belongings;
 mod camera;
+mod chat;
 mod course;
-mod day;
 mod errand;
 mod garage;
 mod motion;
@@ -35,21 +35,24 @@ pub use band::Tale;
 pub use part::{CHAPTERS, Part};
 pub use script::Title;
 
+use crate::day::Clock;
 use crate::follow::View;
 use crate::hearing::Heard;
 use crate::land::Land;
 use crate::math::{approach, heading_of};
 use crate::purse::signed;
 use crate::{Controls, Dip, Gaze, Mover, Play, Ride, STEP, Speech, Stage};
-pub(crate) use band::Band;
+pub(crate) use band::{Band, spoken};
 use band::Voice;
-use camera::{Operator, WIDE};
-use course::{Beat, Course, opens};
+pub(crate) use camera::{Operator, WIDE, lens_of};
+use chat::Chat;
+pub(crate) use course::opens;
+use course::{Beat, Course};
 use errand::Roaming;
 use garage::Garage;
 use motion::Motions;
-use place::{Frame, Known, Place};
-pub(crate) use script::Cue;
+pub(crate) use place::{Frame, Known, Place};
+pub(crate) use script::{Cue, Shot};
 use script::{Bill, Called, Deed, Drive, Errand, Extra, Film, Join, Music, Rings, Scene, Until};
 use set::{Lead, Set, Told, Where};
 pub(crate) use set::{ground_at, ground_of};
@@ -66,6 +69,8 @@ const PATIENCE: f32 = 30.0;
 const SETTLES: f32 = 0.5;
 /// Houses are only built once somebody has looked at the place for some pictures.
 const LOOKS: f32 = 0.25;
+/// So many seconds after his first day of work begins, RydeGo's app for drivers is on his phone.
+const INSTALLS: f32 = 7.0;
 /// Seconds until the border snaps around the name of the game: then the gong has to be heard.
 pub const SNAPS: f32 = 2.4;
 
@@ -105,6 +110,8 @@ pub enum What {
     Goal,
     Scooters,
     RydeGo,
+    /// Whoever sells guns out of his pickup.
+    Dealer,
 }
 
 /// How far away is what the camera has sharp, and how wide a point of light gets infinitely
@@ -210,14 +217,16 @@ pub struct Story {
     fare: Option<Fare>,
     jump: Option<Jump>,
     band: Band,
+    /// What he and one of the cast say to each other while the player has him.
+    chat: Chat,
     pub part: Part,
     now: Now,
     pub screen: Screen,
-    /// The sun of the part that is going on, and the hour if a day goes by in it.
+    /// The sun of the part that is going on, and what time it is if a day goes by in it.
     sun: Vec2,
-    hour: Option<f32>,
+    clock: Option<Clock>,
     /// When he wakes up, after he has gone to bed.
-    wakes: Option<f32>,
+    wakes: Option<Clock>,
     /// What he has paid for in a scene, and what he has got in one.
     owes: Vec<Bill>,
     gains: Vec<Bill>,
@@ -339,11 +348,12 @@ impl Story {
             fare: None,
             jump: None,
             band: Band::new(book.sounds),
+            chat: Chat::default(),
             part,
             now: Now::Prepares(0.0),
             screen: Screen { dark: 1.0, ..Screen::default() },
             sun: Vec2::new(262.0, 8.0),
-            hour: None,
+            clock: None,
             wakes: None,
             owes: Vec::new(),
             gains: Vec::new(),
@@ -367,12 +377,14 @@ impl Story {
         }
     }
 
-    /// The hour and the sun with which this part begins, or with which he wakes up.
+    /// The time and the sun with which this part begins, or with which he wakes up. If the player has
+    /// had him until now, and it is later than that already, his day just goes on.
     fn set_clock(&mut self) {
-        let begins = self.film.errand(self.part.id()).and_then(|it| it.day).map(|it| it.from);
-        self.hour = self.wakes.or(begins);
+        let begins = self.film.errand(self.part.id()).and_then(|it| it.day).map(|it| Clock::at(it.from));
+        let now = begins.map(|it| self.clock.filter(|now| *now > it).unwrap_or(it));
+        self.clock = self.wakes.or(now);
         let (_, _, sun) = self.about(self.part);
-        self.sun = self.hour.map(day::sun).or(sun).unwrap_or(self.sun);
+        self.sun = self.clock.map(Clock::sun_over).or(sun).unwrap_or(self.sun);
     }
 
     /// Where Rafael is as this part begins, before anything around him is there.
@@ -396,8 +408,13 @@ impl Story {
     /// Who is there as a part begins, and where the sun stands.
     fn about(&self, part: Part) -> (&[Deed], &[Extra], Option<Vec2>) {
         let scene = self.film.scene(part.id()).map(|it: &Scene| (&it.cast[..], &it.extras[..], Some(it.sun)));
-        let errand = || self.film.errand(part.id()).map(|it: &Errand| (&it.cast[..], &it.extras[..], it.sun.or(it.day.map(|it| day::sun(it.from)))));
+        let errand = || self.film.errand(part.id()).map(|it: &Errand| (&it.cast[..], &it.extras[..], it.sun.or(it.day.map(|it| Clock::at(it.from).sun_over()))));
         scene.or_else(errand).unwrap_or_default()
+    }
+
+    /// Whether something with wheels belongs to the story.
+    pub(crate) fn needs(&self, key: u32) -> bool {
+        self.garage.needs(key)
     }
 
     /// Whether the story moves Rafael, and not the player.
@@ -408,6 +425,29 @@ impl Story {
     /// Whether everything has to wait until the surroundings are there.
     pub(crate) fn prepares(&self) -> bool {
         matches!(self.now, Now::Prepares(_))
+    }
+
+    /// How the day goes by in this part, if it does.
+    fn day(&self) -> Option<script::Day> {
+        self.film.errand(self.part.id()).filter(|_| self.clock.is_some())?.day
+    }
+
+    /// Whether it gets later by itself.
+    pub(crate) fn has_clock(&self) -> bool {
+        self.day().is_some()
+    }
+
+    /// Whether the player may let the hours fly: not where a night has to last.
+    pub(crate) fn may_wait(&self) -> bool {
+        self.day().is_some_and(|it| it.until.is_none())
+    }
+
+    /// So many seconds more go by, but it gets no later than that hour.
+    pub(crate) fn hurry(&mut self, seconds: f32, hour: f32) {
+        if let Some(clock) = &mut self.clock {
+            clock.hurry(seconds, hour);
+            self.sun = clock.sun_over();
+        }
     }
 
     /// Whether nobody from the streets is seen.
@@ -464,6 +504,7 @@ impl Story {
     /// It gets dark, and then another part begins.
     fn end(&mut self, part: Part) {
         self.band.stop();
+        self.chat = Chat::default();
         self.now = Now::Ends(part);
     }
 
@@ -492,8 +533,9 @@ impl Story {
             return;
         }
         self.screen.loads = false;
-        play.outfit = self.part.wears();
+        play.told_to_wear(self.part.wears(), false);
         self.garage.arrange(self.part, self.rented, &self.marks, play);
+        play.pocket.hire(self.part >= Part::Earn, (self.part == Part::Earn).then_some(INSTALLS));
         for it in self.numbers() {
             play.pocket.meets(&it.name, &it.about);
         }
@@ -640,7 +682,7 @@ impl Story {
             return;
         }
         if let Some(wears) = deed.wears.as_ref().filter(|_| deed.who == "rafael") {
-            play.outfit = usize::from(wears == "shirt");
+            play.told_to_wear(usize::from(wears == "shirt"), true);
         }
         let places = Where::of(deed, &self.world(play));
         if deed.who == "rafael" && deed.act.as_deref() == Some("board") {
@@ -666,9 +708,14 @@ impl Story {
             Now::Plays(it) => it.talk.as_ref(),
             _ => None,
         };
-        let said = course.and_then(|it| it.says().map(|said| (said.line, it.time - said.begins)));
+        let said = course.and_then(|it| it.says().map(|said| (said.line, it.time - said.begins))).or_else(|| self.chat.line());
         let world = self.world(play);
-        let (gazes, carried) = (self.set.gazes(&world), self.set.carried(&world));
+        let (mut gazes, carried) = (self.set.gazes(&world), self.set.carried(&world));
+        // Whoever he speaks to looks at him.
+        let (heeds, him) = (self.chat.heeds(), world.find("rafael.head").map(|it| it.place));
+        if let Some(gaze) = heeds.and_then(|it| gazes.get_mut(1 + it.0)) {
+            *gaze = him.or(*gaze);
+        }
         let voice = said.map(|(line, since)| {
             let about = &self.lines[line];
             let place = (!about.phone).then(|| world.find(&format!("{}.head", about.who))).flatten();
@@ -704,6 +751,7 @@ impl Story {
         play.form_lips(forms("rafael"));
         // His eyes stay on what his head turns to.
         play.watch_with_eyes(gazes.first().copied().flatten());
+        self.set.attend(heeds, him);
         self.set.go_on((&gazes, &carried), &self.motions, mouth, play, seconds);
         self.set.splash(&self.motions, play, seconds);
         if let Some(it) = self.set.lead.lands.take() {
@@ -829,6 +877,15 @@ impl Story {
         self.set.show(passers);
     }
 
+    /// Whether it has music of its own now, and whether somebody in it speaks.
+    pub(crate) fn plays_music(&self) -> bool {
+        self.band.plays_music()
+    }
+
+    pub(crate) fn speaks(&self) -> bool {
+        self.band.speaks()
+    }
+
     /// Mixes what is heard of it with everything else.
     pub(crate) fn mix(&mut self, heard: &mut Heard, view: &View) {
         self.band.mix(heard, view, &self.lines);
@@ -847,7 +904,7 @@ impl Story {
             Some((line.name.clone(), subtitle::part(line, course.time - spoken.begins).into()))
         });
         self.screen.sun = Some(Sun { azimuth: self.sun.x, elevation: self.sun.y });
-        self.screen.hour = self.hour;
+        self.screen.hour = self.clock.map(Clock::hour);
         if let Some(phone) = &mut self.screen.phone {
             phone.since += seconds;
         }
@@ -899,7 +956,9 @@ impl Play {
 
     /// Puts him down somewhere close by, for looking at places without going there.
     pub fn put_down(&mut self, at: Vec2, facing: f32) {
-        let height = self.around.land.ground(at);
+        // Over the sea he stands on the quay and not below it.
+        let land = &self.around.land;
+        let height = land.ground(at).max(land.water(at).unwrap_or(f32::MIN));
         let place = Vec3::new(at.x, height, at.y);
         let ground = self.surface_below(place + Vec3::Y * 2.5).unwrap_or(place);
         self.bring_to(ground, facing);

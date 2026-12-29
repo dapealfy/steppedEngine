@@ -4,21 +4,40 @@
 
 mod alleys;
 mod airport;
+pub mod beach;
 mod belongings;
+mod boutique;
 mod bureau;
+mod cafe;
+mod canang;
 mod carving;
 pub mod cinema;
+mod cliff_temple;
 pub mod club;
 mod dice;
+mod facade;
+mod fights;
+mod ghosts;
+pub mod fish;
+mod floorplan;
+mod forecourt;
 mod dewata;
+mod fleamarket;
 mod gig;
+mod furniture;
+mod grading;
 mod green;
 mod handwriting;
 pub mod harbour;
+mod held;
+pub mod heliport;
 mod home;
+mod houses;
 mod inside;
 pub mod komang;
+mod lamplit;
 mod layout;
+mod leaf;
 mod lettering;
 mod lines;
 mod masks;
@@ -30,21 +49,32 @@ mod papers;
 mod park;
 mod parts;
 pub mod pawnshop;
+mod plot;
+pub mod police;
 mod props;
 mod quarry;
+mod rack;
 mod rental;
 mod roof;
+mod rooms;
 mod road_signs;
 mod shop;
+mod shophouses;
 mod signals;
 mod signs;
+mod site;
 mod slipway;
 mod statue;
 mod store;
 mod street;
 mod style;
+pub mod surfboard;
 mod temple;
+pub mod toll;
+mod trade;
 mod underpass;
+mod videotron;
+mod warung;
 mod watch;
 
 use std::collections::HashMap;
@@ -53,21 +83,28 @@ use std::sync::Arc;
 use glam::{Vec2, Vec3, vec2, vec3};
 use studio_core::{BuildingKind, HeightField, Id, Lamp, Network, Pathway, Pool, Scene};
 
+pub use boutique::Brand;
 pub use layout::{Lot, Manner, setback, town_at};
+pub use leaf::{Door, Hung, Leaf, Make};
 pub use lines::{Cable, CableKind, Pole, PoleKind, Service};
 pub use mesh::{Corner, Detail, Facts, Firm, Mesh, Plant};
 pub use belongings::{certificate, name_tag};
+pub use bureau::is_grand;
+pub use fights::{Fight, fights};
+pub use ghosts::{Ghost, ghosts, ghosts_of};
 pub use gig::{DESK, HANDLE, LOUDSPEAKER, POSTER, brush, bucket, coffees, desk, garland, litter, loudspeaker, poster, poster_outline};
 pub use notebook::{notebook, notebook_pen};
 pub use papers::{CARDS, bright_word, form, form_pen, name_card, pad, ticket};
 pub use park::{Piece, PieceKind};
-pub use props::{Placed, Prop, Shape};
+pub use props::{Dye, Placed, Prop, Shape};
 pub use signals::Post;
+pub use videotron::{SIZE as SCREEN, Screen, Stand};
 pub use watch::watch;
 pub use road_signs::RoadSign;
 
 use layout::Land;
 use mesh::Kit;
+use site::Site;
 
 /// Something that belongs into the mesh of a square.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,11 +114,17 @@ enum Thing {
     /// A pole with traffic lights.
     Post(u32),
     RoadSign(u32),
+    /// A screen that shows adverts.
+    Screen(u32),
+    /// Offerings beside a road.
+    Offering(u32),
     Piece(u32),
     /// A piece of the underpass at Simpang Tugu Ngurah Rai.
     Underpass(u32),
-    /// A piece of the harbour on a lot.
-    Harbour(u32, u32),
+    /// A piece of a place on a lot that is too large to be built as one.
+    Site(u32, u32),
+    /// Something on a beach.
+    Camp(u32),
 }
 
 /// A square of the world, and what stands in it.
@@ -91,6 +134,23 @@ pub struct Square {
     /// A box around all of it.
     pub low: Vec3,
     pub high: Vec3,
+}
+
+/// How much traffic there is in a town.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crowd {
+    pub middle: Vec2,
+    pub reach: f32,
+    /// How many times as much as elsewhere.
+    pub times: f32,
+}
+
+impl Crowd {
+    /// The towns of a scene where it is another than elsewhere.
+    pub fn all(scene: &Scene) -> Vec<Self> {
+        let towns = scene.towns.iter().filter(|it| it.visible && it.traffic != 1.0);
+        towns.map(|it| Self { middle: it.centre, reach: it.radius, times: it.traffic }).collect()
+    }
 }
 
 /// Everything that was built in a scene.
@@ -104,8 +164,13 @@ pub struct Settled {
     /// The poles with traffic lights.
     pub posts: Vec<Post>,
     pub road_signs: Vec<RoadSign>,
+    /// The large screens with adverts.
+    pub screens: Vec<Screen>,
+    offerings: Vec<canang::Offering>,
     /// Benches, lamps and pavilions in parks.
     pub pieces: Vec<Piece>,
+    /// What stands on the beaches.
+    pub camps: Vec<beach::Camp>,
     /// What grows on boulevards, beside roads and in parks.
     pub green: Vec<Plant>,
     /// The narrow ways that lead to the houses.
@@ -117,6 +182,10 @@ pub struct Settled {
     crossing: Option<underpass::Crossing>,
     /// How many buildings each town has.
     pub counts: HashMap<Id, u32>,
+    /// The towns with more traffic than elsewhere, or less.
+    pub crowds: Vec<Crowd>,
+    /// The ground, levelled for the lots of the towns.
+    ground: Option<HeightField>,
     /// For each level of detail, the squares that hold something.
     squares: [HashMap<(i32, i32), Square>; 4],
 }
@@ -133,8 +202,11 @@ impl Settled {
         }
     }
 
-    /// Settles the towns of a scene on its finished ground.
+    /// Settles the towns of a scene on its finished ground, and levels that for them: see [`Settled::ground`].
     pub fn new(scene: &Scene, network: &Network, heights: &HeightField, pools: &[Pool]) -> Self {
+        // It may have been levelled for them before.
+        let natural = &heights.natural();
+        let heights = natural;
         let wanted = scene.towns.iter().any(|it| it.visible) || !scene.buildings.is_empty();
         let lined = network.ways.iter().any(|it| it.lines != studio_core::Lines::None);
         let mut green = green::boulevards(network);
@@ -150,14 +222,19 @@ impl Settled {
             summit: Land::summit_of(heights),
             free: Land::free_of(&scene.towns),
         };
-        let taken = layout::lots(scene, &land);
+        let mut taken = layout::lots(scene, &land);
+        let ground = grading::level(scene, &land, &mut taken.lots, scene.buildings.len(), &mut taken.paths);
+        let heights = &ground;
+        let land = Land { heights, ..land };
         let facts = facts(&taken.lots);
         let mut paths = taken.paths.clone();
         paths.extend(alleys::spurs(&land, &taken.paths, &taken.lots, &facts));
         paths.extend(alleys::driveways(&land, &taken.lots, &facts));
+        paths.extend(cliff_temple::paths(&taken.lots));
         let roads = network.with_paths(&paths);
         let posts = signals::posts(&roads, heights, &facts);
         let road_signs = road_signs::signs(&roads, heights, &facts);
+        let mut offerings = canang::at_roads(network, heights);
         green.extend(signals::garden(&posts));
         let mut made = lines::lines(scene, &land, &roads, &taken, &facts, &posts);
         if let Some(club) = taken.lots.iter().find(|it| it.kind == BuildingKind::Merak) {
@@ -171,10 +248,26 @@ impl Settled {
         let (pieces, trees) = park::furnish(&taken.lots, network, heights);
         green.extend(trees);
         green.extend(merak::horizon(&taken.lots, network, heights));
+        let around = videotron::Around {
+            towns: &scene.towns,
+            roads: &scene.roads,
+            lots: &taken.lots,
+            facts: &facts,
+            poles: &made.poles,
+            posts: &posts,
+            signs: &road_signs,
+            cables: &made.cables,
+        };
+        let screens = videotron::places(&roads, heights, &around);
+        made.cables.retain(|it| !screens.iter().any(|place| place.screen.meets(it)));
+        green.retain(|it| !screens.iter().any(|place| place.is_behind(it)));
+        green.extend(screens.iter().flat_map(|place| place.screen.garden()));
+        offerings.retain(|it| screens.iter().all(|place| place.screen.away(vec2(it.foot.x, it.foot.z)) > 0.5));
         let crossing = underpass::Crossing::find(scene, network, heights);
         if let Some(crossing) = &crossing {
             green.extend(crossing.trees(network, heights));
         }
+        let camps = beach::settle(heights, scene.sea, &roads, &scene.towns, &taken.lots, &green);
         let mut settled = Self {
             lots: taken.lots,
             facts,
@@ -182,17 +275,33 @@ impl Settled {
             cables: made.cables,
             posts,
             road_signs,
+            screens: screens.into_iter().map(|it| it.screen).collect(),
+            offerings,
             pieces,
+            camps,
             green,
             paths,
             crossing,
             roads: Arc::new(roads),
             lamps: Vec::new(),
             counts: HashMap::new(),
+            crowds: Crowd::all(scene),
+            ground: None,
             squares: Default::default(),
         };
         settled.sort();
+        settled.ground = Some(ground);
         settled
+    }
+
+    /// The ground as it lies once it is levelled for the towns, unless there are none.
+    pub fn levelled(&self) -> Option<&HeightField> {
+        self.ground.as_ref()
+    }
+
+    /// The same ground, which everybody walks and drives on. `heights` is the one that they were settled on.
+    pub fn ground(&self, heights: &HeightField) -> HeightField {
+        self.levelled().filter(|it| it.origin() == heights.origin()).unwrap_or(heights).clone()
     }
 
     /// Single buildings on level ground, to look at them.
@@ -247,6 +356,12 @@ impl Settled {
         for piece in &self.pieces {
             Kit::new(&mut mesh, Detail::Distant, piece.foot, -piece.ahead).furniture(piece);
         }
+        for camp in &self.camps {
+            Kit::new(&mut mesh, Detail::Distant, camp.foot, camp.inland).camp(camp);
+        }
+        for screen in &self.screens {
+            Kit::new(&mut mesh, Detail::Distant, screen.foot, screen.ahead).videotron(&screen.stand);
+        }
         if let Some(crossing) = &self.crossing {
             for piece in 0..crossing.pieces() {
                 crossing.draw(&mut mesh, Detail::Distant, piece, &self.roads);
@@ -264,11 +379,11 @@ impl Settled {
         }
         let mut all: Vec<(Vec2, Thing, Vec3, Vec3)> = Vec::new();
         for (index, (lot, facts)) in self.lots.iter().zip(&self.facts).enumerate() {
-            if lot.kind == BuildingKind::Harbour {
-                for piece in 0..harbour::COUNT {
-                    let (low, high) = harbour::bounds(lot, piece);
+            if let Some(site) = Site::of(lot.kind) {
+                for piece in 0..site.pieces.len() {
+                    let (low, high) = site.bounds(lot, piece);
                     let middle = 0.5 * vec2(low.x + high.x, low.z + high.z);
-                    all.push((middle, Thing::Harbour(index as u32, piece as u32), low, high));
+                    all.push((middle, Thing::Site(index as u32, piece as u32), low, high));
                 }
                 continue;
             }
@@ -313,6 +428,14 @@ impl Settled {
             let p = sign.foot;
             all.push((vec2(p.x, p.z), Thing::RoadSign(index as u32), p - vec3(0.6, 0.5, 0.6), p + vec3(0.6, 2.8, 0.6)));
         }
+        for (index, screen) in self.screens.iter().enumerate() {
+            let (low, high) = screen.bounds();
+            all.push((vec2(screen.foot.x, screen.foot.z), Thing::Screen(index as u32), low, high));
+        }
+        for (index, offering) in self.offerings.iter().enumerate() {
+            let p = offering.foot;
+            all.push((vec2(p.x, p.z), Thing::Offering(index as u32), p - vec3(0.5, 0.2, 0.5), p + vec3(0.5, 0.3, 0.5)));
+        }
         for (index, piece) in self.pieces.iter().enumerate() {
             let [reach, tall] = piece.kind.size();
             all.push((
@@ -320,6 +443,16 @@ impl Settled {
                 Thing::Piece(index as u32),
                 piece.foot - vec3(reach, 0.5, reach),
                 piece.foot + vec3(reach, tall, reach),
+            ));
+        }
+        for (index, camp) in self.camps.iter().enumerate() {
+            let size = camp.kind.size();
+            let reach = size.x.max(size.z) + 0.9;
+            all.push((
+                vec2(camp.foot.x, camp.foot.z),
+                Thing::Camp(index as u32),
+                camp.foot - vec3(reach, 0.6, reach),
+                camp.foot + vec3(reach, size.y, reach),
             ));
         }
         for (squares, detail) in self.squares.iter_mut().zip(Detail::ALL) {
@@ -339,7 +472,7 @@ impl Settled {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lots.is_empty() && self.poles.is_empty() && self.posts.is_empty() && self.road_signs.is_empty()
+        self.lots.is_empty() && self.poles.is_empty() && self.posts.is_empty() && self.road_signs.is_empty() && self.camps.is_empty()
     }
 
     pub fn squares(&self, detail: Detail) -> &HashMap<(i32, i32), Square> {
@@ -348,11 +481,26 @@ impl Settled {
 
     /// Builds everything in a square, as finely as asked.
     pub fn mesh(&self, detail: Detail, square: (i32, i32)) -> Mesh {
+        self.mesh_of(detail, square, |_| true)
+    }
+
+    /// The same without the buildings: what stands along the streets and on beaches.
+    pub fn mesh_outside(&self, detail: Detail, square: (i32, i32)) -> Mesh {
+        self.mesh_of(detail, square, |it| !matches!(it, Thing::Lot(_) | Thing::Site(..)))
+    }
+
+    fn mesh_of(&self, detail: Detail, square: (i32, i32), wanted: impl Fn(&Thing) -> bool) -> Mesh {
         let mut mesh = Mesh::default();
         if let Some(square) = self.squares(detail).get(&square) {
-            for thing in &square.things {
+            for thing in square.things.iter().filter(|it| wanted(it)) {
                 match *thing {
-                    Thing::Lot(index) => build(&mut mesh, detail, &self.lots[index as usize]),
+                    Thing::Lot(index) => {
+                        let first = mesh.leaves.len();
+                        build(&mut mesh, detail, &self.lots[index as usize]);
+                        for (number, leaf) in (0..).zip(&mut mesh.leaves[first..]) {
+                            (leaf.lot, leaf.number) = (index, number);
+                        }
+                    }
                     Thing::Pole(index) => raise(&mut mesh, detail, &self.poles[index as usize]),
                     Thing::Post(index) => {
                         let post = &self.posts[index as usize];
@@ -362,14 +510,37 @@ impl Settled {
                         let sign = &self.road_signs[index as usize];
                         Kit::new(&mut mesh, detail, sign.foot, sign.ahead).road_sign(sign);
                     }
+                    Thing::Screen(index) => {
+                        let screen = &self.screens[index as usize];
+                        Kit::new(&mut mesh, detail, screen.foot, screen.ahead).videotron(&screen.stand);
+                    }
+                    Thing::Offering(index) => {
+                        let it = &self.offerings[index as usize];
+                        Kit::new(&mut mesh, detail, it.foot, it.ahead).canang(Vec3::ZERO, it.count, &dice::Dice::new(it.seed));
+                    }
                     Thing::Underpass(piece) => {
                         let crossing = self.crossing.as_ref().expect("it has pieces");
                         crossing.draw(&mut mesh, detail, piece as usize, &self.roads);
                     }
-                    Thing::Harbour(index, piece) => harbour::draw(&mut mesh, detail, &self.lots[index as usize], piece as usize),
+                    Thing::Site(index, piece) => {
+                        let (lot, first) = (&self.lots[index as usize], mesh.leaves.len());
+                        let site = Site::of(lot.kind).expect("it has pieces");
+                        let told = mesh.facts.leaves.len();
+                        site.draw(&mut mesh, detail, lot, piece as usize);
+                        // Its doors are numbered through all of its pieces.
+                        let all = &self.facts[index as usize].leaves;
+                        for (leaf, drawn) in mesh.facts.leaves[told..].iter().zip(&mut mesh.leaves[first..]) {
+                            let number = all.iter().position(|it| it == leaf).expect("it has the same doors everywhere");
+                            (drawn.lot, drawn.number) = (index, number as u32);
+                        }
+                    }
                     Thing::Piece(index) => {
                         let piece = &self.pieces[index as usize];
                         Kit::new(&mut mesh, detail, piece.foot, -piece.ahead).furniture(piece);
+                    }
+                    Thing::Camp(index) => {
+                        let camp = &self.camps[index as usize];
+                        Kit::new(&mut mesh, detail, camp.foot, camp.inland).camp(camp);
                     }
                 }
             }
@@ -392,16 +563,16 @@ impl Settled {
         let built = built.into_iter().filter(|it| it.kind != BuildingKind::FieldBank);
         for lot in built.chain(parks) {
             let corners = lot.corners();
-            let low = corners.into_iter().fold(Vec2::MAX, Vec2::min) - Self::FURTHEST;
-            let high = corners.into_iter().fold(Vec2::MIN, Vec2::max) + Self::FURTHEST;
+            let reach = Self::FURTHEST + if lot.kind == BuildingKind::CliffTemple { cliff_temple::VIEW } else { 0.0 };
+            let low = corners.into_iter().fold(Vec2::MAX, Vec2::min) - reach;
+            let high = corners.into_iter().fold(Vec2::MIN, Vec2::max) + reach;
             let cell = |metres: f32| ((metres - corner) / spacing).floor().clamp(0.0, side as f32 - 1.0) as usize;
             for z in cell(low.y)..=cell(high.y) {
                 for x in cell(low.x)..=cell(high.x) {
                     let place = (vec2(x as f32, z as f32) + 0.5) * spacing + corner;
                     let distance = match lot.kind {
                         BuildingKind::Airport => airport::distance(lot, place),
-                        BuildingKind::Harbour => harbour::distance(lot, place),
-                        _ => lot.distance(place),
+                        _ => Site::of(lot.kind).map_or_else(|| lot.distance(place), |it| (it.distance)(lot, place)),
                     };
                     if lot.kind.is_green() {
                         let here = &mut map[z * side + x][1];
@@ -414,11 +585,27 @@ impl Settled {
                     let byte = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
                     let here = &mut map[z * side + x];
                     if byte < here[0] {
-                        if lot.kind == BuildingKind::Airport {
+                        if lot.kind == BuildingKind::Airport || lot.kind == BuildingKind::CliffTemple && cliff_temple::is_lawn(place) {
                             *here = [byte, Self::LAWN];
                             continue;
                         }
                         *here = [byte, (lot.manner.urban * f32::from(u8::MAX - Self::LAWN)) as u8];
+                    }
+                }
+            }
+        }
+        // The posts of the police below the screens stand between the lots.
+        for screen in self.screens.iter().filter(|it| it.stand != Stand::Post) {
+            let cell = |metres: f32| ((metres - corner) / spacing).floor().clamp(0.0, side as f32 - 1.0) as usize;
+            let (low, high) = screen.bounds();
+            for z in cell(low.z - Self::FURTHEST)..=cell(high.z + Self::FURTHEST) {
+                for x in cell(low.x - Self::FURTHEST)..=cell(high.x + Self::FURTHEST) {
+                    let place = (vec2(x as f32, z as f32) + 0.5) * spacing + corner;
+                    let share = (screen.away(place) - Self::NEAREST) / (Self::FURTHEST - Self::NEAREST);
+                    let byte = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let here = &mut map[z * side + x];
+                    if byte < here[0] {
+                        *here = [byte, here[1].max((0.35 * f32::from(u8::MAX - Self::LAWN)) as u8)];
                     }
                 }
             }
@@ -466,6 +653,7 @@ fn facts(lots: &[Lot]) -> Vec<Facts> {
                         mesh.small.clear();
                         mesh.firm.clear();
                         mesh.panes.clear();
+                        mesh.leaves.clear();
                         mesh.props.clear();
                         build(&mut mesh, Detail::Distant, lot);
                         let heights = mesh.corners.iter().map(|it| it.position[1]);
@@ -489,16 +677,16 @@ pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
     let mut kit = Kit::new(mesh, detail, origin, lot.into);
     match lot.kind {
         BuildingKind::Compound => home::compound(&mut kit, lot),
-        BuildingKind::House => home::house(&mut kit, lot),
+        BuildingKind::House => houses::house(&mut kit, lot),
         BuildingKind::Villa => home::villa(&mut kit, lot),
-        BuildingKind::Cottage => home::cottage(&mut kit, lot),
-        BuildingKind::Shophouses => shop::shophouses(&mut kit, lot),
-        BuildingKind::Warung => shop::warung(&mut kit, lot),
+        BuildingKind::Cottage => houses::cottage(&mut kit, lot),
+        BuildingKind::Shophouses => shophouses::shophouses(&mut kit, lot),
+        BuildingKind::Warung => warung::warung(&mut kit, lot),
         BuildingKind::MiniMart | BuildingKind::GasStation => store::mini_mart(&mut kit, lot),
         BuildingKind::Guesthouse => shop::guesthouse(&mut kit, lot),
         BuildingKind::Office if bureau::is_grand(lot) => bureau::bureau(&mut kit, lot),
         BuildingKind::Office => shop::office(&mut kit, lot),
-        BuildingKind::Cafe => shop::cafe(&mut kit, lot),
+        BuildingKind::Cafe => cafe::cafe(&mut kit, lot),
         BuildingKind::Temple => temple::temple(&mut kit, lot),
         BuildingKind::Hall => temple::hall(&mut kit, lot),
         BuildingKind::TollGate => temple::toll_gate(&mut kit, lot),
@@ -514,7 +702,6 @@ pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
         BuildingKind::Statue => statue::statue(&mut kit, lot),
         BuildingKind::Quarry => quarry::quarry(&mut kit, lot),
         BuildingKind::NightClub => club::club(&mut kit),
-        BuildingKind::Harbour => harbour::harbour(&mut kit),
         BuildingKind::Merak => merak::merak(&mut kit, lot),
         BuildingKind::FieldBank => merak::field_bank(&mut kit, lot),
         BuildingKind::Rental => rental::rental(&mut kit, lot),
@@ -523,6 +710,14 @@ pub fn build(mesh: &mut Mesh, detail: Detail, lot: &Lot) {
         BuildingKind::Cinema => cinema::cinema(&mut kit, lot),
         BuildingKind::Pawnshop => pawnshop::pawnshop(&mut kit, lot),
         BuildingKind::Slipway => slipway::slipway(&mut kit, lot),
+        BuildingKind::ClothesShop => boutique::boutique(&mut kit, lot),
+        BuildingKind::FastFood => store::restaurant(&mut kit, lot),
+        BuildingKind::FleaMarket => fleamarket::flea_market(&mut kit, lot),
+        BuildingKind::Harbour | BuildingKind::CliffTemple => {
+            if let Some(site) = Site::of(lot.kind) {
+                site.build(&mut kit);
+            }
+        }
     }
 }
 
@@ -707,6 +902,7 @@ mod tests {
             level: 10.4,
             low: 10.0,
             street: 10.1,
+            tilt: [0.0, 0.03, -0.02][seed as usize % 3],
             uphill: vec2(0.3, -0.9).normalize(),
             manner: Manner { tradition: 0.5, floors: 1.0 + (seed % 4) as f32, urban: 0.5, mess: 0.5, signs: 1.0 },
             inner: seed.is_multiple_of(3) && kind != BuildingKind::TollGate,
@@ -806,6 +1002,36 @@ mod tests {
                 assert!(all.iter().all(|it| it.reach >= 0.0 && it.colour.min_element() >= 0.0), "{kind:?} {seed}");
             }
         }
+    }
+
+    /// Where two faces lie in the same place, now one of them is drawn and now the other, and the building flickers.
+    /// The example `flicker` says where, for the lots of the island.
+    #[test]
+    fn no_building_has_two_faces_in_the_same_place() {
+        let mut problems = Vec::new();
+        std::thread::scope(|scope| {
+            let check = |kinds: &'static [BuildingKind]| {
+                scope.spawn(move || {
+                    let mut found = Vec::new();
+                    for (&kind, seed) in kinds.iter().flat_map(|kind| (0..3).map(move |seed| (kind, seed))) {
+                        for detail in [Detail::Near, Detail::Middle] {
+                            let all = fights(&some_lot(kind, seed), detail);
+                            let area: f32 = all.iter().map(|it| it.area).sum();
+                            // Small ones that hardly anybody can get close to are left alone.
+                            if area > 0.6 {
+                                let first = &all[0];
+                                found.push(format!("{kind:?} {seed}, {detail:?}: {area:.2} m², such as {:.2} m² at {:.2} of {:?}", first.area, first.place, first.paints));
+                            }
+                        }
+                    }
+                    found
+                })
+            };
+            let kinds: &'static [BuildingKind] = &BuildingKind::ALL;
+            let all: Vec<_> = kinds.chunks(10).map(check).collect();
+            problems.extend(all.into_iter().flat_map(|it| it.join().expect("the check ends")));
+        });
+        assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
     }
 
     #[test]

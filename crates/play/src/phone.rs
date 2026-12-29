@@ -36,11 +36,13 @@ pub enum App {
 }
 
 impl App {
-    /// All that are on the home screen, row after row. Clubs only come with the first one that he
-    /// owns.
+    /// All that are on the home screen, row after row. The one for drivers only comes with the
+    /// work, and Clubs with the first one that he owns.
     pub fn all(facts: &Facts) -> Vec<Self> {
-        let always = [Self::Contacts, Self::Messages, Self::RydeGo, Self::Driver, Self::Camera, Self::Pamer, Self::Bengkel, Self::Settings];
-        always.into_iter().chain(facts.clubs.then_some(Self::Clubs)).collect()
+        let first = [Self::Contacts, Self::Messages, Self::RydeGo];
+        let later = [Self::Camera, Self::Pamer, Self::Bengkel, Self::Settings];
+        let driver = facts.hired.then_some(Self::Driver);
+        first.into_iter().chain(driver).chain(later).chain(facts.clubs.then_some(Self::Clubs)).collect()
     }
 
     pub fn title(self) -> &'static str {
@@ -151,11 +153,11 @@ pub struct Owned {
     pub fuel: f32,
     pub metres: f32,
     /// What it costs to have it brought to him, mended where it stands, and filled up, if there
-    /// is something to mend or to fill, and what he gets for it.
+    /// is something to mend or to fill, and what he gets for it, unless it is not his to sell.
     pub tow: i64,
     pub mends: Option<i64>,
     pub fills: Option<i64>,
-    pub sells: i64,
+    pub sells: Option<i64>,
 }
 
 /// A used one that is for sale.
@@ -177,7 +179,8 @@ pub enum Deal {
     Buy(usize),
 }
 
-/// What he can do with one of his own, in the order of the buttons.
+/// What he can do with one of his own, in the order of the buttons. The last of them is to sell
+/// it, which is not there for one that somebody has given him.
 pub const DEALS: usize = 4;
 
 /// Somewhere that RydeGo can take him, and how many metres that is by road.
@@ -275,6 +278,8 @@ pub struct Facts {
     pub rusos: i64,
     /// He owns a club.
     pub clubs: bool,
+    /// RydeGo has taken him on as a driver: its app for drivers is on his phone.
+    pub hired: bool,
     pub driver: Option<Driver>,
     pub work: Work,
     pub job: Option<Job>,
@@ -286,8 +291,9 @@ pub struct Facts {
     pub vehicles: Vec<Owned>,
     pub offers: Vec<Offer>,
     pub garage: [usize; 2],
-    /// What the workshop said last.
+    /// What the workshop said last, and whether that was a no.
     pub answer: String,
+    pub refused: bool,
 }
 
 impl Facts {
@@ -461,6 +467,13 @@ impl Phone {
         self.cursor = cursor;
     }
 
+    /// One page back, with something else chosen there than before: what was there is gone, or
+    /// something new has come.
+    pub(crate) fn back_to(&mut self, cursor: usize) {
+        self.go_back();
+        self.cursor = cursor;
+    }
+
     pub fn go_on(&mut self, facts: &Facts, seconds: f32) {
         self.since += seconds;
         let goal = if self.out { 1.0 } else { 0.0 };
@@ -513,7 +526,7 @@ impl Phone {
             Page::Driver => if matches!(facts.work, Work::Offered | Work::Busy) { 2 } else { 1 },
             Page::Settings => 2,
             Page::Bengkel => facts.vehicles.len() + facts.offers.len(),
-            Page::Vehicle(_) => DEALS,
+            Page::Vehicle(which) => DEALS - usize::from(facts.vehicles.get(which).is_some_and(|it| it.sells.is_none())),
             Page::Offer(_) => 1,
             Page::Camera | Page::Photo(_) | Page::Clubs | Page::Mark | Page::Letters(_) | Page::Chat(_) => 0,
         }
@@ -684,18 +697,9 @@ impl Phone {
                 }
                 None
             }
-            Page::Vehicle(which) => {
-                let deal = [Deal::Tow(which), Deal::Mend(which), Deal::Fill(which), Deal::Sell(which)][at.min(DEALS - 1)];
-                if at == DEALS - 1 {
-                    // It is gone then.
-                    self.go_back();
-                }
-                Some(Wish::Deal(deal))
-            }
-            Page::Offer(which) => {
-                self.go_back();
-                Some(Wish::Deal(Deal::Buy(which)))
-            }
+            // Whoever does it says where the phone goes then: the workshop may say no.
+            Page::Vehicle(which) => Some(Wish::Deal([Deal::Tow(which), Deal::Mend(which), Deal::Fill(which), Deal::Sell(which)][at.min(DEALS - 1)])),
+            Page::Offer(which) => Some(Wish::Deal(Deal::Buy(which))),
             Page::Contact(who) if at == 0 => Some(Wish::Call(who)),
             Page::Contact(who) => {
                 self.go_to(Page::Letters(who), 0);
@@ -769,12 +773,13 @@ mod tests {
         let goal = |name: &str, metres: f32| Goal { name: name.into(), metres };
         let contact = |name: &str| Contact { name: name.into(), about: String::new(), letters: Vec::new() };
         Facts {
-            contacts: vec![contact("Mama"), contact("Pak Gede")],
+            contacts: vec![contact("Mama"), contact("Gede")],
             goals: vec![goal("Macanraja harbour", 900.0), goal("Merak", 5_400.0)],
             photos: 5,
             comments: vec![2, 0, 3, 1, 4],
             feed: vec![4, 2, 0, 3, 1],
             rusos: 60_000,
+            hired: true,
             ..Facts::default()
         }
     }
@@ -949,6 +954,7 @@ mod tests {
         phone.press(Press::Down, &facts);
         assert_eq!(Phone::app(&facts, phone.cursor), Some(App::Clubs));
         assert!(!App::all(&Facts::default()).contains(&App::Clubs), "it only comes with a club");
+        assert!(!App::all(&Facts::default()).contains(&App::Driver), "and that one with the work");
     }
 
     #[test]

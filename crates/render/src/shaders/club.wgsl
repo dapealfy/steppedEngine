@@ -402,7 +402,7 @@ fn club_pixel(in: ClubVaryings, front: bool, cut: bool) -> vec4f {
     }
     let it_is = shaded(in, front, it, kind, here, px, py, dx, dy, view, away);
     let finished = through_air(it_is.seen, place_on_screen(in.world), away) * light.exposure;
-    return vec4f(finished, 1.0 + select(0.0, it_is.shine, sky_engine() && !cut));
+    return vec4f(finished, has_gloss(select(it_is.shine, 0.0, cut)));
 }
 
 @fragment

@@ -1,6 +1,9 @@
-//! Weather advances on Play time. The sun and editor stay independent.
+//! Weather advances on Play time, by the days of its clock. The editor stays independent.
+use studio_play::cheat;
+use studio_play::day::LASTS;
+
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
-enum Sky {
+pub(super) enum Sky {
     #[default]
     Fair,
     Cloudy,
@@ -28,6 +31,16 @@ impl Sky {
     }
 }
 
+/// The cheat codes for it, what the sky does from then on, and what there is to say about that. The last
+/// one leaves it to itself again.
+pub(super) const CODES: [(&str, Option<Sky>, &str); 5] = [
+    ("weatherFair", Some(Sky::Fair), "The sky stays clear until you type weatherAuto."),
+    ("weatherOvercast", Some(Sky::Cloudy), "It stays overcast until you type weatherAuto."),
+    ("weatherRain", Some(Sky::Shower), "It rains until you type weatherAuto."),
+    ("weatherDownpour", Some(Sky::Downpour), "It pours until you type weatherAuto."),
+    ("weatherAuto", None, "The weather changes by itself again."),
+];
+
 pub(super) struct Weather {
     fixed: Option<Sky>,
     /// What the sky does by itself, and for how many more seconds.
@@ -43,8 +56,6 @@ pub(super) struct Weather {
     shelter: f32,
 }
 
-/// So many hours of the game go by in a minute of ours where nothing else is said.
-pub(super) const PACE: f32 = 0.5;
 /// It rains about once in two days of the game: so many of them lie between two rains.
 const DRY: [f32; 2] = [1.6, 2.4];
 /// How many seconds of ours a rain lasts, and a heavy one. One rain in three is heavy.
@@ -102,15 +113,11 @@ impl Weather {
         self.left = self.within(CLEAR);
         self.dry = self.within([0.5, DRY[1]]);
     }
-    pub fn cycle(&mut self) -> String {
-        self.fixed = match self.fixed {
-            None => Some(Sky::Cloudy),
-            Some(Sky::Cloudy) => Some(Sky::Shower),
-            Some(Sky::Shower) => Some(Sky::Downpour),
-            Some(Sky::Downpour) => Some(Sky::Fair),
-            Some(Sky::Fair) => None,
-        };
-        format!("Weather · {}", self.fixed.map_or("Automatic", Sky::name))
+    /// Does what somebody has typed if that is one of its codes, and tells what comes of it.
+    pub fn cheat(&mut self, typed: &str) -> Option<String> {
+        let (_, sky, line) = CODES.into_iter().find(|it| cheat::is(typed, it.0))?;
+        self.fixed = sky;
+        Some(line.into())
     }
     /// A number between the two, by chance.
     fn within(&mut self, [from, to]: [f32; 2]) -> f32 {
@@ -143,9 +150,8 @@ impl Weather {
             Sky::Shower | Sky::Downpour => (Sky::Cloudy, LINGER),
         }
     }
-    /// `pace` is how many hours of the game go by in a minute.
-    pub fn advance(&mut self, seconds: f32, sheltered: bool, pace: f32) {
-        self.dry -= seconds * pace / (60. * 24.);
+    pub fn advance(&mut self, seconds: f32, sheltered: bool) {
+        self.dry -= seconds / LASTS;
         self.left -= seconds;
         while self.left <= 0. {
             let (sky, lasts) = self.follows();
@@ -183,8 +189,8 @@ mod tests {
     fn rains(w: &mut Weather, days: f32) -> Vec<f32> {
         let mut rains = Vec::new();
         let mut lasts = 0.;
-        for _ in 0..(days * 24. * 60. / PACE) as usize {
-            w.advance(1., false, PACE);
+        for _ in 0..(days * LASTS) as usize {
+            w.advance(1., false);
             if w.rain > 0. {
                 lasts += 1.;
             } else if lasts > 0. {
@@ -208,18 +214,18 @@ mod tests {
     fn roads_dry_later_than_the_rain_ends() {
         let mut w = Weather::default();
         while w.rain == 0. {
-            w.advance(1., false, PACE);
+            w.advance(1., false);
         }
-        w.advance(30., false, PACE);
+        w.advance(30., false);
         assert!(w.wet > 0.);
-        w.advance(1., true, PACE);
+        w.advance(1., true);
         assert_eq!(w.exposed(), 0.);
         while w.rain > 0. {
-            w.advance(1., false, PACE);
+            w.advance(1., false);
         }
         assert!(w.wet > 0.);
         for _ in 0..90 {
-            w.advance(1., false, PACE);
+            w.advance(1., false);
         }
         assert_eq!(w.wet, 0.);
     }
@@ -227,25 +233,32 @@ mod tests {
     #[test]
     fn a_story_keeps_the_rain_away() {
         let mut w = Weather::default();
-        for _ in 0..(3. * 24. * 60. / PACE) as usize {
+        for _ in 0..(3. * LASTS) as usize {
             w.clear_up();
-            w.advance(1., false, PACE);
+            w.advance(1., false);
         }
         assert_eq!((w.rain, w.cover), (0., 0.));
     }
 
     #[test]
-    fn overrides_can_return_to_automatic() {
+    fn a_code_makes_it_rain_until_another_one_ends_that() {
         let mut w = Weather::default();
-        for _ in 0..3 {
-            w.cycle();
-        }
-        w.advance(1., false, PACE);
+        assert!(w.cheat("gimmeMoney").is_none() && w.fixed.is_none());
+        assert!(w.cheat(" weatherdownpour ").is_some());
+        w.advance(1., false);
         assert!(w.rain > 0. && w.rain < 1.);
-        w.advance(4., false, PACE);
+        w.advance(4., false);
         assert_eq!(w.rain, 1.);
-        w.cycle();
-        w.cycle();
-        assert!(w.fixed.is_none());
+        // However long that is, and whatever the story wants.
+        for _ in 0..600 {
+            w.clear_up();
+            w.advance(1., false);
+        }
+        assert_eq!(w.rain, 1.);
+        assert!(w.cheat("weatherAuto").is_some() && w.fixed.is_none());
+        for _ in 0..30 {
+            w.advance(1., false);
+        }
+        assert_eq!(w.rain, 0.);
     }
 }

@@ -11,6 +11,7 @@ use crate::car::Car;
 use crate::crowd::{Exit, Leaving, Streets, Way};
 use crate::land::Surroundings;
 use crate::math::from_physics;
+use crate::traffic::Sits;
 use crate::{Play, STEP};
 
 /// Once so much of the way in is done, the door is open, and he drags them out for so many
@@ -166,11 +167,11 @@ impl Play {
             let phase = door.phase(share);
             let panel = door.part.map(|it| &car.damage.parts[it]);
             let moved = door.part.map_or(Mat4::IDENTITY, |it| door.panel(car, it, phase));
-            let way = if door.entering { Way::Dragged(door.paused(share)?) } else { Way::Out(phase, moved) };
+            let way = if matches!(door.pause, Some(Pause::Robs(_))) { Way::Dragged(door.paused(share)?) } else { Way::Out(phase, moved) };
             let [low, high] = panel.map_or([Vec3::ZERO; 2], |it| [it.low, it.high]);
             Some(Leaving { key: door.key, exit: Exit { side: door.side, outside: door.outside, low, high }, way })
         };
-        self.exits.iter().chain(robbed).filter_map(leaving).collect()
+        self.exits.iter().filter(|it| !it.leaps).chain(robbed).filter_map(leaving).collect()
     }
 
     /// The way by which whoever sits at the wheel of a car or on a scooter can get out of it or
@@ -181,10 +182,88 @@ impl Play {
         Some(door)
     }
 
-    /// Others get on with getting out of their cars, and stand in the street at the end.
+    /// Where somebody else stands who gets into the car with that number, if there is room.
+    pub(crate) fn way_into(&self, key: u32) -> Option<Vec3> {
+        let index = self.cars.iter().position(|it| it.key == key).filter(|it| Some(*it) != self.driving)?;
+        let car = &self.cars[index];
+        self.doorway(car, false).map(|it| it.world(car))
+    }
+
+    /// Whoever drives the car with that number begins to get out of it, or is out of it at once if there
+    /// is no other way and it has to be. Returns whether they do.
+    pub(crate) fn gets_somebody_out(&mut self, key: u32, anyway: bool) -> bool {
+        if self.is_at_door(key) {
+            return false;
+        }
+        let Some(car) = self.cars.iter().find(|it| it.key == key) else { return false };
+        let seated = self.streets.as_ref().is_some_and(|it| it.is_seated(key));
+        if let Some(door) = self.way_out(car).filter(|_| seated) {
+            self.exits.push(door);
+            if let Some(traffic) = &mut self.traffic {
+                traffic.drivers.sits(key, Sits::Boards);
+            }
+            return true;
+        }
+        let (Some(streets), Some(traffic)) = (self.streets.as_mut().filter(|_| anyway), &mut self.traffic) else { return false };
+        let (place, turn) = car.now;
+        let door = car.door() - place;
+        let other = turn * (turn.inverse() * door * vec3(-1.0, 1.0, 1.0));
+        let out = [door, other].into_iter().any(|door| streets.get_out(&mut self.around, (key, car.body), place + door, door, false));
+        if out {
+            traffic.leave(key);
+        }
+        out
+    }
+
+    /// Somebody in the street who stands at its door begins to get into the car with that number, and
+    /// drives it from then on. `open` is a door that they hold open already. Returns whether they do.
+    pub(crate) fn gets_somebody_in(&mut self, key: u32, number: u32, open: Option<&Boarding>) -> bool {
+        if self.is_at_door(key) {
+            return false;
+        }
+        let door = open.cloned().map(|mut it| {
+            it.elapsed = Some(0.30 * it.seconds);
+            it
+        });
+        let Some(mut door) = door.or_else(|| self.way_out(self.cars.iter().find(|it| it.key == key)?)) else { return false };
+        let (Some(streets), Some(traffic)) = (&mut self.streets, &mut self.traffic) else { return false };
+        if !streets.gets_in(number, key) {
+            return false;
+        }
+        door.entering = true;
+        self.exits.push(door);
+        traffic.drivers.add(key).sits = Sits::Boards;
+        true
+    }
+
+    /// Whoever has that number in the streets sits at the wheel of that car at once: something is in front of its doors.
+    pub(crate) fn slips_in(&mut self, key: u32, number: u32) -> bool {
+        let (Some(streets), Some(traffic)) = (&mut self.streets, &mut self.traffic) else { return false };
+        if !streets.gets_in(number, key) {
+            return false;
+        }
+        traffic.drivers.add(key).sits = Sits::AtTheWheel;
+        true
+    }
+
+    /// Whether anybody is on their way into the car with that number or out of it.
+    fn is_at_door(&self, key: u32) -> bool {
+        self.boarding.iter().chain(self.exits.iter().filter(|it| !it.is_empty())).any(|it| it.key == key)
+    }
+
+    /// Others get on with getting out of their cars or into them, and stand in the street or drive on
+    /// at the end.
     pub(crate) fn let_out(&mut self) {
         for mut door in std::mem::take(&mut self.exits) {
             let Some(car) = self.cars.iter().find(|it| it.key == door.key) else { continue };
+            if door.is_empty() {
+                // The player has jumped out of it, and it falls shut behind him.
+                door.elapsed = door.elapsed.map(|it| it + STEP);
+                if !door.is_shut() {
+                    self.exits.push(door);
+                }
+                continue;
+            }
             if !self.traffic.as_ref().is_some_and(|it| it.has_driver(car)) {
                 continue;
             }
@@ -195,11 +274,18 @@ impl Play {
                 self.exits.push(door);
                 continue;
             }
+            if door.entering {
+                if let Some(traffic) = &mut self.traffic {
+                    traffic.stays(door.key);
+                }
+                continue;
+            }
             let (at, out) = (door.world(car), car.now.1 * vec3(door.side, 0.0, 0.0));
             let (Some(traffic), Some(streets)) = (&mut self.traffic, &mut self.streets) else { continue };
             // Whoever has not got far sits down again if something pushes the car.
             if door.phase(1.0) < 0.5 && streets.get_out(&mut self.around, (door.key, car.body), at, out, false) {
                 traffic.leave(door.key);
+                streets.runs_off(&self.around, door.key, traffic.afraid_of(door.key));
             } else {
                 traffic.stays(door.key);
             }
@@ -208,7 +294,7 @@ impl Play {
 
     /// How the door of a car has moved by which somebody gets into it or out of it.
     pub(crate) fn open_doors(&self, car: &Car, parts: &mut [Option<PartPose>], share: f32) {
-        for door in self.boarding.iter().chain(&self.exits).filter(|it| it.key == car.key && it.active()) {
+        for door in self.boarding.iter().chain(&self.exits).chain(self.pulled_door()).filter(|it| it.key == car.key && it.active()) {
             door.swing(car, parts, share);
         }
     }

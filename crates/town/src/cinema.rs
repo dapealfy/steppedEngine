@@ -163,7 +163,7 @@ pub const HOLES: [[Vec3; 2]; 3] = [
 fn outside(kit: &mut Kit<'_>, lot: &Lot) {
     let (half, deep) = (0.5 * lot.width, lot.depth);
     let drop = (lot.street - lot.level).clamp(-0.4, 0.4);
-    let slabs = Paint::new(look::PAVERS, [150, 142, 130]).aged(0.6);
+    let slabs = Paint::new(look::PAVERS, [124, 117, 106]).aged(0.6);
     kit.face([vec3(-half, drop, -0.6), vec3(half, drop, -0.6), vec3(half, 0.01, 0.2), vec3(-half, 0.01, 0.2)], Vec3::Y, 0.95, slabs);
     kit.level([-half, 0.2, half, FRONT + ROUND], 0.01, 0.9, slabs);
     kit.level([-half, FRONT + ROUND, -HALF, deep], 0.008, 0.6, CONCRETE.shaded(0.85));

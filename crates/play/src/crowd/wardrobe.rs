@@ -206,6 +206,17 @@ pub fn dress(look: &Look, luck: &mut Luck) -> Clothes {
     }
 }
 
+/// Whether somebody wears a skirt that passes for the sarong that every visitor of a temple gets at its gate.
+pub fn has_skirt(look: &Look) -> bool {
+    look.wears[1].as_deref().is_some_and(|it| it.contains("skirt"))
+}
+
+/// The same skirt in the purple of those sarongs.
+pub fn sarong(clothes: Clothes, luck: &mut Luck) -> Clothes {
+    const PURPLES: [Colour; 3] = [[92, 42, 128], [112, 54, 146], [78, 38, 116]];
+    Clothes { below: Dye { fabric: Some(*luck.pick(&PURPLES)), turn: 0.0 }, ..clothes }
+}
+
 /// Whoever works at the club wears something with sleeves and long trousers.
 pub fn suits_staff(look: &Look) -> bool {
     let is = |it: &Option<String>, names: &[&str]| it.as_deref().is_some_and(|it| names.iter().any(|name| it.contains(name)));

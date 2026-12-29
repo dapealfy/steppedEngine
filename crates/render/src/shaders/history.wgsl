@@ -20,6 +20,8 @@ struct Blend {
     pad: f32,
     effects: f32,
     animated: f32,
+    // The line that leaves swing along in the wind.
+    swings: vec4f,
     moving: array<Mover, 64>,
     // Which of them each tile of the screen shows, one bit for each: two numbers for
     // every tile, row by row from the top.
@@ -198,11 +200,9 @@ fn remember(in: Varyings) -> @location(0) vec4f {
         return vec4f(untamed(rgb(current)), motion(vec2f(0.0)));
     }
     // Where this place was in the frame before.
-    // Water and bodies say so in the alpha of their pixels, bodies even where they cover only a
-    // quarter of one. Matches WATERY in water_engine.wgsl and BODY in people.wgsl.
+    // Water, bodies and leaves say so in the alpha of their pixels.
     let says = textureLoad(scene, texel, 0).a;
-    let watery = says > 2.5;
-    let body = says > 1.003 && says < 1.03;
+    let watery = is_watery(says);
     var d = select(textureLoad(depth, texel, 0), textureLoad(surface, texel, 0), watery);
     if blend.effects > 0.5 {
         // Whatever covers only some samples of a pixel, such as a pole or a cable, moves
@@ -231,15 +231,18 @@ fn remember(in: Varyings) -> @location(0) vec4f {
         let slot = tile.y * TILES.x + tile.x;
         let pair = blend.tiles[slot / 2u];
         let shown = select(pair.xy, pair.zw, (slot & 1u) == 1u);
+        var index = NOBODY;
         if (shown.x | shown.y) != 0u && !watery {
-            var index = moves_with(place, d, body, shown.x, 0u);
+            index = moves_with(place, d, somebody(says), shown.x, 0u);
             if index == NOBODY {
-                index = moves_with(place, d, body, shown.y, 32u);
+                index = moves_with(place, d, somebody(says), shown.y, 32u);
             }
-            if index != NOBODY {
-                let mover = &blend.moving[index];
-                place = ((*mover).then * vec4f(((*mover).back * vec4f(place, 1.0)).xyz, 1.0)).xyz;
-            }
+        }
+        if index != NOBODY {
+            let mover = &blend.moving[index];
+            place = ((*mover).then * vec4f(((*mover).back * vec4f(place, 1.0)).xyz, 1.0)).xyz;
+        } else {
+            place -= blend.swings.xyz * swing_of(says);
         }
         let then = blend.before * vec4f(place, 1.0);
         was = vec2f(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5);
@@ -287,9 +290,9 @@ fn remember(in: Varyings) -> @location(0) vec4f {
     }
     // Moving pictures keep more of the new frame, still ones gather more frames.
     var fresh = mix(blend.fresh, 0.5, smoothstep(2.0, 24.0, moved));
-    // Water moves even where the camera stands still. In a still picture time
-    // does, too, and all of its frames count.
-    if blend.animated > 0.5 && watery {
+    // Water moves even where the camera stands still, and so does cloth in the wind. In a still
+    // picture time does, too, and all of its frames count.
+    if blend.animated > 0.5 && (watery || flutters(says)) {
         fresh = max(fresh, 0.30);
     }
     let blended = mix(past, current, max(fresh, gone));

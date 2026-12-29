@@ -1,0 +1,11 @@
+{
+ "about": "Batteries, hanging.",
+ "made": "by hand",
+ "script": "mart",
+ "side": 256,
+ "boxes": 0,
+ "beside": 0.004,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [1, 5, 1], "apart": [0.1, 0.03, 0.3], "loose": 0.002, "turn": 2.5, "seed": 133}
+}

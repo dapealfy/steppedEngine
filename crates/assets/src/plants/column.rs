@@ -24,9 +24,9 @@ pub fn column_tree(seed: u32, detail: Detail) -> Mesh {
         wide * foot * top.max(0.05)
     };
     let mut mesh = Mesh::default();
-    let rings: Vec<Ring> = (0..=detail.pick(8, 5, 3))
+    let rings: Vec<Ring> = (0..=detail.pick(8, 6, 3))
         .map(|it| {
-            let t = it as f32 / detail.pick(8, 5, 3) as f32;
+            let t = it as f32 / detail.pick(8, 6, 3) as f32;
             Ring {
                 centre: axis(mix(-0.4, 0.97 * height, t)),
                 radius: 0.0125 * height * mix(1.0, 0.16, t) * if it == 0 { 1.35 } else { 1.0 },
@@ -42,8 +42,9 @@ pub fn column_tree(seed: u32, detail: Detail) -> Mesh {
 
     let tall = height - clear;
     let (dark, bright) = (vec3(0.26, 0.29, 0.27), vec3(0.62, 0.68, 0.54));
-    // Leaves deep inside, then the curtain of those that hang outside.
-    for (layer, (count, size)) in [detail.pick((150, 0.62), (70, 0.90), (12, 2.0)), detail.pick((470, 0.58), (190, 0.88), (44, 1.75))].into_iter().enumerate() {
+    // Leaves deep inside, then the curtain of those that hang outside. What one sees has the same
+    // ones from afar, or the tree would look ragged. Only for shadows a few large cards will do.
+    for (layer, (count, size)) in [detail.pick((150, 0.62), (150, 0.62), (12, 2.0)), detail.pick((470, 0.58), (470, 0.58), (44, 1.75))].into_iter().enumerate() {
         let inside = layer == 0;
         for index in 0..count {
             let mut dice = Dice::new(seed, 1000 + 10_000 * layer as u32 + index);
@@ -85,8 +86,11 @@ pub fn column_tree(seed: u32, detail: Detail) -> Mesh {
                     skin: Skin { layer: LONG_LEAVES, glow: 0.5, roughness: 0.45 },
                 }
             };
-            let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| mesh.add(corner(x, y, 0.0)));
-            if detail == Detail::Full && !inside {
+            // From afar the outer ones are flat, too, and lie where the bent ones are on the average.
+            let bent = detail == Detail::Full && !inside;
+            let lift = if bent || inside { 0.0 } else { 0.05 };
+            let edge = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| mesh.add(corner(x, y, lift)));
+            if bent {
                 let middle = mesh.add(corner(0.0, 0.0, 0.15));
                 for side in 0..4 {
                     mesh.cutout.extend([edge[side], edge[(side + 1) % 4], middle]);

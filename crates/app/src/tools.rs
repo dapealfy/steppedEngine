@@ -514,14 +514,6 @@ impl Desk<'_> {
                 elevation: 45.0,
             };
         }
-        let world = World {
-            scene: &scene,
-            terrain: ground.shown(),
-            heights,
-            pools: ground.pools(),
-            roads: ground.network(),
-            revision: ground.revision(),
-        };
         let view = View {
             camera,
             grid: false,
@@ -532,7 +524,22 @@ impl Desk<'_> {
             ..Default::default()
         };
         let frames = wanted.frames.unwrap_or(1).clamp(1, 64);
-        let mut pixels = studio.renderer.photo(self.gpu, world, &view, size, frames);
+        let mut pixels = loop {
+            let ground = &studio.ground;
+            let world = World {
+                scene: &scene,
+                terrain: ground.shown(),
+                heights: ground.heights(),
+                pools: ground.pools(),
+                roads: ground.network(),
+                revision: ground.revision(),
+            };
+            let pixels = studio.renderer.photo(self.gpu, world, &view, size, frames);
+            // Where the towns only stand since this picture, it shows the ground before it was levelled for them.
+            if !studio.ground.level(self.gpu, studio.renderer.settled()) {
+                break pixels;
+            }
+        };
         if is_map {
             map::draw_grid(&mut pixels, size, &area);
         }
@@ -1746,6 +1753,7 @@ fn describe_town(town: &Town) -> Value {
         "tangle": town.mess,
         "banners": town.signs,
         "alleys": town.alleys,
+        "traffic": town.traffic,
         "seed": town.seed,
     });
     if !town.visible {

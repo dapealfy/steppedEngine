@@ -3,7 +3,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4, vec3};
-use studio_core::Gpu;
+use studio_core::{Gpu, wind};
 
 /// Texels a side. A multiple of [`BAND`].
 const SIDE: u32 = 1536;
@@ -15,8 +15,8 @@ const BAND: u32 = 16;
 const BULGES: u32 = 96;
 /// Seconds that a finished picture takes to replace the one before.
 const FADE: f32 = 1.4;
-/// Metres that clouds drift in a second. Matches clouds.wgsl.
-const WIND: Vec3 = vec3(6.0, 0.0, 2.0);
+/// Metres that clouds drift in a second.
+const DRIFT: Vec3 = vec3(wind::ALOFT * wind::TRADE.x, 0.0, wind::ALOFT * wind::TRADE.y);
 
 /// Matches `Taking` in dome.wgsl.
 #[repr(C)]
@@ -56,7 +56,7 @@ impl Moment {
 
     /// From where it shows the clouds where they are now.
     fn seen_from(&self, now: &Self) -> Vec3 {
-        self.eye - WIND * (now.time - self.time)
+        self.eye + DRIFT * (now.time - self.time)
     }
 }
 
@@ -152,7 +152,7 @@ impl Dome {
         let device = &gpu.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("clouds"),
-            source: wgpu::ShaderSource::Wgsl(wgsl!("shaders/frame.wgsl", "shaders/clouds.wgsl", "shaders/dome.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(wgsl!("shaders/frame.wgsl", "shaders/wind.wgsl", "shaders/clouds.wgsl", "shaders/dome.wgsl").into()),
         });
         let pipeline = |entry| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {

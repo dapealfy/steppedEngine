@@ -1,0 +1,13 @@
+{
+ "about": "A white tower full of sunglasses that turns on its foot, 1.85 m high, as street markets have them.",
+ "high": 1.85,
+ "triangles": 6000,
+ "side": 1024,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bac1-fab0-77e7-88af-12df7268a501",
+  "textured": "01a2bac4-d74d-77d1-bfd9-ba717c94b2f7",
+  "prompt": "A tall rotating sunglasses display stand as used at a street market: a white column 1.9 m tall and 45 cm wide, made of four white perforated metal panels around a central pole, standing on a white cross-shaped foot, every side filled from top to bottom with neat rows of sunglasses with dark lenses and frames in black, brown, red, blue and white."
+ }
+}

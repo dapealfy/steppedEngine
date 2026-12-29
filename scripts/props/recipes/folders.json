@@ -1,0 +1,10 @@
+{
+ "about": "Files of an office.",
+ "made": "by hand",
+ "script": "shelf",
+ "side": 512,
+ "boxes": 0,
+ "beside": 0.006,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8
+}

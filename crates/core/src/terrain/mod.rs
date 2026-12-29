@@ -18,7 +18,7 @@ use steps::{Step, repainted, steps};
 
 pub use atlas::Atlas;
 pub use erosion::{FACTOR as EROSION_FACTOR, MAP_FORMAT as EROSION_FORMAT};
-pub use field::HeightField;
+pub use field::{HeightField, Origin};
 pub use passes::PIECES;
 
 /// Uniform buffers are read at offsets that are multiples of this.
@@ -557,6 +557,52 @@ impl Terrain {
     /// two behind, as [`Terrain::take_heights`] brings them in.
     pub fn heights(&self) -> &HeightField {
         &self.field
+    }
+
+    /// Levels the ground for buildings: `to` is the ground that [`Terrain::heights`] shows, with other heights at
+    /// some samples. The maps follow at once. Returns whether anything has changed.
+    pub fn level(&mut self, gpu: &Gpu, to: &HeightField) -> bool {
+        if self.heights_pending() || self.field.origin() != to.origin() || self.field.is(to) {
+            return false;
+        }
+        const TILE: usize = 64;
+        let side = self.resolution as usize;
+        let across = side.div_ceil(TILE);
+        let tile_of = |at: u32| (at as usize / side / TILE) * across + at as usize % side / TILE;
+        let mut tiles: Vec<usize> = self.field.changed().chain(to.changed()).map(tile_of).collect();
+        tiles.sort_unstable();
+        tiles.dedup();
+        let areas = tiles.into_iter().map(|tile| {
+            let low = [tile % across * TILE, tile / across * TILE];
+            Area { low, high: low.map(|at| (at + TILE).min(side)) }
+        });
+        let mut changed: Option<Area> = None;
+        for area in areas {
+            let [width, height] = area.size();
+            let rows = (area.low[1]..area.high[1]).flat_map(|z| &to.heights()[z * side + area.low[0]..][..width]);
+            let heights: Vec<f32> = rows.copied().collect();
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    origin: wgpu::Origin3d { x: area.low[0] as u32, y: area.low[1] as u32, z: 0 },
+                    ..self.heights.as_image_copy()
+                },
+                bytemuck::cast_slice(&heights),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some((width * size_of::<f32>()) as u32),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d { width: width as u32, height: height as u32, depth_or_array_layers: 1 },
+            );
+            changed = Some(changed.map_or(area, |it| it.join(area)));
+        }
+        if let Some(area) = changed {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            self.measure(gpu, &mut encoder, area);
+            gpu.queue.submit([encoder.finish()]);
+        }
+        self.field = to.clone();
+        true
     }
 
     /// Whether newer heights are on their way.

@@ -18,6 +18,7 @@ use studio_core::structures::{Structures, TUNNEL_CLEARANCE, TUNNEL_WALL, TUNNEL_
 use studio_core::{HeightField, Network, Pool, Swell};
 use studio_town::{Detail, Mesh, Settled};
 
+use crate::felled::{Felled, Small, small};
 use crate::math::{pose, to_physics};
 
 /// Side of a tile of ground, and how far apart its heights are, in metres.
@@ -98,8 +99,9 @@ impl Land {
 /// A tree or a rock that the GPU grew, as the physics sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Obstacle {
-    /// A trunk from its foot along `up`. Palms rustle in their own way.
-    Trunk { foot: Vec3, up: Vec3, radius: f32, height: f32, palm: bool },
+    /// A trunk from its foot along `up`. Palms rustle in their own way, and small trees
+    /// give way to a car.
+    Trunk { foot: Vec3, up: Vec3, radius: f32, height: f32, palm: bool, small: Option<Small> },
     /// A rock or a log: a box, turned.
     Stone { middle: Vec3, half: Vec3, turn: Quat },
 }
@@ -117,6 +119,26 @@ pub mod kind {
     /// The limbs of somebody who has fallen, and the smooth hulls of cars, which only
     /// those limbs touch.
     pub const PEOPLE: u128 = 8;
+    /// The trunk of a small tree, which a car knocks over: see felled.rs.
+    pub const SAPLING: u128 = 9;
+    /// The leaves of doors, which give way to people: see doors.rs.
+    pub const DOORS: u128 = 10;
+}
+
+/// What stops people. The limbs of those who have been knocked down are only there for the ground and
+/// for cars, doors give way, and litter is kicked aside.
+pub(crate) fn stops_people(_: ColliderHandle, it: &Collider) -> bool {
+    ![kind::PEOPLE, kind::DOORS].contains(&it.user_data) && !is_litter(it)
+}
+
+/// Whether that has fallen off something and lies around: see loose.rs.
+pub(crate) fn is_litter(it: &Collider) -> bool {
+    it.user_data == kind::LOOSE && it.collision_groups().memberships == Group::GROUP_2
+}
+
+/// Everything but doors, for whoever is only looking for a way.
+pub(crate) fn no_door(_: ColliderHandle, it: &Collider) -> bool {
+    it.user_data != kind::DOORS
 }
 
 /// Trees and rocks are asked for again once the player is this far from where
@@ -147,6 +169,8 @@ enum Slot {
 /// The physics world, and what comes and goes in it.
 pub struct Surroundings {
     pub wetness: f32,
+    /// The time of the waves in this step, in seconds.
+    pub time: f32,
     pub world: PhysicsWorld,
     pub land: Arc<Land>,
     jobs: Sender<Job>,
@@ -158,6 +182,8 @@ pub struct Surroundings {
     parts: HashMap<usize, Slot>,
     /// Where the trees and rocks were asked for, and their colliders.
     plants: Option<(Vec2, Vec<ColliderHandle>)>,
+    /// The small trees that somebody has knocked over.
+    pub felled: Felled,
 }
 
 impl Surroundings {
@@ -192,6 +218,7 @@ impl Surroundings {
         world.integration_parameters.dt = crate::STEP;
         Self {
             wetness: 0.0,
+            time: 0.0,
             world,
             land,
             jobs,
@@ -202,6 +229,7 @@ impl Surroundings {
             squares: HashMap::new(),
             parts: HashMap::new(),
             plants: None,
+            felled: Felled::default(),
         }
     }
 
@@ -220,6 +248,7 @@ impl Surroundings {
             self.remove(handles);
         }
         let colliders = obstacles.iter().map(|it| match *it {
+            Obstacle::Trunk { foot, up, small: Some(small), .. } => small.collider(foot, up),
             Obstacle::Trunk { foot, up, radius, height, .. } => upright(foot, foot + up * height, radius),
             Obstacle::Stone { middle, half, turn } => ColliderBuilder::cuboid(half.x, half.y, half.z)
                 .position(pose(middle, turn))
@@ -228,7 +257,7 @@ impl Surroundings {
                 .collision_groups(firm())
                 .build(),
         });
-        let handles = colliders.map(|it| self.world.insert_collider(it, None)).collect();
+        let handles = self.insert(colliders.collect());
         self.plants = Some((place, handles));
     }
 
@@ -365,11 +394,10 @@ impl Surroundings {
         slots.insert(key, Slot::Held(handles));
     }
 
+    /// Whatever has been knocked over meanwhile does not stand up again.
     fn insert(&mut self, colliders: Vec<Collider>) -> Vec<ColliderHandle> {
-        colliders
-            .into_iter()
-            .map(|it| self.world.insert_collider(it, None))
-            .collect()
+        let stand: Vec<Collider> = colliders.into_iter().filter(|it| !self.has_fallen(it)).collect();
+        stand.into_iter().map(|it| self.world.insert_collider(it, None)).collect()
     }
 
     fn let_go(&mut self, places: &[Vec3]) {
@@ -624,8 +652,7 @@ fn square(land: &Land, key: (i32, i32)) -> Vec<Collider> {
     let mut colliders = Vec::new();
     if !mesh.indices.is_empty() {
         let corners: Vec<Vector> = mesh.corners.iter().map(|it| to_physics(it.position.into())).collect();
-        let triangles: Vec<[u32; 3]> = mesh.indices.chunks_exact(3).map(|it| [it[0], it[1], it[2]]).collect();
-        colliders.extend(solid(corners, triangles, kind::HOUSES));
+        colliders.extend(solid(corners, mesh.standing().collect(), kind::HOUSES));
     }
     colliders.extend(hulls(&mesh));
     let side = Settled::side(SQUARES);
@@ -643,9 +670,11 @@ fn square(land: &Land, key: (i32, i32)) -> Vec<Collider> {
         colliders.push(upright(post.foot, post.foot + Vec3::Y * post.tall(), 0.13));
     }
     for plant in settled.green.iter().filter(|plant| inside(plant.place)) {
-        if let Some(radius) = trunk(plant.asset) {
+        let foot = plant.place - Vec3::Y * 0.3;
+        if let Some(small) = small(plant.asset, plant.scale) {
+            colliders.push(small.collider(foot, Vec3::Y));
+        } else if let Some(radius) = trunk(plant.asset) {
             let scale = plant.scale.clamp(0.4, 1.6);
-            let foot = plant.place - Vec3::Y * 0.3;
             colliders.push(upright(foot, foot + Vec3::Y * 3.5 * scale.max(0.8), radius * scale.sqrt()));
         }
     }
@@ -774,7 +803,7 @@ mod store_tests {
 
     #[test]
     fn walk_into_the_store_and_back_out() {
-        for kind in [BuildingKind::MiniMart, BuildingKind::GasStation] {
+        for kind in [BuildingKind::MiniMart, BuildingKind::GasStation, BuildingKind::ClothesShop] {
             let mut scene = Scene::new(1024.0);
             let building = Building::new(kind, vec2(50., 50.), 0., 1);
             scene.buildings.push(building);

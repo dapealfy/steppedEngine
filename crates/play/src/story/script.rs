@@ -286,14 +286,15 @@ pub struct Pulls {
     pub faces: Option<Place>,
 }
 
-/// How the day goes by, by the clock.
+/// How the day goes by, by the clock of the game.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Day {
-    /// The hour at which it begins, and how many of them go by in a minute.
+    /// The hour at which it begins. If the player has had him until then, and it is later already, his
+    /// day just goes on.
     pub from: f32,
-    pub pace: f32,
-    /// It gets no later than that. Without it one day follows the other.
+    /// It gets no later than that, for what has to happen at night: hours after midnight count on from
+    /// 24. Without it one day follows the other.
     pub until: Option<f32>,
 }
 
@@ -822,7 +823,7 @@ mod tests {
             let shot = r#"{"seconds":2,"eye":"0 +2 0","look":"bob.head","does":[{"who":"bob","mood":"glad"}]}"#;
             format!(r#"{{"about":"","moods":{{{moods}}},"scenes":[{{"id":"{id}","sun":[262,9],"shots":[{shot}]}}],"errands":[{errand}]}}"#)
         };
-        let errand = |id: &str| format!(r#"{{"id":"{id}","day":{{"from":8,"pace":1}},"steps":[{{"goal":"Earn 100K.","earns":100000}}]}}"#);
+        let errand = |id: &str| format!(r#"{{"id":"{id}","day":{{"from":8}},"steps":[{{"goal":"Earn 100K.","earns":100000}}]}}"#);
         let glad = r#""glad":{"smile":1.0}"#;
         let film = Film::read(&[chapter(glad, "a", ""), chapter("", "b", &errand("c"))], |_| true).unwrap();
         assert!(film.scene("a").is_some() && film.scene("b").is_some());

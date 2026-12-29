@@ -5,18 +5,14 @@
 //! in a row. How loud each of them is gets measured, so that a mixer can start
 //! from equally loud sounds.
 
+mod blast;
+
 use std::fs::{self, File};
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use symphonia::core::codecs::audio::AudioDecoderOptions;
-use symphonia::core::errors::Error;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
 
+use crate::reel::Reel;
 use crate::{PackWriter, crashes};
 use crate::signal::{between, loudest, loudness, resampled};
 
@@ -80,6 +76,11 @@ enum Cut {
     /// The same for a soft sole on hard ground: the grit below it, to which the
     /// thud of the foot is added. Steps that were recorded on stone ring like metal.
     Soles { at: &'static [f32], length: f32, fade: f32 },
+    /// An explosion, which needs a second recording: see blast.rs.
+    Burst,
+    /// A shot of a shotgun, and the blow as it is over with him, out of the same two.
+    Boom,
+    Toll,
     /// An engine that runs evenly, and how often it fires a second.
     Engine { from: f32, to: f32, fires: f32 },
 }
@@ -101,7 +102,7 @@ const FULL: f32 = 20_000.0;
 
 /// All of them. The passages were chosen from pictures of their frequencies:
 /// without voices, knocks against the microphone or passing planes.
-const SOURCES: [Source; 34] = [
+const SOURCES: [Source; 38] = [
     // The sea.
     source("surf", "martinique_surf", [50.0, FULL], Cut::Endless { from: 62.0, to: 126.0, fade: 3.0 }),
     source("rocks", "crete_rocks", [70.0, FULL], Cut::Endless { from: 57.0, to: 113.0, fade: 2.0 }),
@@ -196,6 +197,14 @@ const SOURCES: [Source; 34] = [
     source("starter", "gorzow_astra", [120.0, FULL], Cut::Takes { at: &[8.6], length: 1.0, fade: 0.3 }),
     source("stopping", "gorzow_astra", [120.0, FULL], Cut::Takes { at: &[56.5], length: 0.75, fade: 0.35 }),
     source("engine", "gorzow_astra", [30.0, 9000.0], Cut::Engine { from: 32.3, to: 36.7, fires: 41.4 }),
+    // Cars that burn and explode. Somebody says at first what the fire is, and at 42 s two pieces of it
+    // are joined, so each ear gets a passage from one side of that.
+    source("blaze", "red_fire", [60.0, FULL], Cut::Widened { left: 6.0, right: 44.5, length: 26.0, fade: 4.0 }),
+    source("blast", "red_blast", [45.0, FULL], Cut::Burst),
+    // The shotgun.
+    source("boom", "red_blast", [45.0, FULL], Cut::Boom),
+    // It is over with him.
+    source("toll", "red_blast", [25.0, FULL], Cut::Toll),
 ];
 
 /// The music of the night club, which scripts/club/music.py writes into the downloads. It
@@ -225,8 +234,8 @@ pub fn prepare(
             known = Some((source.recording, Recording::read(&path, until.fold(0.0, f32::max) + 1.0)?));
         }
         let (_, recording) = known.as_ref().expect("it was just read");
-        let made = source.make(recording)?;
-        let short = matches!(source.cut, Cut::Takes { .. } | Cut::Soles { .. });
+        let made = source.make(recording, downloads)?;
+        let short = matches!(source.cut, Cut::Takes { .. } | Cut::Soles { .. } | Cut::Burst);
         let endless = matches!(source.cut, Cut::Endless { .. } | Cut::Widened { .. } | Cut::Spot { .. });
         sounds.push(made.write(source.name, short, endless, &mut pack, copies, &mut tell)?);
     }
@@ -295,52 +304,19 @@ impl Recording {
     }
 
     fn read(path: &Path, until: f32) -> Result<Self, String> {
-        let problem = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-        let file = File::open(path).map_err(|error| problem(&error))?;
-        let stream = MediaSourceStream::new(Box::new(file), Default::default());
-        let mut hint = Hint::new();
-        if let Some(ending) = path.extension().and_then(|it| it.to_str()) {
-            hint.with_extension(ending);
-        }
-        let mut format = symphonia::default::get_probe()
-            .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
-            .map_err(|error| problem(&error))?;
-        let track = format.default_track(TrackType::Audio).ok_or_else(|| problem(&"no sound in it"))?;
-        let known = track.codec_params.as_ref().and_then(|it| it.audio());
-        let known = known.ok_or_else(|| problem(&"an unknown kind of sound"))?;
-        let mut decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(known, &AudioDecoderOptions::default())
-            .map_err(|error| problem(&error))?;
-        let track = track.id;
+        let problem = |error: String| format!("{}: {error}", path.display());
+        let file = File::open(path).map_err(|error| problem(error.to_string()))?;
+        let mut reel = Reel::open(file, path.extension().and_then(|it| it.to_str()).unwrap_or_default()).map_err(problem)?;
         let mut recording = Self { rate: 0, frames: Vec::new() };
-        let mut samples: Vec<f32> = Vec::new();
-        loop {
-            let packet = match format.next_packet() {
-                Ok(Some(packet)) => packet,
-                Ok(None) => break,
-                Err(Error::IoError(error)) if error.kind() == ErrorKind::UnexpectedEof => break,
-                Err(error) => return Err(problem(&error)),
-            };
-            if packet.track_id != track {
-                continue;
-            }
-            let decoded = match decoder.decode(&packet) {
-                Ok(decoded) => decoded,
-                // A damaged piece in the middle costs a few milliseconds.
-                Err(Error::DecodeError(_)) => continue,
-                Err(error) => return Err(problem(&error)),
-            };
-            let channels = decoded.num_planes();
-            recording.rate = decoded.spec().rate();
-            decoded.copy_to_vec_interleaved(&mut samples);
-            let frames = samples.chunks_exact(channels.max(1)).map(|it| [it[0], it[usize::from(channels > 1)]]);
-            recording.frames.extend(frames);
-            if recording.frames.len() as f32 > until * recording.rate as f32 {
+        while let Some((rate, frames)) = reel.unpack().map_err(problem)? {
+            recording.rate = rate;
+            recording.frames.extend_from_slice(frames);
+            if recording.frames.len() as f32 > until * rate as f32 {
                 break;
             }
         }
         if recording.frames.is_empty() {
-            return Err(problem(&"no sound in it"));
+            return Err(problem("no sound in it".into()));
         }
         Ok(recording)
     }
@@ -443,6 +419,8 @@ impl Cut {
         match *self {
             Self::Endless { to, .. } | Self::Spot { to, .. } | Self::Whole { to, .. } | Self::Engine { to, .. } => to,
             Self::Widened { left, right, length, .. } => left.max(right) + length,
+            // All of it.
+            Self::Burst | Self::Boom | Self::Toll => 600.0,
             Self::Takes { at, length, .. } | Self::Soles { at, length, .. } => {
                 at.iter().fold(0.0, |most: f32, it| most.max(*it)) + length + ATTACK
             }
@@ -454,7 +432,7 @@ impl Cut {
 const ATTACK: f32 = 0.09;
 
 impl Source {
-    fn make(&self, recording: &Recording) -> Result<Made, String> {
+    fn make(&self, recording: &Recording, downloads: &Path) -> Result<Made, String> {
         let rate = if self.band[1] <= 9000.0 { DULL } else { RATE };
         let problem = |error: String| format!("{}: {error}", self.name);
         let side = |side: usize, span: [f32; 2]| recording.side(side, span, self.band, rate).map_err(problem);
@@ -498,6 +476,16 @@ impl Source {
                     takes.push(Piece { samples, ..Piece::default() });
                 }
                 (1, takes)
+            }
+            Cut::Burst | Cut::Boom | Cut::Toll => {
+                let garage = Recording::read(&file_in(&downloads.join("sounds").join(blast::SLAM))?, 152.0)?;
+                let make = match self.cut {
+                    Cut::Boom => blast::booms,
+                    Cut::Toll => blast::tolls,
+                    _ => blast::takes,
+                };
+                let takes = make(recording, &garage).map_err(problem)?;
+                (1, takes.into_iter().map(|samples| Piece { samples, ..Piece::default() }).collect())
             }
             Cut::Engine { from, to, fires } => {
                 let signal = middle([from, to])?;

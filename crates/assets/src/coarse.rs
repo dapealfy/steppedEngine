@@ -30,7 +30,7 @@ pub fn coarser(model: &Model) -> Vec<Coarse> {
     let others: Vec<[f32; 5]> = model.corners.iter().map(looks).collect();
     let glass = |part: usize| {
         let first = model.parts[part].first as usize;
-        model.indices.get(first).is_some_and(|&it| model.corners[it as usize].look[0] == stuff::GLASS)
+        model.indices.get(first).is_some_and(|&it| matches!(model.corners[it as usize].look[0], stuff::GLASS | stuff::WHIRL))
     };
     let mut order: Vec<usize> = (0..model.parts.len()).collect();
     order.sort_by_key(|&it| glass(it));
@@ -112,7 +112,7 @@ pub fn thinner(corners: &[Corner], indices: &[u32], off: f32) -> (Vec<Corner>, V
 /// What makes one place of a surface look unlike another, besides where it is.
 fn looks(corner: &Corner) -> [f32; 5] {
     let [x, y, z, _] = corner.normal.map(|it| f32::from(it) / 32767.0);
-    let pictured = corner.tint[3] != NO_PICTURE || corner.look[0] == stuff::GLASS;
+    let pictured = corner.tint[3] != NO_PICTURE || matches!(corner.look[0], stuff::GLASS | stuff::WHIRL);
     let [u, v] = corner.uv.map(|it| if pictured { f32::from(it) / 65535.0 } else { 0.0 });
     [x, y, z, u, v]
 }

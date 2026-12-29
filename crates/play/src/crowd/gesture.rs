@@ -35,6 +35,41 @@ impl Arm {
         }
     }
 
+    /// How the left arm (0) or the right one (1) is held whose upper and lower part go there and whose fingers
+    /// do, and whose palm looks there, all as seen from the collar bone: away from an arm that hangs straight
+    /// down with its palm at the thigh. An arm that is straight does not tell where its elbow points.
+    pub fn seen(side: usize, [upper, lower, fingers]: [Vec3; 3], palm: Vec3) -> Self {
+        let left = SIDES[side];
+        let [upper, lower] = [upper, lower].map(|it| it.normalize_or(Vec3::NEG_Y));
+        let (down, hinge) = (Vec3::NEG_Y, Vec3::NEG_X);
+        // First to the side, then ahead, and only then around itself.
+        let out = (left * upper.x).clamp(-1.0, 1.0).asin();
+        let ahead = upper.z.atan2(-upper.y);
+        let raised = Quat::from_rotation_x(-ahead) * Quat::from_rotation_z(left * out);
+        let folds = upper.cross(lower);
+        let twist = if folds.length() > 0.1 { around(down, hinge, raised.inverse() * folds) } else { 0.0 };
+        let raised = raised * Quat::from_axis_angle(down, twist);
+        let elbow = around(hinge, down, raised.inverse() * lower);
+        let bent = raised * Quat::from_axis_angle(hinge, elbow);
+        let roll = around(down, Vec3::NEG_X * left, bent.inverse() * palm);
+        let rolled = bent * Quat::from_axis_angle(down, roll);
+        let wrist = around(Vec3::new(0.0, 0.0, -left), down, rolled.inverse() * fingers);
+        Self { ahead, out, twist: left * twist, elbow, roll: left * roll, wrist, curl: 0.0 }
+    }
+
+    /// The same with so much of another one on top.
+    pub fn plus(self, other: &Self, much: f32) -> Self {
+        Self {
+            ahead: self.ahead + much * other.ahead,
+            out: self.out + much * other.out,
+            twist: self.twist + much * other.twist,
+            elbow: self.elbow + much * other.elbow,
+            roll: self.roll + much * other.roll,
+            wrist: self.wrist + much * other.wrist,
+            curl: self.curl + much * other.curl,
+        }
+    }
+
     /// Turns the bones of the left arm (0) or the right one (1) like this.
     pub fn pose(&self, bones: &Bones, side: usize, turns: &mut [Quat]) {
         let (first, left) = (SHOULDER[side], SIDES[side]);
@@ -54,6 +89,13 @@ impl Arm {
     }
 }
 
+/// The angle by which something is turned around an axis that leads from one way to another one.
+fn around(axis: Vec3, from: Vec3, to: Vec3) -> f32 {
+    let flat = |it: Vec3| it - axis * it.dot(axis);
+    let (from, to) = (flat(from), flat(to));
+    axis.dot(from.cross(to)).atan2(from.dot(to))
+}
+
 /// What somebody does on top of walking or standing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Gesture {
@@ -65,6 +107,12 @@ pub struct Gesture {
     pub turn: f32,
     pub bend: f32,
     pub tilt: f32,
+    /// How far the right hand is tipped towards its little finger, for a stick in it to point ahead.
+    pub tips: f32,
+    /// How far both hands are around a pistol in front of their eyes, which points where they look.
+    pub aims: f32,
+    /// How far they go down in their knees, in metres.
+    pub knees: f32,
     /// In which hand there is a phone, if in any.
     pub phone: Option<usize>,
 }
@@ -87,6 +135,9 @@ impl Gesture {
             turn: mix(self.turn, other.turn),
             bend: mix(self.bend, other.bend),
             tilt: mix(self.tilt, other.tilt),
+            tips: mix(self.tips, other.tips),
+            aims: mix(self.aims, other.aims),
+            knees: mix(self.knees, other.knees),
             phone: if share > 0.5 { other.phone } else { self.phone },
         }
     }
@@ -129,6 +180,16 @@ pub enum Doing {
     Pant,
     /// Holds something out to somebody, or takes it from them.
     Give,
+    /// Tears a door open, and drags whoever sits there out of it.
+    Pulls,
+    /// Aims a pistol with both hands, until somebody tells them to do something else.
+    Aims,
+    /// Holds up the left palm, with the right hand at the holster: stop!
+    Halts,
+    /// Works with both hands at the wrists of somebody who stands in front of them.
+    Cuffs,
+    /// Strikes once with what is in the right hand, down from beside the head.
+    Swings,
 }
 
 /// A phone held in front of the chest, a little below the chin.
@@ -163,6 +224,28 @@ const KNEES: Arm = Arm { ahead: 0.98, out: 0.20, twist: 0.16, elbow: 0.30, roll:
 /// A hand held out to somebody, at the height of the belly.
 const GIVES: Arm = Arm { ahead: 0.86, out: 0.02, twist: 0.10, elbow: 0.62, roll: -0.45, wrist: -0.05, curl: 0.95 };
 
+/// Both hands on somebody who sits in a car: from the handle of its door to their collar.
+const HANDLE: Arm = Arm { ahead: 0.92, out: 0.10, twist: 0.10, elbow: 0.55, roll: 0.10, wrist: -0.05, curl: 1.30 };
+const COLLAR: Arm = Arm { ahead: 1.32, out: 0.05, twist: 0.12, elbow: 0.30, roll: 0.15, wrist: 0.0, curl: 1.25 };
+/// Both hands in front of the eyes, about where they meet around a pistol.
+const AIMED: [Arm; 2] = [
+    Arm { ahead: 1.80, out: -0.03, twist: 1.30, elbow: 0.21, roll: -1.42, wrist: -0.16, curl: 1.10 },
+    Arm { ahead: 1.72, out: -0.36, twist: 0.08, elbow: 0.03, roll: -0.12, wrist: -0.39, curl: 1.32 },
+];
+/// A palm that stops somebody, and a hand on the holster.
+const STOP: Arm = Arm { ahead: 1.05, out: -0.03, twist: 0.28, elbow: 0.63, roll: 1.11, wrist: -1.27, curl: 0.10 };
+const HOLSTER: Arm = Arm { ahead: -0.80, out: 0.22, twist: 0.05, elbow: 1.22, roll: 0.20, wrist: 0.05, curl: 0.70 };
+/// Both hands in front of the belly, a little apart.
+const CUFFED: [Arm; 2] = [
+    Arm { ahead: 0.48, out: 0.07, twist: 0.57, elbow: 1.07, roll: -0.49, wrist: -0.50, curl: 0.95 },
+    Arm { ahead: 0.48, out: -0.09, twist: 0.43, elbow: 0.91, roll: -0.27, wrist: -0.38, curl: 1.05 },
+];
+/// A fist beside the head with a baton behind it, where that comes down, and the arm that
+/// keeps the balance.
+const RAISED: Arm = Arm { ahead: 1.55, out: 0.42, twist: -0.10, elbow: 1.95, roll: 0.0, wrist: 0.0, curl: 1.45 };
+const STRUCK: Arm = Arm { ahead: 0.80, out: -0.12, twist: 0.25, elbow: 0.22, roll: 0.10, wrist: 0.05, curl: 1.45 };
+const GUARDS: Arm = Arm { ahead: 0.55, out: 0.10, twist: 0.45, elbow: 1.45, roll: 0.30, wrist: 0.0, curl: 1.10 };
+
 /// Hands in front of the chest, with the palms to whatever comes.
 const BRACE: Arm = Arm { ahead: 0.92, out: 0.10, twist: 0.30, elbow: 1.55, roll: 1.35, wrist: -0.45, curl: 0.22 };
 
@@ -177,7 +260,7 @@ impl Gesture {
         let mut arms = [(BRACE, much); 2];
         arms[higher].0.ahead += 0.28;
         arms[1 - higher].0.elbow -= 0.14;
-        Self { arms, gaze: Vec2::ZERO, turn: 0.10 * SIDES[higher] * much, bend: -0.06 * much, tilt: 0.0, phone: None }
+        Self { arms, turn: 0.10 * SIDES[higher] * much, bend: -0.06 * much, ..Self::default() }
     }
 }
 
@@ -210,6 +293,12 @@ impl Doing {
             Self::Tend => 7.0 + 5.0 * luck,
             Self::Pant => 3.5 + 1.5 * luck,
             Self::Give => 1.9,
+            Self::Pulls => 2.4,
+            Self::Aims => f32::MAX,
+            Self::Halts => 3.0 + 1.5 * luck,
+            // As long as an arrest takes.
+            Self::Cuffs => 7.0,
+            Self::Swings => 1.05,
         }
     }
 
@@ -220,7 +309,7 @@ impl Doing {
 
     /// Whether they go on with it as they walk. The rest is for those who stand.
     pub fn while_walking(self) -> bool {
-        !matches!(self, Self::Tend | Self::Pant | Self::Give | Self::Fold | Self::Hip | Self::Shrug | Self::Film)
+        !matches!(self, Self::Tend | Self::Pant | Self::Give | Self::Pulls | Self::Cuffs | Self::Fold | Self::Hip | Self::Shrug | Self::Film)
     }
 
     /// `time` seconds after it began, by somebody with this luck.
@@ -399,6 +488,69 @@ impl Doing {
                 it.arms[1] = (GIVES, fades(0.7));
                 it.bend = 0.07 * fades(0.7);
             }
+            Self::Pulls => {
+                // First the door, and then they lean in, get hold of them, and tear at them.
+                let much = fades(0.2);
+                let step = |from: f32, to: f32| {
+                    let share = ((time - from) / (to - from)).clamp(0.0, 1.0);
+                    share * share * (3.0 - 2.0 * share)
+                };
+                let (opens, leans, tears) = (step(0.15, 0.6), step(0.7, 1.05), step(1.25, 1.85));
+                let mut near = HANDLE;
+                near.elbow += 0.95 * opens * (1.0 - leans);
+                let mut hold = COLLAR;
+                hold.elbow += 1.15 * tears + 0.10 * (time * 17.0).sin() * leans * (1.0 - tears);
+                hold.ahead -= 0.35 * tears;
+                it.arms = [(near.toward(&hold, leans), much), (hold, much * leans)];
+                it.bend = (0.12 + 0.50 * leans - 0.72 * tears) * much;
+                it.gaze.y = -0.25 * leans * much;
+            }
+            Self::Aims => {
+                let much = fades(0.30);
+                it.arms = AIMED.map(|arm| (arm, much));
+                it.aims = much;
+                it.knees = 0.045 * much;
+                it.bend = 0.10 * much;
+                it.tilt = -0.05 * much;
+            }
+            Self::Halts => {
+                let much = fades(0.28);
+                let mut palm = STOP;
+                // It pushes a little with every word.
+                palm.elbow -= 0.10 * wave(5.2, 0.0).max(0.0);
+                it.arms = [(palm, much), (HOLSTER, much)];
+                it.turn = -0.10 * much;
+                it.knees = 0.020 * much;
+            }
+            Self::Cuffs => {
+                let much = fades(0.45);
+                let [mut left, mut right] = CUFFED;
+                // One wrist after the other, and then each of them is pressed shut.
+                left.elbow += 0.10 * wave(3.1, 0.0);
+                left.twist += 0.10 * wave(2.3, 1.0);
+                right.elbow += 0.14 * wave(3.7, 2.0);
+                right.twist += 0.12 * wave(2.9, 0.5);
+                right.roll += 0.35 * wave(3.7, 3.0);
+                right.curl += 0.25 * wave(6.1, 0.0);
+                it.arms = [(left, much), (right, much)];
+                it.bend = 0.30 * much;
+                it.gaze = vec2(0.06 * wave(1.9, 0.0), -0.42) * much;
+                it.knees = 0.030 * much;
+            }
+            Self::Swings => {
+                // Up in a third of a second, down in half of that, and back again.
+                let share = |from: f32, to: f32| {
+                    let it = ((time - from) / (to - from)).clamp(0.0, 1.0);
+                    it * it * (3.0 - 2.0 * it)
+                };
+                let (up, down, back) = (share(0.0, 0.30), ((time - 0.36) / 0.13).clamp(0.0, 1.0).powi(2), share(0.62, 1.05));
+                let much = up.min(1.0 - back);
+                it.arms = [(GUARDS, 0.8 * much), (RAISED.toward(&STRUCK, down), much)];
+                it.tips = 0.60 * down * much;
+                it.turn = (-0.32 + 0.62 * down) * much;
+                it.bend = (-0.05 + 0.30 * down) * much;
+                it.knees = 0.050 * down * much;
+            }
         }
         it
     }
@@ -406,8 +558,11 @@ impl Doing {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
-    use studio_assets::crowd::{Look, Wardrobe, phone_in_hand};
+    use crate::crowd::{Figure, Manner, Steering};
+    use studio_assets::crowd::{Clothes, Look, Wardrobe, phone_in_hand};
     use studio_assets::people::Joint;
 
     fn wardrobe() -> Option<Wardrobe> {
@@ -433,6 +588,44 @@ mod tests {
         [hand.place + hand.turn * (held.middle - bones.at[held.bone]), hand.turn * held.up, hand.turn * held.out]
     }
 
+    /// Somebody who looks south, so many seconds after they began to do something.
+    fn does(look: (usize, &Look), doing: Doing, seconds: f32) -> Figure {
+        const STEP: f32 = 1.0 / 60.0;
+        let (steering, ground) = (Steering { heading: std::f32::consts::PI, ..Default::default() }, |_: Vec2| 0.0);
+        let mut figure = Figure::new(look, Arc::new(Bones::new(look.1)), Clothes::default(), Manner::default(), &steering, ground);
+        for step in 0..=(seconds / STEP) as usize {
+            figure.follow(&steering, &doing.at(step as f32 * STEP, 0.5), ground, STEP);
+        }
+        figure
+    }
+
+    #[test]
+    fn a_pistol_lies_in_both_hands_at_the_height_of_the_eyes() {
+        let Some(wardrobe) = wardrobe() else { return };
+        for look in wardrobe.looks(1).iter().enumerate().rev().step_by(5) {
+            let (figure, head) = (does(look, Doing::Aims, 1.0), &wardrobe.heads[look.1.person]);
+            let [left, right] = [0, 1].map(|side| figure.fist(side).expect("they have hands"));
+            let apart = (left.w_axis - right.w_axis).length();
+            assert!(apart < 0.045, "{}: their hands are {apart:.3} m apart", look.1.name);
+            let (muzzle, points) = (right.transform_point3(studio_town::police::MUZZLE), -right.x_axis.truncate());
+            assert!(points.z > 0.998, "{}: it points {points:.3?}", look.1.name);
+            // They have gone down in their knees a little.
+            let eyes = (0.5 * (head.eyes[0] + head.eyes[1])).y * look.1.size + look.1.lift;
+            assert!((-0.11..0.0).contains(&(muzzle.y - eyes)) && muzzle.x.abs() < 0.09, "{}: it is at {muzzle:.3?}, their eyes at {eyes:.3}", look.1.name);
+        }
+    }
+
+    #[test]
+    fn a_baton_comes_down_ahead_from_behind_the_head() {
+        let Some(wardrobe) = wardrobe() else { return };
+        let end = Vec3::Y * studio_town::police::BATON[0];
+        for look in wardrobe.looks(1).iter().enumerate().rev().take(3) {
+            let [before, after] = [0.30, 0.52].map(|it| does(look, Doing::Swings, it).fist(1).expect("they have hands").transform_point3(end) / look.1.size);
+            assert!(before.z < 0.0 && before.y > 1.1, "{}: it is at {before:.2?} first", look.1.name);
+            assert!(after.z > 0.5 && (0.6..1.6).contains(&after.y), "{}: it is at {after:.2?} then", look.1.name);
+        }
+    }
+
     #[test]
     fn hands_lie_on_the_head_and_not_beside_it() {
         let Some(wardrobe) = wardrobe() else { return };
@@ -442,8 +635,9 @@ mod tests {
             for (side, left) in SIDES.into_iter().enumerate() {
                 for (arm, back) in [(HEAD_HELD, 0.03..0.18), (HAIR[0], 0.00..0.14), (HAIR[1], 0.08..0.25)] {
                     let placed = holding(&bones, &arm, side);
-                    // Half a head is some eight centimetres wide, and a finger one thick.
-                    for (joint, beside) in [(FINGERS, 0.08..0.13), (TIPS, 0.06..0.115)] {
+                    // Half a head is some eight centimetres wide, and a finger one thick. Whoever is
+                    // heavily built has their shoulders, and so their hands, a few millimetres further out.
+                    for (joint, beside) in [(FINGERS, 0.08..0.135), (TIPS, 0.06..0.115)] {
                         let way = placed[SHOULDER[side] + joint].place - eyes;
                         let on = beside.contains(&(way.x * left)) && (-0.05..0.13).contains(&way.y) && back.contains(&-way.z);
                         assert!(on, "{}: a joint of the fingers is {way:.3?} from the eyes", look.name);

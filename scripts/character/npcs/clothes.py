@@ -2,9 +2,11 @@
 rest, hung on the bones, with skirts on ribs, with a new picture each, and with a note of
 how much of its own fabric's colour every pixel shows, so that they can be dyed.
 
-    Blender -b --factory-startup -P scripts/character/npcs/clothes.py -- CACHE OUT m-jeans ...
+    Blender -b --factory-startup -P scripts/character/npcs/clothes.py -- CACHE OUT [--large] m-jeans ...
 
-writes `OUT/NAME.part` and `OUT/NAME.png`, and for the people of the story `CACHE/cast/NAME-cut.part`.
+writes `OUT/NAME.part` and `OUT/NAME.png`, and for the people of the story `CACHE/cast/NAME-cut.part`. With
+--large the pictures are as fine as the player's own skin, and all of them come from the models of the clothes:
+../wardrobe/tailor.py makes clothes for him out of those.
 """
 
 import json
@@ -730,7 +732,8 @@ def plainest(model, source):
 
 def main():
     words = sys.argv[sys.argv.index("--") + 1 :]
-    cache, out, names = words[0], words[1], words[2:]
+    large = "--large" in words
+    cache, out, *names = (it for it in words if it != "--large")
     os.makedirs(out, exist_ok=True)
     from mathutils.bvhtree import BVHTree
 
@@ -871,12 +874,13 @@ def main():
             weights = skirt_weights(rest, weights, skirt, ribs, arms)
             extra += ribs
         # A new picture.
-        size = (2048, 1024) if name in WOVEN else (1024, 1024) if name in FINE else (1024, 512)
+        woven = name in WOVEN and not large
+        size = (2048, 2048) if large else (2048, 1024) if woven else (1024, 1024) if name in FINE else (1024, 512)
         source = np.concatenate([model.faces, model.faces[:, [0, 2, 1]]])[drawn[kept]]
         larger = np.where(outer[faces[kept]].mean(1) > 0.5, 1.0, 0.3)
         uv, pieces = F.flattened(rest, tris, size, larger=larger, set_apart=apart[kept] if apart[kept].any() else None, even=True)
         base, part = np.zeros(3), 0.0
-        if name in WOVEN:
+        if woven:
             side = M.normals_of(model.places.astype(float), model.faces)
             np.savez(
                 os.path.join(cache, "cast", f"{name}-laid.npz"), uv=uv, places=model.places[source], normals=side[source].astype(np.float32),
@@ -895,7 +899,7 @@ def main():
             bones=[dict(name=it[0], parent=it[1], at=[float(x) for x in it[2]]) for it in extra],
         )
         # What only the people of the story wear gets its folds and its picture first.
-        path = os.path.join(cache, "cast", f"{name}-cut.part") if name in WOVEN else os.path.join(out, f"{name.replace(':', '-')}.part")
+        path = os.path.join(cache, "cast", f"{name}-cut.part") if woven else os.path.join(out, f"{name.replace(':', '-')}.part")
         F.write(
             path, header,
             dict(

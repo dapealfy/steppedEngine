@@ -7,10 +7,12 @@ How the cutscenes are made, and the times between them when one plays, so that t
 | File | What is in it |
 | --- | --- |
 | [prologue.json](../assets/story/prologue.json), [chapter-1.json](../assets/story/chapter-1.json) | The film, one file for every chapter: scenes, shots, who does what, what is heard, and what the player has to do in between. Every word it may use is explained at its place in [script.rs](../crates/play/src/story/script.rs). |
-| [prologue-lines.json](../assets/story/prologue-lines.json), [chapter-1-lines.json](../assets/story/chapter-1-lines.json) | Every spoken line with its subtitle. Lines in another language have an English subtitle. |
+| [prologue-lines.json](../assets/story/prologue-lines.json), [chapter-1-lines.json](../assets/story/chapter-1-lines.json) | Every spoken line, which is its subtitle too, with a direction for the actor. `who` at the top says which name stands before it, always without a title: "Komang", not "Ibu Komang". |
+| [known-lines.json](../assets/story/known-lines.json) | What those of the cast who stand around between two scenes answer when the player greets them, by who they are: `known_komang_news_1`. Whoever is new in it also needs a line in `KNOWS` in [chat.rs](../crates/play/src/story/chat.rs), which says since which part he knows them. |
 | [marks.json](../assets/story/marks.json) | Names for places: `[east, height, south, heading]`, in metres and degrees clockwise from north. |
 | `assets/library/story.pack` | The spoken lines, the music and the sounds, made by `prepare-assets -- story`. Without it the film runs with subtitles only. |
 | `assets/library/acts.pack` | The recorded motions, made by `prepare-assets -- acts`. |
+| [film.json](../assets/town/kecak/film.json) | The film of the fire dance at the temple, which is no part of the story: see [below](#the-film-of-the-fire-dance). |
 
 A new chapter is a new pair of files, named in [play/story.rs](../crates/app/src/play/story.rs), and its parts stand in their order in [part.rs](../crates/play/src/story/part.rs). It may use the moods of the chapters before it, and no scene, errand or mood may be called the same as another one.
 
@@ -50,7 +52,7 @@ At Ibu Komang's and at the harbour there are:
 - `plate`: how full it is, is its `lit`, from 1 to 0, when a few grains and the bones are left. With `seconds` it empties slowly. It looks the same way as whoever eats from it, so give it his heading.
 - `glass` of black tea, `glass.milk` with milk in it, `thermos`, `key`, and `spoon`, `spoon.full`.
 - `notes`: three small piles on a table, sorted by size, fives, tens and twenties that make 100K; `notes.1` and `notes.2` are only the first ones, and `note.3` is the third one by itself. `bills.1` to `bills.5` are so many small notes that somebody has counted onto a board, 110K in all, `bill.1` to `bill.5` is each of them by itself, as it is in a hand before, and `bills.5.a`, `bills.5.b` and so on are heaps of five large notes, each one different. They look the same way as whoever has laid them there, and whoever sits across can read them. The notes themselves are drawn by `scripts/make-notes.py`.
-- `notebook`: her list, in which `lit` from 0 to 1 writes *Rafael Saja*; `notebook.blank` is without him.
+- `notebook`: her list, in which `lit` from 0 to 1 writes *Just Rafael*; `notebook.blank` is without him.
 - `ticket`, from flat (`ticket`) over half folded (`ticket.90`) to `ticket.folded`; and the `pad` that it is torn off.
 - `shirt`, folded, with its collar away from whoever wants to read it.
 - `watch`: Bobby's gold wristwatch with its bracelet open, which is stopped at 9:23; `ALWAYS ON TIME` is engraved on its back. `watch.flat` lies on something with its glass up.
@@ -93,11 +95,11 @@ A place on a table is easiest told from whoever sits there, to his right, up and
 
 ## When the player has him
 
-An **errand** has `steps`, one after the other, and once the last one is done the next part begins. What the player has to do stands in one small line at the lower edge of the picture, and nothing else: no second line, no keys.
+An **errand** has `steps`, one after the other, and once the last one is done the next part begins. What the player has to do stands in one small line at the lower edge of the picture, without a second one, and nothing pushes it aside. A key is only named where nobody could guess it, and in brackets: "Press [F] at your bed." shows it as a white cap with black letters. How something works, such as fishing, does not belong there but into the box at the upper left (`Display::hint` in `crates/app/src/play/story.rs`).
 
 ```json
 {
-  "id": "earn", "day": { "from": 8.5, "pace": 0.6, "until": 16.5 }, "weather": true,
+  "id": "earn", "day": { "from": 8.5 }, "weather": true,
   "steps": [
     { "goal": "Take the scooter in the yard and earn 100K with RydeGo Driver on your phone.", "earns": 100000 },
     {
@@ -113,7 +115,7 @@ An **errand** has `steps`, one after the other, and once the last one is done th
 - **More ways to end a step.** With `"rides": true` he has to arrive with what the story has lent him: Pak Darma's pickup while he has it (`pickup` among the places: the ground below its middle, so its bed is at `pickup 0 1.01 -1.3`), or else the scooter from Ibu Komang's yard (`scooter`). With `fragile`, `{ "what": "A knock, loudspeakers", "costs": 50000, "knocked": "That was a hard knock. It costs you 50K.", "heard": "crate_2" }`, every hard knock on the way costs him that: a kerb, a wall, another car or a fall, but no brake. With `posts`, `{ "thing": "poster", "walls": [places], "name": "A wall for a poster", "counts": "Posters on walls: {} of 6.", "near": "The nearest wall is {} m away.", "heard": "brush", "act": "pastes" }`, he has to walk up to walls in any order; each of the places is where one stands in front of a wall, facing it, no more than 9 m away from it, and the thing hangs on whatever stands firm there. The map shows all that are left. With `pulls`, `{ "at": place, "times": 3, "apart": 1.3, "how": "Pull its cord three times: press F.", "counts": "Pulls at the cord: {} of 3", "early": "Not so fast.", "heard": "cord", "act": "yanks", "faces": place, "then": [deeds] }`, he has to stand there and press the key that gets him into a car so often, with so many seconds between two pulls; `then` happens at the last one, and one hears `cord_1` at each pull and `cord_2` at the last. With an `act` he does that motion at each pull, right at the place and turned to what he `faces`, and at each wall, 0.62 m in front of it.
 - **`holds`** on a step is what he has in his hands from then on, as in a scene: `["coffees left"]`, and `[]` for nothing. On a scooter it lies behind him on the seat, one thing on top of the other.
 - **`writes`** are messages that come up on his phone as a step begins, always in English. **`knows`** are people whose numbers he has from then on.
-- **The sun** either stays where `sun` says, or gets to `sun_to` in so many seconds (`lasts`), or there is a `day`: it begins at an hour (`from`), so many hours go by in a minute (`pace`), and it gets no later than `until`. With `weather` the clouds and the rain come and go.
+- **The sun** either stays where `sun` says, or gets to `sun_to` in so many seconds (`lasts`), or there is a `day`, and the clock of the game runs: a minute in two seconds, so a day and a night in 48 minutes ([day.rs](../crates/play/src/day.rs)). It begins at an hour (`from`), or goes on from the errand before if it is later than that already. Only what has to happen at night says `until`: it gets no later than that, and hours after midnight count on from 24, so 28.5 is half past four in the morning. A scene has its own light, and the errand after it begins at an hour that fits. With `weather` the clouds and the rain come and go.
 - **`bed`** is where he lies down with F. He sleeps until it is dark or until the morning, and the game is saved.
 - **`talks`** are said on the way: after so many metres (`driven`), with so many left (`left`), or because he `meets` somebody. Those stand there before he comes, with a `scooter` if one is given, and only appear where nobody sees them do it. `job.stop` is the place where he has to fetch something for RydeGo; what is to its right is on the side that is further from where he comes from.
 - What he pays for in a scene he has to own before it: that is what `needs` in the step before is for. Whoever begins right at that scene from the menu has at least that much.
@@ -145,6 +147,15 @@ target/release/terrain-studio --screenshot sheet.png --story field --every 1.5 -
 Small pictures in slow motion hide a lot: a head that jerks, a hand that goes through something, a scene that stutters. So look at every scene once more as the player sees it, large and in real time: `STORY_LIVE`, `STORY_PACE`, and for the parts in which one plays `STORY_KEYS`, `STORY_AT` and `STORY_ROAMS`, are explained at the top of [sheet.rs](../crates/app/src/play/story/sheet.rs).
 
 `terrain-studio --story field` opens the window and plays from there. In the app it is the menu *Story*.
+
+## The film of the fire dance
+
+Whoever buys a ticket at the temple on the cliff sees the dance as a film ([film.rs](../crates/play/src/kecak/film.rs)). Its shots stand in [film.json](../assets/town/kecak/film.json) and are written as those of the story, but nobody acts or speaks in them: they only have `about`, `seconds`, and what the camera does (`eye`, `past`, `eye_to`, `look`, `look_to`, `lens`, `lens_to`, `lag`, `ease`, `hand`, `blur`, `out`).
+
+- `flies` is the flight from the counter, while the hours go by. `shows` are the shots of the show.
+- **The seconds count from six o'clock.** The first shot begins with the show, and each of the others when those before it are over. A shot that gets longer therefore moves all that follow: take the same time away from the next one, or the kicks happen out of the picture. When who comes and goes is in [the code of the dance](../crates/play/src/crowd/kecak/), and `about` begins with the second at which its shot does.
+- **Names of places:** `stage` is the middle of the stage, on its floor. Ahead of it is the gate, to its right the north, and the seats begin 12.4 m behind it. `rafael.head` is where his head is while he sits, and stands still; `rafael.face` goes along with him. `rama.head`, `sita.head`, `ravana.head` and `hanoman.head` are known while they are there: when one of them is gone the camera stays as it was. For the flight there is `here`, the camera of the game when it began, and `here.way`, which looks the same way up or down as that did.
+- **To try something out** without a build: `KECAK_FILM=/path/to/film.json` before the command that starts the game.
 
 ## The recorded motions
 
@@ -209,7 +220,7 @@ Whoever has no recording for something does what people in the streets do instea
 | `crossed` | stands with her arms crossed below her chest, her weight on one leg; made for Ibu Komang | goes round, 8 s |
 | `fingers` | out of `crossed` and back into it: counts three things on her fingers | 4.5 s; one at 0.42, two at 1.7, three at 3.0 |
 | `book` | holds the open notebook on her arm and the pen ready, and looks at whoever stands in front of her; nothing is written yet | goes round, 8 s |
-| `jots` | the same, and writes *Rafael Saja*, stroke by stroke; then she looks up at him | goes round, 9 s; writes from 1.2 to 5.4, looks up from 6.3 to 7.7 |
+| `jots` | the same, and writes *Just Rafael*, stroke by stroke; then she looks up at him | goes round, 9 s; writes from 1.2 to 5.4, looks up from 6.3 to 7.7 |
 | `tosses` | throws a key to somebody who sits 1.5 m ahead, out of her wrist | 1.7 s, throws at 0.72 |
 | `ducks` | a board 1.04 m high from 0.36 m ahead: bends down behind it until hardly more than his cap shows, one hand on the board, and lays a folded shirt on it; made for Pak Gede | 5 s; has the shirt at 2.3, puts it down at 4.2 |
 | `tears` | at the same board: tears a ticket off the pad and pushes it across | 3.8 s; tears at 1.12, pushes from 1.8 to 2.5 |

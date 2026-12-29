@@ -28,9 +28,9 @@ pub struct Style {
 }
 
 const WALLS: [([u8; 3], f32); 12] = [
-    ([226, 220, 206], 3.0),
-    ([230, 226, 218], 3.0),
-    ([218, 202, 172], 2.0),
+    ([212, 205, 190], 3.0),
+    ([215, 210, 200], 3.0),
+    ([210, 194, 163], 2.0),
     ([208, 184, 144], 1.4),
     ([202, 180, 158], 1.2),
     ([190, 194, 180], 0.8),
@@ -122,8 +122,8 @@ impl Style {
         ]);
         let yard = floors.weigh(&[
             (Paint::new(look::EARTH, [120, 98, 74]), if traditional { 3.0 } else { 0.3 }),
-            (Paint::new(look::PAVERS, [150, 142, 130]).aged(age), 3.0),
-            (Paint::new(look::CONCRETE, [160, 156, 148]).aged(age), 1.6),
+            (Paint::new(look::PAVERS, [124, 116, 105]).aged(age), 3.0),
+            (Paint::new(look::CONCRETE, [141, 137, 129]).aged(age), 1.6),
             (Paint::new(look::LAWN, [110, 130, 70]), 1.2),
         ]);
         let rail = floors.weigh(&[

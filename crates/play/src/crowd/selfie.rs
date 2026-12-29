@@ -35,6 +35,7 @@ pub enum Subject {
     /// A building that people travel far to see.
     Sight(Id),
     Crash,
+    Incident(super::Incident, bool),
 }
 
 /// Somebody takes a picture: from where, of what, and who they are.
@@ -177,6 +178,10 @@ impl Play {
 
     /// Somebody who stands at the side of the road films what has just happened there. After that
     /// nobody does so again.
+    pub fn street_shot(&mut self)->Option<Shot>{
+        self.streets.as_mut()?.footage(&self.around)
+    }
+
     pub fn onlooker(&mut self, turn: usize) -> Option<Shot> {
         let wreck = self.wreck?;
         let age = self.time - wreck.since;

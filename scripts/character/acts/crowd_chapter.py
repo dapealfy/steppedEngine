@@ -177,7 +177,7 @@ def looking(body, at, up, person):
 
 @act
 def jots(_):
-    """She writes "Rafael Saja" into her notebook, stroke by stroke as it appears there, and then
+    """She writes "Just Rafael" into her notebook, stroke by stroke as it appears there, and then
     she looks up at him."""
     rig = rigs.crowd(KOMANG)
     seconds, begins, ends = 9.0, 1.2, 5.4

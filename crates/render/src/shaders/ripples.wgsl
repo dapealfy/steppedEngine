@@ -1,11 +1,11 @@
-// Waves that cars and people make in water. Whatever dips into it pushes water
+// Waves that cars, boats and people make in water. Whatever dips into it pushes water
 // aside, and gravity makes waves of that. A Fourier transform takes them apart
 // into single waves, each of which moves on at its own speed, long ones faster
 // than short ones, and puts them together again ("eWave", Tessendorf 2014). That
 // alone makes rings around a splash, and a wake behind everything that swims.
-// Matches ripples.rs.
+// Matches ripples.rs. Expects noise.wgsl and wake.wgsl before it.
 
-// Cells along each side of the window: eight to the power of three. The window
+// Cells along each side of a window: eight to the power of three. The window
 // lies on water that repeats, so nothing has to be moved when it follows the
 // player: cells that leave it on one side come back on the other.
 const SIDE = 512u;
@@ -30,7 +30,7 @@ struct Body {
     edge: f32,
     // Metres a second through the water.
     speed: f32,
-    // How white the water is that it leaves behind.
+    // How white it beats the water where it is.
     churns: f32,
     pad: f32,
     pad2: f32,
@@ -50,13 +50,32 @@ struct Now {
     // Around all bodies, now and before.
     low: vec2f,
     high: vec2f,
+    // Around all that is white behind hulls.
+    white_low: vec2f,
+    white_high: vec2f,
     // 1 if there was water here in the frame before, 0 if all of it is new.
     known: f32,
     // How fast the window moves, in metres a second.
     flees: f32,
-    pads: vec2f,
+    // How many marks there are.
+    marks: u32,
+    // Water can't stand steeper than this: it breaks. Crests are white from where they are as
+    // steep as the second.
+    steepest: f32,
+    whitens: f32,
+    // How many times stronger gravity is than it should be.
+    pull: f32,
+    // How easily the water gets white.
+    froth: f32,
+    // Seconds that this water has been moving, for what goes on in it.
+    clock: f32,
     // As they were in the frame before, and as they are.
     bodies: array<array<Body, 2>, 24>,
+    // Where hulls have gone: see wake.wgsl.
+    tracks: array<Mark, 64>,
+    // What has just fallen into the water: where, how wide it is, and how deep the hollow
+    // is that it makes, in metres.
+    drops: array<vec4f, 48>,
 }
 
 @group(0) @binding(0) var<uniform> now: Now;
@@ -187,7 +206,7 @@ fn moved_on(wave: vec2f, against: vec2f, cell: vec2u) -> vec2f {
     if long == 0.0 {
         return 0.98 * height;
     }
-    let pull = GRAVITY + TENSION * long * long;
+    let pull = GRAVITY * now.pull + TENSION * long * long;
     let speed = sqrt(pull * long * tanh(min(long * now.bed, 20.0)));
     let angle = speed * now.seconds;
     let c = cos(angle);
@@ -253,21 +272,6 @@ fn dipped(body: Body, p: vec2f) -> f32 {
     return rim.x * rim.y * clamp(body.depth + dot(body.lean, own), 0.0, body.most);
 }
 
-// The white water of a fast hull: what its propeller stirs up behind it, and two lines
-// where the water falls that its bow throws aside.
-fn washed(body: Body, p: vec2f) -> f32 {
-    let off = p - body.middle;
-    let ahead = dot(off, body.way);
-    let aside = abs(dot(off, vec2f(-body.way.y, body.way.x)));
-    let behind = -body.half.x - ahead;
-    let ends = 1.0 - smoothstep(1.0, 1.7, behind);
-    let stern = smoothstep(-0.3, 0.1, behind) * (1.0 - smoothstep(0.55, 1.25, aside / body.half.y));
-    let since = 0.75 * body.half.x - ahead;
-    let line = body.half.y * 0.9 + 0.20 * since;
-    let falls = smoothstep(0.0, body.half.x, since) * (1.0 - smoothstep(0.10, 0.42, abs(aside - line)));
-    return body.churns * smoothstep(1.2, 6.5, body.speed) * ends * max(stern, 0.62 * falls);
-}
-
 fn near_a_body(p: vec2f) -> bool {
     return now.count > 0u && all(p > now.low) && all(p < now.high);
 }
@@ -306,6 +310,17 @@ fn rows_together(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_
     }
 }
 
+// Drops that fall into the water: each leaves a hollow with a rim around it, which hold the
+// same amount of water.
+@compute @workgroup_size(16, 16)
+fn drip(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) hand: vec3u) {
+    let drop = now.drops[group.x];
+    let cell = vec2i(floor(drop.xy / now.cell)) - 7 + vec2i(hand.xy);
+    let r = distance((vec2f(cell) + 0.5) * now.cell, drop.xy) / drop.z;
+    let at = vec2u((cell % i32(SIDE) + i32(SIDE)) % i32(SIDE));
+    field[at.y * SIDE + at.x].x -= drop.w * (1.0 - r * r) * exp(-r * r);
+}
+
 fn height_at(cell: vec2i) -> f32 {
     let at = vec2u(cell + i32(SIDE)) % SIDE;
     return field[at.y * SIDE + at.x].x;
@@ -324,11 +339,11 @@ fn show(@builtin(global_invocation_id) id: vec3u) {
         height_at(cell + vec2i(2, 0)), height_at(cell - vec2i(2, 0)),
         height_at(cell + vec2i(0, 2)), height_at(cell - vec2i(0, 2)),
     );
-    let slope = (8.0 * (near.xz - near.yw) - (far.xz - far.yw)) / (12.0 * now.cell);
+    var slope = (8.0 * (near.xz - near.yw) - (far.xz - far.yw)) / (12.0 * now.cell);
 
-    // Water can't stand steeper than this: it breaks, and turns white.
-    let breaks = smoothstep(0.38, 0.95, length(slope));
-    let falls = breaks * min(15.0 * now.seconds, 1.0);
+    // Water can't stand steeper than this: it breaks.
+    let steep = length(slope);
+    let falls = smoothstep(0.4, 1.0, steep / now.steepest) * min(15.0 * now.seconds, 1.0);
     let calmed = vec2f(mix(here.x, 0.25 * dot(near, vec4f(1.0)), falls), here.y * (1.0 - 0.3 * falls));
     still[id.y * SIDE + id.x] = calmed;
 
@@ -343,8 +358,8 @@ fn show(@builtin(global_invocation_id) id: vec3u) {
         around += 0.25 * textureSampleLevel(shown, repeating, from_where + corner * texel, 0.0).w;
     }
     let middle = textureSampleLevel(shown, repeating, from_where, 0.0).w;
-    var foam = now.known * mix(middle, around, min(4.0 * now.seconds, 1.0)) * exp(-now.seconds / 3.6);
-    foam += 1.3 * smoothstep(0.50, 1.15, length(slope)) * now.seconds;
+    var foam = now.known * mix(middle, around, min(4.0 * now.seconds, 1.0)) * exp(-now.seconds / 1.9);
+    foam += 2.2 * now.froth * smoothstep(now.whitens, 2.0 * now.whitens, steep) * smoothstep(-0.03, 0.05, calmed.x) * now.seconds;
     var deep = 0.0;
     if near_a_body(p) {
         for (var i = 0u; i < now.count; i++) {
@@ -353,13 +368,18 @@ fn show(@builtin(global_invocation_id) id: vec3u) {
             let was = dipped(now.bodies[i][0], p);
             deep += is;
             // Where it has just been, the water rushes in and churns.
-            foam += 1.1 * max(was - is, 0.0) * smoothstep(0.8, 4.5, body.speed);
-            if body.churns > 0.0 {
-                foam = max(foam, washed(body, p));
-            }
+            foam += 1.1 * now.froth * max(was - is, 0.0) * smoothstep(0.8, 4.5, body.speed)
+                + 1.7 * body.churns * min(is / 0.02, 1.0) * now.seconds;
         }
     }
-    textureStore(made, id.xy, vec4f(calmed.x - deep, slope, clamp(foam, 0.0, 1.0) * kept(p)));
+    var high = calmed.x;
+    if now.marks > 1u && all(p > now.white_low) && all(p < now.white_high) {
+        let track = trailed(p);
+        foam = max(foam, track.x);
+        slope += track.yz;
+        high += track.w;
+    }
+    textureStore(made, id.xy, vec4f(high - deep, slope, clamp(foam, 0.0, 1.0) * kept(p)));
 }
 
 // Halves the picture, for water that is further away.

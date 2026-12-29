@@ -1,7 +1,9 @@
 """Makes the player's character from the models that came from Tripo: the body, a sleeveless shirt,
 shorts and a shoe, which lie in assets/downloads/tripo. Later on he gets another shirt: see below.
+With `PLAYER_BODY=meshy` in front of the command his body is the one that the user made with Meshy from
+a picture of him in a T-pose: see further below.
 
-    python3 -I scripts/character/player/make.py WORK [--shirt blue] [--go-on] [--from STEP] [--out FILE.glb]
+    python3 -I scripts/character/player/make.py WORK [--shirt blue|none] [--go-on] [--from STEP] [--out FILE.glb]
 
 WORK is a folder outside of the project with room for 1.5 GB, where the steps keep what they have
 worked out. With --go-on whatever has been done there stays as it is, after a step has failed. With
@@ -12,12 +14,31 @@ FILE.glb. After that he gets his moves, and both are packed for the game:
     python3 -I scripts/character/capture.py assets/people/kupang.glb assets/downloads/moves
     cargo run --release -p studio-assets --bin prepare-assets -- people
 
+His clothes can come from another folder of assets/downloads than `tripo`: with `PLAYER_CLOTHES=meshy` in
+front of the command, player-shirt.glb, player-shorts.glb and player-shoe.glb are taken from
+assets/downloads/meshy, and keep the colours that they came with instead of being painted charcoal and
+black. `--from garment-shorts` is enough for that in a WORK where he is finished, once the files
+log/garment-shirt.done, thin-shirt.done, garment-shoe.done, thin-shoe.done and fit-shoe.done are gone.
+What he wears now came like this: see meshy.json.
+
+With `PLAYER_BODY=meshy` his body comes from assets/downloads/meshy: rafael-body-8k.glb is the mesh with a
+sharp picture of his skin, rafael-body-4k.glb the same mesh with the colours that the user chose, and
+rafael-body-rigged.glb a lighter copy with Meshy's joints. meshy.py brings him from the T-pose into the pose in
+which the player's skeleton rests, with arms as long as its bones; from there on the steps are the same, but
+his skin, his brows, his beard and his lips are his own. That needs a WORK of its own. `PLAYER_BULK=1.5` in front
+of the command makes him half as much again stronger than he is without it (1), and 0 leaves him as the model came:
+muscles.py has every muscle. `--from meshy` does it again for all that builds on his body.
+
 With --shirt blue he wears the light blue shirt that Pak Gede gives him in the first chapter, and all
 else stays as it is. WORK has to be a folder where he is finished in his sleeveless one: only the steps
 of the shirt run again, in WORK/blue. This one is made of a shirt from the streets,
-assets/downloads/npcs/outfits/m-batik-shirt.glb, of which only the shape is left: it is one size too
-large, falls over his shoulders and his shorts as cloth in Blender, and its colour, seams and buttons
-are new. It goes to assets/people/kupang-shirt.glb, moves like kupang.glb and needs no moves of its own.
+assets/downloads/npcs/outfits/m-batik-shirt.glb, of which only the shape is left: measure.py cuts it to
+his measure, drape.py lays it on him, and its colour, seams and buttons are new. It goes to
+assets/people/kupang-shirt.glb, moves like kupang.glb and needs no moves of its own.
+
+With --shirt none he wears nothing but his briefs, and all of his skin is there. That is the body below what he
+buys in the shops, in any mix: it goes to assets/people/wardrobe/kupang.glb, see scripts/character/wardrobe. It
+is made in WORK/bare, out of a WORK where he is finished as well.
 
 The new body stands on the bones of the old character, so that all recordings of kupang-moves.glb
 fit him, and he has the old eyes, beard and brows. That is why assets/people/kupang.blend and
@@ -58,6 +79,13 @@ NEEDED = (
     "assets/people/reference/kupang-original.glb",
 )
 
+BODY = os.environ.get("PLAYER_BODY", "tripo")
+MESHY_NEEDS = (
+    "assets/downloads/meshy/rafael-body-4k.glb",
+    "assets/downloads/meshy/rafael-body-8k.glb",
+    "assets/downloads/meshy/rafael-body-rigged.glb",
+)
+
 # What a step is called, its script with the words it gets, and which steps come before it.
 STEPS = {
     # the body
@@ -71,7 +99,8 @@ STEPS = {
     "cut": (("cut",), ("hands",)),
     "light-cut": (("light", "cut"), ("cut",)),
     "thin": (("thin",), ("light-cut",)),
-    "rig": (("rig",), ("thin", "fine")),
+    "stand": (("stand",), ("thin",)),
+    "rig": (("rig",), ("stand", "fine")),
     "daylight": (("daylight",), ("rig",)),
     "wide": (("wide",), ("daylight",)),
     # its picture and its hair
@@ -107,6 +136,19 @@ STEPS = {
     "shade": (("shade",), ("face", "bands")),
     "write": (("write", "WORK/kupang.glb"), ("shade", "strands")),
 }
+# Meshy's body comes in another way, and its skin is painted from its own two pictures.
+MESHY_STEPS = {
+    "old": (("old",), ()),
+    "skins": (("meshyskin",), ()),
+    "meshy": (("meshy",), ("old", "skins")),
+    "fine": (("fine",), ("meshy",)),
+    "thin": (("thin",), ("meshy",)),
+    "rig": (("rig",), ("thin", "fine")),
+    "bake-sharp": (("bake", "colour8", "baked8"), ("unwrap",)),
+    "paint": (("ownpaint",), ("bake", "bake-sharp", "texels")),
+    "lids": (("ownlids",), ("hide", "paint")),
+}
+TRIPO_ONLY = ("model", "light", "fingers", "register", "hands", "cut", "light-cut", "stand")
 # The same for the blue shirt.
 BLUE_STEPS = {
     "garment-shirt": (("garment", "shirt"), ()),
@@ -123,18 +165,28 @@ BLUE_STEPS = {
     "write": (("write", "WORK/kupang.glb"), ("shade",)),
 }
 BLUE_NEEDS = ("assets/downloads/npcs/outfits/m-batik-shirt.glb",)
+# And with nothing on.
+BARE_STEPS = {
+    "hide": (("hide",), ()),
+    "lids": (("ownlids" if BODY == "meshy" else "lids",), ("hide",)),
+    "clothpaint": (("clothpaint",), ()),
+    "mouth": (("mouth",), ("lids",)),
+    "face": (("face",), ("mouth",)),
+    "shade": (("shade",), ("face",)),
+    "write": (("write", "WORK/kupang.glb"), ("shade", "clothpaint")),
+}
 # What these steps make anew. All else in their folder leads to where he wears the other shirt.
 ANEW = {
-    "blue", "clothes", "log", "look", "hide.npz", "lids.npz", "mouth.npz", "face.npz", "clothlay.npz", "painted_dressed.npz",
+    "blue", "bare", "clothes", "log", "look", "hide.npz", "lids.npz", "mouth.npz", "face.npz", "clothlay.npz", "painted_dressed.npz",
     "alpha_dressed.npy", "bands.npz", "shade.npz", "skin.png", "kupang.glb",
 }
 
 
-def second_folder(work):
-    """The folder for the blue shirt in the one where he is finished in the other."""
+def second_folder(work, name):
+    """The folder for another outfit in the one where he is finished in the first."""
     if not os.path.exists(mark(work, "write")):
         raise SystemExit(f"he is not finished in {work}: first make him without --shirt")
-    folder = os.path.join(work, "blue")
+    folder = os.path.join(work, name)
     os.makedirs(os.path.join(folder, "clothes", "shirt"), exist_ok=True)
     here = [it for it in os.listdir(work) if it not in ANEW] + [f"clothes/{it}" for it in os.listdir(f"{work}/clothes") if it != "shirt"]
     for it in here:
@@ -179,13 +231,23 @@ def main():
         raise SystemExit(__doc__)
     work, words = os.path.abspath(words[0]), words[1:]
     steps, needed, more, name = STEPS, NEEDED, {}, "kupang.glb"
+    if BODY == "meshy":
+        steps = {**{it: how for it, how in STEPS.items() if it not in TRIPO_ONLY}, **MESHY_STEPS}
+        needed = (*NEEDED[1:], *MESHY_NEEDS)
     if "--shirt" in words:
         number = words.index("--shirt")
-        if words[number + 1:number + 2] != ["blue"]:
-            raise SystemExit("the only other shirt is the blue one: --shirt blue")
+        shirt = "".join(words[number + 1:number + 2])
+        if shirt not in ("blue", "none"):
+            raise SystemExit("the only other shirt is the blue one: --shirt blue, or --shirt none")
         del words[number:number + 2]
-        steps, needed, more, name = BLUE_STEPS, BLUE_NEEDS, {"PLAYER_SHIRT": "blue", "PLAYER_FIRST": work}, "kupang-shirt.glb"
-        work = second_folder(work)
+        more = {"PLAYER_SHIRT": shirt, "PLAYER_FIRST": work}
+        if shirt == "none":
+            steps, needed, name = BARE_STEPS, (), os.path.join("wardrobe", "kupang.glb")
+        else:
+            steps, needed, name = BLUE_STEPS, BLUE_NEEDS, "kupang-shirt.glb"
+            if BODY == "meshy":
+                steps = {**steps, "lids": (("ownlids",), ("hide",))}
+        work = second_folder(work, "blue" if shirt == "blue" else "bare")
     out, again = os.path.join(ROOT, "assets", "people", name), set(steps)
     while words:
         if words[0] == "--out" and len(words) > 1:
@@ -220,6 +282,7 @@ def main():
                     pool.shutdown(wait=True, cancel_futures=True)
                     raise
                 done.add(step)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     shutil.copyfile(os.path.join(work, "kupang.glb"), out)
     print(f"done in {(time.time() - began) / 60:.1f} minutes: {out}")
 

@@ -12,7 +12,7 @@ use studio_core::{Gpu, Scene};
 use studio_mcp::{App, Call, Reply, Server, oneshot};
 use studio_play::story::Part;
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::platform::macos::WindowExtMacOS;
@@ -550,9 +550,14 @@ impl MainWindow {
         let input = self.input.take_egui_input(&self.window);
         let target = texture.texture.create_view(&Default::default());
         let size = uvec2(self.config.width, self.config.height);
-        let output = self.studio.frame(gpu, input, &target, size, interval);
+        let mut output = self.studio.frame(gpu, input, &target, size, interval);
         if let Some(catch) = output.catch {
             catch_pointer(&self.window, catch);
+        }
+        // Whenever egui changes the shape of the pointer, it also shows it again, as when the large
+        // map closes. So while Play has caught it, it has no shape at all.
+        if self.window.has_focus() && self.studio.wants_pointer_lock() {
+            output.platform.cursor_icon = egui::CursorIcon::None;
         }
         self.window.pre_present_notify();
         gpu.queue.present(texture);
@@ -574,6 +579,11 @@ impl MainWindow {
 /// Catches the pointer for Play, so that the mouse turns the view without
 /// leaving the window, or lets it go again.
 fn catch_pointer(window: &Window, catch: bool) {
+    if catch {
+        // A click goes to whatever is below the pointer, so that has to be within the window.
+        let size = window.inner_size();
+        let _ = window.set_cursor_position(PhysicalPosition::new(size.width / 2, size.height / 2));
+    }
     let mode = if catch { CursorGrabMode::Locked } else { CursorGrabMode::None };
     // Where it can't be locked, it can at least be kept in the window.
     if window.set_cursor_grab(mode).is_err() && catch {

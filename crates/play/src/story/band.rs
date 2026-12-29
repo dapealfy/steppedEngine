@@ -152,6 +152,15 @@ impl Band {
         self.voice = voice;
     }
 
+    pub fn speaks(&self) -> bool {
+        self.voice.is_some()
+    }
+
+    /// Whether there is music that goes on.
+    pub fn plays_music(&self) -> bool {
+        self.music.iter().any(|it| it.goal > 0.0)
+    }
+
     /// Everything ends but the music.
     pub fn stop(&mut self) {
         self.sounds.iter_mut().for_each(|it| it.goal = 0.0);
@@ -191,12 +200,16 @@ impl Band {
         if let Some(voice) = &self.voice
             && let Some(track) = lines[voice.line].track
         {
-            // One understands everybody.
-            let mut it = placing(view, voice.place, 0.0, 0.0);
-            it.level = SPEECH + VOICES_LOSE * it.level.max(-24.0);
-            heard.tales.push(Tale { key: FIRST - 1 - voice.line as u64, track, since: voice.since, placing: it });
+            heard.tales.push(Tale { key: FIRST - 1 - voice.line as u64, track, since: voice.since, placing: spoken(view, voice.place) });
         }
     }
+}
+
+/// How somebody sounds who speaks at a place in the picture, or on the phone. One understands
+/// everybody.
+pub(crate) fn spoken(view: &View, place: Option<Vec3>) -> Placing {
+    let it = placing(view, place, 0.0, 0.0);
+    Placing { level: SPEECH + VOICES_LOSE * it.level.max(-24.0), ..it }
 }
 
 /// How something sounds from a place in the picture, or all around.

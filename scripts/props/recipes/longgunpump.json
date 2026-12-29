@@ -1,0 +1,9 @@
+{
+ "about": "The grip of the pump gun that slides ahead and back, in the same place as on it.",
+ "made": "by hand",
+ "script": "longgun",
+ "stays": true,
+ "triangles": 1800,
+ "side": 512,
+ "boxes": 0
+}

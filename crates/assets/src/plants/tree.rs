@@ -194,7 +194,15 @@ fn foot(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node], 
         })
         .collect();
     let top = (habit.buttress * 1.7).max(radius * 4.0);
-    let (rows, sides) = detail.pick((9, 42), (5, 20), (2, 8));
+    let (rows, sides) = detail.pick((9, 42), (5, 0), (2, 8));
+    // From afar only a few sides are left. They stand where the walls are, or these would be gone.
+    let mut angles: Vec<f32> = if detail == Detail::Medium {
+        walls.iter().flat_map(|&(turn, _)| [-0.5, -0.12, 0.0, 0.12].map(|off| (turn + off).rem_euclid(TAU))).collect()
+    } else {
+        (0..sides).map(|side| side as f32 / sides as f32 * TAU).collect()
+    };
+    angles.sort_by(f32::total_cmp);
+    let sides = angles.len() as u32;
     let first = mesh.corners.len() as u32;
     let axis = |y: f32| {
         let at = nodes.iter().position(|node| node.at.y >= y).unwrap_or(0);
@@ -204,7 +212,7 @@ fn foot(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node], 
         let t = row as f32 / rows as f32;
         let y = mix(-0.5, top, t);
         for side in 0..=sides {
-            let angle = side as f32 / sides as f32 * TAU;
+            let angle = angles[(side % sides) as usize] + if side == sides { TAU } else { 0.0 };
             let mut reach = radius * (1.0 + 0.25 * (1.0 - t).powi(2));
             for &(turn, wall) in &walls {
                 let off = (angle - turn + TAU * 1.5).rem_euclid(TAU) - TAU * 0.5;
@@ -217,7 +225,7 @@ fn foot(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node], 
                 position: axis(y) + out * reach + Vec3::Y * y,
                 normal: out,
                 uv: vec2(
-                    side as f32 / sides as f32 * (radius * TAU / 1.2).max(1.0).round(),
+                    angle / TAU * (radius * TAU / 1.2).max(1.0).round(),
                     y / 1.2,
                 ),
                 colour: Vec3::splat(mix(0.42, 0.55, t)),
@@ -255,8 +263,27 @@ fn smooth_normals(mesh: &mut Mesh, start: usize, first: usize) {
     }
 }
 
+/// Leaves out rings as long as the branch keeps its course to within `loose` metres.
+fn straightened(rings: &[Ring], loose: f32) -> Vec<Ring> {
+    let (mut kept, mut from) = (vec![rings[0]], 0);
+    for next in 2..rings.len() {
+        let start = rings[from].centre;
+        let way = (rings[next].centre - start).normalize_or_zero();
+        let mut between = rings[from + 1..next].iter().map(|ring| ring.centre - start);
+        if between.any(|off| off.reject_from_normalized(way).length() > loose) {
+            from = next - 1;
+            kept.push(rings[from]);
+        }
+    }
+    kept.push(rings[rings.len() - 1]);
+    kept
+}
+
 fn branches(mesh: &mut Mesh, height: f32, nodes: &[Node], detail: Detail) {
-    let thinnest = detail.pick(0.011, 0.034, 0.085);
+    // The second version leaves out what is thinner than a pixel where it takes over, and bends that
+    // are hardly larger. In shadows only the boughs count.
+    let thinnest = detail.pick(0.011, 0.0018 * height, 0.085);
+    let loose = detail.pick(0.0, 0.0024 * height, 0.15);
     // Each branch goes on with its thickest child. The others begin anew.
     let mut heir = vec![0; nodes.len()];
     for (index, node) in nodes.iter().enumerate().skip(1) {
@@ -287,20 +314,18 @@ fn branches(mesh: &mut Mesh, height: f32, nodes: &[Node], detail: Detail) {
         }
         let mut rings = vec![ring(parent, nodes[start].radius * 1.15)];
         let mut at = start;
-        let mut steps = 0;
         while at != 0 && nodes[at].radius >= thinnest {
-            let last = heir[at] == 0 || nodes[heir[at]].radius < thinnest;
-            if last || steps % detail.pick(1, 2, 4) == 0 {
-                rings.push(ring(at, nodes[at].radius));
-            }
-            steps += 1;
+            rings.push(ring(at, nodes[at].radius));
             at = heir[at];
+        }
+        if detail != Detail::Full {
+            rings = straightened(&rings, loose);
         }
         let thick = nodes[start].radius;
         let sides = match thick {
-            0.2.. => detail.pick(12, 8, 5),
+            0.2.. => detail.pick(12, 10, 5),
             0.07.. => detail.pick(8, 5, 4),
-            0.025.. => detail.pick(5, 4, 3),
+            0.025.. => detail.pick(5, 3, 3),
             _ => 3,
         };
         mesh.tube(&rings, sides, vec2(1.2, 1.2), bark());
@@ -324,8 +349,7 @@ fn hanging_roots(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: 
         let bough = boughs[(dice.unit() * boughs.len() as f32) as usize % boughs.len()];
         let out = vec3(bough.at.x, 0.0, bough.at.z).length() / wide;
         let lands = dice.chance(mix(0.75, 0.10, smoothstep(0.05, 0.6, out)));
-        // Fine ones cannot be seen from afar.
-        if detail != Detail::Full && !(lands || detail == Detail::Medium && index % 3 == 0) {
+        if detail == Detail::Low && !lands {
             continue;
         }
         let end = if lands { -0.3 } else { bough.at.y * dice.range(0.25, 0.75) };
@@ -348,7 +372,7 @@ fn hanging_roots(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: 
                 }
             })
             .collect();
-        mesh.tube(&rings, detail.pick(if lands { 6 } else { 4 }, 4, 3), vec2(1.2, 1.2), bark());
+        mesh.tube(&rings, detail.pick(if lands { 6 } else { 4 }, if lands { 4 } else { 3 }, 3), vec2(1.2, 1.2), bark());
     }
 }
 
@@ -360,12 +384,11 @@ fn leaves(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node]
         let thin = node.radius < (0.19 * habit.trunk).max(0.0045) * height && (index % 3 != 0);
         *index > 0 && node.at.y > low * 0.9 && (node.children == 0 || thin)
     });
-    for (count, (index, node)) in twigs.enumerate() {
-        // Coarser versions have fewer and larger sprays, and then four on a card.
-        let (every, cards, size) = detail.pick((1, habit.sprays, 1.0), (2, 3, 1.35), (2, 2, 1.7));
-        if count % every != 0 {
-            continue;
-        }
+    // What one sees has the same sprays in the same places. With fewer and larger ones it would
+    // be another crown, and full of gaps. Only for shadows a quarter of the cards will do, with four
+    // sprays on each.
+    let (every, cards, large) = detail.pick((1, habit.sprays, 1.0), (1, habit.sprays, 1.0), (2, 2, 1.7));
+    for (index, node) in twigs.step_by(every) {
         let mut dice = Dice::new(seed, 100_000 + index as u32);
         let offset = node.at - middle;
         let out = (offset / vec3(wide, height - low, wide)).normalize_or(Vec3::Y);
@@ -380,7 +403,7 @@ fn leaves(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node]
         // A whole twig is in flower, or none of it.
         let sunny = depth > 0.5 && out.y > -0.1;
         let flowering = sunny && dice.chance(habit.blooms);
-        for card in 0..cards + u32::from(flowering) * detail.pick(4, 3, 2) {
+        for card in 0..cards + u32::from(flowering) * detail.pick(4, 4, 2) {
             let bloom = card >= cards;
             // Sprays go on where the twig ends, spread around it like fingers.
             let turn = spin + card as f32 * GOLDEN_ANGLE + dice.around(0.0, 0.4);
@@ -398,7 +421,7 @@ fn leaves(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node]
                 (way, (face - way * way.dot(face)).normalize_or(way.any_orthonormal_vector()))
             };
             let right = way.cross(face);
-            let size = habit.spray * size * dice.range(0.8, 1.15) * if bloom { 0.55 } else { 1.0 };
+            let size = habit.spray * large * dice.range(0.8, 1.15) * if bloom { 0.55 } else { 1.0 };
             let centre = if bloom {
                 node.at + (out * 0.5 + Vec3::Y * 0.5) * habit.spray * dice.range(0.25, 0.6) + aside * habit.spray * dice.range(0.1, 0.6)
             } else {
@@ -433,9 +456,11 @@ fn leaves(mesh: &mut Mesh, seed: u32, habit: &Habit, height: f32, nodes: &[Node]
                     roughness: 0.55,
                 },
             };
-            // The point of a spray bends down, and so do its sides.
+            // The point of a spray bends down, and so do its sides. From afar it is flat, and lies
+            // where the bent one is on the average.
+            let flat = detail.pick(0.0, 0.05, 0.05);
             let edge = [(-1.0, -1.0, -0.02), (1.0, -1.0, -0.02), (1.0, 1.0, -0.12), (-1.0, 1.0, -0.12)]
-                .map(|(x, y, lift)| mesh.add(corner(x, y, lift)));
+                .map(|(x, y, lift)| mesh.add(corner(x, y, lift + flat)));
             if detail == Detail::Full {
                 let middle = mesh.add(corner(0.0, 0.0, 0.08));
                 for side in 0..4 {

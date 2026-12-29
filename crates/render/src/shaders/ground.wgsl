@@ -168,7 +168,7 @@ fn wall(@builtin(vertex_index) index: u32, tile: Patch) -> Varyings {
 
 // Trees are drawn up to here, in metres. Matches plants.rs. Further away the
 // ground itself looks like their crowns.
-const TREES_END = 2600.0;
+const TREES_END = 1900.0;
 
 // The crowns of a forest from far away: how bright each spot is, and which way
 // it leans.
@@ -222,9 +222,127 @@ fn shares(at: Place) -> array<f32, NATURAL> {
     return result;
 }
 
+// How the rock of a volcano looks at a place, whatever it is covered with: all
+// of this is noise, which is worked out once for the materials that meet there.
+struct Stone {
+    // Slow changes from place to place and quicker ones, from 0 to 1.
+    broad: f32,
+    broken: f32,
+    // How bright the bed of lava is that crops out in a face, and its seams and
+    // the streaks that water has drawn down it. 1 on ground that is no face.
+    beds: f32,
+    // How much creepers and ferns cover of what is not sheer, from 0 to 1.
+    cover: f32,
+}
+
+fn stone_at(at: Place) -> Stone {
+    let world = at.world;
+    let broad = patches(world.xz / 105.0 + world.y / 180.0);
+    let broken = patches(world.xz / 24.0 + vec2f(world.y / 43.0, -world.y / 57.0));
+    var beds = 1.0;
+    let face = smoothstep(0.82, 0.52, at.normal.y);
+    // What is narrower than a pixel leaves its average.
+    let pixel = max(length(at.dx), length(at.dy));
+    if face > 0.0 && pixel < 7.0 {
+        // The beds dip and bend a little, and none is as thick as the next.
+        let level = world.y + 0.11 * world.x - 0.06 * world.z + 16.0 * broad + 7.0 * broken;
+        var shade = mix(0.72 + 0.56 * patches(vec2f(level / 7.0, 3.5)), 1.0, smoothstep(2.5, 7.0, pixel));
+        let near = 1.0 - smoothstep(0.3, 0.8, pixel);
+        if near > 0.0 {
+            let thin = patches(vec2f(level / 1.7, 8.5));
+            // Seen from above, a face is drawn out: so are these, down the face.
+            let streaks = patches(world.xz / 1.9);
+            let seam = 1.0 - smoothstep(0.0, 0.06, abs(thin - 0.5));
+            shade *= 1.0 + near * (0.30 * (thin - 0.5) + 0.40 * (streaks - 0.5) - 0.40 * seam);
+        }
+        beds = mix(1.0, shade, face);
+    }
+    // They like the lava least that air has burnt red: see `volcanic`.
+    let cover = smoothstep(0.36, 0.62, 0.55 * (1.0 - broad) + 0.45 * broken);
+    return Stone(broad, broken, beds, cover);
+}
+
+fn of_stone(kind: u32) -> bool {
+    return kind == ROCK || kind == MOSSY || kind == SCREE;
+}
+
+// What grows on the ledges of a wall, and hangs down from them.
+fn on_ledge(grass: Covering, at: Place) -> Covering {
+    var it = grass;
+    it.colour *= mix(vec3f(0.62, 0.72, 0.55), vec3f(1.0), smoothstep(0.55, 0.85, at.normal.y));
+    it.colour.r = min(it.colour.r, 0.92 * it.colour.g);
+    return it;
+}
+
+// A kind of ground as it lies on the slopes of the island: where that is steep, its stone stands in
+// walls. See crags.wgsl.
+fn on_slope(kind: u32, at: Place, walked: f32, stone: Stone, wall: Wall, steep: f32) -> Covering {
+    let bare = steep * f32(of_stone(kind));
+    // Of what lies loose in front of the wall and what grows on it only the larger part shows. So
+    // no more than one of them has to be laid.
+    let loose = 1.0 - bare;
+    let green = bare * wall.green;
+    let part = max(loose, green);
+    if part <= 0.0 {
+        return wall.it;
+    }
+    let grows = green > loose;
+    var it = laid(select(kind, GRASS, grows), at, walked);
+    if grows {
+        it = on_ledge(it, at);
+    } else {
+        it = volcanic(it, at, kind, stone);
+    }
+    if bare <= 0.0 {
+        return it;
+    }
+    return blended(wall.it, it, part / (part + bare - green));
+}
+
+// The rock of a volcano, where it lies on natural ground. Scans from all over
+// the world are pale and the same everywhere; this rock is dark above the
+// reach of the sea, and burnt red in places. On its faces beds of lava lie one
+// above the other. Further down, where it is warm and wet, creepers and ferns
+// cover much of it.
+fn volcanic(it: Covering, at: Place, kind: u32, stone: Stone) -> Covering {
+    let above = at.world.y - frame.sea;
+    var result = it;
+    if kind == GRASS {
+        // High up the grass is coarse and dry, and has no more gloss than the rock beside it.
+        result.roughness = mix(it.roughness, 1.0, smoothstep(330.0, 480.0, above));
+        return result;
+    }
+    if !of_stone(kind) {
+        return it;
+    }
+    let high = smoothstep(2.0, 45.0, above);
+    let lava = lava_at(above, stone);
+    // Ash and cinders are no paler than the rock that they come from.
+    var tint = vec3f(mix(1.0, select(0.55, 0.80, kind == MOSSY), high));
+    // Where the lava was full of iron, air has turned it red, most of all near
+    // the mouth that it came from.
+    let iron = 0.7 * stone.broad + 0.3 * stone.broken + 0.2 * smoothstep(560.0, 860.0, above);
+    let burnt = lava * smoothstep(0.56, 0.80, iron) * f32(kind != MOSSY);
+    tint *= mix(vec3f(1.0), vec3f(1.30, 0.86, 0.66), 0.75 * burnt);
+    // Further down it is the same pale stone as the walls that it has come from.
+    let pale = high * (1.0 - lava) * f32(kind != MOSSY);
+    let bright = dot(it.colour, vec3f(0.2126, 0.7152, 0.0722));
+    result.colour = mix(it.colour * tint, 0.95 * bright * vec3f(1.07, 1.0, 0.89), 0.85 * pale);
+    result.colour *= mix(1.0, 1.7, pale * reef_at(at.world, stone));
+    result.colour *= select(stone.beds, 1.0, kind == SCREE);
+    // It is rougher than anything else, which leaves it without gloss: see `ground_surface`.
+    result.roughness = mix(it.roughness, 1.0, high);
+    let lush = (1.0 - smoothstep(380.0, 600.0, above)) * f32(kind != MOSSY);
+    if lush > 0.0 {
+        let green = materials[GRASS].colour * (0.7 + 0.6 * stone.broken);
+        result.colour = mix(result.colour, green, lush * stone.cover * select(0.3, 0.8, kind == SCREE));
+    }
+    return result;
+}
+
 // The two materials that there is most of. Where they meet, the higher one
-// shows, the way stones stick out of sand.
-fn covering(at: Place) -> Covering {
+// shows, the way stones stick out of sand. `walked` is how much people walk there.
+fn covering(at: Place, walked: f32) -> Covering {
     var all = shares(at);
     var first = 0u;
     var second = 1u;
@@ -240,15 +358,26 @@ fn covering(at: Place) -> Covering {
             second = i;
         }
     }
-    let top = lay(first, at);
     // The maps change over metres. Up close, edges between materials are ragged.
     let ragged = (patches(at.world.xz / 1.7 + 5.1) - 0.5) * 0.3 + (patches(at.world.xz / 0.55) - 0.5) * 0.12;
     let even = all[second] / max(all[first] + all[second], 1e-4);
     let share = even + ragged * smoothstep(0.02, 0.2, even) * smoothstep(60.0, 20.0, at.away);
-    if share < 0.14 {
+    let alone = share < 0.14;
+    var stone = Stone(0.5, 0.5, 1.0, 0.0);
+    var wall = Wall(Covering(vec3f(0.0), 0.0, vec3f(0.0), 1.0), 0.0);
+    var steep = 0.0;
+    if of_stone(first) || (!alone && of_stone(second)) {
+        stone = stone_at(at);
+        steep = smoothstep(0.86, 0.74, at.normal.y) * smoothstep(0.3, 1.5, at.world.y - frame.sea);
+        if steep > 0.0 {
+            wall = crag(at, stone);
+        }
+    }
+    let top = on_slope(first, at, walked, stone, wall, steep);
+    if alone {
         return top;
     }
-    let other = lay(second, at);
+    let other = on_slope(second, at, walked, stone, wall, steep);
     let t = smoothstep(-0.15, 0.15, (share - 0.5) * 1.8 + (other.height - top.height) * 0.6);
     return Covering(
         mix(top.colour, other.colour, t),
@@ -264,48 +393,18 @@ fn covering(at: Place) -> Covering {
 // it is there. See lots.wgsl.
 @group(1) @binding(15) var town_map: texture_2d<f32>;
 
-// Where people walk every day, nothing grows: packed earth in villages, and
-// concrete in cities. In parks there is a lawn instead of what grows wild.
-fn trodden(at: Place, wild: Covering) -> Covering {
+// Where people walk every day nothing grows. It is the same earth that shows wherever the grass wore away, but walls keep
+// the sun off it, so that it is darker and damp.
+fn trodden(at: Place, natural: Covering) -> Covering {
     let near = lots_at(at.world.xz);
-    let metres = near.room;
-    var natural = wild;
-    if near.lawn > 0.0 {
-        let grass = lay(GRASS, at);
-        natural.colour = mix(wild.colour, mown(at.world.xz, grass.colour), near.lawn);
-        natural.height = mix(wild.height, grass.height, near.lawn);
-        natural.bump = mix(wild.bump, 0.6 * grass.bump, near.lawn);
-        natural.roughness = mix(wild.roughness, grass.roughness, near.lawn);
-    }
-    if metres > 3.4 {
-        return natural;
-    }
-    let broad = patches(at.world.xz / 2.7 + 11.0);
-    let fine = patches(at.world.xz / 0.5 + 3.0);
-    let ragged = 0.9 * (broad - 0.5) + 0.5 * (fine - 0.5);
-    let share = (1.0 - smoothstep(0.7, 2.4, metres + ragged)) * (1.0 - 0.7 * near.lawn);
+    let share = packed_between(at.world.xz, near.room, near.urban) * (1.0 - 0.7 * near.lawn);
     if share <= 0.0 {
         return natural;
     }
-    var ground = lay(SOIL, at);
-    ground.colour *= 1.25;
-    let poured = smoothstep(0.42, 0.52, near.urban + 0.28 * (broad - 0.5));
-    if poured > 0.0 {
-        var slab = lay(CONCRETE, at);
-        slab.colour *= 0.62 + 0.35 * broad;
-        ground = Covering(
-            mix(ground.colour, slab.colour, poured),
-            mix(ground.height, slab.height, poured),
-            mix(ground.bump, slab.bump, poured),
-            mix(ground.roughness, slab.roughness, poured),
-        );
-    }
-    return Covering(
-        mix(natural.colour, ground.colour, share),
-        mix(natural.height, ground.height, share),
-        mix(natural.bump, ground.bump, share),
-        mix(natural.roughness, ground.roughness, share),
-    );
+    var earth = worn_earth(at);
+    earth.colour *= mix(vec3f(0.56, 0.64, 0.72), vec3f(0.84, 0.88, 0.92), patches(at.world.xz / 2.7 + 11.0));
+    // Its edge follows whatever sticks out of the ground.
+    return blended(natural, earth, smoothstep(0.0, 1.0, share + 0.7 * share * (1.0 - share) * (earth.height - natural.height)));
 }
 
 // Rice fields
@@ -359,13 +458,14 @@ fn paddy(at: Place, plot: Plot) -> Paddy {
     let planted = smoothstep(0.05, 0.11, plot.ripe) * (1.0 - bare);
     // Up close the plants themselves stand there, over the mud that they shade.
     let drawn = 1.0 - smoothstep(38.0, 64.0, at.away);
-    let gust = patches((p + frame.time * vec2f(2.3, 1.1)) / 13.0);
+    // Small waves within every gust that runs across the field.
+    let waves = 0.5 * patches((p - frame.gone.xy) / 13.0) + 0.5 * gust(p - frame.gone.xy);
     var green = rice_colour(ripe) * (0.80 + 0.40 * broad) * (0.88 + 0.24 * plot.tone);
-    green *= 0.92 + 0.16 * gust * grown;
+    green *= 0.92 + 0.16 * waves * grown;
     if sky_engine() {
         // Low sun lights the tops of the rows, leaving their roots dark.
         let row_light = (line - half_row) * (1.0 - blur);
-        let wind = (gust - 0.5) * grown;
+        let wind = (waves - 0.5) * grown;
         green *= 1.0 + 0.53 * row_light + 0.32 * wind;
         green *= mix(vec3f(0.88, 1.0, 0.82), vec3f(1.12, 1.0, 0.86), smoothstep(0.35, 0.92, ripe));
         it.colour *= 1.0 - planted * 0.32 * line;
@@ -610,7 +710,10 @@ fn ground_surface(in: Varyings, dx: vec3f, dy: vec3f, bake: bool) -> vec4f {
         if !bake && away < 160.0 {
             var cut = normalize(cross(dy, dx));
             cut *= sign(cut.y + 1e-6);
-            let differs = smoothstep(0.92, 0.80, dot(normal, cut)) * smoothstep(160.0, 110.0, away);
+            // On a wall of rock two of its folds can meet between a pixel and the next, which then
+            // seem to lean any way at all, and draw thin lines on it.
+            let differs = smoothstep(0.92, 0.80, dot(normal, cut)) * smoothstep(160.0, 110.0, away)
+                * smoothstep(0.62, 0.80, normal.y);
             normal = normalize(mix(normal, cut, differs));
         }
         let here = Place(in.world, dx, dy, normal, away, cover);
@@ -646,10 +749,10 @@ fn ground_surface(in: Varyings, dx: vec3f, dy: vec3f, bake: bool) -> vec4f {
                 water = laid.water;
                 normal = normalize(mix(face, vec3f(0.0, 1.0, 0.0), laid.level));
             } else {
-                it = trodden(here, covering(here));
+                it = trodden(here, grown(here, road.edge));
             }
             if ROADS && road.edge < 3.5 {
-                let beside = roadside(here, road);
+                let beside = roadside(here, road, pavement_back(lots_at(in.world.xz)));
                 let t = beside.share * smoothstep(3.0, 1.0, pixel);
                 it = blended(it, beside.it, smoothstep(0.0, 1.0, t + 0.5 * t * (1.0 - t) * (beside.it.height - it.height)));
             }
@@ -684,6 +787,10 @@ fn ground_surface(in: Varyings, dx: vec3f, dy: vec3f, bake: bool) -> vec4f {
                 }
             }
         }
+        // Rain turns soil, grass and paths darker. A paved road sees to that itself.
+        let film = water_of_rain(in.world, normal).x * (1.0 - paved * f32((road.flags & PATH) == 0u));
+        it.colour *= 1.0 - 0.34 * film;
+        it.roughness = mix(it.roughness, min(it.roughness, 0.56), film);
         // Near a waterfall the rock is wet and dark, with moss on it.
         let spray = spray_at(in.world);
         if spray > 0.0 {
@@ -738,18 +845,25 @@ fn ground_surface(in: Varyings, dx: vec3f, dy: vec3f, bake: bool) -> vec4f {
         if under > 0.3 {
             lit = sun_under_water(in.world, under, in.position.xy);
         } else {
-            lit = sun_reaches(in.world, normal);
+            // A wall of rock is a few long triangles, and these normals are smoother than that. So
+            // it is asked a little in front of it, or its own folds would draw lines on it.
+            let folds = 0.4 * smoothstep(0.80, 0.45, normal.y);
+            lit = sun_reaches(in.world + folds * normal, normal);
         }
-        // Shadow maps hold trees only up to some distance.
-        lit *= 1.0 - 0.8 * shade_of_trees * smoothstep(600.0, 950.0, away);
+        // The shadow maps of what is far away hold no trees.
+        lit *= 1.0 - 0.8 * shade_of_trees * without_trees(in.world);
+        lit *= sun_between_blades;
     }
     open *= 1.0 - 0.5 * shade_of_trees;
+    // Rock and ash are full of holes. Towards a low sun they stay as dark as they
+    // are, where smoother ground turns pale.
+    sheen *= 1.0 - 0.85 * smoothstep(0.96, 0.995, roughness);
     var seen = reflected(in.world, colour, roughness, detailed, view, open, lit, sheen);
     if FIELDS && water > 0.0 {
         // The sky, and the sun in ripples that the wind makes.
         let ripple = (vec2f(
-            patches(in.world.xz * 1.7 + frame.time * 0.31),
-            patches(in.world.xz * 1.7 - frame.time * 0.27 + 19.0),
+            patches((in.world.xz - 0.05 * frame.gone.xy) * 1.7),
+            patches((in.world.xz - 0.03 * frame.gone.xy) * 1.7 + 19.0),
         ) - 0.5) * 0.05;
         let surface = normalize(vec3f(ripple.x, 1.0, ripple.y));
         var back = reflect(-view, surface);
@@ -766,5 +880,5 @@ fn ground_surface(in: Varyings, dx: vec3f, dy: vec3f, bake: bool) -> vec4f {
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
     let finished = through_air(seen, screen, away) * light.exposure;
     let shine = max(max(water, pool) * 0.66, wet_reflection(roughness, normal, view));
-    return vec4f(with_brush(finished, in.world.xz, footprint), 1.0 + select(0.0, shine, sky_engine()));
+    return vec4f(with_brush(finished, in.world.xz, footprint), has_gloss(shine));
 }

@@ -3,6 +3,7 @@
 //! coarse. See studio-town and town.wgsl.
 
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -11,9 +12,9 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, Vec4, vec4};
 use studio_assets::town::{LAYERS, RELIEFS, TownIndex};
 use studio_assets::{Format, Pack};
-use studio_core::{Building, BuildingKind, Gpu, Lamp, Network, Scene, Town};
+use studio_core::{Building, BuildingKind, Gpu, Lamp, Network, Origin, Scene, Town};
 use studio_town::mesh::look;
-use studio_town::{CableKind, Corner, Detail, Lot, Mesh, Placed, Plant, Settled, merak};
+use studio_town::{CableKind, Corner, Detail, Hung, Lot, Mesh, Placed, Plant, Settled, merak};
 use wgpu::util::DeviceExt;
 
 use crate::World;
@@ -23,9 +24,12 @@ use crate::plants::{Targets, sunward};
 
 /// Up to these distances the finer levels of detail are used, in metres.
 const REACH: [f32; 3] = [70.0, 210.0, 760.0];
-/// The finest detail that throws shadows into each cascade. Their texels are
-/// wider than what it leaves out.
-const COARSEST: [Detail; CASCADES] = [Detail::Near, Detail::Middle, Detail::Far, Detail::Far];
+/// The finest detail that throws shadows into maps whose texels are up to so many metres wide:
+/// what it leaves out hardly shows there. Anything coarser holds only roofs and walls.
+const CASTING: [(f32, Detail); 3] = [(0.08, Detail::Near), (0.3, Detail::Middle), (2.0, Detail::Far)];
+/// Goods on a stall, bars of a railing and whatever else is small throw their shadows only into
+/// maps whose texels are narrower than this, in metres: right in front of the camera.
+const LITTLE: f32 = 0.015;
 /// Further away than this no cable is drawn. Matches town.wgsl.
 const CABLES_END: f32 = 640.0;
 /// Side of the squares that cables are drawn in, in metres.
@@ -79,6 +83,13 @@ pub const SKINS: [[f32; 4]; look::COUNT] = [
     [-1.0, 1.0, 0.25, 0.0],  // lamp of a traffic light
     [-1.0, 1.0, 0.18, 0.0],  // tube of light
     [-1.0, 1.0, 0.16, 0.0],  // glazed tiles
+    [0.0, 2.0, 0.92, 0.7],   // peeling plaster
+    [16.0, 2.3, 0.93, 1.0],  // plaster with bricks showing
+    [17.0, 2.7, 0.84, 0.6],  // washed paint
+    [18.0, 2.0, 0.93, 1.0],  // coral stone
+    [19.0, 2.0, 0.90, 1.0],  // worn bricks on a floor
+    [20.0, 1.8, 0.95, 1.0],  // stones with moss
+    [-1.0, 1.0, 0.45, 0.0],  // cladding
 ];
 
 impl Skins {
@@ -190,7 +201,9 @@ struct Held {
     casting: u32,
     count: u32,
     /// After them come those of glass that one looks through.
-    panes: std::ops::Range<u32>,
+    panes: Range<u32>,
+    /// Which of all these belong to leaves of doors.
+    leaves: Vec<Hung>,
     low: Vec3,
     high: Vec3,
     /// What the library holds of it: see props.rs.
@@ -199,18 +212,31 @@ struct Held {
     used: u64,
 }
 
+impl Held {
+    /// What to draw of some of its triangles while some leaves are drawn elsewhere: everything between them.
+    fn without(&self, ajar: &[[u32; 2]], all: Range<u32>) -> impl Iterator<Item = Range<u32>> {
+        let gone = self.leaves.iter().filter(|it| ajar.contains(&[it.lot, it.number]));
+        let mut gone: Vec<Range<u32>> = gone.flat_map(|it| it.parts.clone()).filter(|it| !it.is_empty() && it.start >= all.start && it.end <= all.end).collect();
+        gone.sort_unstable_by_key(|it| it.start);
+        let mut from = all.start;
+        let between = gone.into_iter().chain([all.end..all.end]).map(move |it| std::mem::replace(&mut from, it.end)..it.start);
+        between.filter(|it| !it.is_empty())
+    }
+}
+
 /// What a settled scene was worked out from.
 #[derive(Clone)]
 struct Cause {
     towns: Vec<Town>,
     buildings: Vec<Building>,
     network: Arc<Network>,
-    revision: u64,
+    /// The ground, however it was levelled since.
+    ground: Origin,
 }
 
 impl Cause {
     fn is(&self, world: &World<'_>) -> bool {
-        self.revision == world.revision
+        self.ground == *world.heights.origin()
             && Arc::ptr_eq(&self.network, world.roads)
             && self.towns == world.scene.towns
             && self.buildings == world.scene.buildings
@@ -229,7 +255,7 @@ struct Stage {
     empty: Vec<Key>,
     cables: Option<wgpu::Buffer>,
     /// Which cables lie in each square, with a box around them.
-    spans: Vec<(std::ops::Range<u32>, Vec3, Vec3)>,
+    spans: Vec<(Range<u32>, Vec3, Vec3)>,
 }
 
 pub struct Towns {
@@ -250,6 +276,8 @@ pub struct Towns {
     /// each cascade.
     chosen: Vec<Key>,
     casting: [Vec<Key>; CASCADES],
+    /// The leaves of doors that somebody else draws in this frame, by their lots and their numbers there.
+    ajar: Vec<[u32; 2]>,
     frame: u64,
     stages: u64,
     size: f32,
@@ -260,11 +288,15 @@ impl Towns {
         let device = &gpu.device;
         let source = wgsl!(
                 "shaders/frame.wgsl",
+                "shaders/marks.wgsl",
+                "shaders/wind.wgsl",
+                "shaders/hung.wgsl",
                 "shaders/atmosphere.wgsl",
                 "shaders/clouds.wgsl",
                 "shaders/light.wgsl",
                 "shaders/noise.wgsl",
                 "shaders/surfaces.wgsl",
+                "shaders/sward.wgsl",
                 "shaders/rooms.wgsl",
                 "shaders/town.wgsl",
             );
@@ -419,6 +451,7 @@ impl Towns {
             crew: Crew::new(2),
             chosen: Vec::new(),
             casting: Default::default(),
+            ajar: Vec::new(),
             frame: 0,
             stages: 0,
             size: 0.0,
@@ -488,7 +521,7 @@ impl Towns {
     /// Follows the scene, and finds out which squares to draw. `zoom` says how
     /// much closer a long lens brings everything. With `wait` all of it is ready
     /// afterwards. Returns whether another town is shown than before.
-    pub fn follow(&mut self, gpu: &Gpu, world: &World<'_>, eye: Vec3, zoom: f32, wait: bool) -> bool {
+    pub fn follow(&mut self, gpu: &Gpu, world: &World<'_>, eye: Vec3, zoom: f32, cascades: &[Cascade; CASCADES], wait: bool) -> bool {
         self.frame += 1;
         let mut changed = false;
         let current = self.cause.as_ref().is_some_and(|it| it.is(world));
@@ -502,7 +535,7 @@ impl Towns {
                 towns: world.scene.towns.clone(),
                 buildings: world.scene.buildings.clone(),
                 network: world.roads.clone(),
-                revision: world.revision,
+                ground: world.heights.origin().clone(),
             };
             let (scene, network) = (without_paint(world.scene), world.roads.clone());
             let (heights, pools) = (world.heights.clone(), world.pools.to_vec());
@@ -533,7 +566,10 @@ impl Towns {
         let mut shown = std::mem::replace(&mut self.shown, Stage::nothing());
         self.prepare(gpu, &mut shown, eye, zoom, wait);
         let choice = shown.choose(eye, zoom);
-        self.casting = COARSEST.map(|least| shown.coarser(&choice.draw, least));
+        self.casting = cascades.each_ref().map(|cascade| {
+            let least = CASTING.iter().find(|it| cascade.texel <= it.0).map_or(Detail::Distant, |it| it.1);
+            shown.coarser(&choice.draw, least)
+        });
         for key in choice.draw.iter().chain(self.casting.iter().flatten()) {
             if let Some(held) = shown.held.get_mut(key) {
                 held.used = self.frame;
@@ -545,6 +581,11 @@ impl Towns {
         self.chosen = choice.draw;
         self.shown = shown;
         changed
+    }
+
+    /// From now on these leaves of doors are left out of their buildings.
+    pub fn leave_out(&mut self, leaves: &[Hung]) {
+        self.ajar = leaves.iter().map(|it| [it.lot, it.number]).collect();
     }
 
     /// Whether squares are still being built.
@@ -607,20 +648,23 @@ impl Towns {
         squares: &[Key],
         seen: &dyn Fn(Vec3, Vec3) -> bool,
         cascade: Option<u32>,
+        little: bool,
     ) {
         for key in squares {
             let Some(held) = self.shown.held.get(key) else { continue };
             if !seen(held.low, held.high) {
                 continue;
             }
-            let count = if cascade.is_some() { held.casting } else { held.count };
+            let count = if little { held.count } else { held.casting };
             if count == 0 {
                 continue;
             }
             pass.set_vertex_buffer(0, held.corners.slice(..));
             pass.set_index_buffer(held.indices.slice(..), wgpu::IndexFormat::Uint32);
             let instance = cascade.unwrap_or(0);
-            pass.draw_indexed(0..count, 0, instance..instance + 1);
+            for part in held.without(&self.ajar, 0..count) {
+                pass.draw_indexed(part, 0, instance..instance + 1);
+            }
         }
     }
 
@@ -630,13 +674,18 @@ impl Towns {
         if shaded { &self.scene } else { &self.shadow }
     }
 
+    /// The same for their glass.
+    pub fn glazing(&self) -> &wgpu::RenderPipeline {
+        &self.glass
+    }
+
     /// Expects every group of the scene pass to be bound.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, seen: &Volume) {
         if self.chosen.is_empty() {
             return;
         }
         pass.set_pipeline(&self.scene);
-        self.draw_squares(pass, &self.chosen, &|low, high| seen.touches(low, high), None);
+        self.draw_squares(pass, &self.chosen, &|low, high| seen.touches(low, high), None, true);
     }
 
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, cascade: &Cascade, index: u32) {
@@ -652,7 +701,7 @@ impl Towns {
             side.dot(furthest.extend(1.0)) >= 0.0 && volume.touches(low, high)
         };
         let squares = &self.casting[index as usize];
-        self.draw_squares(pass, squares, &seen, Some(index));
+        self.draw_squares(pass, squares, &seen, Some(index), cascade.texel < LITTLE);
     }
 
     /// Draws what stands in the light of a lamp into the map of its shadows, as finely as the
@@ -662,7 +711,16 @@ impl Towns {
             return;
         }
         pass.set_pipeline(&self.shadow);
-        self.draw_squares(pass, &self.casting[0], &|low, high| shade.touches(low, high), Some(0));
+        self.draw_squares(pass, &self.chosen, &|low, high| shade.touches(low, high), Some(0), false);
+    }
+
+    /// Draws what keeps the rain off into a map of what one sees from straight above.
+    pub fn draw_roofs(&self, pass: &mut wgpu::RenderPass<'_>, seen: &Volume) {
+        if self.chosen.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.shadow);
+        self.draw_squares(pass, &self.chosen, &|low, high| seen.touches(low, high), Some(0), false);
     }
 
     /// Glass that one looks through comes after what is solid behind it.
@@ -675,7 +733,9 @@ impl Towns {
             }
             pass.set_vertex_buffer(0, held.corners.slice(..));
             pass.set_index_buffer(held.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(held.panes.clone(), 0, 0..1);
+            for part in held.without(&self.ajar, held.panes.clone()) {
+                pass.draw_indexed(part, 0, 0..1);
+            }
         }
     }
 
@@ -728,7 +788,7 @@ impl Stage {
             .collect();
         order.sort_unstable();
         let mut data = Vec::with_capacity(order.len());
-        let mut spans: Vec<(std::ops::Range<u32>, Vec3, Vec3)> = Vec::new();
+        let mut spans: Vec<(Range<u32>, Vec3, Vec3)> = Vec::new();
         let mut last = None;
         for (square, index) in order {
             let cable = &settled.cables[index];
@@ -779,7 +839,11 @@ impl Stage {
         }
         let (low, high) = mesh.bounds();
         let indices: Vec<u32> = mesh.indices.iter().chain(&mesh.small).chain(&mesh.panes).copied().collect();
-        let count = (mesh.indices.len() + mesh.small.len()) as u32;
+        let (casting, count) = (mesh.indices.len() as u32, (mesh.indices.len() + mesh.small.len()) as u32);
+        let mut leaves = mesh.leaves.clone();
+        for (part, from) in leaves.iter_mut().flat_map(|it| it.parts.iter_mut().zip([0, casting, count])) {
+            *part = part.start + from..part.end + from;
+        }
         let buffer = |label, contents: &[u8], usage| {
             gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
@@ -792,9 +856,10 @@ impl Stage {
             Held {
                 corners: buffer("corners of a town", bytemuck::cast_slice(&mesh.corners), wgpu::BufferUsages::VERTEX),
                 indices: buffer("triangles of a town", bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
-                casting: mesh.indices.len() as u32,
+                casting,
                 count,
                 panes: count..indices.len() as u32,
+                leaves,
                 low,
                 high,
                 props: mesh.props.clone(),

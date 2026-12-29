@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np
 
-from places import WORK
+from places import BODY, WORK
+from marks import LIPS, eyeball
 
 MM = 0.001
 M = np.load(WORK + '/mouth.npz')
@@ -26,12 +27,7 @@ unit = lambda a: a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-12
 smooth = lambda a, b, x: (lambda s: s * s * (3 - 2 * s))(np.clip((x - a) / (b - a), 0, 1))
 
 # The balls of the eyes, as in write.py.
-EYE = np.array([0.0352, -0.0415, 1.6355])
-SHIFT = np.array([0.002, 0.057, 0.0])
-eyes = []
-for side, s in (('L', 1), ('R', -1)):
-    ball = K[f'eye{side}_v']
-    eyes.append((EYE * [s, 1, 1] - SHIFT, float((ball.max(0) - ball.min(0)).max() / 2)))
+eyes = [(lambda it: (it[1], float(it[2])))(eyeball(K, side)) for side in 'LR']
 
 
 def crossings(centre, radius, x):
@@ -77,17 +73,21 @@ def around_ball(p, centre):
     return np.arctan2(p[:, 2] - centre[2], -(p[:, 1] - centre[1])), np.hypot(p[:, 2] - centre[2], p[:, 1] - centre[1])
 
 
-def seen(along, one, two, furthest):
-    """Where a line along an axis meets his skin: the place that lies furthest out."""
+def seen(along, one, two, furthest, of=None):
+    """Where a line along an axis meets his skin: the place that lies furthest out. Where it only meets his
+    hair, which hangs over his forehead, it is that."""
+    of = skin if of is None else of
     others = [i for i in range(3) if i != along]
-    a, b, c = (v[skin[:, i]][:, others] for i in range(3))
+    a, b, c = (v[of[:, i]][:, others] for i in range(3))
     area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
     ok = np.abs(area) > 1e-14
     k = np.where(ok, area, 1)
     second = ((one - a[:, 0]) * (c[:, 1] - a[:, 1]) - (two - a[:, 1]) * (c[:, 0] - a[:, 0])) / k
     third = ((b[:, 0] - a[:, 0]) * (two - a[:, 1]) - (b[:, 1] - a[:, 1]) * (one - a[:, 0])) / k
     hit = ok & (second >= 0) & (third >= 0) & (second + third <= 1)
-    at = v[skin[:, 0], along] * (1 - second - third) + v[skin[:, 1], along] * second + v[skin[:, 2], along] * third
+    if not hit.any() and of is skin:
+        return seen(along, one, two, furthest, t)
+    at = v[of[:, 0], along] * (1 - second - third) + v[of[:, 1], along] * second + v[of[:, 2], along] * third
     place = np.empty(3)
     place[others] = one, two
     place[along] = (at[hit] * furthest).max() * furthest
@@ -101,22 +101,23 @@ def onto(x, z):
 
 # Tripo's lower lid lies inside the ball of his right eye towards the temple, which came through below it.
 # What lies behind the lid stays there, or both would fray where they meet.
-centre, radius = eyes[1]
-ids = np.unique(skin[np.linalg.norm(v[skin].mean(1) - centre, axis=1) < 0.045])
-x, y, z = (v[ids] - centre).T
-edge = np.interp(
-    x, np.array([-15.5, -14.8, -14, -12, -10, -8, -4, 0]) * MM, -np.array([2.3, 2.6, 4.0, 5.0, 5.4, 5.4, 5.3, 5.3]) * MM
-)
-below = np.maximum(edge - z, 0)
-front = -np.sqrt(np.maximum(radius ** 2 - x ** 2 - z ** 2, 0)) - 1.0 * MM * (1 - np.exp(-below / (0.8 * MM)))
-over = 0.2 * MM
-lift = np.where((below > 0) & (z > -14 * MM) & (y < 0), over * np.logaddexp(0, np.clip((y - front) / over, -50, 50)), 0)
-lift *= smooth(4 * MM, 0, x) * smooth(-14 * MM, -11 * MM, z) * smooth(0, 0.4 * MM, below)
-raised = np.nonzero(lift > 0.01 * MM)[0]
-behind = [v[i, 1] - onto(v[i, 0], v[i, 2])[1] for i in ids[raised]]
-lift[raised] *= smooth(0.9 * MM, 0.4 * MM, np.array(behind))
-v[ids, 1] -= lift
-print('the lower lid of his right eye comes out by up to', (lift.max() / MM).round(1), 'mm')
+if BODY == 'tripo':
+    centre, radius = eyes[1]
+    ids = np.unique(skin[np.linalg.norm(v[skin].mean(1) - centre, axis=1) < 0.045])
+    x, y, z = (v[ids] - centre).T
+    edge = np.interp(
+        x, np.array([-15.5, -14.8, -14, -12, -10, -8, -4, 0]) * MM, -np.array([2.3, 2.6, 4.0, 5.0, 5.4, 5.4, 5.3, 5.3]) * MM
+    )
+    below = np.maximum(edge - z, 0)
+    front = -np.sqrt(np.maximum(radius ** 2 - x ** 2 - z ** 2, 0)) - 1.0 * MM * (1 - np.exp(-below / (0.8 * MM)))
+    over = 0.2 * MM
+    lift = np.where((below > 0) & (z > -14 * MM) & (y < 0), over * np.logaddexp(0, np.clip((y - front) / over, -50, 50)), 0)
+    lift *= smooth(4 * MM, 0, x) * smooth(-14 * MM, -11 * MM, z) * smooth(0, 0.4 * MM, below)
+    raised = np.nonzero(lift > 0.01 * MM)[0]
+    behind = [v[i, 1] - onto(v[i, 0], v[i, 2])[1] for i in ids[raised]]
+    lift[raised] *= smooth(0.9 * MM, 0.4 * MM, np.array(behind))
+    v[ids, 1] -= lift
+    print('the lower lid of his right eye comes out by up to', (lift.max() / MM).round(1), 'mm')
 
 near = np.nonzero((v[:, 2] > 1.44) & (v[:, 1] < 0.02))[0]
 near = near[np.isin(near, skin)]
@@ -149,17 +150,38 @@ def spread(marks, moves, at, soft=9 * MM, loose=1e-6):
 
 # Marks that never move: the skull, the ears, the neck.
 MIDDLE = -1.0 * MM
-still = [onto(x * MM + MIDDLE, z * MM) for x, z in (
+# All marks below were set on the face of Tripo's body. Meshy's has its lips, its eyes and its brows at other
+# heights and a narrower mouth: there a mark lies as far between them, and as far beside the middle of the face.
+FIRST = dict(middle=MIDDLE, lips=1.5618, eyes=1.6355, brows=1.655, mouth=0.03225, apart=0.0352)
+ENDS = (-0.0325, 0.032)
+if BODY == 'meshy':
+    ENDS = tuple(M['corners'])
+    OWN = dict(
+        middle=(eyes[0][0][0] + eyes[1][0][0]) / 2, lips=LIPS, eyes=(eyes[0][0][2] + eyes[1][0][2]) / 2,
+        brows=float(np.load(WORK + '/meshy.npz')['brows']), mouth=(ENDS[1] - ENDS[0]) / 2, apart=(eyes[0][0][0] - eyes[1][0][0]) / 2,
+    )
+
+
+def his(x, z):
+    """Where a place of the first face lies in his: across, and how high."""
+    if BODY != 'meshy':
+        return x, z
+    heights = [FIRST[it] for it in ('lips', 'eyes', 'brows')]
+    wide = np.interp(z, heights[:2], [OWN['mouth'] / FIRST['mouth'], OWN['apart'] / FIRST['apart']])
+    return OWN['middle'] + (x - FIRST['middle']) * wide, z + np.interp(z, heights, [OWN[it] - FIRST[it] for it in ('lips', 'eyes', 'brows')])
+
+
+still = [onto(*his(x * MM + MIDDLE, z * MM)) for x, z in (
     (0, 1697), (26, 1697), (-26, 1697), (48, 1690), (-48, 1690), (62, 1668), (-62, 1668), (0, 1628), (0, 1612), (0, 1599),
 )]
-still += [beside(y * MM, z * MM, s) for s in (-1, 1) for y, z in (
+still += [beside(y * MM, his(0.0, z * MM)[1], s) for s in (-1, 1) for y, z in (
     (-70, 1650), (-55, 1625), (-45, 1600), (-42, 1575), (-20, 1545), (-30, 1520), (-45, 1490), (-20, 1490), (-55, 1470), (0, 1520),
 )]
-still += [onto(x * MM, z * MM) for x, z in ((0, 1475), (15, 1475), (-15, 1475))]
-corner = [np.array([line[0][i], line[2][i], line[1][i]]) for i in (np.searchsorted(line[0], -0.0325), np.searchsorted(line[0], 0.032))]
+still += [onto(*his(x * MM, z * MM)) for x, z in ((0, 1475), (15, 1475), (-15, 1475))]
+corner = [np.array([line[0][i], line[2][i], line[1][i]]) for i in (np.searchsorted(line[0], ENDS[0]), np.searchsorted(line[0], ENDS[1]))]
 
 # How far the lips are from each other at each place between their corners.
-HINGE = np.array([0.0, -0.036, 1.611])
+HINGE = np.array([0.0, -0.036, his(0.0, 1.611)[1]])
 WIDE = 0.235
 
 
@@ -193,18 +215,18 @@ def opened():
         (47, 1570, 0.25), (37, 1571, 0.20), (30, 1577, 0.09), (37, 1582, 0.08), (50, 1592, 0.03), (30, 1605, 0.0), (14, 1602, 0.0),
     ):
         for way in (1, -1) if x else (1,):
-            p = onto(x * way * MM + MIDDLE, z * MM)
+            p = onto(*his(x * way * MM + MIDDLE, z * MM))
             shared.append(p)
             hollow = 1.8 * MM if x == 47 else 0
             moves.append(dropped(p, share) + [0, hollow, 0])
     for side in (-1, 1):
         for y, z, share in ((-60, 1545, 0.42), (-60, 1575, 0.10), (-75, 1528, 0.72)):
-            p = beside(y * MM, z * MM, side)
+            p = beside(y * MM, his(0.0, z * MM)[1], side)
             shared.append(p)
             moves.append(dropped(p, share))
     # below the chin
     for y, x, share in ((-0.115, 0.0, 0.97), (-0.095, 0.0, 0.72), (-0.095, 0.025, 0.66), (-0.095, -0.025, 0.66)):
-        z = v[near][(np.abs(P[:, 0] - x) < 0.004) & (np.abs(P[:, 1] - y) < 0.004) & (P[:, 2] < 1.53)][:, 2].mean()
+        z = v[near][(np.abs(P[:, 0] - x) < 0.004) & (np.abs(P[:, 1] - y) < 0.004) & (P[:, 2] < his(0.0, 1.53)[1])][:, 2].mean()
         shared.append(np.array([x, y, z]))
         moves.append(dropped(shared[-1], share))
     # beyond the corners of the mouth both lips are one
@@ -226,7 +248,7 @@ def opened():
         marks, how = list(shared) + list(at), list(moves) + list(moved)
         if not lower:
             for x, z in ((0, 1580), (12, 1579), (-12, 1579)):
-                marks.append(onto(x * MM, z * MM))
+                marks.append(onto(*his(x * MM, z * MM)))
                 how.append(np.array([0, 0, 0.4 * MM]))
         both.append(spread(marks, how, P, 7 * MM, 1e-4))
     return both
@@ -261,13 +283,13 @@ def pairs(*marks):
     out = []
     for x, z, move in marks:
         for side in ((1, -1) if x else (1,)):
-            out.append((onto(x * side * MM + MIDDLE, z * MM), np.array(move, float) * [side, 1, 1]))
+            out.append((onto(*his(x * side * MM + MIDDLE, z * MM)), np.array(move, float) * [side, 1, 1]))
     return out
 
 
-def lips(moves_middle, moves_corner, power=2.0):
+def lips(moves_middle, moves_corner, power=2.0, count=11):
     """Marks along the crease: how its middle and how its corners move."""
-    at, s = along_lips(False, 11)
+    at, s = along_lips(False, count)
     out = []
     for p, k in zip(at, s):
         share = abs(k) ** power
@@ -276,16 +298,33 @@ def lips(moves_middle, moves_corner, power=2.0):
     return out
 
 
+def smiled():
+    """He smiles: the corners of his mouth go up, out and back, his cheeks rise below his eyes and stand out, and
+    his lips part over his teeth, the upper one more than the lower one. In the corners they stay together."""
+    shared = pairs(
+        (0, 1533, (0, 0.2, 0.0)), (43, 1592, (2.6, -3.6, 7.0)), (32, 1600, (1.8, -2.2, 4.8)), (52, 1605, (1.0, -1.6, 4.4)),
+        (29, 1584, (4.6, 1.8, 5.0)), (46, 1572, (5.4, 1.2, 6.6)), (50, 1552, (2.2, 0.4, 2.8)), (30, 1545, (2.0, 0.6, 1.2)),
+        (35, 1617, (0.5, -1.2, 2.8)), (24, 1597, (1.4, 0.2, 1.2)), (58, 1628, (0.0, -0.4, 1.4)), (30, 1660, (0, 0, 0)),
+        (50, 1652, (0, 0, -0.3)), (14, 1660, (0, 0, 0)),
+    )
+    # Along the crease both lips go the same way, and apart from each other where they are free: less far
+    # towards the corners than in a mouth that opens, or one looks past his teeth into the dark there.
+    _, s = along_lips(False, 15)
+    gap = np.maximum(1 - (s / (0.88 * PARTS)) ** 2, 0) ** 0.6
+    both = []
+    for way, own in (
+        (1, pairs((0, 1580, (0, 1.0, 1.8)), (14, 1576, (2.2, 1.8, 3.4)))),
+        (-1, pairs((0, 1548, (0, 0.9, -0.9)), (15, 1549, (1.8, 1.2, -0.3)))),
+    ):
+        crease = [(p, m + way * np.array([0, 0.3, 3.2]) * free) for (p, m), free in zip(lips((0, 1.7, 0.8), (7.5, 6.0, 7.5), 1.6, 15), gap)]
+        marks = crease + shared + own
+        both.append(spread(list(still) + [at for at, _ in marks], [np.zeros(3)] * len(still) + [np.array(move, float) * MM for _, move in marks], P))
+    return both
+
+
 shapes = {}
 shapes['open'] = lips_apart(opened())
-shapes['smile'] = together(
-    lips((0, 1.6, 0.6), (5.2, 4.2, 5.6), 1.6) + pairs(
-        (0, 1580, (0, 0.8, 0.4)), (0, 1548, (0, 0.8, 0.5)), (0, 1533, (0, 0.2, 0.2)), (14, 1576, (1.5, 1.6, 1.6)), (15, 1549, (1.4, 1.2, 1.0)),
-        (43, 1592, (2.2, -2.8, 5.0)), (32, 1600, (1.6, -1.6, 3.6)), (52, 1605, (0.8, -1.0, 3.2)), (29, 1584, (3.6, 1.4, 3.6)),
-        (46, 1572, (4.0, 0.4, 5.0)), (50, 1552, (1.5, 0.3, 2.0)), (30, 1545, (1.8, 0.6, 1.6)), (35, 1617, (0.4, -0.7, 2.0)),
-        (24, 1597, (0.9, 0.2, 0.7)), (58, 1628, (0.0, -0.2, 1.0)), (30, 1660, (0, 0, 0)), (50, 1652, (0, 0, -0.3)), (14, 1660, (0, 0, 0)),
-    )
-)
+shapes['smile'] = lips_apart(smiled())
 shapes['sad'] = together(
     lips((0, -0.4, 1.3), (-0.6, 0.2, -4.6), 2.2) + pairs(
         (0, 1580, (0, 0, 0.5)), (0, 1548, (0, -0.8, 1.6)), (0, 1535, (0, -0.8, 1.8)), (15, 1535, (0, -0.6, 1.2)), (30, 1545, (0, 0, -1.8)),
@@ -344,7 +383,7 @@ def folds():
 # The folds that he has in his forehead, between his brows and beside his eyes get deeper when the skin there
 # is pushed together, and flatter when it is drawn out.
 stands, normal = folds()
-x, z = np.abs(P[:, 0] - MIDDLE) / MM, P[:, 2] / MM
+x, z = np.abs(P[:, 0] - his(MIDDLE, 1.6)[0]) / MM, P[:, 2] / MM
 forehead = smooth(1662, 1670, z) * smooth(1705, 1697, z)
 between = smooth(17, 11, x) * smooth(1637, 1644, z) * smooth(1678, 1668, z)
 beside_eyes = smooth(43, 50, x) * smooth(68, 60, x) * smooth(1614, 1621, z) * smooth(1656, 1649, z)

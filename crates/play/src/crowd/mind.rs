@@ -93,26 +93,72 @@ pub enum Cue {
     OhGod,
     MyFriend,
     Comfort,
-    /// To the player.
+    /// To the player, whom they do not forgive either.
     Scolds,
-    ScoldsForFriend,
+    Unforgiven,
     AlmostHit,
     YouAgain,
     Ouch,
     Help,
     Blocked,
+    /// To the player, who has taunted them: at first, once more, and before it comes to blows. And
+    /// about the gun in his hands.
+    Dares,
+    Warns,
+    Fights,
+    Gun,
     /// Into a phone.
     Police,
     Ambulance,
     Phone,
-    /// To each other.
-    Chat,
-    Reply,
+    /// To each other: what goes wrong, what has happened to them, and what they could do together.
+    /// And what a friend says to each of these.
+    Moans,
+    Tells,
+    Plans,
+    Pities,
+    Marvels,
+    Agrees,
+    /// Over the music of a club.
     Party,
+    /// Officers, when they see him, aim at him, look for him, have got hold of him or have lost him.
+    /// And whoever guards a place that is not for him.
+    Halt,
+    Surrender,
+    Seeks,
+    Cuffs,
+    GivesUp,
+    Restricted,
+    /// To the player, who has greeted them: by day, by the hour, if they have talked before, and to
+    /// ask how he is.
+    Greets,
+    Morning,
+    Evening,
+    Again,
+    HowAreYou,
+    /// They have no time for him.
+    Busy,
+    /// How they are, and where they are going or what keeps them there.
+    Fine,
+    ToWork,
+    ToEat,
+    ToHome,
+    ToFun,
+    AtBeach,
+    Waiting,
+    /// To somebody who is new here, about the heat, and about the rain.
+    Welcome,
+    Hot,
+    Wet,
+    /// Where there is work for him.
+    Job,
+    /// The end of a talk, and of a quarrel.
+    Bye,
+    Forgiven,
 }
 
 impl Cue {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 60] = [
         Self::WhatAreYouDoing,
         Self::WhatDoYouWant,
         Self::LeaveMe,
@@ -128,19 +174,55 @@ impl Cue {
         Self::MyFriend,
         Self::Comfort,
         Self::Scolds,
-        Self::ScoldsForFriend,
+        Self::Unforgiven,
         Self::AlmostHit,
         Self::YouAgain,
         Self::Ouch,
         Self::Help,
         Self::Blocked,
+        Self::Dares,
+        Self::Warns,
+        Self::Fights,
+        Self::Gun,
         Self::Police,
         Self::Ambulance,
         Self::Phone,
-        Self::Chat,
-        Self::Reply,
+        Self::Moans,
+        Self::Tells,
+        Self::Plans,
+        Self::Pities,
+        Self::Marvels,
+        Self::Agrees,
         Self::Party,
+        Self::Halt,
+        Self::Surrender,
+        Self::Seeks,
+        Self::Cuffs,
+        Self::GivesUp,
+        Self::Restricted,
+        Self::Greets,
+        Self::Morning,
+        Self::Evening,
+        Self::Again,
+        Self::HowAreYou,
+        Self::Busy,
+        Self::Fine,
+        Self::ToWork,
+        Self::ToEat,
+        Self::ToHome,
+        Self::ToFun,
+        Self::AtBeach,
+        Self::Waiting,
+        Self::Welcome,
+        Self::Hot,
+        Self::Wet,
+        Self::Job,
+        Self::Bye,
+        Self::Forgiven,
     ];
+
+    /// What people tell their friends, who have something to say to that.
+    pub const TOLD: [Self; 3] = [Self::Moans, Self::Tells, Self::Plans];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -159,36 +241,110 @@ impl Cue {
             Self::MyFriend => "my_friend",
             Self::Comfort => "comfort",
             Self::Scolds => "scolds",
-            Self::ScoldsForFriend => "scolds_for_friend",
+            Self::Unforgiven => "unforgiven",
             Self::AlmostHit => "almost_hit",
             Self::YouAgain => "you_again",
             Self::Ouch => "ouch",
             Self::Help => "help",
             Self::Blocked => "blocked",
+            Self::Dares => "dares",
+            Self::Warns => "warns",
+            Self::Fights => "fights",
+            Self::Gun => "gun",
             Self::Police => "police",
             Self::Ambulance => "ambulance",
             Self::Phone => "phone",
-            Self::Chat => "chat",
-            Self::Reply => "reply",
+            Self::Moans => "moans",
+            Self::Tells => "tells",
+            Self::Plans => "plans",
+            Self::Pities => "pities",
+            Self::Marvels => "marvels",
+            Self::Agrees => "agrees",
             Self::Party => "party",
+            Self::Halt => "halt",
+            Self::Surrender => "surrender",
+            Self::Seeks => "seeks",
+            Self::Cuffs => "cuffs",
+            Self::GivesUp => "gives_up",
+            Self::Restricted => "restricted",
+            Self::Greets => "greets",
+            Self::Morning => "morning",
+            Self::Evening => "evening",
+            Self::Again => "again",
+            Self::HowAreYou => "how_are_you",
+            Self::Busy => "busy",
+            Self::Fine => "fine",
+            Self::ToWork => "to_work",
+            Self::ToEat => "to_eat",
+            Self::ToHome => "to_home",
+            Self::ToFun => "to_fun",
+            Self::AtBeach => "at_beach",
+            Self::Waiting => "waiting",
+            Self::Welcome => "welcome",
+            Self::Hot => "hot",
+            Self::Wet => "wet",
+            Self::Job => "job",
+            Self::Bye => "bye",
+            Self::Forgiven => "forgiven",
         }
     }
 
     /// How loud it is said, from 0 for a chat to 1 for a scream.
     pub fn loud(self) -> f32 {
         match self {
-            Self::MyCar | Self::Thief | Self::MyFriend | Self::Help => 1.0,
-            Self::Scolds | Self::ScoldsForFriend | Self::AlmostHit | Self::OhGod | Self::Wrecked | Self::Blocked => 0.8,
-            Self::LeaveMe | Self::Shoved | Self::TookIt | Self::YouAgain | Self::Party => 0.55,
-            Self::Ambulance | Self::Police | Self::Comfort | Self::CarGone | Self::Ouch => 0.4,
+            Self::MyCar | Self::Thief | Self::MyFriend | Self::Help | Self::Halt => 1.0,
+            Self::Scolds | Self::AlmostHit | Self::OhGod | Self::Wrecked | Self::Blocked | Self::Fights | Self::Surrender => 0.8,
+            Self::LeaveMe | Self::Shoved | Self::TookIt | Self::YouAgain | Self::Unforgiven | Self::Warns | Self::Gun | Self::Party => 0.55,
+            Self::Ambulance | Self::Police | Self::Comfort | Self::CarGone | Self::Ouch | Self::Dares => 0.4,
+            Self::Seeks | Self::Cuffs | Self::GivesUp | Self::Restricted => 0.4,
             Self::WhatAreYouDoing | Self::WhatDoYouWant | Self::Followed => 0.3,
-            Self::Hello | Self::Phone | Self::Chat | Self::Reply => 0.1,
+            // To somebody who stands in front of them, and should hear it.
+            _ if self.answers() => 0.2,
+            _ => 0.1,
         }
     }
 
     /// Whether nothing else matters while somebody says it. Small talk waits for that.
     pub fn is_urgent(self) -> bool {
-        !matches!(self, Self::Hello | Self::Phone | Self::Chat | Self::Reply | Self::Party)
+        !matches!(self, Self::Hello | Self::Phone | Self::Party) && !Self::TOLD.contains(&self) && !self.is_reply() && !self.answers()
+    }
+
+    /// Whether it is a shout that nobody minds hearing again.
+    pub fn is_shout(self) -> bool {
+        matches!(self, Self::OhGod | Self::Help | Self::Thief | Self::Blocked | Self::Halt | Self::Surrender)
+    }
+
+    /// What a friend says to what they have been told.
+    pub fn reply(self) -> Option<Self> {
+        match self {
+            Self::Moans => Some(Self::Pities),
+            Self::Tells => Some(Self::Marvels),
+            Self::Plans => Some(Self::Agrees),
+            _ => None,
+        }
+    }
+
+    pub fn is_reply(self) -> bool {
+        matches!(self, Self::Pities | Self::Marvels | Self::Agrees)
+    }
+
+    /// Whether it is an answer to the player, who has spoken to them.
+    pub fn answers(self) -> bool {
+        Self::ALL.iter().position(|it| *it == self) >= Self::ALL.iter().position(|it| *it == Self::Greets)
+    }
+
+    /// Whether only officers and those who guard places say it.
+    pub fn is_of_police(self) -> bool {
+        matches!(self, Self::Halt | Self::Surrender | Self::Seeks | Self::Cuffs | Self::GivesUp | Self::Restricted)
+    }
+
+    /// Whether it is said to the player, who can answer it.
+    pub fn is_for_player(self) -> bool {
+        let minds = matches!(self, Self::WhatAreYouDoing | Self::WhatDoYouWant | Self::LeaveMe | Self::Followed | Self::Shoved | Self::Gun);
+        let scolds = matches!(self, Self::MyCar | Self::Wrecked | Self::Scolds | Self::Unforgiven | Self::AlmostHit | Self::YouAgain);
+        let quarrels = matches!(self, Self::Dares | Self::Warns | Self::Fights);
+        let serves = matches!(self, Self::Halt | Self::Surrender | Self::Cuffs | Self::Restricted);
+        self == Self::Hello || minds || scolds || quarrels || serves || self.answers()
     }
 }
 
@@ -215,6 +371,22 @@ pub enum Deed {
     Flees,
 }
 
+/// How somebody takes it that the player speaks to them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Warm,
+    /// They have no time for him.
+    Curt,
+    /// They did not see him come.
+    Startled,
+    /// He has walked into them, or does not leave them alone.
+    Annoyed,
+    /// They have seen what he does to others.
+    Afraid,
+    /// They know what he did to them.
+    Angry,
+}
+
 /// What somebody sees when they make up their mind.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scene {
@@ -233,6 +405,8 @@ pub struct Scene {
 
 /// So far away somebody still minds what the player does, in metres.
 const MINDS: f32 = 26.0;
+/// They do not give their car up as long as whoever has taken it is not further away than this.
+const CLOSE_BY: f32 = 16.0;
 /// Seconds that everybody needs to understand what has happened, at least and at most.
 const TAKES: [f32; 2] = [0.18, 0.55];
 
@@ -257,6 +431,9 @@ pub struct Mind {
     pub trailed: f32,
     /// How often they have said something about that.
     warned: u8,
+    /// How often the player has spoken to them again after they had said all that they had to
+    /// say, and seconds until they have forgotten that.
+    pestered: (u8, f32),
     /// Seconds until they say something again, what they want to say, and for how many seconds
     /// that is still worth saying.
     quiet: f32,
@@ -279,6 +456,7 @@ impl Mind {
             bothered: 0.0,
             trailed: 0.0,
             warned: 0,
+            pestered: (0, 0.0),
             quiet: 0.0,
             says: None,
         }
@@ -316,6 +494,19 @@ impl Mind {
         if !matches!(wrong, Wrong::ShovedMe | Wrong::AlmostHitMe) {
             self.deed = None;
             self.takes = self.luck.between(TAKES[0], TAKES[1]);
+        }
+    }
+
+    /// Something burns over there. Most of them stop to look at it, and some film it.
+    pub fn sees_fire(&mut self) {
+        self.feels.shock = (self.feels.shock + 0.3).min(1.0);
+        if self.deed.is_none() && self.luck.chance(0.55 + 0.4 * self.nature.nerve) {
+            let films = self.luck.chance(0.4);
+            let deed = Deed::Gapes { films };
+            self.deed = Some((deed, 0.0, self.lasts(deed)));
+            if self.luck.chance(0.35) {
+                self.say(Cue::OhGod);
+            }
         }
     }
 
@@ -379,6 +570,10 @@ impl Mind {
         self.memory.retain(|(wrong, age)| *age < wrong.weighs()[3]);
         self.takes -= seconds;
         self.vented -= seconds;
+        self.pestered.1 -= seconds;
+        if self.pestered.1 <= 0.0 {
+            self.pestered.0 = 0;
+        }
         if let Some((deed, since, lasts)) = &mut self.deed {
             *since += seconds;
             let (deed, since, lasts) = (*deed, *since, *lasts);
@@ -386,7 +581,9 @@ impl Mind {
             let nothing_left = matches!(deed, Deed::Gapes { .. }) && scene.down.is_none() && scene.player > MINDS && since > 4.0;
             let is_far = matches!(deed, Deed::Confronts) && (scene.player > MINDS || scene.speed > 7.0);
             let has_caught_up = matches!(deed, Deed::Chases { .. }) && scene.own_car.is_some_and(|it| !it.2);
-            if since > lasts || friend_is_up || nothing_left || is_far || has_caught_up {
+            // As long as it is right there they do not give it up.
+            let near = matches!(deed, Deed::Chases { .. }) && scene.own_car.is_some_and(|it| it.1 < CLOSE_BY);
+            if since > lasts && !near || friend_is_up || nothing_left || is_far || has_caught_up {
                 self.ends(deed, scene);
             }
         }
@@ -419,8 +616,9 @@ impl Mind {
     fn decides(&mut self, scene: &Scene) -> Option<Deed> {
         let Feelings { anger, fear, shock, worry } = self.feels;
         let Nature { nerve, heart, .. } = self.nature;
-        // First of all it has to sink in.
-        if shock > 0.45 && fear < 0.75 && self.luck.chance(0.75) {
+        // First of all it has to sink in, unless there is no time for that.
+        let slips_away = self.holds(Wrong::TookMyCar) && scene.own_car.is_some_and(|it| it.2 && it.1 < CLOSE_BY);
+        if shock > 0.45 && fear < 0.75 && !slips_away && self.luck.chance(0.75) {
             self.feels.shock = 0.3;
             return Some(Deed::Freezes);
         }
@@ -432,7 +630,7 @@ impl Mind {
         if self.holds(Wrong::TookMyCar)
             && let Some((car, away, driven)) = scene.own_car
         {
-            if driven && !self.chased && away < 45.0 {
+            if driven && (!self.chased || away < CLOSE_BY) && away < 45.0 {
                 self.chased = true;
                 return Some(Deed::Chases { car });
             }
@@ -525,10 +723,8 @@ impl Mind {
         };
         let (cue, often) = match deed {
             Deed::Confronts if scene.player < 5.0 => {
-                let friend = self.holds(Wrong::HitMyFriend) && self.luck.chance(0.6);
                 let car = (self.holds(Wrong::TookMyCar), self.holds(Wrong::WreckedMyCar));
                 let cue = match car {
-                    _ if friend => Cue::ScoldsForFriend,
                     (true, _) if self.luck.chance(0.6) => Cue::MyCar,
                     (_, true) if self.luck.chance(0.6) => Cue::Wrecked,
                     _ => Cue::Scolds,
@@ -606,6 +802,52 @@ impl Mind {
             self.deed = Some((Deed::Wonders, 0.0, 3.0));
         }
         false
+    }
+
+    /// How they take it that the player speaks to them, whom they did not see come if he is
+    /// `unseen`.
+    pub fn is_spoken_to(&self, unseen: bool) -> Tone {
+        let Nature { nerve, talks, .. } = self.nature;
+        let Feelings { anger, fear, .. } = self.feels;
+        if self.holds_a_grudge() {
+            return if fear > anger || nerve < 0.3 { Tone::Afraid } else { Tone::Angry };
+        }
+        // Whoever has seen him hit somebody keeps away from him, and most of those who have seen
+        // him take a car.
+        if self.holds(Wrong::HitSomebody) || fear > 0.3 || self.holds(Wrong::TookACar) && nerve < 0.5 {
+            return Tone::Afraid;
+        }
+        let sore = self.holds(Wrong::ShovedMe) || self.holds(Wrong::AlmostHitMe) || self.holds(Wrong::TookACar);
+        if sore || self.warned > 0 || self.pestered.0 > 1 || anger > 0.3 {
+            return Tone::Annoyed;
+        }
+        if unseen && nerve < 0.6 {
+            return Tone::Startled;
+        }
+        if talks < 0.36 || self.pestered.0 > 0 { Tone::Curt } else { Tone::Warm }
+    }
+
+    /// They talk with the player for so many seconds, and say nothing else meanwhile.
+    pub fn listens(&mut self, seconds: f32) {
+        self.quiet = self.quiet.max(seconds);
+    }
+
+    /// The player speaks to them again, though they have just said all that they had to say.
+    pub fn is_pestered(&mut self) {
+        self.pestered = (self.pestered.0.saturating_add(1), 45.0);
+    }
+
+    /// The player has said that he is sorry. Small things are forgiven, and whoever lets him have
+    /// it comes to an end sooner.
+    pub fn is_soothed(&mut self) {
+        self.memory.retain(|it| !matches!(it.0, Wrong::ShovedMe | Wrong::AlmostHitMe));
+        self.feels.anger *= 0.4;
+        (self.bothered, self.trailed, self.warned, self.pestered) = (0.0, 0.0, 0, (0, 0.0));
+        match &mut self.deed {
+            Some((Deed::Confronts, since, lasts)) => *lasts = lasts.min(*since + 2.5),
+            Some((Deed::Wonders, ..)) => self.deed = None,
+            _ => {}
+        }
     }
 
     /// What the hands do meanwhile. `stands` if they do not walk, `close` if the player is
@@ -801,6 +1043,48 @@ mod tests {
         let mut mind = somebody(8, BRAVE);
         mind.learns(Wrong::HitSomebody, false, 1.0);
         assert!(!mind.holds(Wrong::HitSomebody) && mind.feels.anger == 0.0 && mind.feels.shock > 0.5);
+    }
+
+    #[test]
+    fn everybody_takes_a_greeting_in_their_own_way() {
+        let tone = |wrong: Option<Wrong>, nature: Nature, unseen: bool| {
+            let mut mind = somebody(3, nature);
+            if let Some(wrong) = wrong {
+                mind.learns(wrong, true, 1.0);
+            }
+            mind.is_spoken_to(unseen)
+        };
+        let chatty = Nature { talks: 0.8, ..BRAVE };
+        assert_eq!(tone(None, chatty, false), Tone::Warm);
+        assert_eq!(tone(None, Nature { talks: 0.2, ..BRAVE }, false), Tone::Curt);
+        assert_eq!(tone(None, Nature { talks: 0.8, ..TIMID }, true), Tone::Startled);
+        assert_eq!(tone(None, chatty, true), Tone::Warm, "the brave are not startled");
+        assert_eq!(tone(Some(Wrong::ShovedMe), chatty, false), Tone::Annoyed);
+        assert_eq!(tone(Some(Wrong::HitSomebody), chatty, false), Tone::Afraid);
+        assert_eq!(tone(Some(Wrong::HitMe), chatty, false), Tone::Angry);
+        assert_eq!(tone(Some(Wrong::HitMe), TIMID, false), Tone::Afraid);
+        // Most people are glad to be greeted.
+        let warm = (0..200).filter(|&seed| Mind::new(Luck::new(seed)).is_spoken_to(false) == Tone::Warm).count();
+        assert!((120..180).contains(&warm), "{warm} of 200");
+    }
+
+    #[test]
+    fn whoever_says_sorry_is_forgiven_small_things() {
+        let mut mind = somebody(4, BRAVE);
+        mind.learns(Wrong::ShovedMe, true, 1.0);
+        mind.is_soothed();
+        assert_eq!(mind.is_spoken_to(false), Tone::Warm);
+        mind.learns(Wrong::HitMe, true, 1.0);
+        mind.is_soothed();
+        assert!(mind.holds_a_grudge(), "a blow is not forgiven for a word");
+        // Whoever is greeted again and again has enough of it, for a while.
+        let mut mind = somebody(4, BRAVE);
+        mind.is_pestered();
+        assert_eq!(mind.is_spoken_to(false), Tone::Curt);
+        mind.is_pestered();
+        assert_eq!(mind.is_spoken_to(false), Tone::Annoyed);
+        watch(&mut mind, 50.0, |_, _| Scene { player: 3.0, on_foot: true, ..Scene::default() });
+        assert_eq!(mind.is_spoken_to(false), Tone::Warm);
     }
 
     #[test]

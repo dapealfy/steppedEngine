@@ -139,6 +139,54 @@ impl<T: DeserializeOwned> Pack<T> {
         };
         read().map_err(|error| problem(&self.path, error))
     }
+
+    /// Opens a block by itself, for whoever reads it little by little.
+    pub fn part(&self, block: usize) -> Result<Part, String> {
+        let &[from, length] = self.blocks.get(block).ok_or_else(|| format!("{} has no block {block}", self.path.display()))?;
+        let open = || {
+            let mut file = File::open(&self.path)?;
+            file.seek(SeekFrom::Start(from))?;
+            Ok(file)
+        };
+        Ok(Part { file: open().map_err(|error| problem(&self.path, error))?, from, length, at: 0 })
+    }
+}
+
+/// A block of a pack, which can be read like a file of its own.
+pub struct Part {
+    file: File,
+    from: u64,
+    length: u64,
+    at: u64,
+}
+
+impl Part {
+    /// In bytes.
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+}
+
+impl Read for Part {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.length.saturating_sub(self.at).min(bytes.len() as u64) as usize;
+        let count = self.file.read(&mut bytes[..left])?;
+        self.at += count as u64;
+        Ok(count)
+    }
+}
+
+impl Seek for Part {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let place = match to {
+            SeekFrom::Start(it) => Some(it),
+            SeekFrom::End(it) => self.length.checked_add_signed(it),
+            SeekFrom::Current(it) => self.at.checked_add_signed(it),
+        };
+        self.at = place.ok_or(std::io::ErrorKind::InvalidInput)?;
+        self.file.seek(SeekFrom::Start(self.from + self.at))?;
+        Ok(self.at)
+    }
 }
 
 fn problem(path: &Path, error: std::io::Error) -> String {
@@ -168,6 +216,11 @@ mod tests {
         pack.read_part(0, 2, &mut part).unwrap();
         assert_eq!(&part, b"rst");
         assert!(pack.read_part(0, 3, &mut part).is_err(), "it must not run into the next block");
+        let (mut own, mut rest) = (pack.part(0).unwrap(), Vec::new());
+        own.seek(SeekFrom::End(-3)).unwrap();
+        own.read_to_end(&mut rest).unwrap();
+        assert_eq!((rest.as_slice(), own.length()), (&b"rst"[..], 5));
+        assert!(own.seek(SeekFrom::Current(-6)).is_err());
 
         let whole = fs::read(&path).unwrap();
         for bad in [&whole[..whole.len() - 9], &whole[1..], b"terrain pack 1\n"] {

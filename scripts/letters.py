@@ -17,6 +17,14 @@ FACES = {
     "brush": ("CaveatBrush-Regular", 3),
 }
 LETTERS = "".join(map(chr, range(33, 127))) + "é–•"
+# Whole lines in Balinese script, each under a letter of its own. A vowel stands before, above or
+# below its letter there, and a letter may hang below another one, so these are glyphs of the
+# typeface that comes with macOS, and where each begins, as CoreText sets them: P is "Pos Polisi".
+LINES = {
+    "bali": ("/System/Library/Fonts/Supplemental/NotoSerifBalinese-Regular.ttf", 3, {
+        "P": (5934, ((67, 0), (199, 483), (67, 1523), (55, 2006), (150, 2814), (58, 3456), (51, 3903), (59, 4817), (55, 5126), (59, 5814))),
+    }),
+}
 
 
 class Font:
@@ -234,7 +242,10 @@ def triangles(line):
 
 
 def drawn(font, letter, steps):
-    glyph = font.codes[ord(letter)]
+    return {"wide": round(font.advance(font.codes[ord(letter)]) * 1000 / font.em), **filled(font, font.codes[ord(letter)], steps)}
+
+
+def filled(font, glyph, steps):
     lines = [simpler(flattened(line, steps), 0.0022 * font.em) for line in font.outlines(glyph)]
     lines = [line for line in lines if len(line) > 2]
     # Outlines run clockwise in these files, and holes the other way.
@@ -258,7 +269,18 @@ def drawn(font, letter, steps):
                 order[place] = len(places)
                 places.append(place)
     corners = [order[(round(x * scale), round(y * scale))] for face in faces for x, y in face]
-    return {"wide": round(font.advance(glyph) * scale), "places": [n for it in places for n in it], "faces": corners}
+    return {"places": [n for it in places for n in it], "faces": corners}
+
+
+def written(font, wide, glyphs, steps):
+    """Several glyphs as if they were one letter."""
+    scale, places, faces = 1000 / font.em, [], []
+    for glyph, along in glyphs:
+        it = filled(font, glyph, steps)
+        first = len(places) // 2
+        places += [n + round(along * scale) * (1 - index % 2) for index, n in enumerate(it["places"])]
+        faces += [first + corner for corner in it["faces"]]
+    return {"wide": round(wide * scale), "places": places, "faces": faces}
 
 
 def main():
@@ -269,6 +291,10 @@ def main():
         made[name][" "] = {"wide": round(1000 * font.advance(font.codes[32]) / font.em), "places": [], "faces": []}
         count = sum(len(it["faces"]) // 3 for it in made[name].values())
         print(f"{name}: {len(made[name])} letters, {count} triangles")
+    for name, (file, steps, lines) in LINES.items():
+        font = Font(Path(file))
+        made[name] = {letter: written(font, wide, glyphs, steps) for letter, (wide, glyphs) in lines.items()}
+        print(f"{name}: {len(made[name])} lines, {sum(len(it['faces']) // 3 for it in made[name].values())} triangles")
     path = ROOT / "assets" / "town" / "letters.json"
     path.write_text(json.dumps(made, separators=(",", ":"), ensure_ascii=False, sort_keys=True) + "\n")
     print(path, path.stat().st_size // 1024, "kB")

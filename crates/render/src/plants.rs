@@ -1,8 +1,10 @@
 //! Plants, rocks and models. The GPU grows them from rules wherever something
 //! looks, and decides itself what to draw: see grow.wgsl, arrange.wgsl and
 //! plants.wgsl. The processor only says which squares of ground to go through.
+//! Grass is drawn blade by blade: see blades.wgsl.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{
@@ -22,13 +24,14 @@ use studio_core::{
 use wgpu::util::DeviceExt;
 
 use crate::World;
+use crate::felled::{Felled, List};
 use crate::frame::{CASCADES, Cascade, SHADOW_SIZE, Volume};
 use crate::kinds::Tilled;
 use crate::roads::Lists;
 use crate::town::Towns;
 
-/// The camera and the nearest three shadow maps. These numbers match growth.wgsl.
-pub const VIEWS: usize = 4;
+/// The camera and the nearest four shadow maps. These numbers match growth.wgsl.
+pub const VIEWS: usize = 5;
 const MODELS: usize = 96;
 const VERSIONS: usize = 4;
 const LISTS: usize = VIEWS * MODELS * VERSIONS;
@@ -36,6 +39,17 @@ const LISTS: usize = VIEWS * MODELS * VERSIONS;
 const CELLS: f32 = 16.0;
 /// Stands for "no version" in a model's shadows.
 const NONE: u32 = 9;
+/// How wide the texels of a shadow map are decides which versions of the plants throw the shadows
+/// in it, not which of the maps it is: up to 8 cm the finest, up to 30 cm coarser ones, and up to
+/// 2.5 m the pictures of trees. Beyond that no plant is in it. Matches `without_trees` in
+/// light.wgsl.
+const CLASSES: [f32; 3] = [0.08, 0.3, 2.5];
+/// The class of the maps that have no plants.
+const BARE: usize = CLASSES.len();
+
+fn class_of(cascade: &Cascade) -> usize {
+    CLASSES.iter().take_while(|it| cascade.texel > **it).count()
+}
 
 /// How far a plant can stand outside its own square, in squares. Matches grow.wgsl.
 const STRAY: f32 = 0.32;
@@ -51,6 +65,26 @@ const CENSUS: u32 = 512;
 /// Versions with holes come this many draws after the solid ones, and pictures
 /// from all sides as many after those.
 const DRAWS: usize = 7 * MODELS;
+
+/// The most blades that a tuft of grass has.
+const MOST_BLADES: u32 = 128;
+/// A tuft has all of its blades while it is half as high again as the first of these, in
+/// pixels, and from there on fewer and wider ones. Below each of them a coarser version takes
+/// over, which has so many of the blades. Matches blades.wgsl.
+const TUFT_NEEDS: [f32; 2] = [32.0, 14.0];
+const FEWER_BLADES: [f32; 2] = [0.5, 0.2];
+
+/// How blades.wgsl makes a tuft of some grass: how many blades it has from close by, how long
+/// the longest are and how far from its middle they stand, in metres, and how far they lie
+/// down, from 0 to 1. Nothing for what is not grass.
+fn tuft(asset: &str) -> Option<[f32; 4]> {
+    match asset {
+        "turf" => Some([128.0, 0.085, 0.36, 0.75]),
+        "grass" => Some([72.0, 0.20, 0.25, 0.55]),
+        "tall_grass" => Some([44.0, 0.90, 0.17, 0.40]),
+        _ => None,
+    }
+}
 
 /// Plantings that the shader treats in their own way. Matches growth.wgsl.
 mod habit {
@@ -106,7 +140,10 @@ struct Model {
     sheet_centre: Vec3,
     reach: f32,
     needs: [f32; 4],
+    /// The version for each class of shadow maps: see [`CLASSES`].
     shadows: [u32; 4],
+    /// See [`tuft`], or nothing but zeros.
+    blades: [f32; 4],
 }
 
 #[repr(C)]
@@ -177,7 +214,10 @@ struct Growth {
     /// The first form of the turf that lawns are made of, and how many there are.
     turf: u32,
     turves: u32,
-    _pad: u32,
+    /// Like `pixels`, at the size that the picture usually has.
+    usual: f32,
+    /// The class of each shadow map: see [`CLASSES`].
+    classes: [u32; VIEWS - 1],
 }
 
 /// A small picture of an asset for the interface.
@@ -200,9 +240,11 @@ struct Models {
     textures: [wgpu::TextureView; 4],
     /// The first index of the square that shows a picture.
     square: u32,
-    /// Where the draws of all that throws shadows into the two nearest maps of the sun are in
-    /// their list: of what is solid, and of what has holes.
-    close: [Vec<u64>; 2],
+    /// Where the draws of all that throws shadows into a map of the first class and into one of the
+    /// second are in the list of a view: of what is solid, and of what has holes.
+    close: [[Vec<u64>; 2]; 2],
+    /// The models that are tufts of grass, as runs of their numbers.
+    tufts: Vec<Range<u32>>,
 }
 
 /// What the buffers were last filled from.
@@ -253,7 +295,14 @@ pub struct Plants {
     /// the squares where it may grow.
     shown: Vec<Shown>,
     objects: u32,
+    /// The trees that do not stand, and whether the shader has yet to be told.
+    felled: (Vec<Felled>, bool),
+    /// The classes of the shadow maps of this frame.
+    classes: [usize; VIEWS - 1],
     solid: wgpu::RenderPipeline,
+    /// Draws tufts of grass blade by blade.
+    blades: wgpu::RenderPipeline,
+    blade_shadow: wgpu::RenderPipeline,
     cutout: [wgpu::RenderPipeline; 2],
     sheet: [wgpu::RenderPipeline; 2],
     solid_shadow: wgpu::RenderPipeline,
@@ -267,6 +316,8 @@ struct Shown {
     /// The heights that its rules leave over.
     heights: (f32, f32),
     tallest: f32,
+    /// Whether any of it is in the shadow maps of each class.
+    throws: [bool; BARE + 1],
 }
 
 struct Passes {
@@ -299,6 +350,7 @@ struct Buffers {
     sorted: wgpu::Buffer,
     draws: wgpu::Buffer,
     groups: wgpu::Buffer,
+    felled: wgpu::Buffer,
 }
 
 /// What the scene pass and the shadow passes are drawn with.
@@ -424,6 +476,8 @@ impl Plants {
         let group = draw_group(device, &layout, (&buffers, &cover, &no_fields), &models, &sampler);
         let source = wgsl!(
                 "shaders/frame.wgsl",
+                "shaders/marks.wgsl",
+                "shaders/wind.wgsl",
                 "shaders/atmosphere.wgsl",
                 "shaders/clouds.wgsl",
                 "shaders/light.wgsl",
@@ -436,6 +490,24 @@ impl Plants {
         let pipeline =
             |vertex, fragment, kind| pipeline(device, &module, targets, vertex, fragment, kind);
         use Kind::{Covering, Shadow, Shown as Front, Solid};
+        let blades = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("blades"),
+            source: wgpu::ShaderSource::Wgsl(
+                wgsl!(
+                    "shaders/frame.wgsl",
+                    "shaders/marks.wgsl",
+                    "shaders/wind.wgsl",
+                    "shaders/atmosphere.wgsl",
+                    "shaders/clouds.wgsl",
+                    "shaders/light.wgsl",
+                    "shaders/noise.wgsl",
+                    "shaders/sward.wgsl",
+                    "shaders/plants.wgsl",
+                    "shaders/blades.wgsl",
+                )
+                .into(),
+            ),
+        });
         let grow = Passes::new(device, frame);
         let cover_group = group_of(
             device,
@@ -446,6 +518,7 @@ impl Plants {
         );
         Self {
             solid: pipeline("plant", Some("shade_solid"), Solid),
+            blades: self::pipeline(device, &blades, targets, "blade", Some("shade_blade"), Solid),
             cutout: [
                 pipeline("plant", Some("cover_cutout"), Covering),
                 pipeline("plant", Some("shade_cutout"), Front),
@@ -454,6 +527,7 @@ impl Plants {
                 pipeline("sheet", Some("cover_sheet"), Covering),
                 pipeline("sheet", Some("shade_sheet"), Front),
             ],
+            blade_shadow: self::pipeline(device, &blades, targets, "blade_shadow", None, Shadow),
             solid_shadow: pipeline("plant_shadow", None, Shadow),
             cutout_shadow: pipeline("cutout_shadow", Some("keep_solid"), Shadow),
             sheet_shadow: pipeline("sheet_shadow", Some("keep_solid_sheet"), Shadow),
@@ -487,6 +561,15 @@ impl Plants {
             known: Known::default(),
             shown: Vec::new(),
             objects: 0,
+            felled: (Vec::new(), false),
+            classes: [BARE; VIEWS - 1],
+        }
+    }
+
+    /// The trees that lie on the ground or tip over, from the next frame on.
+    pub fn set_felled(&mut self, trees: &[Felled]) {
+        if self.felled.0 != trees {
+            self.felled = (trees.to_vec(), true);
         }
     }
 
@@ -535,7 +618,7 @@ impl Plants {
     }
 
     /// Finds out what there is to draw for the camera and the shadow maps.
-    /// `pixels` is how many of them a metre covers one metre ahead.
+    /// `pixels` is how many of them a metre covers one metre ahead, now and usually.
     pub fn grow(
         &mut self,
         gpu: &Gpu,
@@ -543,14 +626,15 @@ impl Plants {
         (world, roads, towns): (&World<'_>, &Lists, &Towns),
         eye: Vec3,
         (camera, cascades, casts): (&Volume, &[Cascade; CASCADES], [bool; CASCADES]),
-        pixels: f32,
+        pixels: [f32; 2],
     ) {
         self.follow(gpu, world, towns);
         self.receive_fields(gpu);
         let mut sides = [[Vec4::W; 6]; VIEWS];
         sides[0][..5].copy_from_slice(&camera.sides());
-        for ((sides, cascade), casts) in sides[1..].iter_mut().zip(cascades).zip(casts) {
-            if !casts {
+        self.classes = std::array::from_fn(|map| class_of(&cascades[map]));
+        for (((sides, cascade), casts), class) in sides[1..].iter_mut().zip(cascades).zip(casts).zip(self.classes) {
+            if !casts || class == BARE {
                 // Nothing is inside a map that is not drawn.
                 *sides = [Vec4::W * -1e9; 6];
                 continue;
@@ -564,6 +648,9 @@ impl Plants {
         let queue = &gpu.queue;
         queue.write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
         queue.write_buffer(&self.buffers.tiles, 0, bytemuck::cast_slice(&tiles));
+        if std::mem::take(&mut self.felled.1) {
+            queue.write_buffer(&self.buffers.felled, 0, bytemuck::bytes_of(&List::of(&self.felled.0)));
+        }
 
         self.prepare_groups(gpu, world.terrain, roads, towns);
         encoder.clear_buffer(&self.buffers.counters, 0, None);
@@ -640,7 +727,7 @@ impl Plants {
     ) -> Vec<(Id, u64)> {
         self.follow(gpu, world, towns);
         self.prepare_groups(gpu, world.terrain, roads, towns);
-        let growth = self.growth(world, [[Vec4::W; 6]; VIEWS], 1.0);
+        let growth = self.growth(world, [[Vec4::W; 6]; VIEWS], [1.0; 2]);
         gpu.queue
             .write_buffer(&self.buffers.growth, 0, bytemuck::bytes_of(&growth));
         let size = (self.shown.len().max(1) * 4) as u64;
@@ -752,24 +839,29 @@ impl Plants {
     /// Draws into the shadow map of a cascade.
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, cascade: usize) {
         let pipelines = [&self.solid_shadow, &self.cutout_shadow, &self.sheet_shadow].map(Some);
-        if cascade + 1 < VIEWS {
+        if self.classes.get(cascade).is_some_and(|it| *it < BARE) {
             self.draw_view(pass, cascade + 1, pipelines);
         }
     }
 
     /// Draws into the shadow map of a lamp, with its view bound in place of the sun's, all
-    /// that throws shadows into the two nearest maps of the sun: whatever a lamp close to the
-    /// camera shines on is among that.
+    /// that throws shadows into two maps of the sun: the widest of those that show the leaves
+    /// of a tree, and the next one, which reaches as far as the lamps that throw shadows. Both are
+    /// drawn in every frame.
     pub fn draw_lamp_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.models.forms.is_empty() {
             return;
         }
         pass.set_vertex_buffer(0, self.models.corners.slice(..));
         pass.set_index_buffer(self.models.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for (pipeline, draws) in [&self.solid_shadow, &self.cutout_shadow].into_iter().zip(&self.models.close) {
+        let views = [0, 1].map(|class| self.classes.iter().rposition(|it| *it == class).map(|map| map + 1));
+        for (part, pipeline) in [&self.solid_shadow, &self.cutout_shadow].into_iter().enumerate() {
             pass.set_pipeline(pipeline);
-            for &at in draws {
-                pass.draw_indexed_indirect(&self.buffers.draws, at);
+            for (view, draws) in views.iter().zip(&self.models.close) {
+                let Some(view) = view else { continue };
+                for at in &draws[part] {
+                    pass.draw_indexed_indirect(&self.buffers.draws, (view * DRAWS * 20) as u64 + at);
+                }
             }
         }
     }
@@ -795,12 +887,30 @@ impl Plants {
             let Some(pipeline) = pipeline else { continue };
             let offset = (view * DRAWS + first) * 20;
             pass.set_pipeline(pipeline);
-            pass.multi_draw_indexed_indirect(&self.buffers.draws, offset as u64, count);
+            if first > 0 {
+                pass.multi_draw_indexed_indirect(&self.buffers.draws, offset as u64, count);
+                continue;
+            }
+            // Tufts generate their own vertices for the camera and for the finest maps of the sun.
+            let draw = |pass: &mut wgpu::RenderPass<'_>, models: Range<u32>| {
+                let offset = offset + models.start as usize * 3 * 20;
+                pass.multi_draw_indexed_indirect(&self.buffers.draws, offset as u64, models.len() as u32 * 3);
+            };
+            let mut from = 0;
+            for tufts in &self.models.tufts {
+                draw(pass, from..tufts.start);
+                from = tufts.end;
+            }
+            draw(pass, from..models);
+            if view == 0 || self.classes[view - 1] == 0 {
+                pass.set_pipeline(if view == 0 { &self.blades } else { &self.blade_shadow });
+                self.models.tufts.iter().for_each(|tufts| draw(pass, tufts.clone()));
+            }
         }
     }
 
     /// The numbers that growing needs besides the rules.
-    fn growth(&self, world: &World<'_>, sides: [[Vec4; 6]; VIEWS], pixels: f32) -> Growth {
+    fn growth(&self, world: &World<'_>, sides: [[Vec4; 6]; VIEWS], [pixels, usual]: [f32; 2]) -> Growth {
         let maps = self.shown.iter().find(|it| it.data.painted != u32::MAX);
         let side = world.scene.resolution();
         Growth {
@@ -823,7 +933,8 @@ impl Plants {
             plantings: self.shown.len() as u32,
             turf: self.models.forms.iter().position(|it| it.asset == "turf").unwrap_or(0) as u32,
             turves: self.models.forms.iter().filter(|it| it.asset == "turf").count() as u32,
-            _pad: 0,
+            usual,
+            classes: self.classes.map(|it| it as u32),
         }
     }
 
@@ -873,6 +984,7 @@ impl Plants {
             let whole: f32 = planting.mix.iter().map(|it| it.share).sum();
             let mut until = 0.0;
             let (mut tallest, mut furthest, mut crown) = (0.0_f32, 0.0_f32, 0.0);
+            let mut throws = [false; BARE + 1];
             for part in &planting.mix {
                 let forms = || {
                     let forms = self.models.forms.iter().enumerate();
@@ -883,6 +995,9 @@ impl Plants {
                     until += part.share / whole / count;
                     tallest = tallest.max(form.high[1] - form.low[1]);
                     furthest = furthest.max(reach(form));
+                    for (throws, version) in throws.iter_mut().zip(shadows(form)) {
+                        *throws |= version != NONE;
+                    }
                     if form.sheet.is_some() {
                         // Crowns are not quite as wide as the box around them.
                         let wide = 0.4 * (form.high[0] - form.low[0] + form.high[2] - form.low[2]);
@@ -927,6 +1042,7 @@ impl Plants {
                 data,
                 heights,
                 tallest,
+                throws,
             });
         }
         let data: Vec<PlantingData> = self.shown.iter().map(|it| it.data).collect();
@@ -1114,20 +1230,18 @@ impl Plants {
         })
     }
 
-    /// Starts to grow the trees, rocks and logs within `reach` of a place as the
-    /// last frame's rules have them, whatever the camera sees: for the physics
-    /// around somebody playing. [`Plants::gathered`] has them a frame or two later.
-    pub fn gather(&self, gpu: &Gpu, scene: &Scene, place: Vec2, reach: f32) -> Option<Gathering> {
-        let solid = |id: Id| {
+    /// Starts to grow what belongs to these groups within `reach` of a place as the
+    /// last frame's rules have it, whatever the camera sees: for the physics
+    /// around somebody playing. [`Plants::gathered`] has it a frame or two later.
+    pub fn gather(&self, gpu: &Gpu, scene: &Scene, place: Vec2, reach: f32, groups: &[Group]) -> Option<Gathering> {
+        let has = |id: Id| {
             let planting = scene.plantings.iter().find(|it| it.id == id && it.visible);
             planting.is_some_and(|it| {
-                it.mix.iter().any(|share| {
-                    find_built_in(&share.asset).is_some_and(|it| matches!(it.group, Group::Trees | Group::Rocks))
-                })
+                it.mix.iter().any(|share| find_built_in(&share.asset).is_some_and(|it| groups.contains(&it.group)))
             })
         };
         let mut tiles = Vec::new();
-        for (planting, shown) in self.shown.iter().enumerate().filter(|(_, it)| solid(it.id)) {
+        for (planting, shown) in self.shown.iter().enumerate().filter(|(_, it)| has(it.id)) {
             let side = CELLS * shown.data.cell;
             let low = ((place - reach) / side).floor();
             let high = ((place + reach) / side).floor();
@@ -1272,7 +1386,8 @@ impl Plants {
                     if eye.distance(eye.clamp(low, high)) > data.reach {
                         continue;
                     }
-                    let views = (0..VIEWS).filter(|&view| touches(&sides[view], low, high));
+                    let throws = |view: usize| view == 0 || shown.throws[self.classes[view - 1]];
+                    let views = (0..VIEWS).filter(|&view| throws(view) && touches(&sides[view], low, high));
                     let views = views.fold(0, |views, view| views | 1 << view);
                     if views != 0 {
                         tiles.push(Tile {
@@ -1344,6 +1459,7 @@ impl Plants {
                 &b.instances,
                 &b.uses,
                 &b.counters,
+                &b.felled,
             ];
             let all = all.map(wgpu::Buffer::as_entire_binding);
             self.rules = Some(group_of(device, &self.grow.rules_layout, &all));
@@ -1382,23 +1498,29 @@ pub fn turn(degrees: Vec3) -> Quat {
 /// How far away a form is still shown at its usual size, in metres. Trees end
 /// where the ground takes on the looks of their crowns: see ground.wgsl.
 fn reach(form: &Form) -> f32 {
+    /// Behind that the mist hides them. A mountain whose trees can be counted looks close.
+    const TREES_END: f32 = 1900.0;
     let tall = form.high[1] - form.low[1];
     let group = find_built_in(&form.asset).map_or(Group::Imported, |it| it.group);
     match group {
-        _ if form.sheet.is_some() => (tall * 170.0).min(2600.0),
+        _ if form.sheet.is_some() => (tall * 170.0).min(TREES_END),
         Group::Grass => (30.0 + 60.0 * tall).min(75.0),
         Group::Plants => (30.0 + 60.0 * tall).min(150.0),
-        _ => (60.0 + 250.0 * tall).min(2600.0),
+        _ => (60.0 + 250.0 * tall).min(TREES_END),
     }
 }
 
 /// The side of a shadow map's view that faces the sun. What stands further
 /// that way throws its shadow somewhere else, unless it is a mountain.
 pub fn sunward(cascade: &Cascade) -> Vec4 {
-    /// How long the shadows of plants get, in metres.
-    const LONGEST: f32 = 180.0;
+    /// How tall whatever throws them may be, in metres, and how long their shadows get at least and
+    /// at most: those of a low sun are many times as long as a tree is tall.
+    const TALL: f32 = 30.0;
+    const LONGEST: (f32, f32) = (180.0, 500.0);
     let radius = 0.5 * cascade.texel * SHADOW_SIZE as f32;
-    let nearest = (Cascade::BEHIND - LONGEST) / (Cascade::BEHIND + 2.0 * radius);
+    let high = cascade.matrix.row(2).truncate().normalize_or_zero().y.abs();
+    let longest = (TALL / high.max(1e-3)).clamp(LONGEST.0, LONGEST.1);
+    let nearest = (Cascade::BEHIND - longest) / (Cascade::BEHIND + 2.0 * radius);
     let plane = cascade.matrix.row(2) - Vec4::W * nearest;
     plane / plane.truncate().length().max(1e-9)
 }
@@ -1592,7 +1714,15 @@ impl Models {
         let mut indices = indices.to_vec();
         let square = indices.len() as u32;
         indices.extend([0, 1, 2, 0, 2, 3]);
-        let mut close: [Vec<u64>; 2] = Default::default();
+        // And behind that the blades of a tuft, whose corners blades.wgsl makes from their
+        // numbers alone: two at the root, two half way up, and the tip. From close by a blade is
+        // a strip with a bend in it, and from further away a triangle.
+        let bent = indices.len() as u32;
+        indices.extend((0..MOST_BLADES).flat_map(|blade| [0, 1, 2, 1, 3, 2, 2, 3, 4].map(|corner| blade * 5 + corner)));
+        let straight = indices.len() as u32;
+        indices.extend((0..MOST_BLADES).flat_map(|blade| [0, 1, 4].map(|corner| blade * 5 + corner)));
+        let mut close: [[Vec<u64>; 2]; 2] = Default::default();
+        let mut tufts: Vec<Range<u32>> = Vec::new();
         for (index, form) in forms.iter().enumerate() {
             table[index] = model(form);
             for (slot, span) in versions[index * 3..].iter_mut().zip(&form.details) {
@@ -1602,13 +1732,29 @@ impl Models {
                     cutout: span.cutout,
                 };
             }
-            for view in 1..=2 {
-                let usual = table[index].shadows[view - 1] as usize;
-                // Trees right in front of the camera throw exact ones. See `show` in grow.wgsl.
-                let exact = (view == 1 && usual == 1).then_some(0);
-                for version in exact.into_iter().chain([usual]) {
+            if let Some([most, ..]) = tuft(&form.asset) {
+                let blades = [1.0, FEWER_BLADES[0], FEWER_BLADES[1]].map(|share| (most.min(MOST_BLADES as f32) * share).round() as u32);
+                let parts = [(bent, 9 * blades[0]), (straight, 3 * blades[1]), (straight, 3 * blades[2])];
+                for (slot, (first, count)) in versions[index * 3..].iter_mut().zip(parts) {
+                    *slot = Version { corner: 0, solid: [first, count], cutout: [0; 2] };
+                }
+                match tufts.last_mut().filter(|it| it.end == index as u32) {
+                    Some(run) => run.end += 1,
+                    None => tufts.push(index as u32..index as u32 + 1),
+                }
+            }
+            // Lamp draws use mesh vertices, never the generated blade indices.
+            if table[index].blades[0] > 0.0 {
+                continue;
+            }
+            for (class, close) in close.iter_mut().enumerate() {
+                let usual = table[index].shadows[class] as usize;
+                // Trees close to the camera throw the shadows of the version that it sees. See
+                // `show` in grow.wgsl.
+                let thrown = if class == 0 && usual == 1 { 0..3 } else { usual..usual + 1 };
+                for version in thrown {
                     let Some(it) = versions.get(index * 3 + version).filter(|_| version < 3) else { continue };
-                    let at = |first: usize| ((view * DRAWS + first + index * 3 + version) * 20) as u64;
+                    let at = |first: usize| ((first + index * 3 + version) * 20) as u64;
                     close[0].extend((it.solid[1] > 0).then(|| at(0)));
                     close[1].extend((it.cutout[1] > 0).then(|| at(3 * MODELS)));
                 }
@@ -1642,7 +1788,45 @@ impl Models {
             portraits,
             square,
             close,
+            tufts,
         }
+    }
+}
+
+/// Which version of a form throws the shadows in the maps of each class, or [`NONE`].
+fn shadows(form: &Form) -> [u32; BARE + 1] {
+    let group = find_built_in(&form.asset).map_or(Group::Imported, |it| it.group);
+    let versions = match group {
+        // The coarsest rice mesh or a sparse set of straight blades.
+        Group::Grass => [2, NONE, NONE, NONE],
+        _ if form.sheet.is_some() => [1, 2, 3, NONE],
+        _ if form.high[1] - form.low[1] > 1.0 => [2, 2, NONE, NONE],
+        _ => [2, NONE, NONE, NONE],
+    };
+    let last = form.details.len() as u32 - 1;
+    versions.map(|version| if version <= 2 { version.min(last) } else { version })
+}
+
+/// How many pixels high a plant has to be for each of its versions.
+fn needs(form: &Form) -> [f32; 4] {
+    // A triangle should cover some pixels, or it costs more than it shows.
+    let by_triangles = |span: &library::Span| (40.0 * ((span.solid[1] + span.cutout[1]) / 3) as f32).sqrt();
+    let mut needs = [0.0; 4];
+    for (need, span) in needs.iter_mut().zip(&form.details) {
+        *need = by_triangles(span);
+    }
+    match (&form.sheet, form.asset.as_str()) {
+        _ if tuft(&form.asset).is_some() => [TUFT_NEEDS[0], TUFT_NEEDS[1], 0.0, 0.0],
+        // The second version of a tree has flat leaves, which shows until they are small. A
+        // picture is only as good as that once it is no larger on the screen than it is itself. The
+        // third version is for shadows alone.
+        (Some(view), _) => {
+            let pictured = library::PICTURE as f32 * (form.high[1] - form.low[1]) / (2.0 * view.radius);
+            [(0.6 * needs[0]).max(1.3 * pictured), pictured, pictured, 0.0]
+        }
+        // The second version of a shrub has all of its leaves, too.
+        (None, "shrub") => [130.0, 28.0, 0.0, 0.0],
+        _ => needs,
     }
 }
 
@@ -1651,20 +1835,7 @@ fn model(form: &Form) -> Model {
     let (low, high) = (Vec3::from(form.low), Vec3::from(form.high));
     let centre = 0.5 * (low + high);
     let height = (high.y - low.y).max(0.01);
-    let mut needs = [0.0; 4];
-    for (need, span) in needs.iter_mut().zip(&form.details) {
-        // A triangle should cover some pixels, or it costs more than it shows.
-        let triangles = (span.solid[1] + span.cutout[1]) / 3;
-        *need = (40.0 * triangles as f32).sqrt();
-    }
-    let group = find_built_in(&form.asset).map_or(Group::Imported, |it| it.group);
-    let shadows = match group {
-        Group::Grass => [NONE; 4],
-        _ if form.sheet.is_some() => [1, 2, 3, NONE],
-        _ if height > 1.0 => [2, 2, NONE, NONE],
-        _ => [2, NONE, NONE, NONE],
-    };
-    let last = form.details.len() as u32 - 1;
+    let blades = tuft(&form.asset);
     Model {
         centre,
         radius: 0.5 * low.distance(high),
@@ -1674,11 +1845,9 @@ fn model(form: &Form) -> Model {
         versions: form.details.len() as u32,
         sheet_centre: form.sheet.map_or(centre, |view| view.centre.into()),
         reach: reach(form),
-        needs,
-        shadows: shadows.map(|version| match version {
-            0..=2 => version.min(last),
-            other => other,
-        }),
+        needs: needs(form),
+        shadows: shadows(form),
+        blades: blades.unwrap_or_default(),
     }
 }
 
@@ -1740,6 +1909,7 @@ impl Buffers {
                 Usage::STORAGE | Usage::INDIRECT,
             ),
             groups: buffer(device, "groups", 12, Usage::STORAGE | Usage::INDIRECT),
+            felled: buffer(device, "felled trees", size_of::<List>() as u64, Usage::UNIFORM | Usage::COPY_DST),
         }
     }
 }
@@ -1812,6 +1982,7 @@ impl Passes {
                 buffer(7, write),
                 buffer(8, write),
                 buffer(9, write),
+                buffer(10, Uniform),
             ],
         );
         let module = |label, source: String| {
@@ -1824,8 +1995,11 @@ impl Passes {
             "grow",
             wgsl!(
                 "shaders/frame.wgsl",
+                "shaders/wind.wgsl",
                 "../../core/src/terrain/noise.wgsl",
                 "../../core/src/terrain/pieces.wgsl",
+                "shaders/noise.wgsl",
+                "shaders/sward.wgsl",
                 "shaders/growth.wgsl",
                 "shaders/lookup.wgsl",
                 "shaders/lots.wgsl",
@@ -1919,8 +2093,8 @@ fn pipeline(
             0 => Float32x3, 1 => Snorm8x4, 2 => Float16x2, 3 => Unorm8x4, 4 => Unorm8x4, 5 => Uint8x4
         ],
     })];
-    // Pictures from all sides make their own corners.
-    let buffers: &[_] = if vertex.starts_with("sheet") {
+    // Pictures from all sides make their own corners, and so do blades of grass.
+    let buffers: &[_] = if vertex.starts_with("sheet") || vertex.starts_with("blade") {
         &[]
     } else {
         &corners
@@ -1972,7 +2146,6 @@ fn pipeline(
         }),
         multisample: wgpu::MultisampleState {
             count: if shadow { 1 } else { targets.samples },
-            alpha_to_coverage_enabled: kind == Kind::Covering,
             ..Default::default()
         },
         fragment: fragment.map(|entry| wgpu::FragmentState {

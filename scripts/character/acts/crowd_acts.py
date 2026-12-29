@@ -15,7 +15,7 @@ from puppet import above, breathe, breathing, facing, posed, rests
 from rigs import SIDES, X, Y, Z, about, chain, mul, rot, unit
 from sources import carried, clip, lent, recording, taken
 from stock import at_ear, for_long, heading, seated, standing
-from turns import between, mixed, of_axes, soft, yaw
+from turns import between, ease, mixed, of_axes, soft, yaw
 
 ACTS = {}
 
@@ -340,7 +340,10 @@ def patting(rig, side):
     body.put("Head", head, 0.9 * share)
     hands(body, "loose")
     hands(body, "rests", side, share)
-    away = homed(lent(taken(rigs.rafael(), "39_11", "go", False).cut(3.38, 5.0), rig))
+    turns = taken(rigs.rafael(), "39_11", "go", False)
+    # Wherever that take begins and ends: around the moment when he is half way round.
+    half = np.argmax(np.abs(np.unwrap(yaw(rot(turns["Hips"], Z)))) > np.pi / 2) / RATE
+    away = homed(lent(turns.cut(half - 0.51, half + 1.11), rig))
     if side == "Left":
         away = mirrored(away)
     # Back from him while he turns, with his arms close.
@@ -436,9 +439,11 @@ def shutter(rig):
     tilt = np.clip((high - 0.9) / 0.7, 0, 1)
     for side, left in SIDES:
         spot = np.stack([0 * high + 0.27 * left, high, 0 * high + 0.40], 1)
-        points = np.stack([0 * tilt - 0.12 * left, -0.75 + 1.45 * tilt, 0.70 - 0.05 * tilt], 1)
-        palm = np.stack([0 * tilt, 0.70 - 0.15 * tilt, 0.70 + 0.10 * tilt], 1)
-        body.touch(side, spot, points, palm, share, elbow=(0.75 * left, -0.6, -0.3))
+        # His palms are below it all the way: they look ahead first, and back in the end.
+        points = np.stack([0 * tilt - 0.12 * left, -0.75 + 1.20 * tilt, 0.70 + 0.15 * tilt], 1)
+        palm = np.stack([0 * tilt, 0.70 + 0.20 * tilt, 0.70 - 1.15 * tilt], 1)
+        elbow = np.stack([(0.75 - 0.45 * tilt) * left, 0 * tilt - 0.6, -0.3 + 1.0 * tilt], 1)
+        body.touch(side, spot, points, palm, share, elbow=elbow)
     gaze(body, -40, 14)
     hands(body, "loose")
     hands(body, "hook", share=share * (1 - tilt))
@@ -584,25 +589,36 @@ def struck_down(rig):
         )
         body.toes(side, 0.0)
     hung = {side: body.at(side + "Arm") + np.array([0.05 * left, -0.49, 0.03]) for side, left in SIDES}
-    ends = dict(Left=np.array([0.285, 0.014, 1.440]), Right=np.array([-0.430, 0.014, 0.985]))
-    # The left hand is first on the ground, the right one hardly gets there.
     hangs = body.copy()
-    for (side, left), late in zip(SIDES, (0.0, 0.035)):
-        reached = np.array([0.23 * left, 0.014, 1.31 if left > 0 else 1.20])
-        path = flowing(
-            count, (0, hung[side][0]), (0.08 + late, (0.33 * left, 0.95, -0.12)), (0.19 + late, (0.36 * left, 1.02 + 2 * late, 0.30)),
-            (0.32 + late, (0.27 * left, 0.68, 0.94)), (0.45 + late, (0.24 * left, 0.14, 1.22)), (0.52 + late, reached),
-            (0.62 + late, reached + [0.03 * left, 0, 0.02]), (0.88 + late, ends[side]), (9, ends[side]),
-        )
-        flat = ramp(count, (0, 0), (0.12, 0), (0.42, 1), (9, 1))[:, None]
-        along = np.array([-0.05, 0.0, 1.0] if left > 0 else [-0.75, 0.0, 0.45])
-        points = np.array([0.1 * left, -0.95, 0.25]) * (1 - flat) + along * flat
-        palm = np.array([-1.0 * left, -0.1, 0.0]) * (1 - flat) + np.array([0.05 * left, -1.0, 0.05]) * flat
-        pole = flowing(
-            count, (0, (0.55 * left, 0.0, -0.8)), (0.16, (0.95 * left, 0.15, -0.35)), (0.42, (0.95 * left, 0.15, -0.25)),
-            (0.56, (0.95 * left, 0.25, -0.30)), (0.80, (1.0 * left, -0.45, -0.25)), (9, (1.0 * left, -0.45, -0.25)),
-        )
-        body.touch(side, path, points, palm, elbow=pole, along=0.075, out=0.016)
+    flat = ramp(count, (0, 0), (0.12, 0), (0.42, 1), (9, 1))[:, None]
+    # The left hand is first on the ground, and slides on.
+    path = flowing(
+        count, (0, hung["Left"][0]), (0.08, (0.33, 0.95, -0.12)), (0.19, (0.36, 1.02, 0.30)), (0.32, (0.27, 0.68, 0.94)),
+        (0.45, (0.24, 0.14, 1.22)), (0.52, (0.23, 0.014, 1.31)), (0.62, (0.26, 0.014, 1.33)), (0.88, (0.285, 0.014, 1.440)),
+        (9, (0.285, 0.014, 1.440)),
+    )
+    points = np.array([0.1, -0.95, 0.25]) * (1 - flat) + np.array([-0.05, 0.0, 1.0]) * flat
+    palm = np.array([-1.0, -0.1, 0.0]) * (1 - flat) + np.array([0.05, -1.0, 0.05]) * flat
+    pole = flowing(
+        count, (0, (0.55, 0.0, -0.8)), (0.16, (0.95, 0.15, -0.35)), (0.42, (0.95, 0.15, -0.25)), (0.56, (0.95, 0.25, -0.30)),
+        (0.80, (1.0, -0.45, -0.25)), (9, (1.0, -0.45, -0.25)),
+    )
+    body.touch("Left", path, points, palm, elbow=pole, along=0.075, out=0.016)
+    # The right one comes too late. It lands beside his shoulder, and is pushed out to the side.
+    late = 0.035
+    path = flowing(
+        count, (0, hung["Right"][0]), (0.08 + late, (-0.33, 0.95, -0.12)), (0.19 + late, (-0.36, 1.06, 0.30)),
+        (0.32 + late, (-0.32, 0.66, 0.90)), (0.45 + late, (-0.35, 0.16, 1.16)), (0.52 + late, (-0.37, 0.014, 1.25)),
+        (0.62 + late, (-0.42, 0.014, 1.29)), (0.88 + late, (-0.54, 0.014, 1.30)), (9, (-0.54, 0.014, 1.30)),
+    )
+    points = np.array([-0.1, -0.95, 0.25]) * (1 - flat) + np.array([-0.82, 0.0, 0.57]) * flat
+    palm = np.array([1.0, -0.1, 0.0]) * (1 - flat) + np.array([-0.05, -1.0, 0.05]) * flat
+    pole = flowing(
+        count, (0, (-0.55, 0.0, -0.8)), (0.16, (-0.95, 0.15, -0.35)), (0.42, (-0.95, 0.15, -0.45)), (0.56, (-0.95, 0.10, -0.60)),
+        (0.80, (-1.0, -0.45, -0.70)), (9, (-1.0, -0.45, -0.70)),
+    )
+    body.touch("Right", path, points, palm, elbow=pole, along=0.075, out=0.016)
+    for side, _ in SIDES:
         worn(body, hangs, side + "Arm", side + "ForeArm", side + "Hand", share=ramp(count, (0, 1), (0.02, 1), (0.20, 0), (9, 0)))
     hands(body, "loose")
     hands(body, "open", share=ramp(count, (0, 0), (0.08, 0), (0.2, 1), (9, 1)))
@@ -633,7 +649,7 @@ HOE = (0.17, 1.07, 0.26)
 GRIPS = dict(Right=0.62, Left=0.95)
 
 
-def hoeing(body, spots, dips, asides=0.0):
+def hoeing(body, spots, dips, asides=0.0, grips=GRIPS):
     """Both hands hold a hoe: its handle passes through `spots`, where the left one has it, and
     from there it points ahead and `dips` degrees down, and `asides` degrees to the left. Where
     an arm is too short for that, the hoe comes to the hand. Returns how it is turned, and where
@@ -645,16 +661,19 @@ def hoeing(body, spots, dips, asides=0.0):
     # Its blade is below the handle, on the side of whoever holds it.
     up, face = -down, np.cross(side, down)
     turn = of_axes(np.cross(up, face), up, face)
-    foot = np.broadcast_to(np.asarray(spots, float), (count, 3)) + down * GRIPS["Left"]
+    foot = np.broadcast_to(np.asarray(spots, float), (count, 3)) + down * grips["Left"]
     for _ in range(6):
         missed = np.zeros((2, count, 3))
         for hand, (name, left) in enumerate(SIDES):
-            spot = foot + up * GRIPS[name]
+            spot = foot + up * grips[name]
             # The palm comes from its own side, the left one more from above, and the handle
             # runs across it at a slant.
             palm = unit(-left * side + (0.55 if left > 0 else -0.25) * face)
             points = np.cross(palm, down)
-            points = unit(0.90 * points * np.sign((points * face).sum(-1, keepdims=True)) + 0.42 * down)
+            # The steeper the handle goes down, the more it lies along the left forearm, and along
+            # that hand with it: no wrist bends as far as it would take to hold it across.
+            slant = 0.42 + (0.75 * ease(dips / np.radians(50))[:, None] if left > 0 else 0.0)
+            points = unit(0.90 * points * np.sign((points * face).sum(-1, keepdims=True)) + slant * down)
             body.touch(name, spot, points, palm, elbow=(0.85 * left, -0.35, -0.55), along=0.074, out=0.034)
             missed[hand] = body.at(name + "Hand") + rot(body[name + "Hand"], body.rig.points[name] * 0.074 + body.rig.palm[name] * 0.034) - spot
         foot = foot + soft(0.75 * missed.sum(0), 3)
@@ -691,13 +710,13 @@ def dig(rig):
     stroke = (
         (0.00, 13, (0.00, 0.905, -0.03), (0.05, 1.02, 0.25), -60),
         (0.14, 20, (0.00, 0.890, -0.05), (0.05, 1.02, 0.30), -42),
-        (0.27, 42, (0.01, 0.840, -0.09), (0.04, 0.90, 0.35), 4),
-        (0.37, 62, (0.02, 0.775, -0.13), (0.03, 0.690, 0.305), 43),
-        (0.52, 66, (0.02, 0.755, -0.14), (0.03, 0.655, 0.300), 44),
-        (0.92, 58, (0.01, 0.785, -0.15), (0.05, 0.800, 0.300), 55),
-        (1.32, 53, (0.00, 0.805, -0.17), (0.08, 0.850, 0.135), 57),
-        (1.66, 41, (0.00, 0.835, -0.13), (0.10, 0.880, 0.170), 27),
-        (2.05, 24, (0.00, 0.880, -0.07), (0.07, 0.960, 0.225), -24),
+        (0.27, 46, (0.01, 0.820, -0.10), (0.04, 0.85, 0.32), 0),
+        (0.37, 68, (0.02, 0.735, -0.16), (0.04, 0.615, 0.250), 36),
+        (0.52, 74, (0.02, 0.710, -0.18), (0.04, 0.590, 0.240), 37),
+        (0.92, 72, (0.01, 0.715, -0.19), (0.07, 0.610, 0.170), 39),
+        (1.32, 68, (0.00, 0.730, -0.19), (0.10, 0.650, 0.110), 41),
+        (1.66, 48, (0.00, 0.805, -0.14), (0.10, 0.760, 0.150), 16),
+        (2.05, 25, (0.00, 0.880, -0.07), (0.07, 0.940, 0.215), -26),
         (2.62, 13, (0.00, 0.905, -0.03), (0.05, 1.020, 0.250), -60),
     )
     for since, aside, slower_ in strokes:
@@ -711,10 +730,12 @@ def dig(rig):
     over = lambda k: flowing(count, *[(it[0], it[k]) for it in corners])
     asides = over(5)
     body = stands_wide(rig, count, over(2), over(1), 0.8 * asides)
+    # Both hands nearer to each other than for a blow, so that he gets down to the earth with it.
+    near = dict(GRIPS, Right=0.70)
     second = np.arange(count) / RATE
     # Between two strokes he breathes hard.
     breathe(body, breathing(count, end / 3.0, 1.0), chest=2.6, shoulders=3.0)
-    turn, foot = hoeing(body, over(3), over(4), asides - 2.0)
+    turn, foot = hoeing(body, over(3), over(4), asides - 2.0, near)
     body.face(np.stack([0.05 + np.radians(asides) * 0.6, flowing(count, *[(it[0], -0.55 - 0.012 * it[1]) for it in corners]), np.ones(count)], 1), 0.85)
     hits = [since + 0.37 * slower_ for since, _, slower_ in strokes]
     # The ground stops the blade at once, and that runs up into his shoulders.
@@ -722,7 +743,7 @@ def dig(rig):
         since = second - hit
         shake = np.where(since > 0, np.exp(-since / 0.07) * np.sin(2 * np.pi * since / 0.11), 0)
         body.carry("Spine2", about(X, np.radians(-1.3 * shake)))
-    turn, foot = hoeing(body, over(3), over(4), asides - 2.0)
+    turn, foot = hoeing(body, over(3), over(4), asides - 2.0, near)
     return Act(body, circle=True, marks=[("hits", it) for it in hits], holds=[carries_hoe(rig, body, turn, foot)], rough=True)
 
 

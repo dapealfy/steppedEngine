@@ -8,6 +8,7 @@ mod icons;
 pub mod pages;
 mod pen;
 mod pamer;
+mod plates;
 mod ryde;
 mod walls;
 
@@ -25,7 +26,7 @@ use pages::{Moment, View, icon_at, is_dark, moves_to, paper};
 pub use icons::{draw as icon, vehicle};
 pub use pen::{Pen, RED, RYDE, Sign};
 use pen::{GLASS, ROUND, YELLOW};
-pub use ryde::pin;
+pub use ryde::{pin, waits};
 use ryde::{Land, is_map};
 
 const WHITE: Color32 = Color32::WHITE;
@@ -75,6 +76,8 @@ pub struct Handset {
     pub pamer: super::pamer::Pamer,
     /// Where the page that is open has moved to.
     moved: (Page, f32),
+    /// The pictures of the workshop, once somebody has drawn the phone.
+    plates: Option<plates::Plates>,
 }
 
 /// What there is to see on it: his phone, what it knows, and the streets around him.
@@ -136,11 +139,10 @@ impl Handset {
         self.held.tap(press);
     }
 
-    /// The part of the window beside it, for whatever one has to be able to read meanwhile. While
-    /// it is out that begins at `left`.
-    pub fn leaves(&self, whole: Rect, left: f32) -> Rect {
+    /// The part of the window beside it, for a title that comes while it is out.
+    pub fn leaves(&self, whole: Rect) -> Rect {
         let (wide, share) = self.takes;
-        Rect::from_x_y_ranges(whole.left() + (left - whole.left()) * share..=whole.right() - wide * share, whole.y_range())
+        whole.with_max_x(whole.right() - wide * share)
     }
 
     /// Whether it needs the streets around him: also while he puts it away.
@@ -202,7 +204,11 @@ impl Handset {
         let goal = moves_to(phone.page(), phone.cursor);
         let from = if self.moved.0 == phone.page() { self.moved.1 } else { goal };
         self.moved = (phone.page(), from + (goal - from) * (1.0 - (-seconds / GLIDES).exp()));
-        let view = View { pen, facts, phone, moment, posts: self.pamer.posts(), photos: &photos, land: None, cursor: Some(phone.cursor), at: phone.cursor, moved: self.moved.1 };
+        if self.plates.is_none() {
+            self.plates = Some(plates::Plates::load(painter.ctx()));
+        }
+        let Some(plates) = &self.plates else { return };
+        let view = View { pen, facts, phone, moment, posts: self.pamer.posts(), photos: &photos, plates, land: None, cursor: Some(phone.cursor), at: phone.cursor, moved: self.moved.1 };
         if let Some(atlas) = atlas.as_ref().filter(|_| is_map(phone.page())) {
             let (look, ways, fits) = wants(phone, facts, atlas);
             self.ways.follow(atlas.play, ways);
@@ -415,7 +421,7 @@ mod tests {
     use super::*;
     use glam::uvec2;
     use studio_core::{Gpu, read_texture};
-    use studio_play::phone::{Contact, Driver, Goal, Job, Press, WALLPAPERS};
+    use studio_play::phone::{Contact, Driver, Goal, Job, Offer, Owned, Press, WALLPAPERS};
 
     fn facts() -> Facts {
         let contact = |name: &str, about: &str| Contact { name: name.into(), about: about.into(), letters: Vec::new() };
@@ -425,16 +431,34 @@ mod tests {
         Facts {
             contacts: vec![
                 mama,
-                contact("Mister Bobby", "Boss"),
+                contact("Bobby", "Boss"),
                 contact("Udin", "RydeGo, bike"),
-                contact("Bu Tini", "RydeGo, car"),
-                contact("Ibu Komang", "Kos Komang, Macanraja"),
-                contact("Pak Gede", "Fisherman"),
+                contact("Tini", "RydeGo, car"),
+                contact("Komang", "Kos Komang, Macanraja"),
+                contact("Gede", "Fisherman"),
             ],
             goals: vec![goal("Pelabuhan Macanraja", 850.0), goal("Kos Komang", 1_250.0), goal("Merak, Canggala", 7_240.0), goal("Nirwana Airport", 10_400.0)],
             rusos: 268_000,
             earned: (62_000, 3),
+            hired: true,
             ..Facts::default()
+        }
+    }
+
+    /// What the workshop knows of somebody who has the scooter that he was given, and a car.
+    fn garage() -> Facts {
+        let offer = |name: &str, bike: bool, rusos: i64, paint: [u8; 3]| Offer { name: name.into(), bike, rusos, paint };
+        let own = |name: &str, bike: bool, paint: [u8; 3], sells: Option<i64>| Owned { name: name.into(), bike, paint, fuel: 0.62, metres: 340.0, tow: 20_000, mends: Some(45_000), fills: Some(12_000), sells };
+        Facts {
+            vehicles: vec![own("Suryaka Lebah", true, [126, 148, 138], None), own("Suryaka Penyu", false, [36, 58, 120], Some(288_000))],
+            offers: vec![
+                offer("Suryaka Lebah", true, 450_000, [214, 214, 208]),
+                offer("Suryaka Penyu", false, 722_000, [36, 58, 120]),
+                offer("Kitamori Hibari", false, 1_112_000, [150, 30, 34]),
+                offer("Verrani Strega", false, 4_960_000, [190, 28, 30]),
+            ],
+            garage: [1, 1],
+            ..facts()
         }
     }
 
@@ -442,20 +466,23 @@ mod tests {
     fn every_page_can_be_drawn() {
         let ctx = egui::Context::default();
         crate::ui::set_style(&ctx);
-        let facts = facts();
+        let (facts, garage) = (facts(), garage());
         let pages = [Page::Home, Page::Contact(9), Page::Letters(0), Page::Letters(9), Page::RydeGo, Page::Mark, Page::With(9), Page::Photo(9), Page::Driver, Page::Camera, Page::Clubs];
-        for page in pages {
+        let own = [Page::Bengkel, Page::Vehicle(0), Page::Vehicle(1), Page::Vehicle(9), Page::Offer(2), Page::Offer(9)];
+        let mut plates = None;
+        for (page, facts) in pages.into_iter().map(|it| (it, &facts)).chain(own.into_iter().map(|it| (it, &garage))) {
             let mut phone = Phone::default();
             phone.toggle();
             phone.open(page);
-            let mut handset = Handset::default();
+            let mut handset = Handset { plates: plates.take(), ..Handset::default() };
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 for _ in 0..4 {
-                    phone.go_on(&facts, 0.1);
-                    handset.draw(ui.painter(), ui.max_rect(), Shows { phone: &phone, facts: &facts, play: None, atlas: None, notices: &[] }, &Moment::default(), 0.1);
+                    phone.go_on(facts, 0.1);
+                    handset.draw(ui.painter(), ui.max_rect(), Shows { phone: &phone, facts, play: None, atlas: None, notices: &[] }, &Moment::default(), 0.1);
                 }
             });
             output.textures_delta.clear();
+            plates = handset.plates;
         }
     }
 
@@ -470,8 +497,9 @@ mod tests {
         let (one, across, fine) = (uvec2(290, 640), 9, 2.0);
         let udin = Driver { name: "Udin".into(), bike: true, aboard: false, metres: 80.0, goal: "Merak, Canggala".into(), rusos: 35_000 };
         let stops = [Vec2::ZERO; 2];
-        let job = Job { what: "Nasi goreng for Ibu Wati".into(), from: "Warung Sari".into(), to: "Jalan Melati 12".into(), away: 300.0, metres: 1_840.0, rusos: 24_000, next: "Fetch it at Warung Sari.".into(), stops, leg: 0 };
+        let job = Job { what: "Nasi goreng for Wati".into(), from: "Warung Sari".into(), to: "Jalan Melati 12".into(), away: 300.0, metres: 1_840.0, rusos: 24_000, next: "Fetch it at Warung Sari.".into(), stops, leg: 0 };
         let (mut pamer, comments, feed) = crate::play::pamer::Pamer::first_seen(&ctx);
+        let mut plates = None;
         let facts = || Facts { comments: comments.clone(), feed: feed.clone(), ..facts() };
         let mut views: Vec<(Page, usize, f32, Facts)> = vec![
             (Page::Home, 2, 9.0, facts()),
@@ -501,6 +529,13 @@ mod tests {
             (Page::RydeGo, 0, 0.10, facts()),
             (Page::RydeGo, 0, 0.18, facts()),
             (Page::RydeGo, 0, 0.26, facts()),
+            (Page::Bengkel, 0, 9.0, garage()),
+            (Page::Bengkel, 3, 9.0, Facts { answer: "Your Suryaka Penyu stands beside you.".into(), ..garage() }),
+            (Page::Vehicle(0), 0, 9.0, garage()),
+            (Page::Vehicle(1), 3, 9.0, Facts { answer: "Get out first.".into(), refused: true, ..garage() }),
+            (Page::Offer(1), 0, 9.0, garage()),
+            (Page::Offer(1), 0, 9.0, Facts { answer: "That costs 722K. You have 268K.".into(), refused: true, ..garage() }),
+            (Page::Offer(3), 0, 9.0, Facts { rusos: 6_000_000, ..garage() }),
         ];
         views.extend((1..WALLPAPERS).step_by(2).map(|it| (Page::Home, 100 + it, 9.0, Facts { clubs: true, ..facts() })));
         let points = uvec2(one.x * across, one.y * (views.len() as u32).div_ceil(across));
@@ -538,10 +573,10 @@ mod tests {
                     phone.since = *since;
                     phone.left = 0;
                     let moment = Moment { clock: "18:13".into(), night: index % 2 == 1, degrees: 28, place: "Macanraja".into(), ..Moment::default() };
-                    let mut handset = Handset { clock: 0.6, pamer: std::mem::take(&mut pamer), ..Handset::default() };
+                    let mut handset = Handset { clock: 0.6, pamer: std::mem::take(&mut pamer), plates: plates.take(), ..Handset::default() };
                     let shows = Shows { phone: &phone, facts, play: None, atlas: None, notices: &[] };
                     handset.draw(&ui.painter().with_clip_rect(cell), cell, shows, &moment, 0.0);
-                    pamer = handset.pamer;
+                    (pamer, plates) = (handset.pamer, handset.plates);
                 }
             });
             for (id, changes) in &output.textures_delta.set {

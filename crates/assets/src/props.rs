@@ -19,6 +19,8 @@ pub const FILE: &str = "props.pack";
 /// The smallest pictures have a pixel left on the last one.
 pub const SIDE: u32 = 2048;
 pub const LEVELS: usize = 6;
+/// Pixels along each side of the tiles that are compressed by themselves. The last level of one still has whole blocks.
+const TILE: u32 = 256;
 /// Goes up whenever old packs stop making sense.
 const EDITION: u32 = 1;
 /// Numbers for each corner in the files of make.py: its place, which way it faces, its place in
@@ -260,16 +262,43 @@ pub fn prepare(made: &Path, to: &Path, cache: &Path, pictures: Option<&Path>, te
             solid(&page.colours).write_for_viewing(&folder.join(format!("props-{number}-colours.png")))?;
             solid(&page.normals).write_for_viewing(&folder.join(format!("props-{number}-normals.png")))?;
         }
-        let mut add = |image: Image, content, format| {
-            let mut levels = image.levels(content);
-            levels.truncate(LEVELS);
-            writer.add(&squeeze(&kept, &levels, format, &mut used)?)
-        };
+        let mut add = |image: Image, content, format| writer.add(&squeezed(&kept, &image, content, format, &mut used)?);
         blocks.push([add(page.colours, Content::Colour, Format::Colour)?, add(page.normals, Content::Numbers, Format::Numbers)?]);
         tell(&format!("page {number}"));
     }
     forget(cache, &used);
     writer.finish(Index { edition: EDITION, models, corners, indices, pages: blocks })
+}
+
+/// Compresses a page with all its levels, tile by tile. A picture lies on a multiple of its own side, so its tiles stay
+/// the same when others come before it, and come out of the cache wherever they have moved to.
+fn squeezed(cache: &Option<PathBuf>, page: &Image, content: Content, format: Format, used: &mut Vec<PathBuf>) -> Result<Vec<u8>, String> {
+    let across = SIDE / TILE;
+    let tile = |number: u32| {
+        let (x, y) = (number % across * TILE, number / across * TILE);
+        let row = |line: u32| ((y + line) * SIDE + x) as usize;
+        Image { width: TILE, height: TILE, pixels: (0..TILE).flat_map(|line| page.pixels[row(line)..][..TILE as usize].iter().copied()).collect() }
+    };
+    let tiles = (0..across * across).map(|number| {
+        let mut levels = tile(number).levels(content);
+        levels.truncate(LEVELS);
+        squeeze(cache, &levels, format, used)
+    });
+    let tiles: Vec<Vec<u8>> = tiles.collect::<Result<_, _>>()?;
+    let mut whole = Vec::with_capacity(tiles.iter().map(Vec::len).sum());
+    // Where a level begins in a tile.
+    let mut first = 0;
+    for level in 0..LEVELS {
+        let (row, rows) = (format.row(TILE >> level) as usize, (TILE >> level) as usize / 4);
+        for tiles in tiles.chunks(across as usize) {
+            for line in 0..rows {
+                let from = first + line * row;
+                tiles.iter().for_each(|it| whole.extend_from_slice(&it[from..from + row]));
+            }
+        }
+        first += rows * row;
+    }
+    Ok(whole)
 }
 
 /// Returns its share of the indices, and its first corner.
@@ -305,6 +334,17 @@ fn closed(lid: &Lid) -> (Vec<Corner>, Vec<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_the_same_whether_it_is_compressed_in_tiles_or_whole() {
+        let texel = |it: u32| [(it % 251) as u8, (it / SIDE % 241) as u8, (it / 977 % 239) as u8, (it / 64 % 256) as u8];
+        let page = Image { width: SIDE, height: SIDE, pixels: (0..SIDE * SIDE).map(|it| if it % SIDE < 512 { texel(it) } else { [90, 80, 70, 255] }).collect() };
+        // BC5 takes a moment where BC7 would take a minute.
+        let mut levels = Image { pixels: page.pixels.clone(), ..page }.levels(Content::Numbers);
+        levels.truncate(LEVELS);
+        let whole = squeeze(&None, &levels, Format::Pair, &mut Vec::new()).unwrap();
+        assert!(whole == squeezed(&None, &levels[0], Content::Numbers, Format::Pair, &mut Vec::new()).unwrap());
+    }
 
     #[test]
     fn pictures_lie_next_to_each_other_and_not_on_top_of_each_other() {

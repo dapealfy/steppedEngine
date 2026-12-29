@@ -1,0 +1,13 @@
+{
+ "about": "The shade of a lamp, woven from rattan in the shape of a bell, 0.45 m across, with a loop of cord at its top, as it hangs.",
+ "wide": 0.45,
+ "triangles": 1500,
+ "side": 512,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bb01-dd11-7510-bc89-c141ab5f7870",
+  "textured": "01a2bb03-8fd9-7589-8863-78ccc5b8ff6f",
+  "prompt": "A hanging rattan pendant lampshade from Bali: a wide bell-shaped shade 45 cm across and 35 cm high, woven from natural light brown rattan in a tight basket weave, closed at the top with a small round cap and a short loop of cord, open at the bottom. A single object, hanging upright."
+ }
+}

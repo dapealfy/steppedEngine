@@ -32,7 +32,7 @@ fn main() {
     let heights = terrain.heights_now(&gpu).clone();
     let settled = Arc::new(Settled::new(&scene, &network, &heights, &[]));
     let land = Land {
-        heights: Arc::new(heights),
+        heights: Arc::new(settled.ground(&heights)),
         roads: settled.roads.clone(),
         settled: settled.clone(),
         sea: scene.sea,

@@ -21,12 +21,12 @@ from shoewarp import warp
 
 t0 = time.time()
 KEPT = dict(shirt=0.05, shorts=0.055)
-# How far to the sides the shirt reaches, and up to where the skin of his body is left out below it. One can
-# look into the wide sleeves of the blue one.
+# How far to the sides the shirt reaches, and up to where the skin of his body is left out below it. The blue one
+# has sleeves, and one can look a little way into them.
 WIDE, HIGH = 0.26, 1.24
 LOOSE = SHIRT == 'blue'
 if LOOSE:
-    KEPT['shirt'], WIDE = 0.09, 0.42
+    KEPT['shirt'], WIDE = 0.06, 0.42
 BELOW = (0.003, 0.008)
 R = np.load(WORK + '/rig_wide.npz')
 part = np.load(WORK + '/layout.npz')['part']
@@ -82,6 +82,9 @@ skin = np.zeros(n, bool)
 skin[t[part > 0].ravel()] = True
 skin &= v[:, 2] < 1.56
 gone = np.zeros(n, bool)
+if SHIRT == 'none':
+    np.savez(WORK + '/hide.npz', v=v, n=normals(v, t), W=W, shown=np.ones(len(t), bool), gone=gone)
+    sys.exit()
 arm = W[:, [i for i, x in enumerate(names) if 'Arm' in x or 'Hand' in x]].sum(1)
 for name in ('shorts', 'shirt'):
     F = np.load(f'{WORK}/clothes/{name}/fit.npz')
@@ -94,6 +97,9 @@ for name in ('shorts', 'shirt'):
         skin & (v[:, 2] > q[:, 2].min() - 0.01) & (v[:, 2] < q[:, 2].max() + 0.02)
         & (np.abs(v[:, 0]) < WIDE if name == 'shirt' else arm < 0.02)
         & ((v[:, 2] > 1.06) | (arm < 0.1))
+        # Below his armpits a shirt without sleeves covers nothing of his arms. Their skin lies so close to it that
+        # it would stay behind with the cloth, and stick out as a flap, when the arm swings.
+        & (LOOSE | (name == 'shorts') | (arm < 0.5) | (v[:, 2] > rim[:, 2].min() + 0.035))
     )[0]
     most = 0
     for turn in range(3):
@@ -157,6 +163,9 @@ for name in ('shorts', 'shirt'):
     gone[
         body & ((v[:, 2] > 0.7) & (v[:, 2] < 0.965) if name == 'shorts' else (v[:, 2] > 0.94) & (v[:, 2] < HIGH))
     ] = True
+    if name == 'shirt' and LOOSE:
+        # nobody can look up to his armpits through the sleeves, and their skin does not move as the cloth does
+        gone[skin & (arm < 0.60) & (np.abs(v[:, 0]) > 0.10) & (np.abs(v[:, 0]) < 0.23) & (v[:, 2] > 1.0) & (v[:, 2] < 1.36)] = True
     if name == 'shirt':
         # where the shirt lies close to the skin nobody can look below it: there the skin ends soon behind the edge
         tight = 0

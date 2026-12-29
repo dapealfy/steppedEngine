@@ -5,17 +5,27 @@ use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Shape, Stroke
 
 use super::inks::DUSK;
 use super::icons::{Icons, Kind};
-use super::{GREY, INK, RIM, card, marker};
+use super::{GREY, INK, RIM, card, marker, patrols};
 
 const ROW: f32 = 25.0;
 const COLUMN: f32 = 146.0;
 const HEADING: f32 = 32.0;
 
-/// Draws it with its lower left corner at `corner`, for the signs of `kinds`.
-/// Returns where it is.
-pub(super) fn draw(ui: &Ui, corner: Pos2, icons: &mut Icons, kinds: &[Kind], shut: &mut bool) -> Rect {
-    // The player's own mark comes first.
-    let entries: Vec<Option<Kind>> = std::iter::once(None).chain(kinds.iter().copied().map(Some)).collect();
+/// What it explains.
+#[derive(Clone, Copy)]
+enum Entry {
+    /// The player's own mark.
+    Player,
+    /// The dots of the police.
+    Police,
+    Sign(Kind),
+}
+
+/// Draws it with its lower left corner at `corner`, for the signs of `kinds`, and for the police
+/// if they are after him. Returns where it is.
+pub(super) fn draw(ui: &Ui, corner: Pos2, icons: &mut Icons, kinds: &[Kind], police: bool, shut: &mut bool) -> Rect {
+    let signs = kinds.iter().copied().map(Entry::Sign);
+    let entries: Vec<Entry> = std::iter::once(Entry::Player).chain(police.then_some(Entry::Police)).chain(signs).collect();
     let rows = entries.len().div_ceil(2) as f32;
     let size = if *shut {
         vec2(96.0, HEADING)
@@ -52,11 +62,15 @@ pub(super) fn draw(ui: &Ui, corner: Pos2, icons: &mut Icons, kinds: &[Kind], shu
             top + ROW * (number / 2) as f32 + 0.5 * ROW,
         );
         let name = match *entry {
-            None => {
+            Entry::Player => {
                 marker(painter, 0.0, 0.8, |offset| at + offset);
                 "You are here"
             }
-            Some(kind) => {
+            Entry::Police => {
+                patrols::sample(painter, at, ui.input(|it| it.time) as f32);
+                "Police"
+            }
+            Entry::Sign(kind) => {
                 // A pin stands on its tip, so it goes a little lower.
                 let (at, size) = if kind == Kind::Destination { (at + vec2(0.0, 9.0), 20.0) } else { (at, 18.0) };
                 icons.draw(painter, kind, at, size, 1.0);
@@ -114,7 +128,7 @@ mod tests {
         let mut frame = |events: Vec<Event>, shut: &mut bool| {
             let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
             let mut area = Rect::NOTHING;
-            let mut output = ctx.run_ui(input, |ui| area = draw(ui, pos2(14.0, 548.0), &mut icons, &[Kind::Fuel], shut));
+            let mut output = ctx.run_ui(input, |ui| area = draw(ui, pos2(14.0, 548.0), &mut icons, &[Kind::Fuel], false, shut));
             output.textures_delta.clear();
             area
         };

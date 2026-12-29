@@ -1,0 +1,21 @@
+{
+ "about": "roundtable, from Poly Haven",
+ "from": "round_wooden_table_01",
+ "high": 0.76,
+ "side": 512,
+ "triangles": 1400,
+ "solid": [
+  [
+   [
+    -0.42,
+    0.0,
+    -0.42
+   ],
+   [
+    0.42,
+    0.76,
+    0.42
+   ]
+  ]
+ ]
+}

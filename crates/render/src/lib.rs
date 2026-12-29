@@ -9,6 +9,8 @@ macro_rules! wgsl {
 }
 
 mod actors;
+mod below;
+mod blaze;
 mod caustics;
 mod camera;
 mod cars;
@@ -16,6 +18,8 @@ mod club;
 mod crowd;
 mod cut;
 mod dome;
+mod fans;
+mod felled;
 mod frame;
 mod frost;
 mod glasses;
@@ -27,6 +31,7 @@ mod kinds;
 mod lamps;
 mod land;
 mod lens;
+mod marks;
 mod materials;
 mod mirrors;
 mod nearest;
@@ -36,14 +41,17 @@ pub use hand::Grip;
 pub use materials::Splat;
 mod plants;
 mod props;
+mod rain;
 mod ripples;
 mod roads;
+mod screens;
 mod sky;
 mod splash;
 mod structures;
 mod surfaces;
 mod timer;
 mod town;
+mod wake;
 mod water;
 mod waves;
 
@@ -51,14 +59,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use glam::{Mat4, UVec2, Vec2, Vec3, Vec4, vec3, vec4};
-use studio_core::{Gpu, HeightField, Id, Network, Pool, Scene, Sun, Terrain, read_texture};
+use studio_core::{Gpu, Group, HeightField, Id, Network, Pool, Scene, Sun, Terrain, Wind, read_texture, wind};
 
-use actors::{Actors, Moving};
+use actors::{Actors, Moving, bodies, things};
+use below::Below;
+use blaze::Blazes;
 use cars::Cars;
 use club::Club;
 use crowd::Crowd;
 use dome::Dome;
-use frame::{CASCADES, FrameUniforms, SHADOW_SIZE, Volume};
+use frame::{CASCADES, FrameUniforms, Map, SHADOW_SIZE, Volume};
 use glow::{Glow, Halo};
 use ground::{Ground, Selection, texture_entry};
 use heavens::Heavens;
@@ -68,17 +78,22 @@ use nearest::Closest;
 use people::People;
 use plants::{Plants, Targets};
 use props::Props;
+use rain::Rain;
 use roads::Roads;
+use screens::Screens;
 use sky::Sky;
 use structures::Built;
 use town::Towns;
 use water::Water;
 
 pub use actors::Mover;
+pub use blaze::{Blast, Flame, Scorch, Spark};
 pub use camera::Camera;
+pub use felled::Felled;
 pub use studio_core::Lamp;
 pub use plants::{BakedPlants, Gathering, Instance, Portrait, turn};
-pub use ripples::{Dip, Stir};
+pub use fans::Rib;
+pub use ripples::{By, Dip, Stir};
 pub use splash::Spray;
 pub use waves::swell;
 pub use studio_assets::library::Form;
@@ -94,6 +109,8 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Samples per pixel along edges. Apple's GPUs resolve these on the chip,
 /// without keeping them in memory.
 const SAMPLES: u32 = 4;
+/// Leaves swing up and down, and so much of that down the wind. Matches plants.wgsl.
+const SWINGS_ALONG: f32 = 0.35;
 /// The tangent of half the angle of a normal lens.
 const NORMAL_LENS: f32 = 0.414;
 
@@ -116,6 +133,9 @@ pub struct View {
     /// How large the finished picture is shown, which may be larger than it is
     /// drawn. Frames are blended at this size. Zero for the size it is drawn at.
     pub shown: UVec2,
+    /// How many pixels high the picture usually is. Trees look as they do at that size, or all of
+    /// them would change whenever it is drawn smaller for a while. Zero for the size it is drawn at.
+    pub usual: u32,
     /// Blend frames over time. Without it every frame stands on its own.
     pub blended: bool,
 }
@@ -178,10 +198,16 @@ pub struct Renderer {
     /// The person in Play, and the cars.
     actors: Actors,
     cars: Cars,
+    /// The darkness on the ground below what stands on it.
+    below: Below,
+    /// Fire and smoke, and what explosions leave behind.
+    blazes: Blazes,
     people: People,
     crowd: Crowd,
     props: Props,
     club: Club,
+    /// The large screens in the streets, with what they show.
+    screens: Screens,
     /// Stands where the light does not belong, in shadow passes.
     nothing: wgpu::BindGroup,
     /// One view of the shadow texture for each cascade.
@@ -189,12 +215,15 @@ pub struct Renderer {
     /// The same for each lamp that throws shadows, and the frame as that lamp sees it: its
     /// view stands where those of the cascades are.
     lamp_maps: [wgpu::TextureView; SHADES],
+    /// What stands still in the light of each of those lamps, without what moves.
+    lamp_rests: [wgpu::TextureView; SHADES],
     lamp_frames: [(wgpu::Buffer, wgpu::BindGroup); SHADES],
     turns: frame::Turns,
     sky_pipeline: wgpu::RenderPipeline,
     output_pipeline: wgpu::RenderPipeline,
     /// The same through a lens.
     focused_pipeline: wgpu::RenderPipeline,
+    rain: Rain,
     softener: Softener,
     smooth: wgpu::Sampler,
     image: Option<Image>,
@@ -219,6 +248,8 @@ pub struct Renderer {
     stops: f32,
     /// How much of what the glass of cars mirrors is taken away.
     filter: f32,
+    /// How much of its colours the picture has lost.
+    drained: f32,
     cut: cut::Cut,
     /// Only since a card of glass lay on the picture.
     frost: Option<frost::Frost>,
@@ -262,6 +293,8 @@ struct History {
     /// One for writing each of the two, and one for showing each.
     blends: [wgpu::BindGroup; 2],
     shows: [wgpu::BindGroup; 2],
+    /// One for the rain in front of each. Only in Play.
+    rains: Option<[wgpu::BindGroup; 2]>,
     /// The image that these groups read.
     of_image: UVec2,
     sky_engine: bool,
@@ -351,7 +384,7 @@ impl Renderer {
         });
         let lamps = Club::light(gpu);
         let field = lamps::field(gpu);
-        let lamp_shadows = lamps::maps(gpu);
+        let [lamp_shadows, lamp_rests] = lamps::maps(gpu);
         let (light_layout, light_group) = light_group(device, uniform, (&sky, &dome), [&shadows, &lamp_shadows], &smooth, (&lamps, &field));
 
         let nothing_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -420,6 +453,7 @@ impl Renderer {
             device,
             wgsl!(
                 "shaders/frame.wgsl",
+                "shaders/marks.wgsl",
                 "shaders/noise.wgsl",
                 "shaders/sky_engine.wgsl",
             ),
@@ -430,7 +464,7 @@ impl Renderer {
         );
         let history_pipeline = full_image_pipeline(
             device,
-            wgsl!("shaders/motion.wgsl", "shaders/history.wgsl"),
+            wgsl!("shaders/marks.wgsl", "shaders/motion.wgsl", "shaders/history.wgsl"),
             "remember",
             None,
             LIGHT_FORMAT,
@@ -453,11 +487,15 @@ impl Renderer {
         let plants = Plants::new(gpu, &frame, plants_layout, &targets);
         let towns = Towns::new(gpu, &targets);
         let cars = Cars::new(gpu, [&frame_layout, &ground.layout, &light_layout, &nothing_layout], &targets);
+        let below = Below::new(gpu, [&frame_layout, &ground.layout, &light_layout], LIGHT_FORMAT);
+        let rain = Rain::new(gpu, [&frame_layout, &nothing_layout, &light_layout], output_format);
+        let blazes = Blazes::new(gpu, [&frame_layout, &ground.layout, &light_layout], &targets);
         let people = People::new(gpu, [&frame_layout, &ground.layout, &light_layout, &nothing_layout], &targets);
         let crowd = Crowd::new(gpu, [&frame_layout, &ground.layout, &light_layout, &nothing_layout], &targets);
         let props = Props::new(gpu, [&frame_layout, &ground.layout, &light_layout, &nothing_layout], &targets);
         let club = Club::new(gpu, [&frame_layout, &ground.layout, &light_layout, &nothing_layout], lamps, &targets);
         let shining = Lamps::new(gpu, field, &targets);
+        let screens = Screens::new(gpu, [&frame_layout, &ground.layout, &light_layout], &targets);
         Self {
             output_format,
             nothing: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -489,16 +527,21 @@ impl Renderer {
             actors: Actors::default(),
             props,
             cars,
+            below,
+            blazes,
             people,
             crowd,
             club,
+            screens,
             turns: Default::default(),
             shadow_maps: std::array::from_fn(|layer| layer_of(&shadows, layer)),
             lamp_maps: std::array::from_fn(|layer| layer_of(&lamp_shadows, layer)),
+            lamp_rests: std::array::from_fn(|layer| layer_of(&lamp_rests, layer)),
             lamp_frames,
             sky_pipeline,
             output_pipeline,
             focused_pipeline,
+            rain,
             softener: Softener::new(gpu),
             smooth,
             image: None,
@@ -517,6 +560,7 @@ impl Renderer {
             films: false,
             stops: 0.0,
             filter: 0.0,
+            drained: 0.0,
             cut: cut::Cut::new(gpu, output_format),
             frost: None,
             hand: None,
@@ -527,11 +571,11 @@ impl Renderer {
         }
     }
 
-    /// Starts to grow the trees and rocks within `reach` of a place, whatever
+    /// Starts to grow what belongs to these groups within `reach` of a place, whatever
     /// the camera sees, for the physics of Play. Some frames later
-    /// [`Renderer::gathered_plants`] has them.
-    pub fn gather_plants(&self, gpu: &Gpu, scene: &Scene, place: Vec2, reach: f32) -> Option<Gathering> {
-        self.plants.gather(gpu, scene, place, reach)
+    /// [`Renderer::gathered_plants`] has it.
+    pub fn gather_plants(&self, gpu: &Gpu, scene: &Scene, place: Vec2, reach: f32, groups: &[Group]) -> Option<Gathering> {
+        self.plants.gather(gpu, scene, place, reach, groups)
     }
 
     pub fn gathered_plants(&self, gpu: &Gpu, gathering: &Gathering) -> Option<Vec<(Instance, &Form)>> {
@@ -544,9 +588,17 @@ impl Renderer {
         self.plants.tilled().cloned()
     }
 
-    /// What moves in Play, built for the next frame, or nothing.
+    /// The trees that lie on the ground in Play or are on their way down, from the next
+    /// frame on. All others stand.
+    pub fn set_felled(&mut self, trees: &[Felled]) {
+        self.plants.set_felled(trees);
+    }
+
+    /// What moves in Play, built for the next frame, or nothing. Leaves of doors among it are left out of
+    /// their buildings.
     pub fn set_movers(&mut self, gpu: &Gpu, mesh: &studio_town::Mesh, movers: &[Mover]) {
         self.actors.set(gpu, mesh, movers);
+        self.towns.leave_out(&mesh.leaves);
         self.props.set(&mesh.props);
         self.glowing.clone_from(&mesh.lamps);
     }
@@ -570,10 +622,26 @@ impl Renderer {
         self.cars.set(gpu, poses);
     }
 
+    /// Everything that burns, has exploded or is black from that in the next frame, at the time that
+    /// [`View::time`] counts.
+    pub fn set_blaze(&mut self, gpu: &Gpu, time: f32, flames: &[Flame], blasts: &[Blast], scorches: &[Scorch]) {
+        self.blazes.set(gpu, time, flames, blasts, scorches);
+    }
+
+    /// Replaces the sparks that fly on their own, and not up out of a flame.
+    pub fn sparkle(&mut self, sparks: &[Spark]) {
+        self.blazes.sparkle(sparks);
+    }
+
     /// The bones and moves of everybody in the library, by the numbers that poses
     /// know them by.
     pub fn rigs(&self) -> Vec<Arc<studio_assets::people::Rig>> {
         self.people.rigs()
+    }
+
+    /// What the player can put on, by the places in the list that poses know it by.
+    pub fn garments(&self) -> &[studio_assets::people::wardrobe::Garment] {
+        self.people.garments()
     }
 
     /// The people in Play as they are in the next frame.
@@ -645,6 +713,12 @@ impl Renderer {
         self.filter = share;
     }
 
+    /// How much of its colours the picture loses, from 0 to 1. It gets harder meanwhile and dark in its corners, and from
+    /// 1 to 2 all of it turns as red as blood.
+    pub fn set_drained(&mut self, share: f32) {
+        self.drained = share;
+    }
+
     /// The camera jumps: nothing of the last picture is left in the next one. If it is to
     /// fade out over the next ones, it is kept for [`Renderer::set_fade`]. Call this before
     /// anything of the next picture is drawn.
@@ -681,19 +755,23 @@ impl Renderer {
     pub fn clear_movers(&mut self) {
         self.weather = Vec4::ZERO;
         self.sun = None;
-        (self.lens, self.stops, self.filter) = (None, 0.0, 0.0);
+        (self.lens, self.stops, self.filter, self.drained) = (None, 0.0, 0.0, 0.0);
         self.cut.forget();
         (self.tail, self.kitchen) = (None, 0.0);
         self.lamps.clear();
         self.glowing.clear();
         self.actors.clear();
+        self.towns.leave_out(&[]);
         self.props.clear();
         self.cars.clear();
+        self.blazes.clear();
         self.people.clear();
         self.crowd.clear();
         self.club.set_glasses(Vec::new());
         self.club.set_beat(None);
         self.water.ripples.settle();
+        self.water.fans.clear();
+        self.plants.set_felled(&[]);
     }
 
     /// Moves the waves on that cars and people make in water.
@@ -706,6 +784,13 @@ impl Renderer {
     /// Throws drops into the air, at the time that [`View::time`] counts.
     pub fn splash(&mut self, gpu: &Gpu, time: f32, sprays: &[Spray]) {
         self.water.splashes.throw(gpu, time, sprays);
+        self.water.ripples.fall(sprays);
+    }
+
+    /// Lets sheets of water stand in the air, at the time that [`View::time`] counts. Has to be told
+    /// in every frame what has left the water since the one before.
+    pub fn fan_out(&mut self, gpu: &Gpu, time: f32, ribs: &[Rib]) {
+        self.water.fans.go_on(gpu, time, ribs);
     }
 
     /// Takes the prepared textures and models from a folder, and those that a
@@ -719,18 +804,40 @@ impl Renderer {
     ) -> Result<(), String> {
         self.towns.load(gpu, library)?;
         self.club.load(library);
-        // So does one from before there were props.
-        let props = library.join(studio_assets::props::FILE);
-        if props.exists() {
-            self.props.load(gpu, &props)?;
+        self.load_props(gpu, library)?;
+        // Nor has one from before anything burnt any pictures of that, and one from before films were its model
+        // has too few of them. All else is worth having without.
+        let blaze = library.join(studio_assets::blaze::FILE);
+        if blaze.exists()
+            && let Err(problem) = self.blazes.load(gpu, &blaze)
+        {
+            eprintln!("Fire stays without its pictures: {problem}");
+        }
+        let adverts = library.join(studio_assets::screens::FILE);
+        if adverts.exists()
+            && let Err(problem) = self.screens.load(&adverts)
+        {
+            eprintln!("The screens in the streets stay dark: {problem}");
         }
         self.load_people(gpu, library)?;
         if let Some(hand) = studio_assets::hand::open(&library.join(studio_assets::hand::FILE))? {
             let [frame, light] = &self.light_layouts;
             self.hand = Some(hand::Hand::new(gpu, [frame, light], &self.glow.eye, self.output_format, &hand)?);
         }
+        self.load_land(gpu, library, project)
+    }
+
+    /// Takes only what the ground is made of from that folder, and what grows and lies on it.
+    pub fn load_land(&mut self, gpu: &Gpu, library: &Path, project: &[(String, PathBuf)]) -> Result<(), String> {
         self.ground.load(gpu, library)?;
         self.plants.load(gpu, library, project)
+    }
+
+    /// Takes only the things from that folder that stand around, or that somebody holds.
+    pub fn load_props(&mut self, gpu: &Gpu, library: &Path) -> Result<(), String> {
+        let props = library.join(studio_assets::props::FILE);
+        // A library from before there were any still works.
+        if props.exists() { self.props.load(gpu, &props) } else { Ok(()) }
     }
 
     /// Takes only the people from that folder. There may be nobody in it.
@@ -832,19 +939,28 @@ impl Renderer {
         seen.open(&world.roads.tunnel_boxes());
         let range = seen.depths(camera.eye, camera.forward());
         // The shadow of something fast has to keep up, seen from far away through a long lens.
-        let patient = view.sky_engine && view.blended && !view.settled && !self.films;
+        let plays = view.sky_engine && !self.films;
+        let patient = view.blended && !view.settled;
         let focus = self.lens.map(|it| it.focus);
-        let (cascades, casts) = self.turns.next((camera, aspect), sun, range, focus, patient, self.company);
-        let casting = cascades.map(|cascade| {
-            Selection::new(heights, camera.eye, reach, &Volume::new(cascade.matrix))
+        // Where the maps end must not depend on where somebody looks.
+        let range = if plays { (range.0, furthest(camera.eye, heights.size())) } else { range };
+        let (cascades, casts) = self.turns.next((camera, aspect), sun, range, focus, (plays, patient), self.company);
+        let casting: [Selection; CASCADES] = std::array::from_fn(|index| {
+            if !casts[index] {
+                return Selection::default();
+            }
+            let start = index.checked_sub(1).map_or(0.0, |before| cascades[before].gives_way());
+            Selection::beyond(start, heights, camera.eye, reach, &Volume::new(cascades[index].matrix))
         });
         // Through a long lens everything is closer.
         let zoom = (NORMAL_LENS / half_height).max(1.0);
         self.towns
-            .follow(gpu, &world, camera.eye, zoom, view.settled);
+            .follow(gpu, &world, camera.eye, zoom, &cascades, view.settled);
         self.club.follow(gpu, self.towns.settled(), camera.eye, &view_projection, (zoom, view.time, heavens.sun.y), view.settled);
         self.people.follow(gpu, camera.eye, size.y as f32 / (2.0 * half_height));
-        self.cars.follow(camera.eye, size.y as f32 / (2.0 * half_height));
+        self.cars.follow(camera.eye, size.y as f32 / (2.0 * half_height), view.time);
+        self.below.set(gpu, self.cars.stood());
+        self.blazes.follow(gpu, camera, &visible);
         // From here on there are paths between the houses, too.
         let roads = self.towns.with_paths(world.roads).clone();
         let world = World { roads: &roads, ..world };
@@ -861,22 +977,25 @@ impl Renderer {
         let lit = self.tail.unwrap_or(((0.135 - heavens.sun.y) / 0.06).clamp(0.0, 1.0));
         let merak = self.towns.lights_of_merak(lit, self.kitchen);
         let moving = self.cars.lamps.iter().chain(&self.lamps).chain(&self.glowing).chain(&merak);
-        // Of the props it is what moved a frame ago: which of them are drawn follows from the lamps.
-        let near = self.actors.movers().iter().chain(self.people.movers()).chain(self.people.limbs());
-        let movers = near.chain(self.cars.movers()).chain(self.props.movers()).chain(self.crowd.movers());
-        self.shining.follow(gpu, [camera.eye, camera.forward()], &visible, &heavens, standing.chain(moving), movers);
+        self.screens.follow(gpu, &self.towns.settled().screens, (camera.eye, &visible), heavens.evening, view.time, view.settled);
+        self.shining.follow(gpu, [camera.eye, camera.forward()], &visible, &heavens, standing.chain(moving), &self.screens.shining);
         // Whoever stands in the light of a lamp that throws shadows is drawn into its map.
         let mirrored = self.club.mirrored().map(|it| &it.volume);
         let shades = &self.shining.shades;
-        self.crowd.follow(gpu, camera.eye, size.y as f32 / (2.0 * half_height), [Some(&visible), mirrored], &cascades, shades);
+        let weather = if view.sky_engine { self.weather } else { Vec4::ZERO };
+        let wind = Wind::at(view.time, weather.y);
+        let passed = self.history.as_ref().map_or(0.0, |it| (view.time - it.time).clamp(0.0, 0.1));
+        self.crowd.follow(gpu, camera.eye, size.y as f32 / (2.0 * half_height), [Some(&visible), mirrored], &cascades, shades, (&wind, passed));
+        let rain = if self.club.closed() { [0.0; 2] } else { [weather.y, weather.w] };
+        self.rain.follow(gpu, camera, &wind, rain, passed);
         let standing = self.towns.props().filter(|_| !self.club.closed());
         let lens = (camera.eye, size.y as f32 / (2.0 * half_height));
         self.props.follow(gpu, standing, lens, &visible, (&cascades, casts, shades), view.time);
 
-        let weather = if view.sky_engine { self.weather } else { Vec4::ZERO };
         let cover = world.scene.clouds + (1.0 - world.scene.clouds) * weather.x;
-        let moment = dome::Moment { eye: camera.eye, time: view.time, sun, faint: heavens.between, cover };
+        let moment = dome::Moment { eye: camera.eye, time: view.time, sun, faint: heavens.faint, cover };
         let [day, moon, lamps] = heavens.uniforms();
+        let aloft = wind::ALOFT * view.time * wind::TRADE;
         let uniforms = FrameUniforms {
             weather,
             view_projection,
@@ -915,7 +1034,9 @@ impl Renderer {
                 let turned = -1.8 * self.kitchen;
                 vec4(at.x, at.y, turned.sin(), turned.cos())
             }),
-            film: vec4(self.stops, self.filter, self.stops.exp2(), 0.0),
+            film: vec4(self.stops, self.filter, self.stops.exp2(), self.drained),
+            wind: vec4(wind.way.x, wind.way.y, wind.speed, passed),
+            gone: vec4(wind.gone.x, wind.gone.y, aloft.x, aloft.y),
         };
         gpu.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniforms));
@@ -962,7 +1083,8 @@ impl Renderer {
         if self.water.nets {
             self.water.caustics.cast(encoder, timer.and_then(|it| it.render_pass("caustics")));
         }
-        let pixels = size.y as f32 / (2.0 * half_height);
+        let usual = if view.usual == 0 { size.y } else { view.usual };
+        let pixels = [size.y, usual].map(|it| it as f32 / (2.0 * half_height));
         let volumes = (&visible, &cascades, casts);
         self.plants.grow(
             gpu,
@@ -1014,51 +1136,54 @@ impl Renderer {
             pass.set_bind_group(3, self.plants.group(), &[]);
             self.ground.draw_shadow(&mut pass, batch);
             let seen = Volume::new(cascades[index].matrix);
+            let map = Some(Map::of(index, &cascades[index]));
             self.built
                 .draw_shadow(&mut pass, camera.eye, &seen, index as u32);
             self.towns
                 .draw_shadow(&mut pass, &cascades[index], index as u32);
             self.actors
                 .draw(&mut pass, self.towns.pipeline(false), Some(index as u32));
-            let cars = self.cars.draw(&mut pass, &seen, Some(index as u32));
+            let cars = self.cars.draw(&mut pass, &seen, map);
             let crowd = self.crowd.draw(&mut pass, Some(index));
             let club = self.club.draw_shadow(&mut pass, &cascades[index], index as u32);
             let props = self.props.draw(&mut pass, Some(index));
-            if self.people.draw(&mut pass, &seen, Some(index as u32)) || cars || crowd || club || props {
+            if self.people.draw(&mut pass, &seen, map) || cars || crowd || club || props {
                 pass.set_bind_group(3, self.plants.group(), &[]);
             }
             self.plants.draw_shadow(&mut pass, index);
         }
         // The ground is not in the maps of lamps: nothing of it could shade the rest.
         for (index, shade) in self.shining.shades.iter().enumerate() {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shadows of a lamp"),
-                timestamp_writes: timer.and_then(|it| it.render_pass("lamps")),
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.lamp_maps[shade.layer],
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            pass.set_bind_group(0, &self.lamp_frames[shade.layer].1, &[]);
-            pass.set_bind_group(1, self.ground.group(), &[]);
-            pass.set_bind_group(2, &self.nothing, &[]);
-            pass.set_bind_group(3, self.plants.group(), &[]);
-            self.built.draw_shadow(&mut pass, camera.eye, shade.volume(), 0);
-            self.towns.draw_lamp_shadow(&mut pass, shade);
-            self.actors.draw(&mut pass, self.towns.pipeline(false), Some(0));
-            let cars = self.cars.draw(&mut pass, shade.volume(), Some(CASCADES as u32 - 1));
-            let crowd = self.crowd.draw_lamp_shadow(&mut pass, index);
-            let club = self.club.draw_shadow(&mut pass, &shade.cascade, 0);
-            let props = self.props.draw_lamp_shadow(&mut pass, index);
-            if self.people.draw(&mut pass, shade.volume(), Some(0)) || cars || crowd || club || props {
-                pass.set_bind_group(3, self.plants.group(), &[]);
+            let maps = [&self.lamp_rests[shade.layer], &self.lamp_maps[shade.layer]];
+            let groups = [Some(&self.lamp_frames[shade.layer].1), self.ground.group(), Some(&self.nothing), Some(self.plants.group())];
+            let times = || timer.and_then(|it| it.render_pass("lamps"));
+            if shade.rests {
+                let mut pass = lamps::pass(encoder, maps[0], false, groups, times());
+                self.built.draw_shadow(&mut pass, camera.eye, shade.volume(), 0);
+                self.towns.draw_lamp_shadow(&mut pass, shade);
+                let club = self.club.draw_shadow(&mut pass, &shade.cascade, 0);
+                if self.props.draw_lamp_shadow(&mut pass, index, false) || club {
+                    pass.set_bind_group(3, self.plants.group(), &[]);
+                }
+                self.plants.draw_lamp_shadow(&mut pass);
             }
-            self.plants.draw_lamp_shadow(&mut pass);
+            // What moves comes on top of that in every frame: a shadow that is where its car was a
+            // frame ago flickers on the car itself.
+            lamps::rest(encoder, maps, shade.layer);
+            let mut pass = lamps::pass(encoder, maps[1], true, groups, times());
+            self.actors.draw(&mut pass, self.towns.pipeline(false), Some(0));
+            self.cars.draw_lamp_shadow(&mut pass, shade);
+            self.crowd.draw_lamp_shadow(&mut pass, index);
+            self.props.draw_lamp_shadow(&mut pass, index, true);
+            self.people.draw(&mut pass, shade.volume(), Some(Map::of(0, &shade.cascade)));
+        }
+
+        if let Some(it) = self.rain.looks_down(gpu, uniforms) {
+            let groups = [Some(it.group), self.ground.group(), Some(&self.nothing), Some(self.plants.group())];
+            let mut pass = lamps::pass(encoder, it.map, false, groups, timer.and_then(|it| it.render_pass("rain")));
+            self.built.draw_shadow(&mut pass, camera.eye, &it.seen, 0);
+            self.towns.draw_roofs(&mut pass, &it.seen);
+            self.club.draw_shadow(&mut pass, &it.cascade, 0);
         }
 
         // Behind the walls of a room without windows nobody sees the world.
@@ -1090,6 +1215,9 @@ impl Renderer {
             self.ground.draw(&mut pass, &batches[0]);
             self.built.draw(&mut pass, camera.eye, &visible);
             self.towns.draw(&mut pass, &visible);
+            if self.screens.draw(&mut pass) {
+                pass.set_bind_group(3, self.plants.group(), &[]);
+            }
         }
         self.actors.draw(&mut pass, self.towns.pipeline(true), None);
         let cars = self.cars.draw(&mut pass, &visible, None);
@@ -1129,6 +1257,8 @@ impl Renderer {
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(2, &self.light_group, &[]);
             self.ground.colour(gpu, &mut pass, [&image.bare, &image.depth], self.plants.on_ground());
+            self.below.draw(gpu, &mut pass, &image.depth, &visible);
+            self.blazes.scorch(gpu, &mut pass, &image.depth, &visible);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1170,8 +1300,10 @@ impl Renderer {
         self.towns
             .draw_cables(&mut pass, camera.eye, zoom, &visible);
         self.towns.draw_panes(&mut pass, &visible);
+        self.actors.draw_panes(&mut pass, self.towns.glazing());
         self.cars.draw_panes(&mut pass, &visible, camera.eye);
         self.club.draw_panes(&mut pass);
+        self.blazes.draw(gpu, &mut pass, &image.depth);
         if open {
             pass.set_bind_group(3, &water_group, &[]);
             self.shining.draw(&mut pass);
@@ -1244,9 +1376,10 @@ impl Renderer {
         } else {
             0.1
         };
-        let near = self.actors.movers().iter().chain(self.people.movers()).chain(self.cars.movers());
-        let all = near.chain(self.props.movers()).chain(self.crowd.movers());
-        let moving = actors::blend(self.people.limbs().iter().filter(|_| !view.settled), all.filter(|_| !view.settled), steady);
+        let near = bodies(self.people.limbs()).chain(things(self.actors.movers())).chain(bodies(self.people.movers()));
+        let all = near.chain(things(self.cars.movers())).chain(things(self.props.movers())).chain(bodies(self.crowd.movers()));
+        let moving = actors::blend(all.filter(|_| !view.settled), steady);
+        let way = SWINGS_ALONG * Wind::at(view.time, 0.0).way;
         let uniforms = BlendUniforms {
             before: history.seen_from.unwrap_or(steady),
             back: steady.inverse(),
@@ -1257,6 +1390,8 @@ impl Renderer {
             _pad: 0.0,
             effects: f32::from(view.sky_engine),
             animated: f32::from(view.time != history.time),
+            // All frames of a photo show the same moment: nothing has swung between them.
+            swings: if view.settled { Vec4::ZERO } else { vec4(way.x, 1.0, way.y, 0.0) },
             moving,
         };
         gpu.queue
@@ -1294,7 +1429,7 @@ impl Renderer {
             self.softener.set(gpu, lens, shake);
             if history.soft.is_none() {
                 let soft = self.softener.of(gpu, &self.smooth, &history.frames, [&image.depth, &image.surface], [history.size, image.size]);
-                let mut others = finishing([&self.frame, &self.glow.eye], &self.smooth, image, history.halo.as_ref(), &history.effects);
+                let mut others = finishing([&self.frame, &self.glow.eye, &self.blazes.bends], &self.smooth, image, history.halo.as_ref(), &history.effects);
                 let [behind, before, unsharp] = [&soft.behind, &soft.before, &soft.unsharp].map(wgpu::BindingResource::TextureView);
                 others.extend([(8, self.softener.lens.as_entire_binding()), (9, behind), (10, before), (11, unsharp)]);
                 let groups = shows(&gpu.device, &self.focused_pipeline, &history.frames, &others);
@@ -1386,11 +1521,12 @@ impl Renderer {
                 ],
             })
         };
-        let shown = finishing([&self.frame, &self.glow.eye], &self.smooth, image, halo.as_ref(), &effects);
+        let shown = finishing([&self.frame, &self.glow.eye, &self.blazes.bends], &self.smooth, image, halo.as_ref(), &effects);
         History {
             size,
             blends: [blend(0), blend(1)],
             shows: shows(device, &self.output_pipeline, &frames, &shown),
+            rains: sky_engine.then(|| self.rain.groups(gpu, &frames, &shown)),
             frames,
             latest,
             seen_from,
@@ -1415,6 +1551,9 @@ impl Renderer {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &groups[history.latest], &[]);
             pass.draw(0..3, 0..1);
+            if let Some(rains) = &history.rains {
+                self.rain.draw(pass, [&rains[history.latest], &self.nothing, &self.light_group]);
+            }
             self.cut.show(pass, history.size);
         }
     }
@@ -1592,11 +1731,12 @@ impl Renderer {
         let kept = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         let depth = view("depth", DEPTH_FORMAT, SAMPLES, kept);
         let solid = view("solid scene", LIGHT_FORMAT, 1, kept);
+        let bare = view("scene without the colour of the ground", LIGHT_FORMAT, 1, kept);
         Image {
             size,
             edges: view("edges", LIGHT_FORMAT, SAMPLES, on_chip),
-            bare: view("scene without the colour of the ground", LIGHT_FORMAT, 1, kept),
-            closest: self.water.nearest.of(gpu, &solid, &depth, size),
+            closest: self.water.nearest.of(gpu, [&solid, &bare], &depth, size),
+            bare,
             solid,
             depth,
             light: view("light", LIGHT_FORMAT, 1, kept),
@@ -1605,10 +1745,10 @@ impl Renderer {
     }
 }
 
-/// What output.wgsl reads besides the picture itself: the numbers of the frame and the eye,
-/// how far away everything is, and the glow.
+/// What output.wgsl reads besides the picture itself: the numbers of the frame and the eye, what bends the
+/// light, how far away everything is, and the glow.
 fn finishing<'a>(
-    [frame, eye]: [&'a wgpu::Buffer; 2],
+    [frame, eye, bends]: [&'a wgpu::Buffer; 3],
     smooth: &'a wgpu::Sampler,
     image: &'a Image,
     halo: Option<&'a Halo>,
@@ -1625,6 +1765,7 @@ fn finishing<'a>(
         (5, TextureView(glow)),
         (6, eye.as_entire_binding()),
         (7, TextureView(speeds)),
+        (12, bends.as_entire_binding()),
     ]
 }
 
@@ -1653,6 +1794,11 @@ fn joined(files: &[(&str, &str)]) -> String {
     files.iter().map(read).collect()
 }
 
+/// How far it is from a place to the furthest corner of the world.
+fn furthest(eye: Vec3, size: f32) -> f32 {
+    (Vec2::new(eye.x, eye.z).abs() + 0.5 * size).length()
+}
+
 /// Where the walls around the world end: a little below its lowest point.
 pub fn floor(heights: &HeightField) -> f32 {
     let (lowest, highest) = heights.range();
@@ -1668,13 +1814,17 @@ fn light_group(
     smooth: &wgpu::Sampler,
     ((club, air), lamps): (&(wgpu::Buffer, [wgpu::Texture; 2]), &wgpu::Buffer),
 ) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
-    let stage = wgpu::ShaderStages::FRAGMENT;
+    // Blades of grass are too thin to be lit anywhere but at their corners.
+    let stage = wgpu::ShaderStages::VERTEX_FRAGMENT;
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: stage,
         ty,
         count: None,
     };
+    // Cars look up in their corners how much of the sun reaches the road beside them.
+    let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+    let for_corners = |it: wgpu::BindGroupLayoutEntry| wgpu::BindGroupLayoutEntry { visibility: both, ..it };
     let texture = |sample_type, view_dimension| wgpu::BindingType::Texture {
         sample_type,
         view_dimension,
@@ -1683,10 +1833,10 @@ fn light_group(
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("light"),
         entries: &[
-            entry(
+            for_corners(entry(
                 0,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            ),
+            )),
             texture_entry(1, stage, true),
             texture_entry(2, stage, true),
             entry(
@@ -1696,19 +1846,19 @@ fn light_group(
                     wgpu::TextureViewDimension::D3,
                 ),
             ),
-            uniform(4, stage),
-            entry(
+            uniform(4, both),
+            for_corners(entry(
                 5,
                 texture(
                     wgpu::TextureSampleType::Depth,
                     wgpu::TextureViewDimension::D2Array,
                 ),
-            ),
-            entry(
+            )),
+            for_corners(entry(
                 6,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-            ),
-            texture_entry(7, stage, true),
+            )),
+            texture_entry(7, both, true),
             entry(8, texture(wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D3)),
             entry(9, texture(wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D3)),
             uniform(10, stage),
@@ -1883,6 +2033,8 @@ struct BlendUniforms {
     _pad: f32,
     effects: f32,
     animated: f32,
+    /// The line that leaves swing along.
+    swings: Vec4,
     moving: Moving,
 }
 

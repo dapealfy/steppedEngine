@@ -1,6 +1,6 @@
 //! What is said and heard in the story. Its lines are written down in assets/story, in a file
 //! ending with `-lines.json` for every chapter, which is where the subtitles come from as well.
-//! `scripts/voices/story.py` speaks them, `scripts/story/score.py` makes the music and the
+//! `scripts/voices/eleven.py` speaks them, `scripts/story/score.py` makes the music and the
 //! sounds, and `prepare` puts all of that into one file.
 
 use std::collections::{BTreeMap, HashMap};
@@ -228,7 +228,8 @@ mod tests {
     #[test]
     fn the_lines_of_every_chapter_can_be_read() {
         let all: Vec<Vec<Line>> = chapters().unwrap().iter().map(|it| lines(it, &StoryIndex::default()).unwrap()).collect();
-        assert!(all.len() > 1 && all.iter().all(|it| it.len() > 60));
+        // Two chapters, and what is said in the streets.
+        assert!(all.len() > 2 && all.iter().filter(|it| it.len() > 60).count() > 1 && all.iter().all(|it| it.len() > 5));
         let lines = all.concat();
         assert_eq!(by_name(&lines).len(), lines.len(), "two lines have the same name");
         assert!(lines.iter().all(|it| !it.shown.is_empty() && !it.name.is_empty()));

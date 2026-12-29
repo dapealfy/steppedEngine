@@ -29,7 +29,7 @@ fn cloud_density(p: vec2f) -> f32 {
     if coverage <= 0.0 {
         return 0.0;
     }
-    let drift = p + vec2f(frame.time * 6.0, frame.time * 2.0);
+    let drift = p - frame.gone.zw;
     let warp = vec2f(cloud_noise(drift / 4200.0), cloud_noise(drift / 4200.0 + 31.7)) * 1400.0;
     let q = drift + warp;
     var sum = 0.0;
@@ -48,9 +48,15 @@ const SKY_CLOUD_SIDE = 38000.0;
 // How high the tallest clouds of Play reach above their bottoms, in metres.
 const CLOUD_TALL = 2300.0;
 
-// How much of the sun a cloud of Play takes away, from how high it reaches, squared.
-fn heap_shade(reach: f32) -> f32 {
-    return smoothstep(-0.004, 0.085, reach) * smoothstep(0.0, 0.22, frame.clouds.x);
+// Project both the ground and the air onto the same drifting cloud layer.
+// Near sunset a ray can leave the map. Fade out there instead of stretching
+// the last texel all the way to the horizon.
+fn heap_shade(map: texture_2d<f32>, filtering: sampler, world: vec3f) -> f32 {
+    let distance = (CLOUD_BASE - world.y) / max(frame.sun.y, 0.02);
+    let uv = (world.xz + frame.sun.xz * distance) / SKY_CLOUD_SIDE;
+    let edge = 1.0 - smoothstep(0.44, 0.50, max(abs(uv.x), abs(uv.y)));
+    let reach = textureSampleLevel(map, filtering, uv + 0.5, 0.0).g;
+    return edge * smoothstep(0.0, 0.22, frame.clouds.x) * smoothstep(-0.004, 0.085, reach);
 }
 
 fn cloud_opacity(sum: f32) -> f32 {

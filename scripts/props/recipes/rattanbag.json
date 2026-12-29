@@ -1,0 +1,13 @@
+{
+ "about": "A round bag of woven rattan with a dark flower on its front, 0.21 m across. Its leather strap stands up in a loop, as if it hung from a hook.",
+ "wide": 0.21,
+ "triangles": 1500,
+ "side": 512,
+ "boxes": 0,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR.",
+  "preview": "01a2bac1-d019-7166-ae53-19bc6af560e2",
+  "textured": "01a2bac4-aca3-724b-9477-fd330acb9bc8",
+  "prompt": "A round woven rattan shoulder bag from Bali (ata grass bag): a flat drum shape 20 cm across and 8 cm deep, tightly coiled natural tan weave with a darker woven star pattern on its front, a small woven loop clasp with a bow, and a thin brown leather shoulder strap that rises straight up from both sides into a tall narrow loop, as if the bag hangs from a hook. Single object."
+ }
+}

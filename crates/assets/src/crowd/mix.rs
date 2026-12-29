@@ -21,7 +21,7 @@ const NEVER: [[&str; 2]; 5] = [
 ];
 
 /// What only somebody of the story wears.
-pub(super) const OWN: [&str; 9] = [
+pub(super) const OWN: [&str; 18] = [
     "m-feather-shirt",
     "m-rider-jacket",
     "m-rider-jacket-old",
@@ -31,17 +31,32 @@ pub(super) const OWN: [&str; 9] = [
     "m-undershirt",
     "m-dock-shorts",
     "m-linen-worn",
+    "m-police-shirt",
+    "f-police-shirt",
+    "f-police-trousers",
+    "m-kecak-hanoman",
+    "m-kecak-ravana",
+    "m-kecak-rama",
+    "f-kecak-head",
+    "f-kecak-dress",
+    "m-kecak-cloth",
 ];
 
 /// Whose fingers would reach into their own trousers beside the thighs, and how much further out
 /// their hands hang, in metres.
 const ASIDE: [(&str, f32); 2] = [("kadek", 0.030), ("rusli", 0.030)];
 
+/// The trousers of the police, and their black boots.
+const DARK: [u8; 3] = [31, 37, 56];
+const BOOTS: [u8; 3] = [26, 26, 28];
+
 /// Somebody of the story, made of what the wardrobe has.
 struct Role {
     name: &'static str,
-    /// Whose head they have. All but the guard have one that nobody else has.
+    /// Whose head they have. All but the guard, the one who sells guns and those who sing have one that nobody
+    /// else has.
     head: &'static str,
+    /// What they wear above and below, or nothing.
     wears: [&'static str; 2],
     feet: Feet,
     size: f32,
@@ -50,7 +65,17 @@ struct Role {
     shoes: [u8; 3],
 }
 
-const CAST: [Role; 11] = [
+/// Somebody of the four who dance, in a costume that has a head, hands and feet of its own.
+const fn dancer(name: &'static str, head: &'static str, wears: [&'static str; 2], size: f32) -> Role {
+    Role { name, head, wears, feet: Feet::Own, size, build: 0.0, dyed: [None, None], shoes: [0; 3] }
+}
+
+/// One of the men around them, who wear nothing but a cloth around their hips.
+const fn singer(name: &'static str, head: &'static str, size: f32, build: f32) -> Role {
+    Role { name, head, wears: ["", "m-kecak-cloth"], feet: Feet::Bare, size, build, dyed: [None, None], shoes: [0; 3] }
+}
+
+const CAST: [Role; 25] = [
     Role {
         name: "bobby",
         head: "bobby",
@@ -164,6 +189,57 @@ const CAST: [Role; 11] = [
         dyed: [None, Some([150, 142, 124])],
         shoes: [120, 96, 70],
     },
+    // Who sells guns, for whom somebody of the streets has to do as well.
+    Role {
+        name: "alvaro",
+        head: "southeastasian-m-long",
+        wears: ["m-denim-shirt", "m-chinos"],
+        feet: Feet::Trainers,
+        size: 1.0,
+        build: 0.3,
+        dyed: [None, Some([46, 48, 54])],
+        shoes: [58, 44, 34],
+    },
+    Role {
+        name: "officer",
+        head: "officer",
+        wears: ["m-police-shirt", "m-chinos"],
+        feet: Feet::Trainers,
+        size: 1.02,
+        build: 0.35,
+        dyed: [None, Some(DARK)],
+        shoes: BOOTS,
+    },
+    Role {
+        name: "officer2",
+        head: "officer2",
+        wears: ["m-police-shirt", "m-chinos"],
+        feet: Feet::Trainers,
+        size: 0.985,
+        build: -0.25,
+        dyed: [None, Some(DARK)],
+        shoes: BOOTS,
+    },
+    Role {
+        name: "officer3",
+        head: "officer3",
+        wears: ["f-police-shirt", "f-police-trousers"],
+        feet: Feet::Trainers,
+        size: 0.95,
+        build: -0.05,
+        dyed: [None, Some(DARK)],
+        shoes: BOOTS,
+    },
+    dancer("hanoman", "hanoman", ["m-kecak-hanoman", ""], 0.98),
+    dancer("ravana", "hanoman", ["m-kecak-ravana", ""], 1.03),
+    dancer("rama", "hanoman", ["m-kecak-rama", ""], 0.97),
+    dancer("sita", "sita", ["f-kecak-head", "f-kecak-dress"], 0.93),
+    singer("singer", "southeastasian-m-short", 0.97, 0.05),
+    singer("singer2", "southeastasian-m-medium", 0.95, -0.35),
+    singer("singer3", "southasian-m-short", 0.98, 0.45),
+    singer("singer4", "southasian-m-medium", 0.96, -0.1),
+    singer("singer5", "southeastasian-m-short", 0.94, 0.75),
+    singer("singer6", "southeastasian-m-medium", 0.99, 0.2),
 ];
 
 /// Whether a top and what is worn below it may go together. What only somebody of the story
@@ -177,9 +253,30 @@ pub(super) fn is_worn_by_cast(name: &str) -> bool {
     CAST.iter().any(|it| it.wears.contains(&name))
 }
 
+/// Whether only the police wear it.
+pub(super) fn is_of_police(name: &str) -> bool {
+    name.contains("-police-")
+}
+
+/// Whether it is only worn for the fire dance.
+pub(super) fn is_of_show(name: &str) -> bool {
+    name.contains("-kecak-")
+}
+
+/// Where it comes in the row of all garments. What was added later than the rest comes behind it, or everybody
+/// in the streets would get another number, and with it another build.
+pub(super) fn turn(name: &str) -> u8 {
+    if is_of_show(name) { 2 } else { is_of_police(name).into() }
+}
+
+/// Whether it is the head of somebody of the story, whom nobody else ever looks like.
+fn is_known(name: &str) -> bool {
+    CAST.iter().any(|it| it.name == name)
+}
+
 /// Who of the story wears these together, if they have a head and hands of their own.
 pub(super) fn wearer(names: [&str; 2]) -> Option<&'static str> {
-    CAST.iter().find(|it| it.head == it.name && it.wears == names).map(|it| it.name)
+    CAST.iter().find(|it| it.head == it.name && it.wears == names && !names.iter().any(|it| is_of_show(it))).map(|it| it.name)
 }
 
 /// A row of numbers by chance that is the same whenever it begins with the same seed.
@@ -279,7 +376,7 @@ impl Wardrobe {
             (0..self.attires.len()).filter(|&it| self.attires[it].sex == sex && self.attires[it].swims == swims && !never(it)).collect()
         };
         for sex in [Sex::Male, Sex::Female] {
-            let heads: Vec<usize> = (0..self.heads.len()).filter(|&it| self.heads[it].sex == sex && self.heads[it].fine.is_none()).collect();
+            let heads: Vec<usize> = (0..self.heads.len()).filter(|&it| self.heads[it].sex == sex && !is_known(&self.heads[it].name)).collect();
             for (swims, each) in [false, true].into_iter().zip(EACH) {
                 let mut left = Vec::new();
                 for _ in 0..each {
@@ -292,8 +389,8 @@ impl Wardrobe {
                         let Some(shoes) = shoes.or_else(|| self.shoes.iter().position(|it| it.sex == sex)) else { continue };
                         // Women are a little shorter on average.
                         let mean = if sex == Sex::Male { 1.0 } else { 0.95 };
-                        let size = (mean + 0.045 * dice.around()).clamp(0.90, 1.07);
-                        let build = (0.62 * dice.around() + 0.05).clamp(-0.55, 0.75);
+                        let size = (mean + 0.058 * dice.around()).clamp(0.87, 1.105);
+                        let build = (0.73 * dice.around() + 0.08).clamp(-0.63, 0.94);
                         looks.push(self.look(person, attire, shoes, size, build));
                     }
                 }
@@ -306,7 +403,7 @@ impl Wardrobe {
     /// Somebody of the story, if all that they need is there.
     fn plays(&self, role: &Role) -> Option<Look> {
         let person = self.heads.iter().position(|it| it.name == role.head)?;
-        let worn = role.wears.join(" and ");
+        let worn = role.wears.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" and ");
         let attire = (0..self.attires.len()).find(|&it| self.name(it) == worn)?;
         let shoes = self.shoes_for(self.heads[person].sex, role.feet)?;
         let [top, below] = role.dyed.map(|fabric| Dye { fabric, turn: 0.0 });

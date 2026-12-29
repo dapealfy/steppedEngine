@@ -118,12 +118,9 @@ impl Route {
     /// The leg and the place on it so many metres further on, or `None` past the end.
     fn on(&self, mut leg: usize, mut along: f32) -> Option<(usize, f32)> {
         loop {
-            let length = self.length(leg);
+            let length = self.legs.get(leg)?.length();
             if along <= length {
                 return Some((leg, along));
-            }
-            if leg + 1 >= self.legs.len() {
-                return None;
             }
             along -= length;
             leg += 1;
@@ -138,6 +135,12 @@ impl Route {
 
     pub fn total(&self) -> f32 {
         self.legs.iter().map(|it| it.length()).sum()
+    }
+
+    /// Places on its lanes, so many metres apart, from its beginning to its end.
+    pub(crate) fn lanes(&self, roads: &Network, every: f32) -> Vec<Vec3> {
+        let count = (self.total() / every).ceil().max(1.0) as usize;
+        (0..=count).filter_map(|it| self.on(0, (it as f32 * every).min(self.total() - 0.01).max(0.0))).map(|(leg, along)| self.on_lane(roads, leg, along).0).collect()
     }
 
     /// The place on its lane that is so many metres before the end, as somewhere on the ground

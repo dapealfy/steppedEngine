@@ -1,6 +1,6 @@
 """Takes the blue shirt apart: its outside with collar and pocket, and its lining. Both are made anew of
 triangles that are all about alike and are cut to the length he needs. The lining is a single layer
-without anything on it; that is what hangs on him in drape.py, and the outside goes along with it.
+without anything on it; that is what drape.py lays on him, and the outside goes along with it.
 
     tailor.py
 

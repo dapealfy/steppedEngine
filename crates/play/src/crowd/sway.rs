@@ -7,6 +7,7 @@ use std::f32::consts::TAU;
 use glam::{Quat, Vec2, Vec3, vec2, vec3};
 use studio_assets::crowd::{Look, Skirt};
 use studio_assets::people::Joint;
+use studio_core::Wind;
 
 use super::bones::*;
 
@@ -42,9 +43,14 @@ pub struct Sway {
     /// How far each rib is turned outwards, first above its bend and then below.
     ribs: Vec<Vec2>,
     hair: Swing<Vec2>,
+    /// The wind, unless they are somewhere where there is none, and how unevenly it gets to them just now.
+    pub wind: Option<Wind>,
+    gust: f32,
     /// How the body leans against its own movement, ahead and to the left.
     drag: Swing<Vec2>,
     before: Option<(Vec3, Vec2)>,
+    /// How high the ground is, for somebody in a short cloth who sits down on it: see [`Sway::lies`].
+    pub floor: Option<f32>,
 }
 
 impl Sway {
@@ -55,8 +61,11 @@ impl Sway {
             shin: look.shin,
             ribs: vec![Vec2::ZERO; look.skirt.map_or(0, |it| it.ribs)],
             hair: Swing::default(),
+            wind: None,
+            gust: look.tall * 7.0,
             drag: Swing::default(),
             before: None,
+            floor: None,
         }
     }
 
@@ -76,15 +85,21 @@ impl Sway {
             let speed = vec2(own.z, own.x).clamp_length_max(4.0);
             let gains = ((speed - was) / seconds).clamp_length_max(14.0);
             self.before = Some((head, was + (speed - was) * crate::math::smoothing(seconds, 0.05)));
-            // Hair is left behind by speed, and thrown by jolts.
-            self.hair.follow(-0.10 * speed - 0.022 * gains, 1.6, 0.35, seconds);
-            self.drag.follow(-0.055 * speed - 0.006 * gains, 1.3, 0.45, seconds);
+            // Hair is left behind by speed, thrown by jolts and taken along by the wind.
+            self.gust = (self.gust + seconds * 1.8).rem_euclid(4.0 * TAU);
+            let blows = self.wind.map_or(Vec2::ZERO, |it| it.velocity(vec2(place.x, place.z)));
+            let blows = level.inverse() * vec3(blows.x, 0.0, blows.y) * (1.0 + 0.35 * self.gust.sin() + 0.2 * (self.gust * 2.75).sin());
+            let wind = vec2(blows.z, blows.x);
+            self.hair.follow(-0.10 * speed - 0.022 * gains + 0.045 * wind, 1.6, 0.35, seconds);
+            self.drag.follow(-0.055 * speed - 0.006 * gains + 0.030 * wind, 1.3, 0.45, seconds);
         }
         let swing = self.hair.at.clamp_length_max(0.5);
         // Never into the head, only away from it.
         posture.turns[SWING] = Quat::from_rotation_x(-swing.x.min(0.06)) * Quat::from_rotation_z(swing.y);
-        if let Some(skirt) = self.skirt {
-            self.spread(bones, skirt, posture, placed, seconds);
+        match (self.skirt, self.floor) {
+            (Some(skirt), Some(floor)) => self.lies(bones, skirt, posture, placed, floor, seconds),
+            (Some(skirt), None) => self.spread(bones, skirt, posture, placed, seconds),
+            _ => {}
         }
         bones.place_again(SWING, posture, placed);
     }
@@ -177,6 +192,97 @@ impl Sway {
             let axis = vec3(turn.cos(), 0.0, -turn.sin());
             posture.turns[RIBS + index] = Quat::from_axis_angle(axis, -self.ribs[index].x);
             posture.turns[RIBS + count + index] = Quat::from_axis_angle(axis, -self.ribs[index].y);
+        }
+    }
+}
+
+impl Sway {
+    /// Lets a cloth fall that ends above the knees of somebody who stands, walks, crouches or sits on the ground, which is
+    /// at that height. It lies on both thighs, wherever they are, and what hangs beside them is tucked in below whoever sits.
+    fn lies(&mut self, bones: &Bones, skirt: Skirt, posture: &mut Posture, placed: &[Joint], floor: f32, seconds: f32) {
+        const BALLS: usize = 6;
+        /// How thick the trousers are and how far the cloth keeps from them, and from the ground.
+        const ABOVE: f32 = 0.020;
+        const CLEAR: f32 = 0.014;
+        // Everything as seen from the hips.
+        let hips = placed[HIPS];
+        let back = hips.turn.inverse();
+        let seen = |at: Vec3| back * (at - hips.place) + bones.at[HIPS];
+        // A thigh is a row of balls. Those next to the hip are above the edge of the cloth.
+        let mut balls = [(Vec3::ZERO, 0.0); 2 * BALLS];
+        for (side, first) in THIGH.into_iter().enumerate() {
+            let [hip, knee] = [0, SHIN].map(|it| seen(placed[first + it].place));
+            // Most of its flesh is in front of the bone.
+            let ahead = back * placed[first].turn * Vec3::Z;
+            for step in 0..BALLS {
+                let share = 0.24 + 0.80 * step as f32 / (BALLS - 1) as f32;
+                let thick = self.thigh[0] + (self.thigh[1] - self.thigh[0]) * share;
+                balls[side * BALLS + step] = (hip.lerp(knee, share) + (0.36 - 0.12 * share) * thick * ahead, thick + ABOVE);
+            }
+        }
+        let up = back * Vec3::Y;
+        let high = |at: Vec3| up.dot(at - bones.at[HIPS]) + hips.place.y - floor;
+        let count = skirt.ribs.min(MOST_RIBS);
+        let middle = (0..count).map(|it| bones.at[RIBS + it].z).sum::<f32>() / count as f32;
+        let way = |index: usize| index as f32 / count as f32 * TAU;
+        // How far each rib points outwards at rest, above its bend and below it.
+        let mut ways = [(0.0, Vec2::ZERO); MOST_RIBS];
+        for (index, it) in ways.iter_mut().enumerate().take(count) {
+            let turn = way(index);
+            let (out, across) = (vec3(turn.sin(), 0.0, turn.cos()), vec3(turn.cos(), 0.0, -turn.sin()));
+            // How far outwards something long has to point from a place, from straight down, to lie on the thighs, if it
+            // gets there. The cloth to both sides of the rib lies on them as well.
+            let over = |from: Vec3, long: f32| {
+                let angles = balls.iter().filter_map(|&(ball, thick)| {
+                    let away = ball - from;
+                    let beside = 0.4 * TAU / count as f32 * (ball.x * out.x + (ball.z - middle) * out.z).max(0.0);
+                    let aside = (away.dot(across).abs() - beside).max(0.0);
+                    let round = (thick * thick - aside * aside).max(0.0).sqrt();
+                    let (far, rises) = (away.dot(out), away.y);
+                    let distance = far.hypot(rises);
+                    (round > 0.0 && far + round > 0.0 && distance - round < long).then(|| far.atan2(-rises) + (round / distance).min(1.0).asin())
+                });
+                angles.reduce(f32::max)
+            };
+            // And how far to both sides so that its end does not get into the ground.
+            let lands = |from: Vec3, long: f32| {
+                let (leans, steep) = (up.dot(out), up.y);
+                let much = (high(from) - CLEAR) / (long * leans.hypot(steep)).max(1e-3);
+                (much < 1.0).then(|| [1.0, -1.0].map(|side| side * much.max(-1.0).acos() - leans.atan2(steep)))
+            };
+            let (top, bend) = (bones.at[RIBS + index], bones.at[RIBS + count + index]);
+            let (upper, lower) = (top.distance(bend), skirt.bend - skirt.low);
+            let rest = (bend - top).dot(out).atan2(top.y - bend.y);
+            let trail = 0.8 * (self.drag.at.x * out.z + self.drag.at.y * out.x);
+            let mut first = over(top, upper).map_or(rest, |it| it.max(rest)).max(rest + trail);
+            if let Some([least, _]) = lands(top, upper) {
+                first = first.max(least);
+            }
+            // Whoever crouches has their thighs up, but beside and behind them the cloth still hangs.
+            let sits = ((0.34 - (hips.place.y - floor)) / 0.18).clamp(0.0, 1.0);
+            first = first.min(if out.z < 0.5 { 0.9 + 0.95 * sits } else { 1.85 });
+            let knee = top + upper * (first.sin() * out - first.cos() * Vec3::Y);
+            let second = match (over(knee, lower), lands(knee, lower)) {
+                (Some(over), Some([least, _])) => over.max(least),
+                (Some(over), None) => over.max(rest),
+                // In front it lies on the ground below the shins, and everywhere else below whoever sits.
+                (None, Some([least, _])) if out.z > 0.6 => least,
+                (None, Some([_, most])) => most.min(rest),
+                (None, None) => rest + 1.4 * trail,
+            };
+            *it = (rest, vec2(first, second));
+        }
+        let slow = crate::math::smoothing(seconds, 0.05);
+        for index in 0..count {
+            let (rest, own) = ways[index];
+            // Ribs side by side never point in opposite directions, or the cloth between them would not know where to be.
+            let beside = ways[(index + 1) % count].1.y.max(ways[(index + count - 1) % count].1.y);
+            let wish = vec2(own.x - rest, (own.y.max(beside - 2.0) - own.x).clamp(-2.6, 1.9));
+            let across = vec3(way(index).cos(), 0.0, -way(index).sin());
+            let rib = self.ribs[index];
+            self.ribs[index] = rib + (wish - rib) * slow;
+            posture.turns[RIBS + index] = Quat::from_axis_angle(across, -self.ribs[index].x);
+            posture.turns[RIBS + count + index] = Quat::from_axis_angle(across, -self.ribs[index].y);
         }
     }
 }

@@ -1,0 +1,13 @@
+{
+ "about": "A table under a cloth of blue batik, crowded with small things to take home, 1.4 m wide.",
+ "wide": 1.4,
+ "triangles": 7000,
+ "side": 1024,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-7fcf-7325-93d5-f53d826253fd",
+  "textured": "01a2bb18-4d6f-7357-b6d1-167e7aa621a8",
+  "prompt": "A market table 1.5 m wide and 0.8 m high under a batik cloth that reaches the ground, crowded with souvenirs of Bali: baskets full of bracelets and key chains, rows of painted wooden eggs and small painted bowls, incense boxes, soaps, shell necklaces on a stand and small woven boxes, in many bright colours. A single object."
+ }
+}

@@ -218,7 +218,8 @@ impl Dice {
     }
 }
 
-/// How finely a plant is made. Each step down has about a quarter of the triangles.
+/// How finely a plant is made. What one sees of a tree is the first two, which must look alike, and
+/// pictures of the first further away. The last only throws its shadows, from some way off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Detail {
     Full,

@@ -35,7 +35,7 @@ const HOLDS: f32 = 1.2;
 /// How many litres the tank of something holds. Boats never run dry.
 pub fn tank(kind: &Kind) -> Option<f32> {
     match kind.class {
-        Class::Boat => None,
+        Class::Boat | Class::Aircraft => None,
         Class::Scooter => Some(TANKS[1]),
         _ => Some(TANKS[0]),
     }
@@ -64,6 +64,10 @@ impl Car {
     /// It is as it was when it was new.
     pub fn mend(&mut self, around: &mut crate::land::Surroundings) {
         self.damage = Damage::none(self.kind, self.damage.parts.clone());
+        // Nobody may get into one that burns, and into this one they may again.
+        if self.fire.is_lost() {
+            (self.fire, self.locked) = (Default::default(), false);
+        }
         self.fit_shape(around);
     }
 }
@@ -142,8 +146,8 @@ impl Play {
         }
     }
 
-    /// One line about the tank and the pump for the lower edge of the screen, if there is
-    /// something to say, and how much of it is seen.
+    /// A hint about the tank and the pump, if there is something to say, and how much of it is seen.
+    /// The keys in it stand in brackets.
     pub fn service_line(&self) -> Option<(String, f32)> {
         let car = &self.cars[self.driving?];
         let tank = tank(car.kind)?;
@@ -161,7 +165,7 @@ impl Play {
                 words += " It is mended.";
             } else if let Some(costs) = mending(car) {
                 let lacks = if self.pocket.purse.has(costs) { "" } else { " You don't have that." };
-                words += &format!(" Hold the handbrake to have it mended for {}.{lacks}", written(costs));
+                words += &format!(" Hold [Space] to have it mended for {}.{lacks}", written(costs));
             }
             return Some((words, 1.0));
         }
@@ -279,7 +283,7 @@ mod tests {
         let before = play.pocket.purse.rusos();
         go_on(&mut play, 0.5, Controls { space: true, ..Controls::default() });
         assert_eq!(play.cars[0].damage.engine, 0.2, "not at once");
-        assert!(play.service_line().is_some_and(|it| it.0.contains("Hold the handbrake")));
+        assert!(play.service_line().is_some_and(|it| it.0.contains("Hold [Space]")));
         go_on(&mut play, 1.5, Controls { space: true, ..Controls::default() });
         assert_eq!(play.cars[0].damage.engine, 1.0);
         // The pump went on filling meanwhile, a coin at a time.

@@ -1,0 +1,11 @@
+{
+ "about": "Pills against colds.",
+ "made": "by hand",
+ "script": "wares",
+ "side": 256,
+ "boxes": 0,
+ "beside": 0.004,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [2, 4, 3], "apart": [0.123, 0.0525, 0.0465], "loose": 0.002, "turn": 2.5, "seed": 38, "gone": [[1, 0, 2], [1, 1, 2]]}
+}

@@ -52,7 +52,13 @@ pub struct Index {
     ready: Vec<Look>,
     /// Average forward speed of each complete, repeatable gait.
     cycles: Vec<(usize, f32)>,
+    /// Which takes somebody runs in, and how many moments each has: a circle has no end.
+    runs: Vec<bool>,
+    ends: Vec<u16>,
 }
+
+/// Whoever is never faster than this in a take, in metres a second, only walks in it.
+const WALKS: f32 = 2.4;
 
 /// The bones from the hips down to an ankle.
 pub type Leg = [usize; 3];
@@ -189,7 +195,9 @@ impl Index {
                 let last = moves.ways[it.moments.end - 1].place[2];
                 (take, (last - first) * RATE / (it.moments.len() - 1) as f32)
             }).collect();
-        let mut index = Self { looks, swivels, scale, spots: Vec::new(), ready: Vec::new(), cycles };
+        let runs = moves.takes.iter().map(|it| it.moments.clone().any(|moment| pace(&looks[moment]) > WALKS)).collect();
+        let ends = moves.takes.iter().map(|it| if it.circle { u16::MAX } else { it.moments.len() as u16 }).collect();
+        let mut index = Self { looks, swivels, scale, spots: Vec::new(), ready: Vec::new(), cycles, runs, ends };
         for (take, it) in moves.takes.iter().enumerate() {
             // What comes after a jump leads on as well as anything.
             let begin = match (it.kind, &it.air) {
@@ -255,8 +263,10 @@ impl Index {
     }
 
     /// The best moment to go on with, and how far off it is. Those `near` where one is
-    /// anyway don't count.
-    pub fn best(&self, wanted: &Look, near: Option<Spot>) -> (Spot, f32) {
+    /// anyway don't count, and for somebody who is `calm` neither do the takes of a run: the
+    /// first step of a sprint fits a quick first step of a walk, but nobody ducks to set off
+    /// at a walk. So many moments have to be `left` of a take.
+    pub fn best(&self, wanted: &Look, near: Option<Spot>, calm: bool, left: u16) -> (Spot, f32) {
         let wanted = self.scaled(wanted);
         let mut best = (0, f32::MAX);
         for (index, look) in self.ready.iter().enumerate() {
@@ -266,7 +276,7 @@ impl Index {
                 let close = near.is_some_and(|it| {
                     it.take == take as usize && it.mirrored == mirrored && (it.time - f32::from(time)).abs() < 18.0
                 });
-                if !close {
+                if !close && !(calm && self.runs[take as usize]) && self.ends[take as usize] - time > left {
                     best = (index, off);
                 }
             }
@@ -307,6 +317,11 @@ pub fn standing(look: &mut Look, feet: [Vec3; 2]) {
     look[3..6].copy_from_slice(&feet[1].to_array());
 }
 
+/// The hips of somebody who stands are on their way already, so many metres a second.
+pub fn leaning(look: &mut Look, way: Vec2) {
+    (look[HIPS_SPEED.start], look[HIPS_SPEED.start + 2]) = (way.x, way.y);
+}
+
 /// The way on from two thirds of a second to a whole one, and the speed on it.
 pub fn way_on(look: &Look) -> Vec2 {
     let at = |step: usize| vec2(look[PATH.start + 2 * step], look[PATH.start + 2 * step + 1]);
@@ -344,10 +359,10 @@ mod tests {
         for mirrored in [false, true] {
             let spot = Spot { take, time: 40.0, mirrored };
             let look = index.look(&rig.moves, spot);
-            let (best, off) = index.best(&look, None);
+            let (best, off) = index.best(&look, None, false, 0);
             assert_eq!((best, off), (spot, 0.0));
             // Unless that is just where one is.
-            let (other, off) = index.best(&look, Some(spot));
+            let (other, off) = index.best(&look, Some(spot), false, 0);
             assert!(off > 0.0 && (other.take != take || (other.time - 40.0).abs() >= 18.0 || other.mirrored != mirrored));
         }
     }

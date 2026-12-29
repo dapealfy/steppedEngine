@@ -1,0 +1,13 @@
+{
+ "about": "A wooden table piled with stacks of folded batik, 1.4 m wide.",
+ "wide": 1.4,
+ "triangles": 6000,
+ "side": 1024,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-89ae-7398-85be-086d4bc00474",
+  "textured": "01a2bb18-5703-75de-913d-710d545c0374",
+  "prompt": "A wooden market table 1.5 m wide and 0.8 m high piled high with neat stacks of folded batik sarongs, folded T-shirts and scarves in many colours and patterns: indigo, maroon, teal, yellow, pink, white, green and orange, some stacks leaning. A single object."
+ }
+}

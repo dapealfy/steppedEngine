@@ -94,7 +94,7 @@ fn answers(keys: &[Controls], moments: &[Moment]) -> String {
         let Some(start) = since else { continue };
         let went = (moments[index].now.w_axis - moments[index - 3].now.w_axis) / (3.0 * STEP);
         let went = vec2(went.x, -went.z);
-        let pace = if now.run { 4.8 } else { 1.45 };
+        let pace = if now.run { 4.8 } else { 1.55 };
         // Slowing down from a run to a walk is done when it is no longer a run.
         let there = if now.go == Vec2::ZERO { went.length() < 0.25 } else { went.dot(now.go.normalize()) > 0.75 * pace && went.length() < 1.35 * pace };
         if there {

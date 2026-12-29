@@ -34,6 +34,7 @@ impl Mesh {
         }));
         self.indices.extend(other.indices.iter().map(|it| it + first));
         self.small.extend(other.small.iter().map(|it| it + first));
+        self.panes.extend(other.panes.iter().map(|it| it + first));
     }
 }
 

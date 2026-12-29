@@ -50,7 +50,7 @@ fn beside_roads(roads: &[Road], feet: Vec3) -> Option<Play> {
 }
 
 /// At the kerb of one of the streets around a block.
-fn block() -> Option<Play> {
+pub(crate) fn block() -> Option<Play> {
     beside_roads(&around(BLOCK), KERB)
 }
 
@@ -165,10 +165,11 @@ fn others_make_room_where_they_begin() {
 fn nobody_jumps_off_on_the_way() {
     let Some(mut play) = block() else { return };
     assert!(play.order(Ride::Car, "tini", play.feet(), GOAL) && play.jump_ahead(120.0));
-    let enter = Controls { enter: true, new_car: true, ..Controls::default() };
+    let enter = Controls { enter: true, ..Controls::default() };
     let cars = play.cars.len();
     for _ in 0..180 {
         play.time += STEP;
+        play.cheat("spawnVehicle");
         play.update(STEP, &enter);
         let it = play.ride().expect("they are on their way");
         assert!(it.aboard && it.stage == Stage::Rides && play.driving.is_none() && play.cars.len() == cars, "{it:?}");
@@ -278,7 +279,7 @@ fn his_head_fits_into_the_helmet() {
     assert!(sizes.len() > 100, "only {} of his corners are in it", sizes.len());
     let at = |share: f32| sizes[(share * (sizes.len() - 1) as f32) as usize];
     println!("{} corners: half {:.3}, 95 % {:.3}, 99 % {:.3}, all {:.3}", sizes.len(), at(0.5), at(0.95), at(0.99), at(1.0));
-    assert!(at(1.0) < 1.03, "his head needs one of {:.3}", at(1.0));
+    assert!(at(1.0) < 1.0, "his head needs one that is {:.3} times as large", at(1.0));
 }
 
 #[test]
@@ -298,4 +299,40 @@ fn helmets_fit_whoever_wears_them() {
             assert!(sizes.len() > 100 && needs < size - 0.004, "the hair of {} needs one of {:.3}, not {size}", head.name, needs + 0.005);
         }
     }
+}
+
+/// On a trip that he has ordered himself they talk: how he is, what they have to tell, and goodbye.
+#[test]
+fn whoever_drives_him_talks_with_him() {
+    let Some(mut play) = block() else { return };
+    let library = std::env::var_os("LIBRARY").map_or_else(studio_assets::library_folder, std::path::PathBuf::from);
+    let Ok(voices) = studio_assets::voices::index(&library.join(studio_assets::voices::FILE)) else { return };
+    let words = |cue: Cue| -> Vec<String> { voices.lines.iter().filter(|it| it.cue == cue.name()).map(|it| it.words.clone()).collect() };
+    let [asks, fine, bye] = [Cue::HowAreYou, Cue::Fine, Cue::Bye].map(words);
+    play.let_speak(voices);
+    play.pocket.has_ordered(GOAL);
+    assert!(play.order(Ride::Car, "joko", play.feet(), GOAL) && play.get_on());
+    let mut said: Vec<(String, String)> = Vec::new();
+    let mut heard = false;
+    until(&mut play, 200.0, |play, it| {
+        if let Some((who, words)) = play.street_talk().filter(|it| said.last().is_none_or(|last| last.1 != it.1)) {
+            said.push((who.into(), words.into()));
+        }
+        heard |= play.chauffeur_says().is_some_and(|it| it.drives_him && play.ride().is_some_and(|ride| it.place.distance(ride.heads[0]) < 0.3));
+        it.is_none_or(|it| it.stage == Stage::Leaves)
+    });
+    let who: Vec<&str> = said.iter().map(|it| it.0.as_str()).collect();
+    assert!(heard && who.starts_with(&["Driver", "Rafael", "Driver"]) && who.len() > 3, "{said:?}");
+    assert!(asks.contains(&said[0].1) && fine.contains(&said[2].1), "{said:?}");
+    assert!(bye.contains(&said.last().unwrap().1), "{said:?}");
+}
+
+#[test]
+fn he_grumbles_about_a_job_in_a_car_as_well() {
+    let Some(mut play) = block() else { return };
+    assert!(play.order(Ride::Car, "joko", play.feet(), GOAL) && play.get_on());
+    until(&mut play, 60.0, |_, it| it.is_some_and(|it| it.stage == Stage::Rides));
+    assert_eq!(play.street_talk(), None);
+    play.streets.as_mut().unwrap().has_job(0.5);
+    until(&mut play, 1.0, |play, _| play.street_talk().is_some_and(|it| it.0 == "Rafael"));
 }

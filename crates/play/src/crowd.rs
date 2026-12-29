@@ -3,9 +3,11 @@
 mod actor;
 mod alight;
 mod bones;
+mod diners;
 mod face;
 mod gait;
 mod gesture;
+mod kecak;
 mod keepers;
 mod kerb;
 mod leave;
@@ -18,6 +20,7 @@ mod selfie;
 pub(crate) use selfie::Wreck;
 pub use selfie::{Outing, Shot, Subject};
 mod streets;
+mod strides;
 mod sway;
 mod tumble;
 mod voice;
@@ -31,6 +34,7 @@ use studio_assets::cars::{Class, Role};
 use studio_assets::crowd::{Clothes, Look, Passers, Walker};
 use studio_assets::people::Joint;
 use studio_assets::voices::VoiceIndex;
+use studio_core::Wind;
 
 use crate::car::{GEARED, ROLLS, turned};
 use crate::crash::Motion;
@@ -40,29 +44,33 @@ use crate::loose::Landed;
 use crate::math::from_physics;
 use crate::rolling::Rolling;
 use crate::traffic::{Others, Traffic};
-use crate::{Play, STEP};
+use crate::{Land, Play, STEP};
 
 pub(crate) use actor::{AT_ONCE, Actor, Looks, ahead, look_at};
 pub use bones::Bones;
-#[cfg(test)]
-pub(crate) use bones::{ARM, FOOT, FOREARM, HAND, SHOULDER, THIGH};
+pub(crate) use bones::{ARM, FINGERS, FOOT, FOREARM, HAND, HEAD, HIPS, NECK, SHIN, SHOULDER, SPINE, SPINE1, SPINE2, THIGH, TOES};
 pub use gait::{Gait, Manner, Steering};
+pub(crate) use bones::elbow;
 pub(crate) use gait::bent;
 pub use gesture::{Doing, Gesture};
+pub use kecak::Spark;
+pub(crate) use kecak::ways as kecak_ways;
 pub(crate) use kerb::Waiting;
 pub(crate) use leave::{Exit, Leaving, Way};
 pub(crate) use seat::{Chauffeur, Helmet, Place, Saddle, Seat};
 pub use streets::stage::Stage;
+pub use strides::Strides;
 pub use mind::Cue;
-pub use streets::{Player, Said, Streets};
-pub(crate) use streets::{free, visible};
+pub use streets::{Does, Incident, Player, Prompt, Said, Social, StreetHud, Streets, Word};
+pub(crate) use streets::Boxing;
+pub(crate) use streets::{CLOSE, Description, Limb, Officer, Order, Report, Serving, Wound, clear_between, free, is_deep, meets, sees_head, visible};
 pub(crate) use tumble::Thrown;
 pub use wardrobe::{Luck, dress};
 
 pub use face::Mien;
 pub(crate) use voice::babble;
 
-use bones::Posture;
+pub(crate) use bones::Posture;
 use ragdoll::Thud;
 use sway::Sway;
 
@@ -90,6 +98,8 @@ pub struct Figure {
     lies: bool,
     /// They sit in a car, and are only seen through its windows.
     rides: bool,
+    /// They are in a room, where there is no wind.
+    sheltered: bool,
     /// The helmet that they wear, if they do.
     helmet: Option<Helmet>,
     /// In which hand they hold a phone.
@@ -111,8 +121,13 @@ impl Figure {
         let now = frame(steering);
         let level = gait.level();
         let (sway, placed, mien) = (Sway::new(look.1), Vec::new(), Mien::new(manner.seed));
-        let (lies, rides, helmet, phone, fades) = (false, false, None, None, None);
-        Self { look: look.0, clothes, mien, gait, sway, placed, now, before: now, bones, level, lies, rides, helmet, phone, fades }
+        let (lies, rides, sheltered, helmet, phone, fades) = (false, false, false, None, None, None);
+        Self { look: look.0, clothes, mien, gait, sway, placed, now, before: now, bones, level, lies, rides, sheltered, helmet, phone, fades }
+    }
+
+    /// Lets the wind have their hair and their clothes, or keeps it off, in a room.
+    pub(crate) fn blow(&mut self, wind: Option<Wind>) {
+        (self.sway.wind, self.sheltered) = (wind, wind.is_none());
     }
 
     /// Moves on by `seconds` to where `steering` says.
@@ -125,6 +140,7 @@ impl Figure {
             let posture = &mut self.gait.posture;
             posture.hips = posture.hips.lerp(from.hips, share);
             posture.turns.iter_mut().zip(&from.turns).for_each(|(it, from)| *it = it.slerp(*from, share));
+            self.bones.limits.hold(&mut posture.turns);
             self.bones.placed(posture, &mut self.placed);
             if *left <= 0.0 {
                 self.fades = None;
@@ -193,6 +209,7 @@ impl Figure {
             first,
             lies: self.lies,
             rides: self.rides,
+            sheltered: self.sheltered,
             phone: self.phone,
         });
     }
@@ -201,6 +218,7 @@ impl Figure {
     /// else.
     fn takes_after(&mut self, other: Self) {
         (self.mien, self.sway, self.helmet) = (other.mien, other.sway.goes_on(), other.helmet);
+        self.sheltered = other.sheltered;
     }
 
     /// From the bone of their head into the world.
@@ -229,6 +247,12 @@ impl Figure {
 
     pub fn gait(&self) -> &Gait {
         &self.gait
+    }
+
+    /// Their left fist (0) or their right one (1) in the world, for something to be drawn in it, such as
+    /// [`studio_town::police::pistol`]: that runs along y, past the thumb, and z leads out of the palm.
+    pub fn fist(&self, side: usize) -> Option<Mat4> {
+        Some(self.now * self.bones.fist(&self.placed, side)?)
     }
 
     /// Where all their bones are in their own frame, at the heights of the world.
@@ -269,7 +293,10 @@ pub(crate) fn saddle_of(
     let bars = damage.parts.iter().find(|it| it.role == Role::SteeringWheel).filter(|_| kind.class == Class::Scooter)?;
     let fork = turned(kind, damage, steered);
     let [behind, feet] = kind.behind;
+    let passing = if shared { None } else { crate::ride::PassingRide::on(key, kind) };
+    let shared = shared || passing.is_some_and(|it| it.passenger);
     Some(Saddle {
+        passing,
         key,
         now,
         level,
@@ -293,15 +320,20 @@ fn frame(steering: &Steering) -> Mat4 {
 
 impl Play {
     /// Fills the streets with people who look like these, once they are known, and with
-    /// cars.
+    /// cars. They move like the player, if he has his body already.
     pub fn populate(&mut self, looks: Vec<Look>) {
-        self.streets = Some(Streets::new(looks, 0x5eed_0f0a));
-        self.traffic = Some(Traffic::new(&self.around.land.roads, self.makes.clone(), 0xca45_0002));
+        let mut streets = Streets::new(looks, 0x5eed_0f0a);
+        if let Some(strides) = self.body.as_ref().and_then(|it| Strides::of(it.rig())) {
+            streets.learn(Arc::new(strides));
+        }
+        self.streets = Some(streets);
+        self.shuffle_traffic(0);
     }
 
     /// Other cars than usual are out there, for finding faults.
     pub fn shuffle_traffic(&mut self, seed: u64) {
-        self.traffic = Some(Traffic::new(&self.around.land.roads, self.makes.clone(), 0xca45_0002 ^ seed.wrapping_mul(0x9e37_79b9)));
+        let Land { roads, settled, .. } = &*self.around.land;
+        self.traffic = Some(Traffic::new(roads, settled, self.makes.clone(), 0xca45_0002 ^ seed.wrapping_mul(0x9e37_79b9)));
     }
 
     /// Gives the people in the streets voices, once they are there.
@@ -346,9 +378,11 @@ impl Play {
         self.streets.iter().flat_map(Streets::tell).chain(cars).chain(own).collect()
     }
 
-    /// Who says what right now, for finding faults.
-    pub fn talk_of_streets(&self) -> Vec<(String, u64, &'static str)> {
-        self.streets.iter().flat_map(Streets::talk).map(|(who, key, cue)| (who, key, cue.name())).collect()
+    /// Who says what right now, for finding faults: each time with a key of its own, what it is for,
+    /// and the words.
+    pub fn talk_of_streets(&self) -> Vec<(String, u64, &'static str, &str)> {
+        let Some(streets) = &self.streets else { return Vec::new() };
+        streets.talk().map(|(who, it)| (who, it.key, it.cue.name(), streets.words(it).unwrap_or_default())).collect()
     }
 
     /// Whoever was hit last, or lost their car, and their friends. For finding faults.
@@ -370,14 +404,17 @@ impl Play {
         self.traffic.as_ref().map_or_else(Vec::new, |it| it.lay_out(self.land(), place, reach))
     }
 
-    fn player(&self) -> Player {
+    pub(crate) fn player(&self) -> Player {
         let (place, velocity) = self.focus();
         let on_foot = self.driving.is_none() && !self.is_aboard();
         let feet = if on_foot { self.person.feet } else { place };
         // Whoever opens the door of a car has already made up their mind to take it.
         let boards = self.boarding.as_ref().filter(|it| it.enters()).map(|it| it.key);
-        let car = self.driving.and_then(|index| self.cars.get(index)).map(|it| it.key).or(boards);
-        Player { feet, velocity: vec2(velocity.x, velocity.z), on_foot, car }
+        let driven = self.driving.and_then(|index| self.cars.get(index));
+        let car = driven.map(|it| it.key).or(boards);
+        let door = driven.and_then(Self::beside_driver).map(|it| vec2(it.x, it.z));
+        let parked = car.is_some_and(|it| self.parked.has(it));
+        Player { feet, velocity: vec2(velocity.x, velocity.z), on_foot, car, door, parked }
     }
 
     /// One step for all other cars, at a time of the traffic lights.
@@ -390,27 +427,73 @@ impl Play {
             .collect();
         let mut people = self.streets.as_ref().map_or_else(Vec::new, Streets::walking);
         people.extend(self.pocket.shift.walking());
-        let others = Others { player: self.player(), view: self.view(), cars: &cars, people: &people, time, stay_away: self.stay_away() };
+        if let Some(index) = self.driving {
+            traffic.drives_itself(&self.around, &self.cars[index], &cars, &people);
+        }
+        let others = Others { player: self.player(), view: self.view(), cars: &cars, people: &people, time, stay_away: self.stay_away(), closed: self.is_racing() };
         let keys = &mut self.keys;
         let mut key = || {
             *keys += 1;
             *keys
         };
         traffic.step(&mut self.around, &others, &mut key, STEP);
+        let all: Vec<Rolling> = cars.iter().map(|it| it.0).chain(traffic.rolling()).collect();
+        traffic.drivers.go_on(&self.cars, &all, self.driving.map(|it| self.cars[it].key));
         self.traffic = Some(traffic);
     }
 
-    pub(crate) fn move_streets(&mut self, seconds: f32) {
+    /// Somebody shoots there, or something explodes: whoever drives within so many metres of it wants to get away, and some of
+    /// them cry out.
+    pub(crate) fn scares_drivers(&mut self, from: Vec3, reach: f32) {
+        let Some(traffic) = &mut self.traffic else { return };
+        let scared = traffic.frighten(vec2(from.x, from.z), reach);
+        if let Some(streets) = &mut self.streets {
+            streets.cry_out(&scared);
+        }
+    }
+
+    /// What the screen shows of a quarrel with somebody in the streets, and of what comes of it.
+    pub fn street_hud(&self) -> StreetHud {
+        self.streets.as_ref().map(Streets::hud).unwrap_or_default()
+    }
+
+    /// Tells the people in the streets the hour of the day, and how hard it rains, from 0 to 1.
+    pub fn street_weather(&mut self, hour: f32, rain: f32) {
+        if let Some(streets) = &mut self.streets {
+            streets.weather(hour, rain);
+        }
+    }
+
+    /// Moves everybody in the streets on, and lets the player have it out with whoever he has
+    /// turned to.
+    pub(crate) fn move_streets(&mut self, input: Social, seconds: f32) {
         let Some(mut streets) = self.streets.take() else { return };
         streets.stay_away = self.stay_away();
         let player = self.player();
         let share = (self.behind / STEP).clamp(0.0, 1.0);
+        let free = !self.is_down() && self.boarding.is_none() && !self.carrying && !self.has_a_board() && !self.story.as_ref().is_some_and(|it| it.leads());
+        let view = self.view();
+        let vehicle = player.car.and_then(|key| self.cars.iter().find(|it| it.key == key).map(|it| (key, it.kind.name)));
+        let armed = player.on_foot && (self.long_gun || self.arm_in_hand().is_some());
+        streets.describe(self.looks(), self.masked || self.wears_helmet(), vehicle, self.dyed, armed);
+        // With his phone out his hands are busy.
+        let input = if self.pocket.phone.is_out() { Social::default() } else { input };
+        streets.interact(&mut self.around, &player, &view, free.then_some((input, self.talk.whom())), seconds);
+        if let Some(push) = streets.fall_back() {
+            self.floored(push);
+        }
+        if let Some(job) = streets.reward() {
+            self.pocket.purse.earn(job, 25_000);
+        }
+        streets.blow(self.wind());
         streets.update(&self.around, &player, &self.view(), &self.rolling(), (self.time, share), seconds);
         streets.sit(&self.seats(share), &self.leaving(share), self.view().eye, seconds);
         self.take_hold(&streets);
         self.beat.go_on(seconds, streets.is_watched());
         streets.celebrate(&self.around, &player, &self.view(), self.beat.count(), seconds);
-        streets.mind_the_shop(&self.around, &player, seconds);
+        streets.perform(&player, self.since_the_show(), seconds);
+        streets.mind_the_shops(&self.around, &player, seconds);
+        streets.forget_seats(|key| self.cars.iter().any(|it| it.key == key) || self.traffic.as_ref().is_some_and(|it| it.has(key)));
         self.streets = Some(streets);
     }
 
@@ -432,8 +515,9 @@ impl Play {
     /// Right before the physics moves on: lets those fall who are about to be hit.
     pub(crate) fn knock_down(&mut self) {
         self.tense();
-        let Some(mut streets) = self.streets.take() else { return };
         let cars = self.rolling();
+        self.runs_over(&cars);
+        let Some(mut streets) = self.streets.take() else { return };
         let own = self.driving.and_then(|index| self.cars.get(index)).map(|it| it.key);
         streets.knock(&mut self.around, &cars, own);
         let limp = self.thrown.limp();
@@ -463,6 +547,9 @@ impl Play {
                 let felt = jolt * (own.kind.mass / car.kind.mass).max(1.0);
                 if felt > RAMS && car.now.0.distance(own.now.0) < car.kind.body.length() + own.kind.body.length() + 0.5 {
                     streets.is_rammed(car.key);
+                    if own.speed.abs() > car.speed.abs() {
+                        self.police.feels(car.key);
+                    }
                 }
             }
         }
@@ -478,16 +565,20 @@ impl Play {
     }
 
     /// Everything with wheels, as people on foot see it.
-    fn rolling(&self) -> Vec<Rolling> {
+    pub(crate) fn rolling(&self) -> Vec<Rolling> {
         let traffic = self.traffic.iter().flat_map(Traffic::rolling);
-        self.cars.iter().map(|it| it.rolling(&self.around)).chain(traffic).collect()
+        // His own one brakes for people while it drives itself.
+        let itself = self.driving.filter(|_| self.drives_itself());
+        let own = self.cars.iter().enumerate().map(|(index, it)| Rolling { minds: Some(index) == itself, ..it.rolling(&self.around) });
+        own.chain(traffic).collect()
     }
 
     /// What became of the cars of the traffic in the last step of the physics.
     pub(crate) fn settle_traffic(&mut self) {
         let Some(mut traffic) = self.traffic.take() else { return };
         let (feet, view) = (self.focus().0, self.view());
-        let boarded = self.boarding.as_ref().map(|it| it.key);
+        // Nobody drives on with somebody on the roof.
+        let boarded = self.boarding.as_ref().map(|it| it.key).or_else(|| self.is_on());
         traffic.settle(&mut self.around, &mut self.cars, &mut self.driving, boarded, (feet, &view));
         for key in traffic.given_up() {
             let Some(car) = self.cars.iter().find(|it| it.key == key) else { continue };
@@ -511,6 +602,7 @@ impl Play {
                 && [door, other].into_iter().any(|door| streets.get_out(&mut self.around, (key, car.body), place + door, door, false));
             if gets_out {
                 traffic.leave(key);
+                streets.runs_off(&self.around, key, traffic.afraid_of(key));
             } else {
                 traffic.stays(key);
             }

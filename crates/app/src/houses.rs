@@ -66,7 +66,8 @@ impl Stuff {
             "plaster", "old plaster", "brick", "carved bands", "carved panel", "roof tiles", "fine roof tiles",
             "thatch", "wood", "paint", "corrugated iron", "shutter", "rubble", "stone", "floor tiles", "bamboo",
             "pavers", "window", "sign", "shelves", "cloth", "pool", "lawn", "earth", "concrete", "lamp", "leaf",
-            "inside", "copper", "traffic light", "neon", "glazed tiles",
+            "inside", "copper", "traffic light", "neon", "glazed tiles", "peeling plaster", "bare bricks", "washed paint",
+            "coral stone", "worn bricks", "mossy stones", "cladding",
         ];
         match (self.look, self.kind) {
             (look::CONCRETE, 1) => "asphalt".into(),

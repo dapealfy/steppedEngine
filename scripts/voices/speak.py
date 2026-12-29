@@ -3,10 +3,16 @@
     uv venv --python 3.12 target/speech
     uv pip install --python target/speech/bin/python mlx-audio==0.6.13
     target/speech/bin/hf download mlx-community/VoxCPM2-8bit --local-dir target/speech/model
-    target/speech/bin/python scripts/voices/speak.py target/speech/model [name of one voice ...]
+    target/speech/bin/python scripts/voices/speak.py target/speech/model [name of one voice or cue ...]
 
 It writes assets/downloads/voices/<voice>/<cue>-<n>.wav and index.json beside them. What is
 said is in lines.json; the names of the cues are those of `Cue` in crates/play/src/crowd/mind.rs.
+With names of voices only those speak, and with names of cues only those lines are looked at:
+`speak.py MODEL emily greets bye`. The index lists what is there, so a pack can be made at any time.
+
+In lines.json, `en` and `id` are what the voices of each language say, and `talk` is what everybody
+answers when the player speaks to them: in English whatever their own language is, the Indonesian
+voices with their accent. `sub` says in English what the Indonesian lines mean, for the subtitles.
 
 The voices belong to nobody: VoxCPM2 makes them up from a description. It is free under the
 Apache License 2.0, also in games that are sold. All of it takes about an hour on a Mac with
@@ -108,7 +114,30 @@ CUES = {
     "chat": ("calm", "lively, amused, chatting with a friend"),
     "reply": ("calm", "amused, interested"),
     "party": ("shout", "thrilled, cheering at a party"),
+    # What they answer when the player speaks to them.
+    "greets": ("calm", "friendly, cheerful, smiling"),
+    "morning": ("calm", "friendly, fresh, cheerful"),
+    "evening": ("calm", "friendly, relaxed, warm"),
+    "night": ("calm", "a little surprised, friendly, quiet"),
+    "rain": ("calm", "friendly, amused, raising the voice over the rain"),
+    "again": ("calm", "amused, friendly, recognising somebody"),
+    "busy": ("calm", "hurried, apologetic, friendly"),
+    "fine": ("calm", "friendly, relaxed, chatting"),
+    "to_work": ("calm", "friendly, a little weary, chatting"),
+    "to_eat": ("calm", "cheerful, hungry, chatting"),
+    "to_home": ("calm", "tired, content, chatting"),
+    "to_fun": ("calm", "relaxed, cheerful, chatting"),
+    "at_beach": ("calm", "relaxed, happy, chatting"),
+    "waiting": ("calm", "relaxed, a little bored, chatting"),
+    "welcome": ("calm", "warm, welcoming, pleased"),
+    "hot": ("calm", "amused, groaning about the heat"),
+    "wet": ("calm", "amused, easygoing, chatting"),
+    "bye": ("calm", "friendly, warm, saying goodbye"),
+    "enough": ("calm", "impatient, firm, ending the talk"),
+    "forgiven": ("calm", "grudging, calming down"),
 }
+# How the Indonesian voices are told to speak English.
+ACCENT = "speaking English with an Indonesian accent"
 # Said with a laugh or a sigh.
 SOUNDS = {"And then the monkey took my sunglasses!": "[laughing]", "My car... it's gone.": "[sigh]", "Unbelievable.": "[sigh]"}
 
@@ -116,10 +145,11 @@ SOUNDS = {"And then the monkey took my sunglasses!": "[laughing]", "My car... it
 TRIES = 5
 
 
-def chosen(voice, lines):
-    """What one voice says: all of what there is little of, and every other line of the rest."""
+def chosen(voice, lines, half=False):
+    """What one voice says: all of what there is little of, and every other line of the rest. With
+    `half` it is every other line however few there are."""
     for number, text in enumerate(lines):
-        if len(lines) <= 4 or (number + voice) % 2 == 0 or len(lines) == 5 and number == (3 * voice + 1) % 5:
+        if len(lines) <= 4 and not half or (number + voice) % 2 == 0 or len(lines) == 5 and number == (3 * voice + 1) % 5:
             yield number, text
 
 
@@ -249,9 +279,10 @@ def heard(files, folder=HERE.parents[1] / "target"):
     return {pathlib.Path(line.split("\t")[0]): line.split("\t")[1] for line in lines if "\t" in line and "\tERROR" not in line}
 
 
-def wrong(jobs, english):
+def wrong(jobs):
     """Which lines did not come out right, and how far off each is."""
-    understood = heard([it["file"] for it in jobs]) if english else {}
+    english = [it["file"] for it in jobs if it["english"]]
+    understood = heard(english) if english else {}
     result = {}
     for it in jobs:
         sound = read(it["file"])
@@ -276,7 +307,7 @@ def samples(speaker, name, woman, language, like):
         for luck in range(0 if known[mood].exists() else TRIES):
             file = TO / name / f"sample-{mood}-{luck}.wav"
             speaker.say(file, text, how if of else f"{like}, {how}", known.get(of), closely, luck)
-            bad = wrong([dict(file=file, text=text, say=text)], language == "en").get(file, 0.0)
+            bad = wrong([dict(file=file, text=text, say=text, english=language == "en")]).get(file, 0.0)
             high = pitch(read(file))
             # As high as it should be, and every word right.
             if mood == "calm":
@@ -298,23 +329,27 @@ def samples(speaker, name, woman, language, like):
 
 
 def main():
-    folder, wanted = pathlib.Path(sys.argv[1]), set(sys.argv[2:])
+    folder, names = pathlib.Path(sys.argv[1]), set(sys.argv[2:])
+    wanted, only = names - set(CUES), names & set(CUES)
     lines = json.loads((HERE / "lines.json").read_text())
     index, speaker = {"voices": [], "lines": []}, None
     for voice, (name, woman, language, people, like) in enumerate(VOICES):
         index["voices"].append({"name": name, "woman": woman, "people": people, "pitch": DEEPER.get(name, 1.0)})
         jobs = []
-        for cue, texts in lines[language].items():
-            for number, text in chosen(voice, texts):
+        own = [(cue, texts, language, False) for cue, texts in lines[language].items()]
+        for cue, texts, spoken, half in own + [(cue, texts, "en", True) for cue, texts in lines["talk"].items()]:
+            for number, text in chosen(voice, texts, half):
                 # The same sentence has the same number in every voice.
-                same = number + (100 if language == "id" else 0)
+                same = number + (100 if spoken == "id" else 0)
                 file = f"{name}/{cue}-{number}.wav"
                 index["lines"].append({"voice": voice, "cue": cue, "text": same, "file": file})
-                jobs.append(dict(file=TO / file, cue=cue, text=text, say=f"{SOUNDS.get(text, '')} {text}".strip()))
+                say = f"{SOUNDS.get(text, '')} {text}".strip()
+                jobs.append(dict(file=TO / file, cue=cue, text=text, say=say, english=spoken == "en", accent=spoken != language))
+        jobs = [it for it in jobs if not only or it["cue"] in only]
         if wanted and name not in wanted:
             continue
         there = [it for it in jobs if it["file"].exists()]
-        bad = wrong(there, language == "en") if there else {}
+        bad = wrong(there) if there else {}
         left, best = [it for it in jobs if it not in there or it["file"] in bad], {}
         if not left:
             continue
@@ -323,8 +358,9 @@ def main():
         for luck in range(TRIES):
             for it in left:
                 mood, how = CUES[it["cue"]]
+                how = f"{ACCENT}, {how}" if it["accent"] else how
                 speaker.say(it["file"], it["say"], how, known[mood], 2.0 + 0.2 * (mood == "shout"), luck)
-            bad = wrong(left, language == "en")
+            bad = wrong(left)
             for it in left:
                 off = bad.get(it["file"], 0.0)
                 if it["file"] not in best or off < best[it["file"]][0]:
@@ -340,6 +376,7 @@ def main():
             print(f"  {name} never said this well (off by {best[it['file']][0]:.2f}): {it['text']}", flush=True)
         print(f"{name}: {len(jobs)} lines, {sum(lasts(read(it['file'])) for it in jobs):.0f} s", flush=True)
     TO.mkdir(parents=True, exist_ok=True)
+    index["lines"] = [it for it in index["lines"] if (TO / it["file"]).exists()]
     (TO / "index.json").write_text(json.dumps(index, indent=1))
 
 

@@ -4,6 +4,7 @@
 use glam::{Vec2, Vec3, vec2, vec3};
 
 use crate::dice::Dice;
+use crate::leaf::{Door, Make};
 use crate::mesh::{Detail, Kit, Outline, Paint, Step, look};
 use crate::parts::{Fill, Opening, Shade, Wall};
 use crate::roof::{Crown, Roof, Under};
@@ -190,6 +191,8 @@ impl Kit<'_> {
     pub fn pillar(&mut self, foot: Vec3, half: Vec2, tall: f32, masonry: &Masonry, cap: f32) -> f32 {
         let Masonry { body, trim, foot: base } = *masonry;
         if !self.sees(4.0 * half.min_element()) {
+            let reach = vec3(half.x, 0.0, half.y);
+            self.solid(foot - reach, foot + reach + Vec3::Y * tall, true);
             return tall;
         }
         let unit = (half.min_element() * 2.0).min(0.5 * tall);
@@ -376,26 +379,27 @@ impl Kit<'_> {
         for side in [-1.0, 1.0] {
             self.facing(side).half_gate(0.5 * passage, wide, deep, tall, masonry);
         }
-        if self.sees(0.3) {
-            self.steps(0.0, passage + 0.5, 0.2, [-0.35, 0.02], masonry.trim);
-        }
+        self.steps(0.0, passage + 0.5, 0.2, [-0.35, 0.02], masonry.trim);
     }
 
     /// The gate of a home: two pillars, carved doors between them, and a roof on
     /// top. It stands on the origin, with its front towards the street.
-    pub fn house_gate(&mut self, dice: &mut Dice, masonry: &Masonry, door: Paint, cover: GateRoof) -> f32 {
+    pub fn house_gate(&mut self, dice: &mut Dice, masonry: &Masonry, door: Paint, cover: GateRoof, open: bool) -> f32 {
+        let passage = dice.range(1.0, 1.25);
+        let high = dice.range(2.15, 2.4);
+        let floor = 0.12;
+        if open {
+            self.hang_two(Vec3::Y * floor, 0.5 * passage - 0.022, high - floor, Door::new(Make::Wood, door), 0.0);
+        }
         if !self.sees(1.5) {
             return 3.4;
         }
-        let passage = dice.range(1.0, 1.25);
-        let high = dice.range(2.15, 2.4);
         let half = vec2(dice.range(0.26, 0.36), dice.range(0.30, 0.42));
         let tall = high + dice.range(0.25, 0.4);
-        let floor = 0.12;
         for side in [-1.0, 1.0] {
             let x = side * (0.5 * passage + half.x);
             self.pillar(vec3(x, 0.0, 0.0), half, tall, masonry, 0.0);
-            if self.sees(0.4) && dice.fork(3).chance(0.6) {
+            if dice.fork(3).chance(0.6) {
                 // A niche for offerings on either side.
                 let x = side * (0.5 * passage + 2.0 * half.x + 0.34);
                 self.niche(vec3(x, 0.0, -0.25), dice.fork(4).range(0.9, 1.2), masonry);
@@ -410,9 +414,11 @@ impl Kit<'_> {
         }
         self.block(vec3(-across, -0.5, -half.y * 0.9), vec3(across, floor, half.y * 0.9), trim);
         let leaves = Opening::new(across, 2.0 * across, 0.0, high - floor, Fill::Door(door));
-        for (from, to) in [(vec2(-across, 0.0), vec2(across, 0.0)), (vec2(across, 0.05), vec2(-across, 0.05))] {
-            let wall = Wall { from, to, low: floor, high, paint: door, shade: Shade::default(), thick: 0.0 };
-            self.wall(&wall, &[leaves]);
+        if !open {
+            for (from, to) in [(vec2(-across, 0.0), vec2(across, 0.0)), (vec2(across, 0.05), vec2(-across, 0.05))] {
+                let wall = Wall { from, to, low: floor, high, paint: door, shade: Shade::default(), thick: 0.0 };
+                self.wall(&wall, &[leaves]);
+            }
         }
         self.steps(0.0, passage + 0.5, -half.y * 0.9, [-0.2, floor], trim);
         let reach = 0.5 * passage + 2.0 * half.x;
@@ -445,11 +451,12 @@ impl Kit<'_> {
 
     /// A small shrine beside a gate, for the daily offerings.
     pub fn niche(&mut self, foot: Vec3, tall: f32, masonry: &Masonry) {
+        self.firm_post(foot, [0.34, tall + 0.5]);
         if !self.sees(0.4) {
             return;
         }
-        let half = Vec2::splat(0.17);
-        self.pillar(foot, half, tall, masonry, 0.0);
+        // A hair narrower than the pillars of the walls beside it.
+        self.pillar(foot, Vec2::splat(0.165), tall, masonry, 0.0);
         let top = foot + Vec3::Y * tall;
         let Masonry { trim, .. } = *masonry;
         // Three sides of a little chamber, and a pointed roof.
@@ -464,11 +471,12 @@ impl Kit<'_> {
     /// A shrine of a family temple: a moulded pedestal, a wooden chamber with
     /// gold and red, and a steep black roof of palm fibre.
     pub fn shrine(&mut self, dice: &mut Dice, masonry: &Masonry, size: f32, cloth: bool) {
+        let half = Vec2::splat(0.42 * size);
+        let tall = dice.range(0.95, 1.35) * size;
+        self.firm_post(Vec3::ZERO, [size, tall + 0.8 * size]);
         if !self.sees(1.4 * size) {
             return;
         }
-        let half = Vec2::splat(0.42 * size);
-        let tall = dice.range(0.95, 1.35) * size;
         let trim = masonry.trim;
         self.pedestal(half, tall, masonry);
         let wood = Paint::new(look::WOOD, dice.pick(&[[112, 66, 38], [90, 52, 34], [126, 80, 44]]));
@@ -496,11 +504,16 @@ impl Kit<'_> {
                 let mut kit = self.little();
                 let z = -back - 0.01;
                 kit.panel(vec2(-box_half.x * 0.9, z), vec2(box_half.x * 0.9, z), floor + 0.05, floor + chamber - 0.03, gold);
+                // The posts end below the top of the gilded board, which is not as deep as they are.
                 for (x, z) in [(-1.0, -1.0), (1.0, -1.0)] {
                     let foot = vec3(x * box_half.x * 0.92, floor, z * box_half.y * 0.92);
-                    kit.post(foot, vec3(0.07, chamber, 0.07) * vec3(size, 1.0, size), wood);
+                    kit.post(foot, vec3(0.07, chamber - 0.005, 0.07) * vec3(size, 1.0, size), wood);
                 }
-                kit.block(vec3(-box_half.x, floor + chamber - 0.07, -box_half.y), vec3(box_half.x, floor + chamber, -box_half.y + 0.05), gold);
+                kit.block(vec3(-box_half.x, floor + chamber - 0.07, -box_half.y), vec3(box_half.x, floor + chamber, -box_half.y + 0.06 * size), gold);
+                kit.canang(vec3(0.0, floor + 0.004, -0.5 * (box_half.y + back)), 1, dice);
+                if dice.fork(912).chance(0.5) {
+                    kit.canang(vec3(0.0, 0.004, -half.y - 0.45), 2, &dice.fork(913));
+                }
             }
         } else {
             self.block(vec3(-box_half.x, tall, -box_half.y), vec3(box_half.x, tall + chamber, box_half.y), wood);
@@ -577,7 +590,8 @@ impl Kit<'_> {
     pub fn throne(&mut self, tall: f32, masonry: &Masonry) {
         let half = Vec2::splat(0.19 * tall);
         let trim = masonry.trim;
-        self.pedestal(half * 1.3, 0.34 * tall, masonry);
+        // A little wider than the foot of the upper one, which stands in it.
+        self.pedestal(half * 1.32, 0.34 * tall, masonry);
         let mut upper = self.at(vec3(0.0, 0.34 * tall, 0.0), 0.0);
         upper.pedestal(half, 0.34 * tall, masonry);
         let mut seat = upper.at(vec3(0.0, 0.34 * tall, 0.0), 0.0);

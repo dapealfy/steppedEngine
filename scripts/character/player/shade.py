@@ -22,6 +22,8 @@ from whole import SHAPES, clothes, eyes, mouth, near, t, v
 MM = 0.001
 # With the same number of them each time, the grain is the same as well, and does not show in the differences.
 SAMPLES = 128
+# The least light that a fold of the shirt with sleeves gets.
+FOLD = 0.45
 t0 = time.time()
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
@@ -104,7 +106,7 @@ out = {}
 bands = [o for c, o in zip(clothes, worn) if not c['name']]
 light = light_on([body, closed, *worn], 48, [head, *insides])
 cloth = [i for i, c in enumerate(clothes) if c['kind'] == 'skin' and c['name']]
-for i, it in zip(cloth, light_on([worn[i] for i in cloth], 48, [head, *insides, *bands])):
+for i, it in zip(cloth, light_on([worn[i] for i in cloth], 48, [head, *insides, *bands]) if cloth else ()):
     light[2 + i] = it
 # clothes slide over the skin when he moves: what they cover at rest only loses a part of its light, and more
 # of it in wide sleeves
@@ -113,6 +115,12 @@ covered = np.clip(of_skin(*light[:2]) / np.maximum(of_skin(*bare), 0.01), 0, 1)
 finer = light_on([closed], SAMPLES, [head, *insides, *worn])[0]
 least = 0.62 if SHIRT == 'charcoal' else 0.4
 out['skin'] = of_skin(bare[0], finer) * (least + (1 - least) * covered)
+if SHIRT == 'blue':
+    # A sleeve lies against his side as long as the arm hangs, and no light gets in between. That fold opens when the
+    # arm goes up, and must not be black then. Inside the sleeve it stays dark.
+    i = 2 + [c['name'] for c in clothes].index('shirt')
+    outside = np.load(f'{WORK}/clothes/shirt/fit.npz')['lining'] < 0.5
+    light[i] = np.where(outside, (light[i] ** 4 + FOLD**4 * (1 - light[i] ** 4)) ** 0.25, light[i])
 for i, it in enumerate(light[2:]):
     out[f'cloth{i}'] = it
 print('body and clothes', f'{time.time() - t0:.0f}s', flush=True)

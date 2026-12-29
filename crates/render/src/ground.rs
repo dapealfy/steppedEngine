@@ -62,13 +62,18 @@ impl Selection {
     /// Levels of detail follow the distance from `eye`. That is the camera even
     /// for shadow maps, so that shadows fit the ground they fall on.
     pub fn new(field: &HeightField, eye: Vec3, reach: f32, volume: &Volume) -> Self {
+        Self::beyond(0.0, field, eye, reach, volume)
+    }
+
+    /// The same for a shadow map that is only asked about places at least `start` metres from the
+    /// eye. Closer to it than that the ground does no more than throw shadows out there, so it
+    /// need not be any finer than it is there.
+    pub fn beyond(start: f32, field: &HeightField, eye: Vec3, reach: f32, volume: &Volume) -> Self {
+        // A patch is up to so many times as far away at its other end as its level reaches.
+        const ACROSS: f32 = 1.4;
+        let finest = (0..field.coarsest()).take_while(|level| ACROSS * reach * ((1 << level) as f32) < start).count();
         let mut selection = Self::default();
-        let search = Search {
-            field,
-            eye,
-            reach,
-            volume,
-        };
+        let search = Search { field, eye, reach, volume, finest };
         selection.visit(&search, field.coarsest(), 0, 0);
         selection
     }
@@ -142,7 +147,7 @@ impl Selection {
         if !search.volume.touches(low, high) {
             return;
         }
-        if level == 0 || !search.within_reach(level - 1, low, high) {
+        if level <= search.finest || !search.within_reach(level - 1, low, high) {
             return self.add(search, level, (low, high), false);
         }
         for (x, z) in [(x * 2, z * 2), (x * 2 + 1, z * 2)]
@@ -194,6 +199,8 @@ struct Search<'a> {
     /// How far the finest level of detail reaches.
     reach: f32,
     volume: &'a Volume,
+    /// No patch is finer than this level.
+    finest: usize,
 }
 
 impl Search<'_> {
@@ -347,17 +354,22 @@ impl Ground {
         });
         let source = wgsl!(
                 "shaders/frame.wgsl",
+                "shaders/marks.wgsl",
+                "shaders/wind.wgsl",
                 "shaders/atmosphere.wgsl",
                 "shaders/clouds.wgsl",
                 "shaders/light.wgsl",
                 "shaders/noise.wgsl",
                 "../../core/src/terrain/pieces.wgsl",
                 "shaders/surfaces.wgsl",
+                "shaders/sward.wgsl",
                 "shaders/lookup.wgsl",
                 "shaders/roads.wgsl",
                 "shaders/spray.wgsl",
                 "shaders/lots.wgsl",
                 "shaders/paddies.wgsl",
+                "shaders/grassland.wgsl",
+                "shaders/crags.wgsl",
                 "shaders/ground.wgsl",
                 "shaders/bare.wgsl",
             );

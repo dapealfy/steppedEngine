@@ -106,12 +106,14 @@ impl Built {
         let device = &gpu.device;
         let source = wgsl!(
                 "shaders/frame.wgsl",
+                "shaders/marks.wgsl",
                 "shaders/atmosphere.wgsl",
                 "shaders/clouds.wgsl",
                 "shaders/light.wgsl",
                 "shaders/noise.wgsl",
                 "../../core/src/terrain/pieces.wgsl",
                 "shaders/surfaces.wgsl",
+                "shaders/sward.wgsl",
                 "shaders/lookup.wgsl",
                 "shaders/roads.wgsl",
                 "shaders/structures.wgsl",

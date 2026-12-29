@@ -2,13 +2,17 @@
 //! workshop, Bengkel, which also brings one to where he is, mends it there, fills its tank and
 //! takes it back. They stand where he has left them, also when he comes back another day.
 
-use glam::{Vec3, Vec3Swizzles, vec3};
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use glam::{Quat, Vec2, Vec3, Vec3Swizzles, vec3};
+use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 use studio_assets::cars::Class;
 
-use crate::math::way_of;
+use crate::land::kind;
+use crate::math::{pose, to_physics, way_of};
 use crate::phone::{Deal, Offer, Owned};
-use crate::purse::{COIN, coins};
+use crate::purse::{COIN, coins, written};
 use crate::service::{self, COMES, LITRE};
 use crate::{Play, STEP};
 
@@ -27,6 +31,24 @@ const NEAR: f32 = 140.0;
 const OFFERS: usize = 6;
 /// Seconds between two looks at where they all are.
 const LOOKS: f32 = 1.0;
+/// How far from him one is put that he has bought or sent for: beside him, further beside him,
+/// and ahead of him or behind him, from where the two would touch, in metres.
+const BESIDE: [f32; 2] = [1.7, 4.4];
+const AHEAD: f32 = 2.6;
+/// So much room is left between two of them, in metres.
+const GAP: f32 = 0.3;
+/// What the workshop says where nothing can stand.
+const NO_ROOM: &str = "There is no room for it here. Try it in the street.";
+
+/// Whether two boxes on the ground are closer to each other than they should be: for each its
+/// middle, half its width and length, and which way it points.
+fn too_close(one: (Vec2, Vec2, f32), other: (Vec2, Vec2, f32)) -> bool {
+    let sides = |heading: f32| [way_of(heading + FRAC_PI_2).xz(), way_of(heading).xz()];
+    let reach = |(_, half, heading): (Vec2, Vec2, f32), along: Vec2| sides(heading).iter().zip(half.to_array()).map(|(side, half)| half * side.dot(along).abs()).sum::<f32>();
+    let apart = other.0 - one.0;
+    // They are apart if one can look between them along a side of either.
+    !sides(one.2).into_iter().chain(sides(other.2)).any(|along| apart.dot(along).abs() > reach(one, along) + reach(other, along) + GAP)
+}
 
 /// One of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -77,26 +99,57 @@ impl Play {
 
     /// What is for sale: a bike, and cars from the cheapest to the dearest.
     fn for_sale(&self) -> Vec<usize> {
-        let class = |it: &usize| self.makes[*it].kind.class;
-        let mut cars: Vec<usize> = (0..self.makes.len()).filter(|it| !matches!(class(it), Class::Boat | Class::Scooter)).collect();
+        let all = || (0..self.makes.len()).filter(|it| !self.makes[*it].kind.police);
+        let mut cars: Vec<usize> = all().filter(|it| self.makes[*it].kind.class == Class::Car).collect();
         cars.sort_by_key(|it| price(self.makes[*it].kind));
         cars.dedup_by_key(|it| price(self.makes[*it].kind));
-        let bike = (0..self.makes.len()).find(|it| class(it) == Class::Scooter);
+        let bike = all().find(|it| self.makes[*it].kind.class == Class::Scooter);
         let count = (OFFERS - 1).min(cars.len());
         let spread = (0..count).map(|it| cars[if count > 1 { it * (cars.len() - 1) / (count - 1) } else { 0 }]);
         bike.into_iter().chain(spread).collect()
     }
 
-    /// A place beside him where something can stand: to his right, or else ahead.
-    fn beside_him(&self) -> (Vec3, f32) {
-        let (place, facing) = match self.driving {
-            Some(index) => (self.cars[index].now.0, self.cars[index].heading()),
-            None => (self.person.feet, self.person.facing),
+    /// A place beside him where something with a body of half that size can stand, on the ground
+    /// that he stands on and clear of walls, posts and other cars, and which way it points there:
+    /// to his right or to his left, or else ahead of him or behind him. Nothing where there is
+    /// no room.
+    fn beside_him(&self, half: Vec3) -> Option<(Vec3, f32)> {
+        let (place, facing, own) = match self.driving {
+            Some(index) => (self.cars[index].now.0, self.cars[index].heading(), self.cars[index].kind.body),
+            None => (self.person.feet, self.person.facing, vec3(0.3, 0.9, 0.3)),
         };
-        let aside = way_of(facing + std::f32::consts::FRAC_PI_2);
-        let spots = [place + aside * 3.4, place - aside * 3.4, place + way_of(facing) * 6.0];
-        let free = spots.into_iter().find_map(|it| self.surface_below(it + Vec3::Y * 2.5).filter(|ground| (ground.y - place.y).abs() < 1.5));
-        (free.unwrap_or(place + aside * 3.4), facing)
+        let (aside, ahead) = (way_of(facing + FRAC_PI_2), way_of(facing));
+        let sides = BESIDE.map(|it| own.x + half.x + it);
+        let along = own.z + half.z + AHEAD;
+        let spots = [aside * sides[0], -aside * sides[0], ahead * along, -ahead * along, aside * sides[1], -aside * sides[1]];
+        let room = Cuboid::new(to_physics(half));
+        let turn = Quat::from_rotation_y(PI - facing);
+        // The ground and its kerbs are below it on any slope: only what stands on them is in the way.
+        let stands = |_: ColliderHandle, it: &Collider| it.user_data != kind::GROUND && it.user_data != kind::KERBS;
+        let filter = QueryFilter::default().exclude_sensors().predicate(&stands);
+        let queries = self.around.world.query_pipeline_with_filter(filter);
+        let free = |by: Vec3| {
+            let ground = self.surface_below(place + by + Vec3::Y * 2.5).filter(|it| (it.y - place.y).abs() < 1.5)?;
+            let middle = pose(ground + Vec3::Y * (half.y + 0.35), turn);
+            // What has only just been put there is not known to the physics yet.
+            let taken = self.cars.iter().any(|it| too_close((ground.xz(), half.xz(), facing), (it.now.0.xz(), it.kind.body.xz(), it.heading())));
+            (!taken && queries.intersect_shape(middle, &room).next().is_none()).then_some(ground)
+        };
+        spots.into_iter().find_map(free).map(|it| (it, facing))
+    }
+
+    /// The scooter that somebody in the story has given him is his bike from then on, wherever
+    /// it stands.
+    fn own_scooter(&mut self) {
+        let Some(key) = self.story.as_ref().and_then(|it| it.own_scooter()) else { return };
+        let Some(car) = self.cars.iter().find(|it| it.key == key) else { return };
+        if let Some(known) = self.pocket.fleet.iter_mut().find(|it| it.lent) {
+            known.key = Some(key);
+        } else if self.garage()[1] < BIKES {
+            let ground = car.now.0 - Vec3::Y * (car.kind.ride() + 0.04);
+            let own = Vehicle { make: car.kind.name.into(), paint: car.paint, fuel: car.fuel, place: ground.to_array(), heading: car.heading(), engine: 1.0, lent: true, key: Some(key) };
+            self.pocket.fleet.push(own);
+        }
     }
 
     /// Everything about them goes on: those that are far away leave the world, and come back to
@@ -107,19 +160,9 @@ impl Play {
             return;
         }
         self.fleet_rest = LOOKS;
-        // The scooter that somebody in the story has given him is his bike.
-        if let Some(car) = self.driving.map(|it| &self.cars[it])
-            && self.story.as_ref().is_some_and(|it| it.owns(car.key))
-            && self.pocket.fleet.iter().all(|it| it.key != Some(car.key))
-        {
-            let (key, place) = (car.key, car.now.0);
-            if let Some(known) = self.pocket.fleet.iter_mut().find(|it| it.lent) {
-                known.key = Some(key);
-            } else if self.garage()[1] < BIKES {
-                let own = Vehicle { make: car.kind.name.into(), paint: car.paint, fuel: car.fuel, place: place.to_array(), heading: car.heading(), engine: 1.0, lent: true, key: Some(key) };
-                self.pocket.fleet.push(own);
-            }
-        }
+        self.own_scooter();
+        // While a story goes on, it says where the scooter stands that somebody in it gave him.
+        let told = self.story.is_some();
         let here = self.focus().0;
         let mut fleet = std::mem::take(&mut self.pocket.fleet);
         for vehicle in &mut fleet {
@@ -133,7 +176,7 @@ impl Play {
                 None => {
                     vehicle.key = None;
                     let place = Vec3::from(vehicle.place);
-                    let near = !vehicle.lent && place.distance(here) < NEAR && self.around.is_ready(place);
+                    let near = !(vehicle.lent && told) && place.distance(here) < NEAR && self.around.is_ready(place);
                     if let Some(make) = self.make_of(&vehicle.make).filter(|_| near && self.started) {
                         let ground = self.surface_below(place + Vec3::Y * 2.0).unwrap_or(place);
                         let key = self.put(make, ground, vehicle.heading, vehicle.paint);
@@ -166,7 +209,7 @@ impl Play {
                 tow: TOW,
                 mends: mends.map(|it| coins(COMES * it as f32)),
                 fills: (lacks > 0.5).then(|| coins(COMES * lacks * LITRE as f32).max(COIN)),
-                sells: kind.map_or(0, |kind| coins(BACK * price(kind) as f32)),
+                sells: (!it.lent).then(|| kind.map_or(0, |kind| coins(BACK * price(kind) as f32))),
             }
         });
         self.pocket.set_garage(owned.collect(), self.for_sale().into_iter().map(|it| {
@@ -175,98 +218,89 @@ impl Play {
         }).collect(), self.garage());
     }
 
-    /// He wants something from the workshop. Returns what it says to that.
-    pub(crate) fn deal(&mut self, deal: Deal) -> String {
+    /// He wants something from the workshop. Returns what it says to that: yes and what it has
+    /// done, or no and why.
+    pub(crate) fn deal(&mut self, deal: Deal) -> Result<String, String> {
         let answer = self.deal_with(deal);
         self.fleet_rest = 0.0;
         self.tend_fleet();
         answer
     }
 
-    fn deal_with(&mut self, deal: Deal) -> String {
+    fn deal_with(&mut self, deal: Deal) -> Result<String, String> {
         let rusos = self.pocket.purse.rusos();
-        let lacks = |costs: i64| (rusos < costs).then(|| format!("That costs {}. You have {}.", crate::purse::written(costs), crate::purse::written(rusos)));
+        let afford = |costs: i64| if rusos < costs { Err(format!("That costs {}. You have {}.", written(costs), written(rusos))) } else { Ok(()) };
         if let Deal::Buy(which) = deal {
-            let Some(make) = self.for_sale().get(which).copied() else { return "That one is gone.".into() };
+            let make = self.for_sale().get(which).copied().ok_or("That one is gone.")?;
             let kind = self.makes[make].kind;
             let bike = kind.class == Class::Scooter;
             if self.garage()[usize::from(bike)] >= if bike { BIKES } else { CARS } {
-                return if bike { "You have a bike already. Sell it first.".into() } else { format!("You have {CARS} cars already. Sell one first.") };
+                return Err(if bike { "You have a bike already.".into() } else { format!("You have {CARS} cars already. Sell one first.") });
             }
-            if let Some(no) = lacks(price(kind)) {
-                return no;
-            }
+            afford(price(kind))?;
+            let (ground, heading) = self.beside_him(kind.body).ok_or(NO_ROOM)?;
             self.pocket.purse.pay(&format!("{}, used", kind.name), price(kind));
-            let (ground, heading) = self.beside_him();
             let key = self.put(make, ground, heading, kind.paints[0]);
             let fuel = self.cars.last().map_or(0.0, |it| it.fuel);
             self.pocket.fleet.push(Vehicle { make: kind.name.into(), paint: kind.paints[0], fuel, place: ground.to_array(), heading, engine: 1.0, lent: false, key: Some(key) });
-            return format!("Your {} stands beside you.", kind.name);
+            return Ok(format!("Your {} stands beside you.", kind.name));
         }
         let (Deal::Tow(which) | Deal::Mend(which) | Deal::Fill(which) | Deal::Sell(which) | Deal::Buy(which)) = deal;
-        let Some(own) = self.pocket.fleet.get(which).cloned() else { return "That one is gone.".into() };
+        let own = self.pocket.fleet.get(which).cloned().ok_or("That one is gone.")?;
         let driven = self.driving.map(|it| self.cars[it].key);
         let index = own.key.and_then(|key| self.cars.iter().position(|it| it.key == key));
         let facts = self.pocket.facts().vehicles.get(which).cloned();
         match deal {
             Deal::Tow(_) => {
                 if own.key.is_some() && own.key == driven {
-                    return "You are sitting in it.".into();
+                    return Err("You are sitting on it.".into());
                 }
-                if let Some(no) = lacks(TOW) {
-                    return no;
-                }
-                self.pocket.purse.pay("Bengkel, towing", TOW);
-                let (ground, heading) = self.beside_him();
+                afford(TOW)?;
+                let half = self.make_of(&own.make).map_or(vec3(0.9, 0.7, 2.2), |it| self.makes[it].kind.body);
+                let (ground, heading) = self.beside_him(half).ok_or(NO_ROOM)?;
                 match own.key.filter(|_| index.is_some()) {
                     Some(key) => self.park_at(key, ground, heading),
-                    None if own.lent => return "Bengkel can't find it. It is where you left it.".into(),
+                    None if own.lent && self.story.is_some() => return Err("Bengkel can't find it yet.".into()),
                     None => {
                         let vehicle = &mut self.pocket.fleet[which];
                         (vehicle.place, vehicle.heading) = (ground.to_array(), heading);
                     }
                 }
-                format!("Your {} stands beside you.", own.make)
+                self.pocket.purse.pay("Bengkel, towing", TOW);
+                Ok(format!("Your {} stands beside you.", own.make))
             }
             Deal::Mend(_) => {
-                let Some(costs) = facts.and_then(|it| it.mends) else { return "There is nothing to mend.".into() };
-                if let Some(no) = lacks(costs) {
-                    return no;
-                }
+                let costs = facts.and_then(|it| it.mends).ok_or("There is nothing to mend.")?;
+                afford(costs)?;
                 self.pocket.purse.pay("Bengkel, repair", costs);
                 if let Some(index) = index {
                     self.cars[index].mend(&mut self.around);
                 }
                 self.pocket.fleet[which].engine = 1.0;
-                format!("Your {} is as good as it gets.", own.make)
+                Ok(format!("Your {} is as good as it gets.", own.make))
             }
             Deal::Fill(_) => {
-                let Some(costs) = facts.and_then(|it| it.fills) else { return "The tank is full.".into() };
-                if let Some(no) = lacks(costs) {
-                    return no;
-                }
+                let costs = facts.and_then(|it| it.fills).ok_or("The tank is full.")?;
+                afford(costs)?;
                 self.pocket.purse.pay("Bengkel, fuel", costs);
                 let tank = self.make_of(&own.make).and_then(|it| service::tank(self.makes[it].kind)).unwrap_or(own.fuel);
                 self.pocket.fleet[which].fuel = tank;
                 if let Some(index) = index {
                     self.cars[index].fuel = tank;
                 }
-                "The tank is full.".into()
+                Ok("The tank is full.".into())
             }
             Deal::Sell(_) => {
                 if own.key.is_some() && own.key == driven {
-                    return "Get out first.".into();
+                    return Err("Get out first.".into());
                 }
-                if own.lent {
-                    return "That one is not yours to sell.".into();
-                }
-                let gets = facts.map_or(0, |it| it.sells);
+                let gets = facts.and_then(|it| it.sells).ok_or("That one is not yours to sell.")?;
                 self.pocket.purse.earn(&format!("{}, sold", own.make), gets);
                 self.pocket.fleet.remove(which);
                 if let Some(key) = own.key {
                     self.take_away(key);
                 }
-                format!("Sold. Bengkel has fetched your {}.", own.make)
+                Ok(format!("Sold. Bengkel has fetched your {}.", own.make))
             }
             Deal::Buy(_) => unreachable!("that was dealt with above"),
         }
@@ -326,11 +360,15 @@ mod tests {
         let car = offers.iter().position(|it| !it.bike).unwrap();
         let before = play.pocket.purse.rusos();
         for count in 1..=CARS {
-            assert!(play.deal(Deal::Buy(car)).starts_with("Your "));
+            assert!(play.deal(Deal::Buy(car)).is_ok_and(|it| it.starts_with("Your ")));
             assert_eq!((play.pocket.fleet.len(), play.cars.len()), (count, count));
         }
         assert_eq!(before - play.pocket.purse.rusos(), 3 * offers[car].rusos);
-        assert!(play.deal(Deal::Buy(car)).contains("Sell one first"));
+        assert!(play.deal(Deal::Buy(car)).is_err_and(|it| it.contains("Sell one first")));
+        // None of them stands in another one, or in him.
+        let places: Vec<Vec3> = play.cars.iter().map(|it| it.now.0).collect();
+        let apart = |a: &Vec3, b: &Vec3| a.xz().distance(b.xz());
+        assert!(places.iter().enumerate().all(|(at, it)| places[..at].iter().all(|other| apart(it, other) > 1.8) && apart(it, &play.person.feet) > 1.2), "{places:?}");
         assert_eq!(play.pocket.facts().garage, [CARS, 0]);
         // One of them is lost to the world, and stands there again a moment later.
         let key = play.pocket.fleet[1].key.unwrap();
@@ -344,9 +382,9 @@ mod tests {
         let again: crate::pocket::Kept = serde_json::from_str(&words).unwrap();
         assert!(again.vehicles.iter().all(|it| it.key.is_none()) && again.vehicles[0].make == kept.vehicles[0].make);
         // Sold for less than it cost.
-        let gets = play.pocket.facts().vehicles[0].sells;
+        let gets = play.pocket.facts().vehicles[0].sells.unwrap();
         let had = play.pocket.purse.rusos();
-        assert!(play.deal(Deal::Sell(0)).starts_with("Sold"));
+        assert!(play.deal(Deal::Sell(0)).is_ok_and(|it| it.starts_with("Sold")));
         assert_eq!((play.pocket.purse.rusos() - had, play.pocket.fleet.len(), play.cars.len()), (gets, 2, 2));
         assert!(gets > 0 && gets < offers[car].rusos);
     }
@@ -355,9 +393,9 @@ mod tests {
     fn the_workshop_brings_fills_and_mends_what_is_his() {
         let mut play = on_foot();
         let car = play.pocket.facts().offers.iter().position(|it| !it.bike).unwrap();
-        play.deal(Deal::Buy(car));
+        play.deal(Deal::Buy(car)).unwrap();
         let key = play.pocket.fleet[0].key.unwrap();
-        assert!(play.deal(Deal::Mend(0)).contains("nothing to mend"));
+        assert!(play.deal(Deal::Mend(0)).is_err_and(|it| it.contains("nothing to mend")));
         let index = play.cars.iter().position(|it| it.key == key).unwrap();
         (play.cars[index].damage.engine, play.cars[index].fuel) = (0.3, 5.0);
         play.park_at(key, vec3(200.0, 0.0, 200.0), 1.0);
@@ -365,22 +403,68 @@ mod tests {
         let facts = play.pocket.facts().vehicles[0].clone();
         assert!(facts.metres > 200.0 && facts.fuel < 0.2 && facts.mends.is_some() && facts.fills.is_some(), "{facts:?}");
         let before = play.pocket.purse.rusos();
-        assert!(play.deal(Deal::Tow(0)).starts_with("Your "));
-        assert!(play.deal(Deal::Fill(0)).contains("full"));
-        assert!(play.deal(Deal::Mend(0)).contains("as good"));
+        assert!(play.deal(Deal::Tow(0)).is_ok_and(|it| it.starts_with("Your ")));
+        assert!(play.deal(Deal::Fill(0)).is_ok_and(|it| it.contains("full")));
+        assert!(play.deal(Deal::Mend(0)).is_ok_and(|it| it.contains("as good")));
         assert_eq!(before - play.pocket.purse.rusos(), facts.tow + facts.fills.unwrap() + facts.mends.unwrap());
         go_on(&mut play, 1.5);
         let facts = &play.pocket.facts().vehicles[0];
         assert!(facts.metres < 8.0 && facts.fuel > 0.99 && facts.mends.is_none() && facts.fills.is_none(), "{facts:?}");
         // Whoever has no money gets nothing.
         play.pocket.purse = crate::purse::Purse::with(3_000);
-        assert!(play.deal(Deal::Tow(0)).starts_with("That costs"));
+        assert!(play.deal(Deal::Tow(0)).is_err_and(|it| it.starts_with("That costs")));
+    }
+
+    #[test]
+    fn what_the_workshop_refuses_stays_on_the_page_with_its_reason() {
+        let mut play = on_foot();
+        play.pocket.purse = crate::purse::Purse::with(268_000);
+        go_on(&mut play, 1.1);
+        let car = play.pocket.facts().offers.iter().position(|it| !it.bike).unwrap();
+        play.pocket.phone.open(crate::phone::Page::Bengkel);
+        (0..car).for_each(|_| _ = play.press_phone(Press::Down));
+        play.press_phone(Press::Choose);
+        assert_eq!(play.pocket.phone.page(), crate::phone::Page::Offer(car));
+        play.press_phone(Press::Choose);
+        // He still sees the car that he cannot pay for, and why not.
+        assert_eq!(play.pocket.phone.page(), crate::phone::Page::Offer(car));
+        let facts = play.pocket.facts();
+        assert!(facts.refused && facts.answer.starts_with("That costs") && facts.answer.contains("268"), "{}", facts.answer);
+        assert!(play.pocket.fleet.is_empty() && play.pocket.purse.rusos() == 268_000);
+        // What it said is gone once he looks at something else.
+        play.press_phone(Press::Back);
+        assert!(play.pocket.facts().answer.is_empty() && !play.pocket.facts().refused);
+    }
+
+    #[test]
+    fn a_scooter_that_was_given_to_him_can_be_sent_for_but_not_sold() {
+        let mut play = on_foot();
+        let bike = play.makes.iter().position(|it| it.kind.class == Class::Scooter);
+        let Some(bike) = bike else { return };
+        // As the story leaves it: his, with the place where it stood, and not in the world yet.
+        let (name, paint) = (play.makes[bike].kind.name, [126, 148, 138]);
+        play.pocket.fleet.push(Vehicle { make: name.into(), paint, fuel: 2.0, place: [300.0, 0.0, 300.0], heading: 0.0, engine: 1.0, lent: true, key: None });
+        go_on(&mut play, 1.2);
+        let facts = play.pocket.facts().vehicles[0].clone();
+        assert!(facts.bike && facts.sells.is_none() && facts.metres > 300.0, "{facts:?}");
+        assert_eq!(play.pocket.facts().garage, [0, 1]);
+        assert!(play.deal(Deal::Buy(play.pocket.facts().offers.iter().position(|it| it.bike).unwrap())).is_err_and(|it| it.contains("a bike already")));
+        // The page of it has no button to sell it, and the first one brings it.
+        play.pocket.phone.open(crate::phone::Page::Bengkel);
+        play.press_phone(Press::Choose);
+        assert_eq!(play.pocket.phone.things(play.pocket.facts()), crate::phone::DEALS - 1);
+        assert!(play.deal(Deal::Sell(0)).is_err());
+        play.press_phone(Press::Choose);
+        go_on(&mut play, 1.5);
+        let facts = play.pocket.facts();
+        assert!(!facts.refused && facts.vehicles[0].metres < 8.0, "{} {:?}", facts.answer, facts.vehicles[0]);
+        assert_eq!(play.cars.len(), 1);
     }
 
     #[test]
     fn the_phone_leads_to_his_cars_and_to_what_is_for_sale() {
         let mut play = on_foot();
-        play.deal(Deal::Buy(play.pocket.facts().offers.iter().position(|it| !it.bike).unwrap()));
+        play.deal(Deal::Buy(play.pocket.facts().offers.iter().position(|it| !it.bike).unwrap())).unwrap();
         play.pocket.phone.open(crate::phone::Page::Bengkel);
         assert_eq!(play.pocket.phone.things(play.pocket.facts()), 1 + play.pocket.facts().offers.len());
         // His own one comes first: there he sells it with the last of four buttons.
@@ -390,10 +474,12 @@ mod tests {
         play.press_phone(Press::Choose);
         assert!(play.pocket.fleet.is_empty() && play.pocket.phone.page() == crate::phone::Page::Bengkel);
         assert!(play.pocket.facts().answer.starts_with("Sold"));
-        // And buys the first one that is for sale.
+        // And buys the first one that is for sale. The list shows it then, with what was said.
         play.press_phone(Press::Choose);
         assert_eq!(play.pocket.phone.page(), crate::phone::Page::Offer(0));
         play.press_phone(Press::Choose);
         assert_eq!(play.pocket.fleet.len(), 1);
+        assert_eq!((play.pocket.phone.page(), play.pocket.phone.cursor), (crate::phone::Page::Bengkel, 0));
+        assert!(play.pocket.facts().answer.starts_with("Your ") && !play.pocket.facts().refused);
     }
 }

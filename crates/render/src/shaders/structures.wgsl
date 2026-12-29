@@ -79,13 +79,18 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
     var it = Covering(vec3f(0.0), 0.0, vec3f(0.0), 0.9);
     var open = 0.55 + 0.4 * max(normal.y, 0.0);
     let material = in.material & 255u;
-    // How broken it is.
+    // Whether rain makes it wet here. A road sees to that itself.
+    var rained_on = true;
+    // How broken it is, and which way it belongs to.
     let damage = f32((in.material >> 8u) & 255u) / 255.0;
+    let way = in.material >> 16u;
+    let spot = Spot(vec2f(in.along, in.across), dpdx(vec2f(in.along, in.across)), dpdy(vec2f(in.along, in.across)));
     switch material {
         case DECK: {
             let road = roads_at_level(in.world.xz, RIVER, in.world.y);
             it = road_surface(here, road);
             open = 0.95;
+            rained_on = false;
         }
         case STEEL: {
             it = Covering(vec3f(0.36, 0.38, 0.39), 0.5, vec3f(0.0), 0.45);
@@ -93,16 +98,26 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
         case LAMP: {
             it = Covering(vec3f(0.75), 0.5, vec3f(0.0), 0.3);
         }
-        case KERB_STONE: {
+        case KERB_STONE, EDGE_STONE: {
             it = concrete(here);
-            let fine = patches(in.world.xz / 1.1 + 2.9);
+            let p = in.world.xz;
+            let fine = patches(p / 1.1 + 2.9) * 0.6 + patches(p / 0.31 + 7.7) * 0.4;
             let pixel = max(length(dx), length(dy));
             let bare = it.colour;
-            it.colour = kerb_paint(in.along, pixel, 0.4 + 0.8 * damage, fine) * (0.85 + 0.3 * it.height);
-            // Where a corner broke off one sees the concrete, and dirt lies at its foot.
-            let chip = damage * smoothstep(0.60, 0.72, patches(in.world.xz / 0.13 + in.world.y * 5.0));
+            let grain = clamp(bare.g / materials[CONCRETE].colour.g, 0.4, 1.4);
+            it.colour = kerb_stone(in.along, pixel, f32(material == KERB_STONE), fine, way) * (0.35 + 0.65 * grain);
+            // Where a corner broke off one sees the inside of it.
+            let chip = damage * smoothstep(0.60, 0.72, patches(p / 0.13 + in.world.y * 5.0));
             it.colour = mix(it.colour, bare * 1.1, 0.85 * chip);
-            it.colour *= 1.0 - 0.30 * damage * patches(in.world.xz / 0.45 + 3.0);
+            it.colour *= 1.0 - 0.30 * damage * patches(p / 0.45 + 3.0);
+            // Tyres rub along its face, and what the rain washes off the road stays there.
+            let face = 1.0 - smoothstep(0.25, 0.80, normal.y);
+            let rubbed = patches(vec2f(in.along * 0.8, in.world.y * 14.0)) * 0.6 + patches(vec2f(in.along * 3.1, in.world.y * 31.0)) * 0.4;
+            it.colour *= 1.0 - face * mix(0.12, 0.55, smoothstep(0.35, 0.75, rubbed));
+            // Here and there the water runs off through a hole in it.
+            const EVERY = 11.4;
+            let hole = stripe(in.along - (floor(in.along / EVERY) + 0.5) * EVERY, 0.19, pixel);
+            it.colour = mix(it.colour, vec3f(0.006), smoothstep(0.55, 0.75, face) * hole);
         }
         case RUBBLE: {
             it = lay(SCREE, here);
@@ -118,12 +133,8 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
             } else if material == ORNATE_PAVEMENT {
                 pavement = ORNATE;
             }
-            it = walkway(here, pavement, vec2f(in.along, in.across), damage, 7u);
+            it = walkway(here, pavement, spot, damage, way);
             open = 0.9;
-        }
-        case EDGE_STONE: {
-            it = concrete(here);
-            it.colour *= 0.42 + 0.25 * patches(in.world.xz / 1.1 + 2.9);
         }
         case EARTH: {
             it = blended(lay(SOIL, here), lay(GRASS, here), smoothstep(0.18, 0.40, patches(in.world.xz / 1.7 + 4.0)));
@@ -144,9 +155,17 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
                 if road.edge < -0.05 {
                     it = road_surface(here, road);
                     open = 0.95;
+                    rained_on = false;
                 }
             }
         }
+    }
+    if rained_on && material != LAMP {
+        // Stone turns darker, and water fills its pores.
+        let water = water_of_rain(in.world, normal);
+        it.colour *= 1.0 - 0.44 * water.x - 0.16 * water.y;
+        it.roughness = mix(mix(it.roughness, 0.24, 0.9 * water.x), 0.07, water.y);
+        it.bump *= (1.0 - 0.5 * water.x) * (1.0 - water.y);
     }
     let detailed = normalize(normal + it.bump);
     var lit = 0.0;
@@ -165,5 +184,5 @@ fn shade_structure(in: Varyings) -> @location(0) vec4f {
     let clip = frame.view_projection * vec4f(in.world, 1.0);
     let screen = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
     let shine = wet_reflection(it.roughness, normal, view);
-    return vec4f(through_air(seen, screen, away) * light.exposure, 1.0 + select(0.0, shine, sky_engine()));
+    return vec4f(through_air(seen, screen, away) * light.exposure, has_gloss(shine));
 }

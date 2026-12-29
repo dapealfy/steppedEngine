@@ -111,21 +111,33 @@ impl Kit<'_> {
             let place = wall.from + along * x - out * back;
             vec3(place.x, y, place.y)
         };
-        if self.detail >= Detail::Far {
-            // One face, with the windows laid onto it.
-            let (foot, head) = (wall.shade.at(wall.low + 0.5), wall.shade.at(wall.high - 0.5));
-            let places = [at(0.0, wall.low, 0.0), at(long, wall.low, 0.0), at(long, wall.high, 0.0), at(0.0, wall.high, 0.0)];
-            self.face_shaded(places, normal, [foot, foot, head, head], wall.paint);
+        let (detail, far) = (self.detail, self.detail >= Detail::Far);
+        // People walk through an arcade however far away it is seen from.
+        let cut = |kit: &Self, it: &Opening| match detail {
+            Detail::Distant => false,
+            Detail::Far => it.fill == Fill::Through && it.sill < 0.3,
+            _ => kit.sees(it.width.min(it.height)),
+        };
+        if far {
+            let solid = !openings.iter().any(|it| cut(self, it));
+            if solid {
+                // One face, with the windows laid onto it.
+                let (foot, head) = (wall.shade.at(wall.low + 0.5), wall.shade.at(wall.high - 0.5));
+                let places = [at(0.0, wall.low, 0.0), at(long, wall.low, 0.0), at(long, wall.high, 0.0), at(0.0, wall.high, 0.0)];
+                self.face_shaded(places, normal, [foot, foot, head, head], wall.paint);
+            }
             for it in openings {
-                if self.sees(it.width.min(it.height)) {
+                if self.sees(it.width.min(it.height)) && !cut(self, it) {
                     self.flat_opening(wall, it, &at, normal);
                 }
             }
-            return;
+            if solid {
+                return;
+            }
         }
         let shown: Vec<Opening> = openings
             .iter()
-            .filter(|it| self.sees(it.width.min(it.height)) && it.left > -0.01 && it.right() < long + 0.01)
+            .filter(|it| cut(self, it) && it.left > -0.01 && it.right() < long + 0.01)
             .map(|it| Opening {
                 height: it.height.min(wall.high - wall.low - it.sill - 0.02),
                 ..*it
@@ -174,7 +186,7 @@ impl Kit<'_> {
             }
             stretch(self, [pair[0], pair[1]], low, wall.high);
         }
-        for it in &shown {
+        for it in shown.iter().filter(|_| !far) {
             self.opening(wall, it, &at, normal);
         }
     }
@@ -382,7 +394,7 @@ impl Kit<'_> {
     /// Steps that lead up to a floor, from the front. The highest one ends at `z`.
     pub fn steps(&mut self, middle: f32, width: f32, z: f32, [low, high]: [f32; 2], paint: Paint) {
         let count = ((high - low) / 0.17).round().max(1.0) as usize;
-        if !self.sees(0.25) || high - low < 0.06 {
+        if high - low < 0.06 {
             return;
         }
         let rise = (high - low) / count as f32;
@@ -390,6 +402,11 @@ impl Kit<'_> {
             let front = z - 0.3 * (count - step) as f32;
             let top = low + rise * (step + 1) as f32;
             let half = 0.5 * width;
+            if !self.sees(0.25) {
+                // People walk up there however little one sees of it.
+                self.solid(vec3(middle - half, low - 0.1, front), vec3(middle + half, top, z), true);
+                continue;
+            }
             self.block(
                 vec3(middle - half, low - 0.4, front),
                 vec3(middle + half, top - 0.001 * step as f32, z),
@@ -400,12 +417,13 @@ impl Kit<'_> {
 
     /// A railing from one place to another, with posts and bars.
     pub fn railing(&mut self, from: Vec3, to: Vec3, high: f32, paint: Paint, kind: Rail) {
-        if !self.sees(0.5) {
-            return;
+        let up = Vec3::Y * high;
+        if !self.sees(if kind == Rail::Wall { high } else { 0.5 }) {
+            // Nobody falls through it, however little one sees of it.
+            return self.firm_slab(from + up, to + up, 0.08, high, kind != Rail::Wall);
         }
         let long = from.distance(to);
         let along = (to - from).normalize_or(Vec3::X);
-        let up = Vec3::Y * high;
         match kind {
             Rail::Bars => {
                 let mut kit = self.little();

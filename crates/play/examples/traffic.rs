@@ -2,7 +2,8 @@
 //! can, and reports how well it goes: who stands for how long, whether anybody drives
 //! into anybody, leaves the road or brakes too hard.
 //! `cargo run --release -p studio-play --example traffic -- 20,1040 60 [lines.csv]`
-//! With `PEOPLE=1` there are people as well, and it reports whom the cars run over.
+//! With `PEOPLE=1` there are people as well, and it reports whom the cars run over. With `SHOTS=20` somebody
+//! shoots there every so many seconds, and it reports how the drivers get away.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use glam::{Vec2, Vec3, vec2};
 use studio_core::*;
 use studio_play::{Controls, Land, Make, Play, STEP, Start};
-use studio_town::Settled;
+use studio_town::{Crowd, Settled};
 
 fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -34,9 +35,11 @@ fn main() {
     let crowd = std::env::var_os("PEOPLE").and_then(|_| studio_assets::crowd::wardrobe(&crowd).ok());
     let looks = crowd.map_or_else(Vec::new, |it| it.looks(1));
     // People only are where houses are, which takes a while longer.
-    let settled = if looks.is_empty() { Settled::default() } else { Settled::new(&scene, &network, &heights, &[]) };
+    let mut settled = if looks.is_empty() { Settled::default() } else { Settled::new(&scene, &network, &heights, &[]) };
+    settled.crowds = Crowd::all(&scene);
     let network = if looks.is_empty() { network } else { settled.roads.clone() };
-    let (settled, heights) = (Arc::new(settled), Arc::new(heights));
+    let heights = Arc::new(settled.ground(&heights));
+    let settled = Arc::new(settled);
 
     // Every metre of every road, to look up who is on one. Unlike the network's own
     // lookup it knows of tunnels.
@@ -87,9 +90,40 @@ fn main() {
         };
         let steps = (seconds / STEP) as usize;
         let mut run_over = 0;
+        let shots: Option<usize> = std::env::var("SHOTS").ok().and_then(|it| it.parse::<f32>().ok()).map(|it| (it / STEP) as usize);
+        let (mut slowest, mut near) = (0.0_f32, HashMap::<u32, f32>::new());
+        let mut slow: Vec<(f32, f32)> = Vec::new();
         for step in 0..steps {
             play.time += STEP;
+            let begins = Instant::now();
             play.update(STEP, &Controls::default());
+            let took = begins.elapsed().as_secs_f32() * 1000.0;
+            slowest = slowest.max(took);
+            slow.push((took, step as f32 * STEP));
+            if let Some(every) = shots {
+                let away = |play: &Play, of: &[&str]| -> HashMap<u32, f32> {
+                    let told = play.tell_of_streets();
+                    let cars = told.iter().filter_map(|it| of.iter().find_map(|of| it.strip_prefix(of)).map(numbers));
+                    cars.map(|it| (it[0] as u32, vec2(it[1], it[3]).distance(place))).collect()
+                };
+                let since = step % every;
+                if step >= every && since == 0 {
+                    near = away(&play, &["car,"]).into_iter().filter(|it| it.1 < 60.0).collect();
+                    play.alarm(eye);
+                    slowest = 0.0;
+                }
+                let after = [1.0, 2.0, 4.0, 8.0, 14.0].into_iter().find(|it| (it / STEP) as usize == since);
+                if let Some(after) = after.filter(|_| step >= every) {
+                    let now = away(&play, &["car,", "own,"]);
+                    let [races, turns, leaves, solid, gone] = play.panics();
+                    let far = near.iter().filter(|it| now.get(it.0).is_none_or(|now| *now > it.1.max(60.0))).count();
+                    report += &format!(
+                        "  {after:.0} s after a shot: of {} near by {far} are more than 60 m away; {races} race, {turns} want to turn, {leaves} to leave; the physics has {solid}, and nobody drives {gone} of them; {} lie there; {slowest:.1} ms at most\n",
+                        near.len(),
+                        play.fallen()[3],
+                    );
+                }
+            }
             if !rams.is_empty() && step % 600 == 299 {
                 let ram = &rams[step / 600 % rams.len()];
                 let hit = play.ram(ram[0], ram.get(1).map_or(0.0, |it| it.to_radians()), "");
@@ -114,8 +148,8 @@ fn main() {
                 lines.push_str(&format!("{time:.2},{line}\n"));
             }
             for (index, it) in cars.iter().enumerate() {
-                // key, x, y, z, heading, speed, waits, push
-                let [key, x, y, z, heading, speed, waits, push] = it[..] else { continue };
+                // key, x, y, z, heading, speed, waits, push, and half its width and its length
+                let [key, x, y, z, heading, speed, waits, push, wide, long] = it[..] else { continue };
                 let at = vec2(x, z);
                 speeds += speed;
                 count += 1;
@@ -135,7 +169,9 @@ fn main() {
                     note(&format!("off the road near {near_x}, {near_z}"), format!("{key} at {x:.1}, {z:.1} by {out:.2} m after {time:.1} s"));
                 }
                 for other in &cars[index + 1..] {
-                    if (other[2] - y).abs() < 1.5 && overlap((at, heading), (vec2(other[1], other[3]), other[4])) {
+                    let [_, their_x, their_y, their_z, their_heading, .., their_wide, their_long] = other[..] else { continue };
+                    let theirs = (vec2(their_x, their_z), their_heading, vec2(their_wide, their_long));
+                    if (their_y - y).abs() < 1.5 && overlap((at, heading, vec2(wide, long)), theirs) {
                         note("in each other", format!("{key} and {} at {x:.0}, {z:.0} after {time:.1} s", other[0]));
                     }
                 }
@@ -150,6 +186,9 @@ fn main() {
             play.timing.average(),
             started.elapsed().as_secs_f32(),
         );
+        slow.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let slow: Vec<String> = slow.iter().take(8).map(|(took, at)| format!("{took:.0} ms after {at:.1} s")).collect();
+        report += &format!("  the slowest steps: {}\n", slow.join(", "));
         let mut longest: Vec<(f32, String)> = longest.into_values().filter(|it| it.0 > 12.0).collect();
         longest.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (_, how) in longest.iter().take(8) {
@@ -206,9 +245,9 @@ fn on_road(streets: &Streets, at: Vec2, height: f32) -> f32 {
         .fold(f32::MAX, |edge, it| edge.min(it.0.distance(at) - it.2))
 }
 
-/// Whether two cars of the usual size are in each other.
-fn overlap(a: (Vec2, f32), b: (Vec2, f32)) -> bool {
-    let half = vec2(0.80, 1.95);
+/// Whether two vehicles are in each other: where the middle of each of them is, which way it
+/// faces, and half its width and its length.
+fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
     let axes = |heading: f32| {
         let ahead = vec2(heading.sin(), -heading.cos());
         [right_of(ahead), ahead]
@@ -216,7 +255,7 @@ fn overlap(a: (Vec2, f32), b: (Vec2, f32)) -> bool {
     let (one, two) = (axes(a.1), axes(b.1));
     let apart = b.0 - a.0;
     one.iter().chain(&two).all(|&axis| {
-        let reach = |own: [Vec2; 2]| half.x * own[0].dot(axis).abs() + half.y * own[1].dot(axis).abs();
-        apart.dot(axis).abs() < reach(one) + reach(two)
+        let reach = |own: [Vec2; 2], half: Vec2| half.x * own[0].dot(axis).abs() + half.y * own[1].dot(axis).abs();
+        apart.dot(axis).abs() < reach(one, a.2) + reach(two, b.2)
     })
 }

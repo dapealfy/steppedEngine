@@ -304,6 +304,8 @@ const STAND_INS: [(&str, &str); 4] = [("komang", "tini"), ("kadek", "udin"), ("r
 /// Who else the story names, though nobody has made them yet: somebody from the streets plays
 /// them, always the same one, a man or a woman.
 const GUESTS: [(&str, Sex); 2] = [("darma", Sex::Male), ("nadia", Sex::Female)];
+/// Which number the first of them has: it decides who that is, and stays as it is when the cast grows.
+const FIRST_GUEST: usize = 11;
 /// Beats in a second of the music that people dance to in the story.
 const BEATS: f32 = 138.0 / 60.0;
 
@@ -311,7 +313,7 @@ impl Streets {
     /// Somebody of the cast, by their name.
     pub(crate) fn plays(&self, name: &str, place: Vec3, heading: f32) -> Option<Actor> {
         let guest = GUESTS.iter().position(|it| it.0 == name);
-        let number = CAST.iter().position(|it| *it == name).or(guest.map(|it| CAST.len() + it))?;
+        let number = CAST.iter().position(|it| *it == name).or(guest.map(|it| FIRST_GUEST + it))?;
         // As long as they have no looks of their own, somebody else stands in for them.
         let own = |name: &str| self.looks.iter().position(|it| it.cast.as_deref() == Some(name));
         let other = || STAND_INS.iter().find(|it| it.0 == name).and_then(|it| own(it.1));

@@ -11,6 +11,9 @@ const ELBOW: Vec3 = vec3(-0.55, -1.0, -0.10);
 /// Where his left wrist is with a crate in both hands, in his own frame, and where that elbow is.
 pub(crate) const LOAD: Vec3 = vec3(0.30, 0.98, 0.27);
 const LOADED: Vec3 = vec3(0.8, -1.0, -0.45);
+/// The same for handcuffs behind his back.
+const CUFFS: Vec3 = vec3(0.055, 0.98, -0.21);
+const CUFFED: Vec3 = vec3(1.0, 0.1, -0.55);
 
 /// How he holds it.
 pub(crate) struct Holding {
@@ -84,16 +87,18 @@ impl Body {
         }
     }
 
-    /// Both his hands hold something heavy in front of him, as far as he has lifted it.
+    /// Both his hands hold something heavy in front of him, as far as he has lifted it, or are behind his
+    /// back, as far as he has put them there.
     pub(super) fn carry(&self, pose: &mut Posture, placed: &[Joint]) {
         let Some(upper) = self.upper.as_ref() else { return };
+        let (wrist, elbow, share) = if self.cuffed > 0.0 { (CUFFS, CUFFED, self.cuffed) } else { (LOAD, LOADED, self.carries) };
         let mut far = pose.clone();
         for (arm, left) in upper.arms.into_iter().zip([1.0, -1.0]) {
             let side = vec3(left, 1.0, 1.0);
-            upper.lay(&mut far, placed, arm, LOAD * side, LOADED * side, (Quat::IDENTITY, 0.0));
+            upper.lay(&mut far, placed, arm, wrist * side, elbow * side, (Quat::IDENTITY, 0.0));
         }
         for bone in upper.arms.into_iter().flatten() {
-            pose.turns[bone] = pose.turns[bone].slerp(far.turns[bone], self.carries).normalize();
+            pose.turns[bone] = pose.turns[bone].slerp(far.turns[bone], share).normalize();
         }
     }
 

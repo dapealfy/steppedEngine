@@ -1,0 +1,13 @@
+{
+ "about": "A shelf of three steps crowded with carvings of wood: seated figures, elephants, turtles, masks and bowls, 1.45 m wide.",
+ "wide": 1.45,
+ "triangles": 10000,
+ "side": 2048,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-5439-708f-8337-cfaf4994206e",
+  "textured": "01a2bb18-1c00-74b1-b056-fcf6407dbe60",
+  "prompt": "A stepped display shelf of a wood carving stall at a market in Bali, 1.6 m wide and 1.3 m high, three steps covered by a dark red cloth and crowded closely with wooden carvings: seated Buddha statues of several sizes, elephants, turtles, masks, bowls, small figures and carved boxes of dark brown and reddish wood. A single object."
+ }
+}

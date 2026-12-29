@@ -6,7 +6,9 @@ struct Cascade {
     texel: f32,
     // How far ahead of the camera the next cascade takes over.
     end: f32,
-    pad: vec2f,
+    // 1 for the last one that is used. See `map_of` in light.wgsl.
+    last: f32,
+    pad: f32,
 }
 
 struct Frame {
@@ -32,11 +34,11 @@ struct Frame {
     snow: f32,
     // 1 with haze over distance, 0 for maps.
     haze: f32,
-    // Seconds, for whatever moves in the wind.
+    // Seconds, for whatever moves by itself.
     time: f32,
     // Where a brush points: its place, its radius, and where it begins to fade.
     brush: vec4f,
-    cascades: array<Cascade, 4>,
+    cascades: array<Cascade, 6>,
     // Cloud cover, skyEngine enabled, near plane in metres, number of the frame.
     clouds: vec4f,
     // Overcast, rainfall, road wetness, rainfall at the camera.
@@ -64,9 +66,15 @@ struct Frame {
     // the cosine of how far the door has turned.
     hinge: vec4f,
     // By how many stops a film makes the picture brighter than usual, how much of what the
-    // glass of cars mirrors its filter takes away, and how many times brighter those stops
-    // make it.
+    // glass of cars mirrors its filter takes away, how many times brighter those stops
+    // make it, and how much of its colours it has lost, up to 1, or how red it is, up to 2.
     film: vec4f,
+    // The wind: which way it blows, east and south, how many metres a second, and how many
+    // seconds have passed since the frame before. Whoever wants to know how it is at a place asks
+    // wind.wgsl.
+    wind: vec4f,
+    // How far its gusts have come, east and south, and how far the clouds have.
+    gone: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -91,6 +99,16 @@ const SUN_SHOWN = 0.0087;
 
 // How far the sun is down: from 0 two degrees above the horizon to 1 one degree below it.
 fn evening() -> f32 { return 1.0 - smoothstep(-0.0175, 0.0349, frame.day.y); }
+
+// The part of daylight that still has a direction. Leave twilight, lamps and
+// the diffuse light of a rain front to their own exposure and colour.
+fn clear_day() -> f32 {
+    return smoothstep(0.0, 0.085, frame.day.y) * (1.0 - smoothstep(0.0, 0.86, frame.weather.x));
+}
+
+fn low_sun() -> f32 {
+    return 1.0 - smoothstep(0.12, 0.48, frame.day.y);
+}
 
 // Draws the rim of the brush over a finished colour, and a fainter line where
 // it begins to fade. `wide` is how far a pixel reaches there.

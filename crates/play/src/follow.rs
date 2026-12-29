@@ -4,14 +4,17 @@
 //! the road on hills and pulls back a little with speed. Both stay out of walls and the
 //! ground, and the one behind a car rises over others that it would go through.
 
+pub(crate) mod cinema;
+
 use glam::{Quat, Vec2, Vec3};
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::prelude::*;
+use studio_assets::cars::Class;
 
 use crate::door::ease;
 use crate::kinds::Kind;
 use crate::land::{FURNITURE, Surroundings};
-use crate::math::{heading_of, smoothing, to_physics, turn_between};
+use crate::math::{approach, heading_of, smoothing, to_physics, turn_between};
 
 /// How the camera looks, as the studio's camera counts: a heading clockwise
 /// from north and an angle above the horizon, both in radians.
@@ -44,6 +47,12 @@ const FULL_SPEED: f32 = 30.0;
 /// How the camera looks from behind a car to a place a little below its roof. It ends
 /// up above the roof, so that one sees the road past it.
 const CHASE_PITCH: f32 = -0.125;
+/// Behind a boat it is so many metres further away, and looks down so much more, in radians: from
+/// close above its stern one would not see any of the waves that it makes.
+const AFLOAT: (f32, f32) = (2.6, -0.14);
+/// The same for a helicopter, whose tail is long and whose rotor would hide where it goes. The camera
+/// stays level while its nose goes down, and falls back by so many metres more while it is fast.
+const ALOFT: (f32, f32, f32) = (5.6, -0.13, 1.6);
 /// The steepest hill that the camera leans with, as metres of height for each metre.
 const STEEPEST: f32 = 0.25;
 /// As long as a car goes less than this away from where the camera looks, the camera stays
@@ -74,10 +83,21 @@ const OVER: f32 = 0.20;
 /// With a wall behind them it comes so close at most. Closer than that to the middle of their
 /// head they are not drawn, or one would look into it.
 const CLOSEST: f32 = 0.12;
+/// Before it has to come closer than this it rather goes right behind his head, if it gets so much more
+/// room there, and stays as long as it is so much, in metres.
+const TIGHT: (f32, f32, f32) = (1.2, 0.5, 0.3);
+/// It still sees somebody through a gap as wide as two of these, in metres.
+const THIN: f32 = 0.10;
 const WITHIN: f32 = 0.33;
 /// Behind somebody who has fallen it looks down by so much, stays so far away, and needs so many
 /// seconds to follow them.
 const FALLEN: (f32, f32, f32) = (-0.27, 3.5, 0.10);
+/// So far behind somebody on a surfboard it is while they paddle, and behind whoever rides a wave, in metres, before
+/// the wave is high. There it looks down by so much, and so far towards the wave, in radians, and takes so many
+/// seconds to get there.
+const SURFS: (f32, f32, f32, f32, f32) = (4.3, 3.7, -0.13, 0.17, 0.8);
+/// In the barrel of a wave it is so far behind them, and so high above the board.
+const INSIDE: (f32, f32) = (1.9, 0.85);
 /// Out of somebody's own eyes, a little wider than from behind them. On the way there it goes past
 /// the right side of their head: at first forwards, until that share of it, and from this one on to
 /// the middle. They are out of the picture from half of it on.
@@ -86,6 +106,21 @@ const FORWARDS: f32 = 0.85;
 const INWARDS: f32 = 0.35;
 /// So many seconds it takes from there to where it is otherwise, and back.
 const CHANGES: f32 = 0.6;
+/// While somebody on foot has turned to somebody else, the camera is so much closer as a share
+/// of the way, looks so much narrower, and takes so many seconds to get there.
+const ATTENDS: (f32, f32, f32) = (0.20, 0.08, 0.45);
+/// Whoever he has turned to is kept beside him in the picture: between so many radians to the
+/// left and to the right of its middle, and below and above it. The camera goes after them
+/// softly, once the player has not turned it himself for so many seconds.
+const FRAMED: (Vec2, Vec2) = (Vec2::new(0.02, -0.12), Vec2::new(0.30, 0.10));
+const FRAMES: f32 = 0.30;
+const LEFT_ALONE: f32 = 0.4;
+/// Over the shoulder of somebody who aims it is so far behind him and beside his head, in metres, and looks through
+/// a lens as narrow as this, in radians.
+const AIMING: (f32, f32, f32) = (1.30, 0.47, 0.80);
+/// A shot throws it up, and lets it come back but for this share, with half of that gone after so many seconds. It
+/// takes as long as the second of these to get there.
+const KICKS: (f32, f32, f32) = (0.30, 0.075, 0.016);
 /// From a seat one looks so much higher than the camera behind the vehicle does, in radians.
 const SEATED: f32 = 0.10;
 
@@ -95,12 +130,27 @@ enum Subject {
     Walker,
     Car,
     Fallen,
+    Surfer,
+}
+
+/// Somebody on a surfboard, as the camera sees them.
+#[derive(Clone, Copy, Debug)]
+pub struct Surfs {
+    /// The middle of the board.
+    pub place: Vec3,
+    /// While they ride a wave: which heading goes along its open face, and which way leads to the beach.
+    pub along: Option<(f32, Vec3)>,
+    /// Its lip is above them.
+    pub covered: bool,
+    /// How high it is, in metres.
+    pub high: f32,
 }
 
 pub struct Follow {
     /// Where the player turns the camera: its heading and pitch.
     pub aim: Vec2,
     view: View,
+    front: bool,
     /// Seconds since the mouse last turned the camera behind a car.
     since_look: f32,
     /// The heading that the camera behind a car has settled on, how fast it swings around
@@ -119,6 +169,10 @@ pub struct Follow {
     /// somebody's head there has been room for it.
     closer: f32,
     beside: f32,
+    /// How much closer it is because he aims, in metres.
+    nearer: f32,
+    /// It is right behind his head for now, where there is more room.
+    centred: bool,
     /// It is in their head.
     within: bool,
     /// Where they were in the last frame.
@@ -130,8 +184,23 @@ pub struct Follow {
     subject: Subject,
     apart: (Vec3, Vec3),
     left: f32,
+    /// It glides over to the next that it follows, and is not there at once.
+    glides: bool,
     /// Where it looks at somebody who falls.
     fallen: Vec3,
+    /// How far it has come closer to somebody on foot who has turned to somebody else, from 0
+    /// to 1, and seconds since the player last turned it.
+    attends: f32,
+    rests: f32,
+    /// How far it is at the shoulder of somebody who aims, from 0 to 1, how far a shot still has to throw it, and
+    /// how far it is thrown right now, in radians right and up.
+    pub near: f32,
+    kick: Vec2,
+    kicked: Vec2,
+    /// How far it has gone from behind somebody who paddles to beside whoever rides a wave, and into the barrel with
+    /// them, from 0 to 1.
+    rides: f32,
+    tucks: f32,
 }
 
 impl Follow {
@@ -139,6 +208,7 @@ impl Follow {
         Self {
             aim: Vec2::new(heading, -0.18),
             view: View { eye: Vec3::ZERO, heading, pitch: -0.18, fov: WALKING_FOV },
+            front: false,
             since_look: 10.0,
             chase: heading,
             turns: 0.0,
@@ -148,14 +218,30 @@ impl Follow {
             climb: 0.0,
             closer: 0.0,
             beside: SHOULDER,
+            nearer: 0.0,
+            centred: false,
             within: false,
             walker: Vec3::ZERO,
             over: 0.0,
             subject: Subject::Walker,
             apart: (Vec3::ZERO, Vec3::ZERO),
             left: 0.0,
+            glides: false,
             fallen: Vec3::ZERO,
+            attends: 0.0,
+            rests: 10.0,
+            near: 0.0,
+            kick: Vec2::ZERO,
+            kicked: Vec2::ZERO,
+            rides: 0.0,
+            tucks: 0.0,
         }
+    }
+
+    /// A shot throws the view so far to the right and up, in radians.
+    pub fn kicks(&mut self, by: Vec2) {
+        self.kick += by * (1.0 - KICKS.0);
+        self.turn(by * KICKS.0);
     }
 
     pub fn view(&self) -> View {
@@ -167,13 +253,30 @@ impl Follow {
         self.view.eye.y = self.view.eye.y.max(height);
     }
 
+    /// Temporarily look from the opposite side without changing the usual aim.
+    pub fn look_front(&mut self, front: bool) {
+        self.front = front;
+    }
+
     /// Turns the aim with the mouse or a stick, in radians right and up.
     pub fn turn(&mut self, look: Vec2) {
         self.aim.x = (self.aim.x + look.x).rem_euclid(std::f32::consts::TAU);
         self.aim.y = (self.aim.y + look.y).clamp(PITCH.0, PITCH.1);
         if look != Vec2::ZERO {
-            self.since_look = 0.0;
+            (self.since_look, self.rests) = (0.0, 0.0);
         }
+    }
+
+    /// Somebody on foot has turned to somebody else whose head is there, or to nobody any more.
+    /// The camera comes a little closer for it, and keeps them in the picture unless the player
+    /// looks elsewhere. Comes before `walking`.
+    pub fn attend(&mut self, head: Option<Vec3>, seconds: f32) {
+        self.attends = approach(self.attends, f32::from(head.is_some()), seconds / ATTENDS.2);
+        self.rests += seconds;
+        let Some(to) = head.filter(|_| self.rests > LEFT_ALONE).map(|it| it - self.view.eye) else { return };
+        let off = Vec2::new(turn_between(self.aim.x, heading_of(to)), to.y.atan2(Vec2::new(to.x, to.z).length()) - self.aim.y);
+        let after = (off - off.clamp(FRAMED.0, FRAMED.1)) * smoothing(seconds, FRAMES);
+        self.aim = Vec2::new((self.aim.x + after.x).rem_euclid(std::f32::consts::TAU), (self.aim.y + after.y).clamp(PITCH.0, PITCH.1));
     }
 
     /// Goes from behind somebody to between their own eyes: so far, from 0 to 1.
@@ -206,22 +309,44 @@ impl Follow {
     }
 
     /// Over the shoulder of somebody whose soles are at `feet`.
-    pub fn walking(&mut self, around: &Surroundings, feet: Vec3, seconds: f32) {
-        let (heading, pitch) = (self.aim.x, self.aim.y);
+    pub fn walking(&mut self, around: &Surroundings, feet: Vec3, stands_on: Option<RigidBodyHandle>, seconds: f32) {
+        self.kick *= 1.0 - smoothing(seconds, KICKS.1);
+        self.kicked += (self.kick - self.kicked) * smoothing(seconds, KICKS.2);
+        let (heading, pitch) = (self.aim.x + self.kicked.x + if self.front { std::f32::consts::PI } else { 0.0 }, (self.aim.y + self.kicked.y).min(PITCH.1));
+        let near = self.near;
         let forward = look_way(heading, pitch);
         let right = Vec3::new(heading.cos(), 0.0, heading.sin());
         // Below the head and to the right of it, so that the person stands to the left, but not in
         // the wall beside them.
         let head = feet + Vec3::Y * 1.48;
-        let room = room_for(around, head, right, SHOULDER, 0.0, None);
+        let shoulder = SHOULDER + (AIMING.1 - SHOULDER) * near;
+        let mut room = room_for(around, head, right, shoulder, 0.0, stands_on);
+        let up = room_for(around, head, Vec3::Y, OVER, 0.0, stands_on);
+        let at = |beside: f32| head + right * beside + Vec3::Y * (OVER * (1.0 - beside / shoulder)).min(up);
+        let close = ease(0.0, 1.0, self.attends);
+        let wanted = (3.06 - 0.9 * pitch.min(0.0).abs().min(1.0)) * (1.0 - ATTENDS.0 * close);
+        let nearer = (wanted - AIMING.0) * near;
+        let wanted = wanted - nearer;
+        let behind = |beside: f32| room_for(around, at(beside), -forward, wanted, CLOSEST, stands_on);
+        let mut reach = behind(room);
+        // Before the corner of a house or a roof pulls it into his head it goes right behind that, as
+        // long as it sees him from there and until there is as much room beside him.
+        if self.centred || reach < TIGHT.0 {
+            let straight = sees(around, head, -forward, wanted, stands_on);
+            self.centred = straight > reach + if self.centred { TIGHT.2 } else { TIGHT.1 };
+            if self.centred {
+                (room, reach) = (0.0, straight);
+            }
+        }
         // Whoever has just been brought there is looked at from the right place at once.
         let anew = self.subject != Subject::Walker || self.walker.distance(feet) > 1.0;
-        let soon = if anew { 1.0 } else { smoothing(seconds, if room < self.beside { 0.05 } else { 0.3 }) };
+        let soon = if anew { 1.0 } else { smoothing(seconds, if room < self.beside { 0.05 } else { 0.3 - 0.22 * near }) };
         self.beside += (room - self.beside) * soon;
         self.walker = feet;
-        let pivot = head + right * self.beside + Vec3::Y * OVER * (1.0 - self.beside / SHOULDER);
-        let wanted = 3.06 - 0.9 * pitch.min(0.0).abs().min(1.0);
-        let reach = room_for(around, pivot, -forward, wanted, CLOSEST, None);
+        let pivot = at(self.beside);
+        // What it comes closer by itself, walls do not have to do any more.
+        self.closer = (self.closer - (nearer - self.nearer).max(0.0)).max(0.0);
+        self.nearer = nearer;
         // Pulled in at once, let out slowly, so that it never sees through a wall.
         self.closer = if reach < wanted - self.closer {
             wanted - reach
@@ -229,10 +354,10 @@ impl Follow {
             self.closer + ((wanted - reach) - self.closer) * smoothing(seconds, 0.3)
         };
         let distance = (wanted - self.closer).max(CLOSEST);
-        let view = View { eye: pivot - forward * distance, heading, pitch, fov: WALKING_FOV };
+        let view = View { eye: pivot - forward * distance, heading, pitch, fov: WALKING_FOV - ATTENDS.1 * close + (AIMING.2 - WALKING_FOV) * near };
         self.within = view.eye.distance(feet + Vec3::Y * 1.62) < WITHIN;
         self.show(around, Subject::Walker, view, pivot, seconds);
-        self.settle(heading);
+        self.settle(self.aim.x + self.kicked.x);
     }
 
     /// Behind somebody who has been thrown off what they rode, and whose hips are there.
@@ -251,12 +376,49 @@ impl Follow {
         self.closer = 0.0;
     }
 
+    /// Behind somebody on a surfboard. As long as they paddle the player turns it as behind somebody on foot. On a
+    /// wave it looks along its open face, from a little closer to the beach, so that one sees the wave rise beside
+    /// them and where it breaks. The mouse looks around for a while.
+    pub fn surfing(&mut self, around: &Surroundings, it: &Surfs, seconds: f32) {
+        self.since_look += seconds;
+        self.rests += seconds;
+        self.within = false;
+        self.closer = 0.0;
+        self.rides = approach(self.rides, f32::from(it.along.is_some()), seconds / SURFS.4);
+        self.tucks += (f32::from(it.covered) - self.tucks) * smoothing(seconds, 0.30);
+        let share = ease(0.0, 1.0, self.rides);
+        let (heading, pitch, beach) = match it.along {
+            None => (self.aim.x, self.aim.y.min(0.5), Vec3::ZERO),
+            Some((along, beach)) => {
+                // Not quite along it, but a little towards its face.
+                let wave = heading_of(-beach);
+                let goes = along + SURFS.3 * turn_between(along, wave).signum();
+                self.chase = (self.chase + turn_between(self.chase, goes) * smoothing(seconds, 0.42)).rem_euclid(std::f32::consts::TAU);
+                let free = (2.0 - self.since_look).clamp(0.0, 1.0);
+                if free == 0.0 {
+                    self.aim = Vec2::new(self.chase, SURFS.2);
+                }
+                (self.chase + turn_between(self.chase, self.aim.x) * free, SURFS.2 + (self.aim.y - SURFS.2) * free, beach)
+            }
+        };
+        let far = SURFS.0 + (SURFS.1 + 0.35 * it.high - SURFS.0) * share;
+        let far = far + (INSIDE.0 - far) * self.tucks;
+        let up = 0.80 + (1.25 - 0.80) * share + (INSIDE.1 - 1.25) * self.tucks * share;
+        let pivot = it.place + Vec3::Y * up + beach * (0.95 * share * (1.0 - self.tucks));
+        let back = -look_way(heading, pitch);
+        let eye = pivot + back * clear(around, pivot, back, far, None);
+        self.show(around, Subject::Surfer, View { eye, heading, pitch, fov: WALKING_FOV + 0.10 * share * self.tucks }, pivot, seconds);
+        if it.along.is_none() {
+            self.settle(heading);
+        }
+    }
+
     /// Looks from there from now on, at something close to `pivot`. Where somebody falls or gets
     /// up again, the camera glides from one place to the other.
     fn show(&mut self, around: &Surroundings, subject: Subject, view: View, pivot: Vec3, seconds: f32) {
         if subject != self.subject {
             let old = self.view;
-            let glides = [subject, self.subject].contains(&Subject::Fallen);
+            let glides = std::mem::take(&mut self.glides) || [subject, self.subject].iter().any(|it| [Subject::Fallen, Subject::Surfer].contains(it));
             self.left = if glides { 1.0 } else { 0.0 };
             self.apart = (old.eye - view.eye, Vec3::new(turn_between(view.heading, old.heading), old.pitch - view.pitch, old.fov - view.fov));
             self.subject = subject;
@@ -321,6 +483,11 @@ impl Follow {
         };
     }
 
+    /// The next time that it follows somebody or something else, it glides there.
+    pub fn glide(&mut self) {
+        self.glides = true;
+    }
+
     /// Change camera modes while both views coincide at the door.
     pub fn face(&mut self, heading: f32) {
         self.aim = Vec2::new(heading, -0.18);
@@ -354,7 +521,8 @@ impl Follow {
             heading_of(ahead)
         };
         // This close, the roof would hide the road downhill if the camera stayed level.
-        let climb = ahead.y.clamp(-STEEPEST, STEEPEST).asin();
+        let flies = kind.class == Class::Aircraft;
+        let climb = if flies { 0.0 } else { ahead.y.clamp(-STEEPEST, STEEPEST).asin() };
         let moments = (seconds * 60.0).ceil().max(1.0);
         for _ in 0..moments as usize {
             self.swing((going, speed, yaw), climb, seconds / moments);
@@ -363,24 +531,37 @@ impl Follow {
 
         // The mouse looks around for a while, then the camera comes back behind.
         let free = (2.0 - self.since_look).clamp(0.0, 1.0);
-        let behind = Vec2::new(self.chase, CHASE_PITCH + self.climb);
+        let (further, down) = match kind.class {
+            Class::Boat => AFLOAT,
+            Class::Aircraft => (ALOFT.0 + ALOFT.2 * self.pull, ALOFT.1),
+            _ => (0.0, 0.0),
+        };
+        let behind = Vec2::new(self.chase, CHASE_PITCH + self.climb + down);
         if free == 0.0 {
             self.aim = behind;
         }
-        let heading = behind.x + turn_between(behind.x, self.aim.x) * free;
+        let heading = behind.x + turn_between(behind.x, self.aim.x) * free + if self.front { std::f32::consts::PI } else { 0.0 };
         let pitch = behind.y + (self.aim.y - behind.y) * free;
         // Behind the car and a little above its roof, looking past it at the road.
         let target = place + Vec3::Y * (kind.crown() - 0.2);
         let back = -look_way(heading, pitch);
         let tall = kind.ride() + kind.crown();
-        let gap = (BEHIND.0 * tall).max(BEHIND.1) + TALL.1 * (tall - TALL.0).max(0.0) + AT_SPEED.0 * self.pull;
-        let eye = target + back * clear(around, target, back, kind.body.z + gap, Some(body));
+        let gap = (BEHIND.0 * tall).max(BEHIND.1) + TALL.1 * (tall - TALL.0).max(0.0) + AT_SPEED.0 * self.pull + further;
+        let distance = clear(around, target, back, kind.body.z + gap, Some(body));
+        let eye = target + back * distance;
         let over = over_cars(around, eye, velocity, body);
         self.over += (over - self.over) * smoothing(seconds, if over > self.over { 0.07 } else { 0.45 });
         let eye = if self.over > 0.01 { eye + Vec3::Y * clear(around, eye, Vec3::Y, self.over, Some(body)).min(self.over) } else { eye };
         // Low cars would leave a wide strip of road below them.
         let low = LOW.1 * (LOW.0 - tall).clamp(0.0, 0.4);
-        let toward = target - Vec3::Y * (0.42 - low) + look_way(heading, self.climb) * 5.0 - eye;
+        // Keep the normal road framing, but rotate it together with the camera around
+        // the vehicle. Otherwise looking up or down aims at a stationary point ahead
+        // and the vehicle slides through the picture.
+        let right = Vec3::new(heading.cos(), 0.0, heading.sin());
+        let orbit = Quat::from_axis_angle(right, pitch - behind.y);
+        let default_back = -look_way(heading, behind.y);
+        let default_toward = -Vec3::Y * (0.42 - low) + look_way(heading, self.climb) * 5.0 - default_back * distance;
+        let toward = orbit * default_toward - (eye - (target + back * distance));
         let view = View {
             eye,
             heading: heading_of(toward),
@@ -418,15 +599,26 @@ pub(crate) fn clear(around: &Surroundings, from: Vec3, way: Vec3, wanted: f32, s
     room_for(around, from, way, wanted, 0.3, skip)
 }
 
+/// How far it can go back from somebody's head and still see them.
+fn sees(around: &Surroundings, head: Vec3, way: Vec3, wanted: f32, skip: Option<RigidBodyHandle>) -> f32 {
+    let far = ball_goes(around, THIN, head, way, wanted + MARGIN - THIN, skip);
+    (far - (MARGIN - THIN)).clamp(CLOSEST, wanted)
+}
+
 /// The same, and at least `least`.
 fn room_for(around: &Surroundings, from: Vec3, way: Vec3, wanted: f32, least: f32, skip: Option<RigidBodyHandle>) -> f32 {
+    ball_goes(around, MARGIN, from, way, wanted, skip).max(least)
+}
+
+/// How far a ball of that size can go, up to `wanted`.
+fn ball_goes(around: &Surroundings, size: f32, from: Vec3, way: Vec3, wanted: f32, skip: Option<RigidBodyHandle>) -> f32 {
     let big = InteractionGroups::new(Group::ALL, !FURNITURE, InteractionTestMode::And);
     let mut filter = QueryFilter::only_fixed().exclude_sensors().groups(big);
     if let Some(body) = skip {
         filter = filter.exclude_rigid_body(body);
     }
     let queries = around.world.query_pipeline_with_filter(filter);
-    let ball = Ball::new(MARGIN);
+    let ball = Ball::new(size);
     let options = ShapeCastOptions {
         max_time_of_impact: wanted,
         stop_at_penetration: false,
@@ -434,7 +626,7 @@ fn room_for(around: &Surroundings, from: Vec3, way: Vec3, wanted: f32, least: f3
     };
     let start = Pose::from_translation(to_physics(from));
     match queries.cast_shape(&start, to_physics(way.normalize_or(Vec3::Y)), &ball, options) {
-        Some((_, hit)) => (hit.time_of_impact - 0.05).clamp(least, wanted),
+        Some((_, hit)) => (hit.time_of_impact - 0.05).clamp(0.0, wanted),
         None => wanted,
     }
 }
@@ -548,6 +740,27 @@ mod tests {
                 assert!(eye.x.abs() < wide - 0.05 && eye.z.abs() < deep - 0.05, "from {x}, {z} it looks from {eye}, step {step}");
             }
         }
+    }
+
+    #[test]
+    fn looking_up_and_down_orbits_the_vehicle_without_shifting_it_in_view() {
+        let make = makes().into_iter().next().expect("the car that stands in");
+        let (around, car) = thrown(&make, 0.0);
+        let mut camera = Follow::new(car.heading());
+        // Leave room for the whole orbit, so collision avoidance does not alter it.
+        let pose = (car.now.0 + Vec3::Y * 20.0, car.now.1);
+        camera.driving(&around, (car.kind, car.body), pose, Vec3::ZERO, 0.0, 1.0);
+        let target = pose.0 + Vec3::Y * (car.kind.crown() - 0.2);
+        let mut angles = Vec::new();
+        for pitch in [-0.6, 0.0, 0.6] {
+            camera.aim.y = pitch;
+            camera.since_look = 0.0;
+            camera.driving(&around, (car.kind, car.body), pose, Vec3::ZERO, 0.0, 0.0);
+            let view = camera.view();
+            let to = target - view.eye;
+            angles.push(to.y.atan2(Vec2::new(to.x, to.z).length()) - view.pitch);
+        }
+        assert!((angles[0] - angles[1]).abs() < 0.001 && (angles[1] - angles[2]).abs() < 0.001, "vehicle moved in view: {angles:?}");
     }
 
     #[test]

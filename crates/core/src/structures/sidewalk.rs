@@ -319,7 +319,7 @@ impl Structures {
             return;
         }
         let damage = way.damage;
-        let worn = ((damage * 255.0) as u32) << 8;
+        let own = (((damage * 255.0) as u32) << 8) | ((a.way as u32 & 0xffff) << 16);
         let (stone, wide) = match way.pavement {
             _ if damage > 0.0 => (material::KERB, 0.21),
             Pavement::Bricks => (material::EDGE, 0.12),
@@ -331,7 +331,7 @@ impl Structures {
             Pavement::Patterned => material::ORNATE,
             _ => material::PAVING,
         };
-        let (stone, walk) = (stone | worn, walk | worn);
+        let (stone, walk) = (stone | own, walk | own);
         // The outline is found in no particular direction. Seen along the kerb,
         // the road has to lie on the left.
         if right_of(b.place - a.place).dot(a.out + b.out) < 0.0 {

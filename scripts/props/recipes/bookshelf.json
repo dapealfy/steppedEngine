@@ -1,0 +1,21 @@
+{
+ "about": "bookshelf, from Poly Haven",
+ "from": "wooden_bookshelf_worn",
+ "high": 1.95,
+ "side": 512,
+ "triangles": 2000,
+ "solid": [
+  [
+   [
+    -0.649,
+    0.0,
+    -0.275
+   ],
+   [
+    0.649,
+    1.95,
+    0.275
+   ]
+  ]
+ ]
+}

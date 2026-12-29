@@ -1,0 +1,11 @@
+{
+ "about": "Bags of spices for fried rice.",
+ "made": "by hand",
+ "script": "mart",
+ "side": 256,
+ "boxes": 0,
+ "beside": 0.012,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [3, 5, 1], "apart": [0.096, 0.017, 0.12], "loose": 0.002, "turn": 2.5, "seed": 120}
+}

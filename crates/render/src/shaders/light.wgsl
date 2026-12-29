@@ -89,6 +89,9 @@ struct LampShade {
     // How much of its shadows is there, from 0 to 1, and how far away they end, in metres.
     dark: f32,
     far: f32,
+    // How close to it its map begins, and how far the light comes from around its place, in metres.
+    near: f32,
+    broad: f32,
 }
 
 // All of them, and a grid over the ground whose squares know which of them reach into them:
@@ -99,7 +102,7 @@ struct LampField {
     count: u32,
     squares: array<vec4u, 4096>,
     lamps: array<Shining, 256>,
-    shades: array<LampShade, 3>,
+    shades: array<LampShade, 4>,
 }
 
 @group(2) @binding(12) var<storage, read> lamp_field: LampField;
@@ -115,7 +118,7 @@ var<private> lamps_shed: vec3f;
 var<private> lamps_lean: mat3x3f;
 // How much of the light of each lamp that throws shadows something keeps from that place, from
 // 0 to 1.
-var<private> lamps_hidden: array<f32, 3>;
+var<private> lamps_hidden: array<f32, 4>;
 
 fn lamps_near(world: vec3f) -> vec4u {
     if lamp_field.count == 0u {
@@ -149,6 +152,25 @@ fn gets_past(reach: f32, way: vec3f) -> f32 {
     return smoothstep(edge.x, edge.y, dot(lamps_face, way));
 }
 
+// The same for a whole wall of lamps, whose light gets around whatever is small and hangs close to
+// it, such as wires: only what stands closer to the place than to the wall throws a shadow on it.
+fn hidden_from_wall(map: u32, uv: vec2f, depth: f32, away: f32) -> f32 {
+    let shade = lamp_field.shades[map];
+    let at = uv * vec2f(textureDimensions(lamp_maps)) - 0.5;
+    let corner = floor(at);
+    var hidden = 0.0;
+    for (var i = 0; i < 16; i++) {
+        let texel = vec2f(f32(i & 3) - 1.0, f32(i >> 2u) - 1.0);
+        let there = textureLoad(lamp_maps, vec2i(corner + texel), map, 0);
+        if there < depth {
+            let beside = max(1.0 - 0.5 * abs(corner + texel - at), vec2f(0.0));
+            let around = shade.broad * (mix(1.0 / shade.near, 1.0 / shade.far, there) - 1.0 / away);
+            hidden += 0.25 * beside.x * beside.y * (1.0 - smoothstep(0.04, 0.16, around));
+        }
+    }
+    return hidden;
+}
+
 // How much of the light of a lamp something keeps from a place, from 0 to 1, as the map of
 // what that lamp sees tells. `side` is which way the place faces, if it faces any. Where the
 // lamp is `bright`, the edges of its shadows are worth a closer look.
@@ -176,7 +198,9 @@ fn hidden_from(map: u32, world: vec3f, side: vec3f, bright: bool) -> f32 {
     }
     let uv = spot.xy * vec2f(0.5, -0.5) + 0.5;
     var lit = 0.0;
-    if bright {
+    if shade.broad > 0.0 {
+        lit = 1.0 - hidden_from_wall(map, uv, spot.z, at.w);
+    } else if bright {
         let step = vec2f(0.6 / f32(textureDimensions(lamp_maps).x));
         lit = 0.5 * textureSampleCompareLevel(lamp_maps, shadow_sampler, uv + step, map, spot.z)
             + 0.5 * textureSampleCompareLevel(lamp_maps, shadow_sampler, uv - step, map, spot.z);
@@ -483,15 +507,17 @@ fn surroundings(n: vec3f, open: f32) -> vec3f {
 
 // What reaches people from around them, so many metres away. After sunset that is much more
 // than on what stands beside them, as if somebody held up a white sheet next to the camera:
-// faces have to be seen in front of a bright sky. Whoever is further away gets less of it.
+// faces have to be seen in front of a bright sky, and at night one has to find oneself in the
+// dark. Whoever is further away gets less of it.
 fn around_people(n: vec3f, view: vec3f, open: f32, skin: bool, away: f32) -> vec3f {
     let around = surroundings(n, open);
     let late = evening() * (1.0 - indoors);
     if late <= 0.0 {
         return around;
     }
-    let sheet = mix(vec3f(1.5), vec3f(2.8, 2.5, 2.1), f32(skin));
-    let fill = mix(sheet, vec3f(1.2), smoothstep(8.0, 30.0, away)) * late;
+    let night = frame.day.w;
+    let sheet = mix(vec3f(1.5), vec3f(2.8, 2.5, 2.1), f32(skin)) * (1.0 + 1.3 * night);
+    let fill = mix(sheet, vec3f(1.2 + 0.4 * night), smoothstep(8.0, 30.0, away)) * late;
     return around + skylight(vec3f(0.0, 1.0, 0.0)) * fill * (open * (0.6 + 0.4 * dot(n, view)));
 }
 
@@ -536,6 +562,65 @@ fn reflected(
     return sun + sky + colour / PI * surroundings(n, open);
 }
 
+// Which of the shadow maps knows about a place, and how much of its shadow the next one has
+// instead, from 0 to 1: each map gives way to the next one little by little, so that nothing
+// shows where that is. Matches `OVERLAP` in frame.rs.
+struct ShadowMap {
+    index: u32,
+    next: f32,
+}
+
+fn map_of(world: vec3f) -> ShadowMap {
+    let ahead = dot(world - frame.eye, frame.forward);
+    var index = 0u;
+    while frame.cascades[index].last < 0.5 && ahead > frame.cascades[index].end {
+        index++;
+    }
+    if frame.cascades[index].last > 0.5 {
+        return ShadowMap(index, 0.0);
+    }
+    let end = frame.cascades[index].end;
+    return ShadowMap(index, smoothstep(0.85 * end, end, ahead));
+}
+
+// The one that takes in all that the camera sees.
+fn widest_map() -> u32 {
+    var index = 0u;
+    while frame.cascades[index].last < 0.5 {
+        index++;
+    }
+    return index;
+}
+
+// How much of the shadows at a place come from maps that are too coarse to have plants in them,
+// from 0 to 1. Matches plants.rs.
+fn without_trees(world: vec3f) -> f32 {
+    let map = map_of(world);
+    let here = f32(frame.cascades[map.index].texel > 2.5);
+    if map.next <= 0.0 {
+        return here;
+    }
+    return mix(here, f32(frame.cascades[map.index + 1u].texel > 2.5), map.next);
+}
+
+// One look at a shadow map, for a place that is lifted a little towards the sun.
+fn look_at_map(index: u32, world: vec3f, metres: f32) -> f32 {
+    let cascade = frame.cascades[index];
+    let at = (cascade.matrix * vec4f(world + frame.sun * (metres + 2.0 * cascade.texel), 1.0)).xyz;
+    return textureSampleCompareLevel(shadow_maps, shadow_sampler, at.xy * vec2f(0.5, -0.5) + 0.5, index, at.z);
+}
+
+// Whether anything but clouds keeps the sun from a place, for what is so small or so soft that one
+// look is enough.
+fn sun_at_a_glance(world: vec3f, metres: f32) -> f32 {
+    let map = map_of(world);
+    let lit = look_at_map(map.index, world, metres);
+    if map.next <= 0.0 {
+        return lit;
+    }
+    return mix(lit, look_at_map(map.index + 1u, world, metres), map.next);
+}
+
 fn cascade_shadow(index: u32, world: vec3f, normal: vec3f) -> f32 {
     let cascade = frame.cascades[index];
     // Looking up a little off the surface keeps it from shading itself.
@@ -548,7 +633,7 @@ fn cascade_shadow(index: u32, world: vec3f, normal: vec3f) -> f32 {
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let weight = f32((2 - abs(x)) * (2 - abs(y)));
-            let spread = select(1.25, 0.90, sky_engine() && index < 2u);
+            let spread = select(1.25, 0.90, sky_engine() && index < 3u);
             let offset = vec2f(f32(x), f32(y)) * spread * texel;
             lit += weight
                 * textureSampleCompareLevel(shadow_maps, shadow_sampler, uv + offset, index, at.z);
@@ -562,28 +647,26 @@ fn sun_reaches(world: vec3f, normal: vec3f) -> f32 {
     if indoors > 0.5 && max(sky_around[2], max(open_sky(turned_into_club(normal)), sky_around[5])) < 0.012 {
         return 0.0;
     }
-    let ahead = dot(world - frame.eye, frame.forward);
-    var index = 0u;
-    while index < 3u && ahead > frame.cascades[index].end {
-        index++;
+    let map = map_of(world);
+    var lit = cascade_shadow(map.index, world, normal);
+    if map.next > 0.0 {
+        lit = mix(lit, cascade_shadow(map.index + 1u, world, normal), map.next);
     }
-    let lit = cascade_shadow(index, world, normal) * cloud_shadow(world);
-    let end = frame.cascades[index].end;
-    let blend = smoothstep(0.85 * end, end, ahead);
-    if index == 3u || blend <= 0.0 {
-        return lit;
-    }
-    return mix(lit, cascade_shadow(index + 1u, world, normal) * cloud_shadow(world), blend);
+    return lit * cloud_shadow(world);
 }
 
 // The same for leaves, whose shadows hide behind so much detail that a few looks
 // at the shadow map are enough.
 fn sun_on_leaves(world: vec3f, normal: vec3f) -> f32 {
-    let ahead = dot(world - frame.eye, frame.forward);
-    var index = 0u;
-    while index < 3u && ahead > frame.cascades[index].end {
-        index++;
+    let map = map_of(world);
+    var lit = map_on_leaves(map.index, world, normal);
+    if map.next > 0.0 {
+        lit = mix(lit, map_on_leaves(map.index + 1u, world, normal), map.next);
     }
+    return lit * cloud_shadow(world);
+}
+
+fn map_on_leaves(index: u32, world: vec3f, normal: vec3f) -> f32 {
     let cascade = frame.cascades[index];
     let lifted = world + normal * cascade.texel * 1.5 + frame.sun * cascade.texel * 1.5;
     let at = (cascade.matrix * vec4f(lifted, 1.0)).xyz;
@@ -594,7 +677,7 @@ fn sun_on_leaves(world: vec3f, normal: vec3f) -> f32 {
         let offset = vec2f(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * step;
         lit += textureSampleCompareLevel(shadow_maps, shadow_sampler, uv + offset, index, at.z);
     }
-    return lit * 0.25 * cloud_shadow(world);
+    return lit * 0.25;
 }
 
 // A number from 0 to 1 for every pixel, and another one in each frame, so that
@@ -606,17 +689,15 @@ fn dithered(pixel: vec2f) -> f32 {
 
 // How much of the sun reaches a place whose light comes from some metres around it.
 fn sun_from_around(world: vec3f, metres: f32, pixel: vec2f) -> f32 {
-    let ahead = dot(world - frame.eye, frame.forward);
-    var index = 0u;
-    while index < 3u && ahead > frame.cascades[index].end {
-        index++;
-    }
-    let cascade = frame.cascades[index];
+    let map = map_of(world);
     let turn = 6.2832 * dithered(pixel);
-    let widest = max(metres, 1.5 * cascade.texel);
     var lit = 0.0;
     const SAMPLES = 10;
     for (var i = 0; i < SAMPLES; i++) {
+        // Where one map gives way to the next, so many of the samples ask that one.
+        let index = map.index + u32((f32(i) + 0.5) / f32(SAMPLES) < map.next);
+        let cascade = frame.cascades[index];
+        let widest = max(metres, 1.5 * cascade.texel);
         let angle = turn + 2.4 * f32(i);
         let away = widest * sqrt((f32(i) + 0.5) / f32(SAMPLES));
         let p = world + vec3f(cos(angle) * away, 0.0, sin(angle) * away) + frame.sun * cascade.texel * 2.0;
@@ -772,11 +853,10 @@ fn cloud_shadow(world: vec3f) -> f32 {
     if frame.clouds.x <= 0.0 || frame.sun.y <= 0.02 {
         return 1.0;
     }
-    let below = world.xz - frame.sun.xz * (world.y / frame.sun.y);
     if sky_engine() {
-        let above = below + frame.sun.xz * (CLOUD_BASE / frame.sun.y);
-        return 1.0 - 0.72 * heap_shade(textureSampleLevel(cloud_map, smooth_sampler, above / SKY_CLOUD_SIDE + 0.5, 0.0).g);
+        return 1.0 - 0.72 * heap_shade(cloud_map, smooth_sampler, world);
     }
+    let below = world.xz - frame.sun.xz * (world.y / frame.sun.y);
     let at = below / cloud_map_side() + 0.5;
     if all(abs(at - 0.5) < vec2f(0.498)) {
         return 1.0 - 0.72 * textureSampleLevel(cloud_map, smooth_sampler, at, 0.0).r;
@@ -788,16 +868,6 @@ fn cloudy_sky(base: vec3f, ray: vec3f, origin: vec3f) -> vec3f {
     return softened_sky(base, ray, origin, 0.0);
 }
 
-// The blue of the sky gets deep above the horizon, as behind the polarising filter of a
-// camera, and stays bright around the sun.
-fn deepened(base: vec3f, ray: vec3f) -> vec3f {
-    let up = smoothstep(0.015, 0.52, ray.y);
-    let toward = smoothstep(0.30, 0.98, dot(ray, frame.day.xyz));
-    // At night there is not much left that it could take away.
-    let deep = mix(vec3f(0.15, 0.22, 0.35), vec3f(0.42, 0.52, 0.72), frame.day.w);
-    return base * mix(vec3f(1.0), deep, up * mix(1.0, mix(0.42, 0.75, evening()), toward));
-}
-
 // How much of the sky behind them the clouds hide along the ray that `softened_sky` followed
 // last, from 0 to 1.
 var<private> clouds_hide: f32;
@@ -805,10 +875,18 @@ var<private> clouds_hide: f32;
 // The sky with its clouds, as seen along a ray from anywhere below them. What mirrors it
 // sees the same clouds. `spread` is the angle that a rough mirror blurs it by.
 fn softened_sky(base: vec3f, ray: vec3f, origin: vec3f, spread: f32) -> vec3f {
-    let clear = held_back(deepened(base, ray), dot(ray, frame.day.xyz));
+    let toward = dot(ray, frame.day.xyz);
+    let day = clear_day();
+    let low = low_sun();
+    // Let the aureole expose above white, before clouds obscure it. Water,
+    // wet ground and windows see it at the same angle as the camera.
+    let aureole = day * smoothstep(0.925, 1.0, toward) * mix(0.27, 1.65, low);
+    let clear = under_clouds(held_back(deepened(base, ray), toward));
     clouds_hide = 0.0;
+    // A closed sky shines by itself, much brighter than the wet ground below it.
+    let shines = 1.0 + 0.9 * closed_sky();
     if ray.y < 0.006 || frame.clouds.x <= 0.0 || origin.y >= CLOUD_BASE {
-        return clear;
+        return clear * (1.0 + aureole) * shines;
     }
     // The middle of the clouds, in metres.
     const MIDDLE = CLOUD_BASE + 700.0;
@@ -840,9 +918,20 @@ fn softened_sky(base: vec3f, ray: vec3f, origin: vec3f, spread: f32) -> vec3f {
     var lit = it.r * it.r * DOME_BRIGHTEST;
     // In front of the moon their edges would glare in a night that is otherwise so dark.
     lit /= 1.0 + 0.95 * lit * frame.moon.w;
-    let sunny = light.clouds.rgb * vec3f(0.94, 1.0, 1.07) * lit;
-    let around = (0.86 * skylight(vec3f(0.0, 1.0, 0.0)) * vec3f(0.52, 0.76, 1.08) + 0.10 * light.ground.rgb) / PI;
-    return (clear + ice) * (1.0 - it.a) + sunny + around * it.g;
+    // Bright tops scatter nearly white light on a clear day. The heavier
+    // undersides stay cool except in the amber light of a low sun.
+    let top = smoothstep(0.055, 0.155, lit / max(it.a, 0.01));
+    let white = vec3f(1.36, 1.53, 1.84) * mix(0.57, 1.85, top);
+    let gold = vec3f(0.76, 0.86, 0.78) * mix(0.32, 1.04, top);
+    let sunny = light.clouds.rgb * mix(vec3f(0.94, 1.0, 1.07), mix(white, gold, low), day) * lit;
+    let blue = mix(vec3f(0.52, 0.76, 1.08), vec3f(0.71, 0.74, 0.73), frame.weather.x);
+    let around = (0.86 * skylight(vec3f(0.0, 1.0, 0.0)) * blue + 0.10 * light.ground.rgb) / PI;
+    let shade = mix(vec3f(1.04, 1.20, 1.42), vec3f(1.03, 0.95, 0.74), low);
+    // A distant cloud fades into foreground haze, but only a clear gap
+    // passes the bright forward lobe from behind the cloud.
+    let gap = 1.0 - it.a;
+    let sky = clear * gap * (1.0 + aureole * gap * gap);
+    return (sky + ice * gap + sunny + around * it.g * mix(vec3f(1.0), shade, day)) * shines;
 }
 
 fn reflected_sky(ray: vec3f, world: vec3f) -> vec3f {

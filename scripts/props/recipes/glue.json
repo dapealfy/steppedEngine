@@ -1,0 +1,11 @@
+{
+ "about": "Bottles of wood glue.",
+ "made": "by hand",
+ "script": "wares",
+ "side": 256,
+ "boxes": 0,
+ "beside": 0.004,
+ "shares": [1, 1, 0.5, 0.25],
+ "least": 8,
+ "rows": {"count": [4, 4, 1], "apart": [0.0635, 0.0635, 0.18], "loose": 0.002, "turn": 2.5, "seed": 54}
+}

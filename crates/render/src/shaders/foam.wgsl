@@ -1,7 +1,6 @@
-// Pictures that are made once, when the studio starts. The first two repeat. Foam:
-// walls between large bubbles, walls between small ones, soft patches, and single
-// drops. Falling water: how thick it is, fine threads, and how much its thickness
-// grows to the right. And water that flies through the air after a splash.
+// Pictures that are made once, when the studio starts, and repeat. Foam: walls between
+// large bubbles, walls between small ones, soft patches, and single drops. Falling water:
+// how thick it is, fine threads, and how much its thickness grows to the right.
 
 @group(0) @binding(0) var made: texture_storage_2d_array<rgba8unorm, write>;
 @group(0) @binding(1) var finer: texture_2d_array<f32>;
@@ -76,7 +75,6 @@ fn paint(@builtin(global_invocation_id) id: vec3u) {
     let threads = 0.6 * drawn_out(p, vec2i(58, 5), 40u) + 0.4 * drawn_out(p, vec2i(131, 9), 41u);
     let grows = (thickness(p + vec2f(STEP, 0.0)) - thickness(p - vec2f(STEP, 0.0))) * 1.6;
     textureStore(made, id.xy, 1, vec4f(here, threads, clamp(0.5 + grows, 0.0, 1.0), cloud));
-    textureStore(made, id.xy, 2, thrown(p));
 }
 
 // Falling water. Its picture is as wide as eight metres of a waterfall, and as
@@ -129,70 +127,9 @@ fn thickness(p: vec2f) -> f32 {
         + 0.16 * comets(q, vec2i(57, 21), 1.7, 35u), 0.0, 1.0);
 }
 
-// Water in the air, in four pictures beside each other. It leaves the water as a
-// sheet that ends in fingers, and those end in drops. How thick it is, its
-// smallest drops, and which way its surface leans: to the right, and ahead. It
-// flies upwards in the picture.
-fn thrown(p: vec2f) -> vec4f {
-    const FINGERS = 13;
-    const LUMPS = 12;
-    const DROPS = 230;
-    let own = vec2i(floor(p * 2.0));
-    let which = own.x + 2 * own.y;
-    let inside = fract(p * 2.0);
-    let c = vec2f(inside.x, 1.0 - inside.y) * 2.0 - 1.0;
-    // Lumps of water that lie close together run into each other.
-    var thick = 0.0;
-    var grows = vec2f(0.0);
-    var round = vec2f(0.0);
-    for (var i = 0; i < FINGERS; i++) {
-        let a = dice(vec2i(i, which), 4096, 50u);
-        let b = dice(vec2i(i, which), 4096, 51u);
-        let root = vec2f((f32(i) + a.x) / f32(FINGERS) - 0.5, -0.62 + 0.34 * a.y);
-        let angle = 1.25 * root.x + 0.8 * (a.z - 0.5);
-        let way = vec2f(sin(angle), cos(angle)) * (0.35 + pow(b.x, 1.6));
-        for (var j = 0; j < LUMPS; j++) {
-            let t = f32(j) / f32(LUMPS - 1);
-            let lot = dice(vec2i(LUMPS * i + j, which), 4096, 52u);
-            let middle = root + way * t + vec2f(0.4 * (b.y - 0.5) * t * t, 0.0) + (lot.xy - 0.5) * (0.04 + 0.15 * t);
-            let wide = (0.115 * pow(1.0 - t, 1.2) + 0.026) * (0.45 + 0.95 * lot.z);
-            let off = (c - middle) / wide * vec2f(1.0, 0.6);
-            let k = max(1.0 - dot(off, off), 0.0);
-            thick += k * k;
-            grows -= 4.0 * k / wide * off * vec2f(1.0, 0.6);
-            round += k * off;
-        }
-    }
-    var drops = 0.0;
-    for (var i = 0; i < DROPS; i++) {
-        let a = dice(vec2i(i, which), 4096, 53u);
-        let b = dice(vec2i(i, which), 4096, 54u);
-        let middle = vec2f(a.x + a.y + a.z, b.x + b.y + fract(37.0 * a.x + 53.0 * b.z)) - 1.5;
-        let wide = 0.007 + 0.022 * b.z * b.z * b.z;
-        let off = (c - 0.8 * middle - vec2f(0.0, 0.02)) / wide * vec2f(1.0, 0.7);
-        drops = max(drops, sqrt(max(1.0 - dot(off, off), 0.0)));
-    }
-    // Threads run through it, where it tears first.
-    const STEP = 0.004;
-    let bend = 0.025 * (vec2f(soft(p, 10, 55u), soft(p, 10, 56u)) - 0.5);
-    let here = torn(p + bend);
-    let leans = vec2f(torn(p + bend + vec2f(STEP, 0.0)) - here, torn(p + bend - vec2f(0.0, STEP)) - here) / (4.0 * STEP);
-    // Nothing reaches the border of its picture.
-    let rim = 1.0 - max(abs(c.x), abs(c.y));
-    let shown = smoothstep(0.0, 0.12, rim);
-    let whole = min(0.55 * thick, 1.0);
-    let steep = 0.55 * grows * select(0.0, 1.0, 0.55 * thick < 1.0) * here + whole * leans;
-    let normal = clamp(0.5 * round - 0.055 * steep, vec2f(-1.0), vec2f(1.0));
-    return vec4f(clamp(whole * here, 0.0, 1.0) * shown, drops * shown, 0.5 + 0.5 * normal);
-}
-
-fn torn(p: vec2f) -> f32 {
-    return 0.25 + 1.35 * (0.5 * drawn_out(p, vec2i(68, 18), 57u) + 0.5 * drawn_out(p, vec2i(142, 46), 58u));
-}
-
 @compute @workgroup_size(8, 8)
 fn halve(@builtin(global_invocation_id) id: vec3u) {
-    for (var layer = 0; layer < 3; layer++) {
+    for (var layer = 0; layer < 2; layer++) {
         var sum = vec4f(0.0);
         for (var i = 0u; i < 4u; i++) {
             sum += textureLoad(finer, id.xy * 2u + vec2u(i & 1u, i >> 1u), layer, 0);

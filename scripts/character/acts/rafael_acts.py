@@ -435,6 +435,10 @@ def hands_(rig):
         for bone, name in enumerate(rig.names):
             if name.startswith(side) and "Leg" not in name and "Foot" not in name and "Toe" not in name:
                 body.turns[:, bone] = between_all(body.turns[:, bone], up.turns[late, bone], share)
+    # The left hip comes up with its leg, over the one who lies there.
+    over_ = np.radians(flowing(count, (0, 0), (4.95, 0), (5.45, 20), (5.95, 17), (6.45, 0), (99, 0)))
+    for name, part in (("Hips", 1.0), ("Spine", 0.55), ("Spine1", 0.2)):
+        body[name] = mul(about(Z, part * over_), body[name])
     # He gets off to the right: over onto that foot, and up on it.
     joints = (rig.at("LeftUpLeg") + rig.at("RightUpLeg")) / 2 - rig.at("Hips")
     start = kneels.hips[0] + rot(kneels["Hips"][0], joints)
@@ -447,7 +451,7 @@ def hands_(rig):
     body.hips = path - rot(body["Hips"], joints)
     # The right foot goes out first. The left one follows over the one who lies there.
     ways = dict(
-        Left=(5.40, 6.50, (0.16, 0.36, -0.36), (-0.12, 0.44, -0.26), (-0.36, 0.26, -0.10), (-0.455, rig.ankle, -0.015)),
+        Left=(5.20, 6.45, (0.13, 0.36, -0.34), (-0.12, 0.44, -0.26), (-0.36, 0.26, -0.10), (-0.455, rig.ankle, -0.015)),
         Right=(4.35, 4.98, (-0.27, 0.22, -0.22), (-0.44, 0.24, -0.08), (-0.62, 0.16, 0.04), (-0.705, rig.ankle, 0.055)),
     )
     for side, left in SIDES:
@@ -472,7 +476,7 @@ def hands_(rig):
         for it, was in zip(("UpLeg", "Leg", "Foot", "ToeBase"), bent_):
             body[side + it] = between_all(was, body[side + it], goes)
     second = np.arange(count) / RATE
-    body.down = np.stack([second > 6.50, second > 4.98], 1)
+    body.down = np.stack([second > 6.45, second > 4.98], 1)
     # Both hands on the thighs, then in front of his eyes.
     lifts = ramp(count, (0, 0), (0.15, 0), (1.0, 1), (3.15, 1), (3.85, 0), (99, 0))
     on_thighs(body, ramp(count, (0, 1), (0.1, 1), (0.6, 0), (3.2, 0), (3.85, 1), (4.2, 1), (4.7, 0), (99, 0)))
@@ -481,8 +485,8 @@ def hands_(rig):
         spot = body.at("Hips") + np.array([0.105 * left, 0.325 + 0.02 * left, 0.285]) + trembling(count, 0.0045, seed)
         points = unit(np.array([-0.38 * left, 0.62, 0.62]) + trembling(count, 0.035, seed + 9))
         inside = np.array([-0.30 * left, 0.55, -0.80]) + trembling(count, 0.035, seed + 5)
-        # The thumbs come towards each other when they turn.
-        palm = rot(about(points, -left * np.radians(172) * over), inside)
+        # They turn as a forearm does: the thumbs come past his face towards each other.
+        palm = rot(about(points, left * np.radians(172) * over), inside)
         body.touch(side, spot, points, palm, lifts, elbow=(0.55 * left, -1, -0.1))
     # His eyes go from one hand to the other.
     both = (body.at("LeftHand") + body.at("RightHand")) / 2 + np.stack(

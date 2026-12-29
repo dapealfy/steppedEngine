@@ -55,10 +55,7 @@ pub fn lebah() -> Recipe {
         }),
         cuts: Vec::new(),
         extras: Box::new(|parts| {
-            // Its plates are smaller than those of cars. One leans on the flap behind, and
-            // the other one hangs below the headlamp.
-            board(parts.of(BODY), vec3(0.0, 0.365, -0.800), vec3(0.0, 0.30, -0.954), 0.25, 3);
-            board(parts.of(BODY), vec3(0.0, 0.625, 0.535), vec3(0.0, 0.20, 0.98), 0.25, 3);
+            boards(parts, SIGNS, signs::plate(3));
         }),
         other: Some(Other {
             class: Class::Scooter,
@@ -70,16 +67,23 @@ pub fn lebah() -> Recipe {
     }
 }
 
+/// The number plates of a scooter, which are smaller than those of cars. One leans on the flap
+/// behind, and the other one hangs below the headlamp.
+pub fn boards(parts: &mut Parts, picture: usize, area: signs::Area) {
+    board(parts.of(BODY), vec3(0.0, 0.365, -0.800), vec3(0.0, 0.30, -0.954), 0.25, picture, area);
+    board(parts.of(BODY), vec3(0.0, 0.625, 0.535), vec3(0.0, 0.20, 0.98), 0.25, picture, area);
+}
+
 /// A number plate with a board behind it, this wide, that looks this way.
-fn board(faces: &mut Vec<Face>, middle: Vec3, out: Vec3, wide: f32, number: usize) {
+fn board(faces: &mut Vec<Face>, middle: Vec3, out: Vec3, wide: f32, picture: usize, area: signs::Area) {
     let out = out.normalize();
     let right = Vec3::Y.cross(out).normalize();
     let half = 0.5 * wide * vec2(1.0, 1.0 / signs::PLATE);
     let place = |x: f32, y: f32, far: f32| middle + right * half.x * x + out.cross(right) * half.y * y + out * far;
-    let [left, up, end, low] = signs::plate(number);
+    let [left, up, end, low] = area;
     let corners = [(-1.0, -1.0, left, low), (1.0, -1.0, end, low), (1.0, 1.0, end, up), (-1.0, 1.0, left, up)];
     let [a, b, c, d] = corners.map(|(x, y, u, v)| Point { at: place(x, y, 0.003), normal: out, uv: vec2(u, v) });
-    let look = Look::from(SIGNS);
+    let look = Look::from(picture);
     faces.extend([[a, b, c], [a, c, d]].map(|points| Face { points, look }));
     // What one sees of it from the side and from behind.
     let ring = [(-1.04, -1.12), (1.04, -1.12), (1.04, 1.12), (-1.04, 1.12)];
@@ -323,7 +327,7 @@ pub fn camar(folder: &Path) -> Result<Recipe, String> {
 const WOOD: Look = Look { stuff: stuff::PLAIN, tint: [198, 170, 142], rough: 235, metal: 0, picture: Some(1) };
 
 /// A round rod from one place to another.
-fn rod(faces: &mut Vec<Face>, from: Vec3, to: Vec3, radius: f32, look: Look) {
+pub fn rod(faces: &mut Vec<Face>, from: Vec3, to: Vec3, radius: f32, look: Look) {
     const SIDES: usize = 12;
     let along = (to - from).normalize();
     let (right, up) = along.any_orthonormal_pair();

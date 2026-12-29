@@ -160,7 +160,7 @@ fn main() {
     let ready: Vec<_> = ready.iter().map(|it| (Mat4::IDENTITY, posed(rig, it))).chain(taken).collect();
     let pose = |(now, bones): &(Mat4, Vec<[glam::Vec4; 2]>), face: &[f32]| {
         let (gaze, worn, hat) = (vec2(0.0, 0.0), Vec3::ZERO, false);
-        let still = PersonPose { model: who, now: *now, before: *now, bones: bones.clone(), face: Face::default(), gaze, lips: 0.0, worn, hat, unseen: false };
+        let still = PersonPose { model: who, now: *now, before: *now, bones: bones.clone(), face: Face::default(), gaze, lips: 0.0, worn, hat, dyed:false, unseen: false, cloth: Default::default(), clothes: Vec::new() };
         with_face(still, face)
     };
     let ready: Vec<PersonPose> = ready.iter().flat_map(|it| faces.iter().map(move |face| pose(it, face))).collect();

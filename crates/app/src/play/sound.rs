@@ -1,50 +1,18 @@
 //! Hands what one hears in Play to the loudspeakers, or to a file.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
-use studio_assets::{library_folder, sounds, story, voices};
+use studio_assets::{library_folder, radio, sounds, story, voices};
 use studio_play::{Heard, Placing};
-use studio_sound::{Motor, Noise, RATE, Said, Sounds, Tape, Told};
+use studio_sound::{Aired, Motor, Noise, RATE, Said, Sounds, Tape, Told};
 
 /// What the club plays, by its name in the library.
 const MUSIC: &str = "party";
 
-/// How loud the player wants it. It stays that way until somebody changes it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Volume {
-    share: f32,
-    muted: bool,
-}
-
-impl Volume {
-    const FULL: Self = Self { share: 1.0, muted: false };
-
-    /// From a line like "0.8" or "0.8 muted".
-    fn read(line: &str) -> Option<Self> {
-        let mut words = line.split_whitespace();
-        let share: f32 = words.next()?.parse().ok()?;
-        (0.0..=1.0).contains(&share).then(|| Self { share, muted: words.next() == Some("muted") })
-    }
-
-    fn line(self) -> String {
-        format!("{:.1}{}", self.share, if self.muted { " muted" } else { "" })
-    }
-
-    fn heard(self) -> f32 {
-        if self.muted { 0.0 } else { self.share }
-    }
-}
-
-/// Where it is kept.
-fn volume_file() -> Option<PathBuf> {
-    Some(studio_mcp::support_folder()?.join("volume"))
-}
-
 pub struct Loudspeakers {
     /// Only gone while they are closed.
     sounds: Option<Sounds>,
-    volume: Volume,
 }
 
 impl Loudspeakers {
@@ -56,36 +24,10 @@ impl Loudspeakers {
         if let Err(problem) = sounds.open_story(&library_folder().join(story::FILE)) {
             eprintln!("the story is silent: {problem}");
         }
-        let line = volume_file().and_then(|it| std::fs::read_to_string(it).ok());
-        let volume = line.and_then(|it| Volume::read(&it)).unwrap_or(Volume::FULL);
-        sounds.set_volume(volume.heard());
-        Ok(Self { sounds: Some(sounds), volume })
-    }
-
-    /// Changes the volume by a share of all of it, and says what it is then.
-    pub fn louder(&mut self, by: f32) -> String {
-        // Whoever turns it up or down wants to hear it.
-        self.set(Volume { share: (self.volume.share + by).clamp(0.0, 1.0), muted: false })
-    }
-
-    /// Turns all sound off, or on again, and says which.
-    pub fn mute(&mut self) -> String {
-        self.set(Volume { muted: !self.volume.muted, ..self.volume })
-    }
-
-    fn set(&mut self, volume: Volume) -> String {
-        self.volume = volume;
-        if let Some(sounds) = &mut self.sounds {
-            sounds.set_volume(volume.heard());
+        if let Err(problem) = sounds.open_radio(&library_folder().join(radio::FILE)) {
+            eprintln!("the radio is silent: {problem}");
         }
-        if let Some(file) = volume_file() {
-            // If that fails, it is only as loud as before next time.
-            let _ = std::fs::write(file, volume.line());
-        }
-        if volume.muted {
-            return "Sound off · N turns it on".into();
-        }
-        format!("Volume {:.0}%", 100.0 * volume.share)
+        Ok(Self { sounds: Some(sounds) })
     }
 
     /// How far the music of the club has got, in seconds, while one hears it.
@@ -93,11 +35,17 @@ impl Loudspeakers {
         self.sounds.as_ref()?.played(MUSIC)
     }
 
+    /// The song that one hears on the radio, by its key, and how many seconds of it are over.
+    pub fn aired(&self) -> Option<(u64, f32)> {
+        self.sounds.as_ref()?.aired()
+    }
+
     pub fn play(&mut self, heard: &Heard, rain: f32) {
         if let Some(sounds) = &mut self.sounds {
             sounds.set_rain(rain);
             sounds.speak(&said(heard));
             sounds.tell(&told(heard));
+            sounds.air(aired(heard));
             sounds.hear(&noises(heard), motor(heard));
         }
     }
@@ -134,6 +82,10 @@ impl Recorder {
         self.sounds.played(MUSIC)
     }
 
+    pub fn aired(&self) -> Option<(u64, f32)> {
+        self.sounds.aired()
+    }
+
     pub fn set_rain(&self, rain: f32) {
         self.sounds.set_rain(rain);
     }
@@ -143,6 +95,7 @@ impl Recorder {
         // Without them nobody speaks.
         let _ = sounds.open_voices(&library_folder().join(voices::FILE));
         let _ = sounds.open_story(&library_folder().join(story::FILE));
+        let _ = sounds.open_radio(&library_folder().join(radio::FILE));
         let none = Duration::ZERO;
         Ok(Self {
             sounds,
@@ -162,6 +115,7 @@ impl Recorder {
         let started = Instant::now();
         self.sounds.speak(&said(&heard));
         self.sounds.tell(&told(&heard));
+        self.sounds.air(aired(&heard));
         self.sounds.hear(&noises(&heard), motor(&heard));
         self.sounds.record(&mut part)?;
         self.mixed += started.elapsed();
@@ -196,6 +150,21 @@ impl Recorder {
     }
 }
 
+/// What one hears while the world goes on that fast. The slower it is, the further away and the duller is
+/// everything, and what belongs to the story gets as slow as the picture. The radio stays as it is, for whoever
+/// looks for a station.
+pub fn at_pace(mut heard: Heard, pace: f32) -> Heard {
+    let slow = 1.0 - pace;
+    heard.tales.iter_mut().for_each(|it| it.placing.pitch = pace);
+    let noises = heard.noises.iter_mut().map(|it| &mut it.placing).chain(heard.car.as_mut().map(|it| &mut it.placing));
+    let spoken = heard.voices.iter_mut().map(|it| &mut it.placing).chain(heard.tales.iter_mut().map(|it| &mut it.placing));
+    for placing in noises.chain(spoken) {
+        placing.level -= 6.0 * slow;
+        placing.clear = placing.clear.min(20_000.0 * 0.08_f32.powf(slow));
+    }
+    heard
+}
+
 /// Decides where endless sounds begin.
 fn seed() -> u32 {
     SystemTime::UNIX_EPOCH.elapsed().map_or(1, |it| it.subsec_nanos())
@@ -211,6 +180,10 @@ fn said(heard: &Heard) -> Vec<Said> {
 
 fn told(heard: &Heard) -> Vec<Told> {
     heard.tales.iter().map(|it| Told { key: it.key, track: it.track, since: it.since, placing: placing(it.placing) }).collect()
+}
+
+fn aired(heard: &Heard) -> Option<Aired> {
+    heard.radio.map(|it| Aired { key: it.key, song: it.song, since: it.since, placing: placing(it.placing) })
 }
 
 fn motor(heard: &Heard) -> Option<Motor> {
@@ -242,16 +215,5 @@ mod tests {
         library.sort_unstable();
         wanted.sort_unstable();
         assert_eq!(library, wanted);
-    }
-
-    #[test]
-    fn the_volume_survives_being_written_down() {
-        for volume in [Volume::FULL, Volume { share: 0.3, muted: true }, Volume { share: 0.0, muted: false }] {
-            assert_eq!(Volume::read(&volume.line()), Some(volume));
-        }
-        for line in ["", "loud", "2.0", "-1", "nan"] {
-            assert_eq!(Volume::read(line), None, "{line}");
-        }
-        assert_eq!(Volume { share: 0.7, muted: true }.heard(), 0.0);
     }
 }

@@ -3,7 +3,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use glam::{Vec3, vec2, vec3};
+use glam::{Mat4, Vec3, vec2, vec3};
 use studio_town::mesh::{Kit, Paint, look};
 use studio_town::{Detail, Mesh};
 
@@ -164,4 +164,34 @@ pub fn person(mesh: &mut Mesh, feet: Vec3, facing: f32, stride: f32, pace: f32, 
 /// A box around a figure in its own frame, for blending frames.
 pub fn person_box() -> (Vec3, Vec3) {
     (vec3(-0.6, -0.1, -0.6), vec3(0.6, 1.95, 0.6))
+}
+
+/// Pleated cloth fitted to the moving eye frame. Kit measures x to the right
+/// of the viewer, so convert world points back to its local axes.
+pub(crate) fn mask(mesh:&mut Mesh,eyes:Vec3,head:glam::Quat){
+    let mut kit=Kit::new(mesh,Detail::Near,eyes,vec2(0.0,1.0));
+    let cloth=paint(look::CLOTH,[30,35,42],4);
+    let point=|v:Vec3| (head*v)*vec3(-1.0,1.0,1.0);
+    let at=|u:f32,v:f32|{
+        let angle=(u-0.5)*2.56;
+        let depth=0.139 + 0.003*(v*PI*6.0).sin();
+        point(vec3(0.092*angle.sin(),-0.024-0.101*v+0.022*angle.abs()*v,depth*angle.cos()-0.097))
+    };
+    kit.surface([18,12],vec2(0.24,0.115),&at,&|_|point(Vec3::Z),0.9,cloth);
+    for u in [0.0,1.0] {
+        let ear=point(vec3((u-0.5)*0.193,-0.028,-0.124));
+        kit.tube(&[at(u,0.04),ear,at(u,0.96)],&[0.003;3],5,cloth);
+    }
+}
+
+/// Where a long gun hangs across his back, from his hip on one side to the other shoulder, and the canvas
+/// strap that holds it. `back` is as [`Body::back`](crate::body::Body::back) says.
+pub(crate) fn slung(mesh:&mut Mesh,back:Mat4)->Mat4{
+    let mut strap=Mesh::default();
+    Kit::new(&mut strap,Detail::Near,Vec3::ZERO,vec2(0.0,1.0)).beam(vec3(-0.18,0.90,-0.214),vec3(0.17,1.47,-0.1),0.032,0.012,paint(look::CLOTH,[56,60,43],4));
+    mesh.put(&strap,back);
+    let along=vec3(-0.50,0.91,0.0).normalize();
+    // Its sights look away from his spine.
+    let up=vec3(0.91,0.50,0.0).normalize();
+    back*Mat4::from_cols(up.cross(along).extend(0.0),up.extend(0.0),along.extend(0.0),vec3(-0.075,1.362,-0.214).extend(1.0))
 }

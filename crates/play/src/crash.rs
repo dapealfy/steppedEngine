@@ -6,6 +6,7 @@ use studio_assets::cars::Class;
 
 use crate::car::Car;
 use crate::damage::{Blow, News};
+use crate::felled::{Small, way_down};
 use crate::land::{Surroundings, kind};
 use crate::math::{from_physics, pose, to_physics};
 use crate::water::{Splasher, Spray, Stuff};
@@ -47,7 +48,7 @@ impl Motion {
 }
 
 /// Lets every car feel what it has hit in the last step, before it settles. `before`
-/// is how each of them moved right before that step.
+/// is how each of them moved right before that step. Small trees give way to them.
 pub fn crash(around: &mut Surroundings, cars: &mut [Car], before: &[Motion]) {
     for index in (0..cars.len()).filter(|&it| cars[it].ridden) {
         weigh(around, cars, before, index);
@@ -61,11 +62,17 @@ pub fn crash(around: &mut Surroundings, cars: &mut [Car], before: &[Motion]) {
         }
         let blows = blows(around, cars, before, index);
         let car = &mut cars[index];
-        for (blow, other, rival) in blows {
+        // The small trees that it knocks over, what each of them is, and how it is pushed.
+        let mut down: Vec<(ColliderHandle, Small, Vec3)> = Vec::new();
+        for (blow, trunk, rival) in blows {
+            if down.iter().any(|it| it.0 == trunk) {
+                continue;
+            }
             let world = &around.world;
-            let (Some(own), Some(other)) = (world.colliders.get(car.collider), world.colliders.get(other)) else { continue };
+            let (Some(own), Some(other)) = (world.colliders.get(car.collider), world.colliders.get(trunk)) else { continue };
             let (place, turn) = places[index];
             let there = rival.map_or(*other.position(), |it| pose(places[it].0, places[it].1));
+            let small = Small::of(other).map(|it| it.0);
             let own = |from: Vec3, way: Vec3, most: f32| {
                 let ray = Ray::new(to_physics(from), to_physics(way));
                 own.shape().cast_ray(&Pose::IDENTITY, &ray, most, true)
@@ -74,10 +81,46 @@ pub fn crash(around: &mut Surroundings, cars: &mut [Car], before: &[Motion]) {
                 let ray = Ray::new(to_physics(place + turn * from), to_physics(turn * way));
                 other.shape().cast_ray(&there, &ray, most, true)
             };
-            car.damage.strike(&blow, &own, &other);
+            // How fast the car went into it, over the ground.
+            let fast = before[index].at(place + turn * blow.at).with_y(0.0);
+            match small.filter(|it| it.falls(car.kind.mass, fast.length())) {
+                Some(small) => {
+                    car.damage.brush(&blow, small.dents(fast.length()), &own, &other);
+                    let way = way_down(fast, turn * Vec3::X, blow.at.x / car.kind.body.x);
+                    down.push((trunk, small, way * fast.length()));
+                }
+                None => car.damage.strike(&blow, &own, &other),
+            }
+        }
+        if !down.is_empty() {
+            carry_on(around, car, &before[index], down.iter().map(|it| it.1.takes()).sum());
+        }
+        if car.kind.class == Class::Aircraft {
+            car.takes_crash(around, before[index].velocity);
+        }
+        for (trunk, _, pushed) in down {
+            around.fell(trunk, pushed, pushed.length());
         }
         car.fit_shape(around);
     }
+}
+
+/// Lets a car go on as it went before the step in which it knocked something over, slower by
+/// the energy that this took, in joules. The trunk has stopped it for that step, and is gone
+/// now. Whatever else it met in that step, it meets again in the next one.
+fn carry_on(around: &mut Surroundings, car: &Car, before: &Motion, taken: f32) {
+    let world = &mut around.world;
+    let (falls, dt) = (from_physics(world.gravity), world.integration_parameters.dt);
+    let Some(body) = world.bodies.get_mut(car.body) else { return };
+    let level = before.velocity.with_y(0.0);
+    let had = 0.5 * car.kind.mass * level.length_squared();
+    let keeps = (1.0 - taken / had.max(1.0)).max(0.25).sqrt();
+    let velocity = level * keeps + Vec3::Y * before.velocity.y + falls * dt;
+    let (place, turn) = car.now;
+    let turn = (Quat::from_scaled_axis(before.spin * dt) * turn).normalize();
+    body.set_position(pose(place + velocity * dt, turn), true);
+    body.set_linvel(to_physics(velocity), true);
+    body.set_angvel(to_physics(before.spin), true);
 }
 
 /// Lets the cars that somebody has just driven into feel as heavy as they look: they do not
@@ -170,7 +213,8 @@ fn blows(
                 if closed < LANDS {
                     continue;
                 }
-                blow.energy *= 0.3;
+                // Skids have neither.
+                blow.energy *= if car.kind.class == Class::Aircraft { 0.7 } else { 0.3 };
             }
             blows.push((blow, other, rival));
         }
@@ -236,33 +280,6 @@ fn sparks(splasher: &mut Splasher, at: Vec3, along: Vec3, count: usize, falls: &
         let lasts = splasher.between(0.12, 0.55).min(falls(at, velocity.y));
         splasher.thrown.push(Spray { stuff: Stuff::Sparks, place: at, velocity, size: 0.0035, lasts, level: DRY, fine: 0.0 });
     }
-}
-
-/// Steam from a leaking engine, and black smoke once little of it is left.
-pub fn smoke(splasher: &mut Splasher, car: &Car, moves: &Motion, dt: f32) {
-    let bad = ((0.62 - car.damage.engine) / 0.62).clamp(0.0, 1.0);
-    // Nobody sees a wreck smoke for ever.
-    let burns = if car.damage.engine > 0.0 { 1.0 } else { (1.0 - car.damage.cold / 90.0).max(0.12) };
-    if bad == 0.0 || splasher.luck() > dt * (5.0 + 20.0 * bad) * burns || car.soaked.share() > 0.2 {
-        return;
-    }
-    let (place, turn) = car.now;
-    let body = car.kind.body;
-    // It comes out along the edges of the bonnet, or from below the seats.
-    let engine = car.kind.engine;
-    let at = if engine > 0.5 {
-        Vec3::new(splasher.between(-0.75, 0.75) * body.x, body.y, splasher.between(engine - 0.25, engine + 0.25) * body.z)
-    } else {
-        let side = if splasher.luck() < 0.5 { -1.0 } else { 1.0 };
-        Vec3::new(side * splasher.between(0.7, 1.05) * body.x, -body.y, splasher.between(engine - 0.25, engine + 0.1) * body.z)
-    };
-    let at = place + turn * (at + car.damage.at(at).truncate());
-    let dark = ((0.34 - car.damage.engine) / 0.34).clamp(0.0, 1.0);
-    let wild = Vec3::new(splasher.between(-0.3, 0.3), splasher.between(0.3, 0.9), splasher.between(-0.3, 0.3));
-    let size = splasher.between(0.16, 0.30) * (1.0 + 0.7 * bad);
-    let lasts = splasher.between(1.3, 2.6) * (0.8 + 0.7 * bad);
-    let velocity = 0.55 * moves.at(at) + wild;
-    splasher.thrown.push(Spray { stuff: Stuff::Smoke, place: at, velocity, size, lasts, level: DRY, fine: dark });
 }
 
 #[cfg(test)]

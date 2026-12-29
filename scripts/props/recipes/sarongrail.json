@@ -1,0 +1,13 @@
+{
+ "about": "A rail of bamboo with sarongs over it side by side, each in another print, 1.8 m high.",
+ "high": 1.8,
+ "triangles": 7000,
+ "side": 1024,
+ "boxes": 1,
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the flea market: geometry meshy-7.5, texture meshy-7 with PBR at 4k.",
+  "preview": "01a2bb15-3dff-75f6-9209-a6e72bcafd5c",
+  "textured": "01a2bb18-078d-7371-a921-28d1c6b00eeb",
+  "prompt": "A bamboo rail on two bamboo posts as it stands at a market in Bali, 2 m wide and 1.9 m tall, with twelve batik sarongs hanging over it side by side down to knee height, each a different colour and pattern: indigo, maroon, teal, mustard yellow, purple, black with white flowers, pink and green. Cotton cloth with soft folds and fringes at the hems. A single object."
+ }
+}

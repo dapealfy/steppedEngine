@@ -1,0 +1,23 @@
+{
+ "about": "Karang Boma, the face of a demon between curling leaves that stands above the gate of a temple, 2.05 m wide. The wall lies behind it.",
+ "wide": 2.05,
+ "triangles": 10000,
+ "side": 1024,
+ "boxes": 0,
+ "stone": {
+  "colour": [
+   138,
+   131,
+   116
+  ],
+  "dirt": 1.0,
+  "moss": 0.6,
+  "keeps": 0.0,
+  "paint": true
+ },
+ "meshy": {
+  "note": "Made with Meshy on 2026-12-28 for the temple on the cliff, which the user allowed for this.",
+  "textured": "01a2bc1e-8f83-7191-bdfc-1debc75933c9",
+  "prompt": "Karang Boma, the demon head carved above the gate of an old Balinese temple, as a wall relief with a flat back: a wide face with bulging eyes, flat nose, long fangs and open mouth, two clawed hands spread to both sides, crowned by a tall fan of curling carved leaves and flames, wider than tall, carved from one block of weathered pale grey coral limestone, very deep traditional Balinese ornament, one single stone colour, not painted, realistic"
+ }
+}

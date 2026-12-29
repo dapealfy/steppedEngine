@@ -32,6 +32,13 @@ const SIZES: [(&str, f32); 17] = [
     ("southeastasian-m-short", 1.0),
 ];
 
+/// How large the player's has to be. The first one was made around the head that he had before:
+/// his skull is wider now, and came through its shell.
+pub const OWN: f32 = 1.15;
+
+/// About the colour of those of RydeGo.
+pub const ORANGE: [u8; 3] = [214, 84, 22];
+
 /// How large one has to be for whoever is called like that: by their head first of all.
 pub fn fits(name: &str) -> Option<f32> {
     SIZES.iter().find(|it| name.starts_with(it.0)).map(|it| it.1)
@@ -49,12 +56,12 @@ pub fn add(mesh: &mut Mesh, colour: Option<[u8; 3]>, [now, before]: [Mat4; 2]) {
     mesh.prop_dyed(Prop::Helmet, now * foot, before * foot, colour);
 }
 
-/// How far something is from the middle of the room for a head in it, as a part of how far its
-/// lining is. The shader of people presses the player's hair into that room, see `HAT` in
+/// How far something is from the middle of the room for a head in the player's, as a part of how
+/// far its lining is. The shader of people presses his hair into that room, see `HAT` in
 /// people.wgsl.
 #[cfg(test)]
 pub fn fills(at: Vec3) -> f32 {
-    ((at - MIDDLE) / vec3(0.101, 0.118, 0.120)).length()
+    ((at - MIDDLE) / (OWN * vec3(0.101, 0.118, 0.120))).length()
 }
 
 /// How large one has to be whose shell covers something of a head, if it should cover that at all:

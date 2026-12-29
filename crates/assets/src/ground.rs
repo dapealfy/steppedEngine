@@ -18,6 +18,9 @@ pub struct Scan {
     pub source: &'static str,
     /// How much ground it covers from side to side, in metres.
     pub metres: f32,
+    /// There are cracks in it. They are closed, or else the same ones would come back every few
+    /// metres. A road gets cracks of its own in roads.wgsl, each of them another one.
+    cracked: bool,
 }
 
 pub struct Material {
@@ -36,12 +39,16 @@ pub struct Material {
 }
 
 const fn scan(source: &'static str, metres: f32) -> Scan {
-    Scan { source, metres }
+    Scan { source, metres, cracked: false }
+}
+
+const fn cracked(source: &'static str, metres: f32) -> Scan {
+    Scan { cracked: true, ..scan(source, metres) }
 }
 
 /// Their order matches surfaces.wgsl. The first nine lie on natural ground, the
 /// others on roads.
-pub const MATERIALS: [Material; 15] = [
+pub const MATERIALS: [Material; 16] = [
     Material {
         name: "Sand",
         colour: [0.42, 0.355, 0.262],
@@ -116,19 +123,19 @@ pub const MATERIALS: [Material; 15] = [
     },
     Material {
         name: "Asphalt",
-        colour: [0.128, 0.124, 0.117],
-        unity: 0.55,
+        colour: [0.112, 0.113, 0.114],
+        unity: 0.7,
         roughness: 0.88,
-        near: scan("tarred_gravel", 2.2),
+        near: cracked("asphalt_02", 2.0),
         far: scan("aerial_asphalt_01", 30.0),
     },
-    // Only its colour differs: a scan with cracks in it shows them again and again.
+    // Only its colour differs: that is what the sun does to it.
     Material {
         name: "Bleached asphalt",
-        colour: [0.148, 0.142, 0.132],
-        unity: 0.55,
+        colour: [0.158, 0.158, 0.156],
+        unity: 0.7,
         roughness: 0.9,
-        near: scan("tarred_gravel", 2.2),
+        near: cracked("asphalt_02", 2.0),
         far: scan("aerial_asphalt_01", 30.0),
     },
     Material {
@@ -162,6 +169,15 @@ pub const MATERIALS: [Material; 15] = [
         roughness: 0.85,
         near: scan("dirty_concrete", 3.0),
         far: scan("dirty_concrete", 13.0),
+    },
+    // Twenty bricks lie side by side in the picture. roads.wgsl takes them out of it one by one.
+    Material {
+        name: "Brick paving",
+        colour: [0.222, 0.122, 0.088],
+        unity: 0.15,
+        roughness: 0.86,
+        near: scan("herringbone_brick_03", 2.0),
+        far: scan("herringbone_brick_03", 2.0),
     },
 ];
 
@@ -197,7 +213,7 @@ pub fn prepare(downloads: &Path, to: &Path, mut tell: impl FnMut(&str)) -> Resul
                 continue;
             }
             tell(&format!("{}: {}", material.name, scan.source));
-            let [colours, normals] = textures(&downloads.join(scan.source), material)?;
+            let [colours, normals] = textures(&downloads.join(scan.source), material, scan.cracked)?;
             for (image, content, format) in [
                 (colours, Content::Colour, Format::Colour),
                 (normals, Content::Normal, Format::Pair),
@@ -249,7 +265,7 @@ pub fn unity_layer(
 ) -> Result<UnityLayer, String> {
     let material = &MATERIALS[index];
     let source = downloads.join(material.near.source);
-    let [colours, _] = textures(&source, material)?;
+    let [colours, _] = textures(&source, material, material.near.cracked)?;
     let open = Image::read(&source.join("arm.jpg"))?;
     let (colour, normal, mask) = (
         format!("{name}_colour.png"),
@@ -281,7 +297,7 @@ pub fn unity_layer(
     })
 }
 
-fn write_png(
+pub(crate) fn write_png(
     path: &Path,
     width: u32,
     height: u32,
@@ -298,21 +314,28 @@ fn write_png(
 }
 
 /// Colours with the height in alpha, and normals.
-fn textures(folder: &Path, material: &Material) -> Result<[Image; 2], String> {
+fn textures(folder: &Path, material: &Material, cracked: bool) -> Result<[Image; 2], String> {
     let wanted = material.colour;
     let read = |name: &str| {
         let path = folder.join(name).with_extension("jpg");
         let image = Image::read(&path)?;
-        if (image.width, image.height) == (SIDE, SIDE) {
-            Ok(image)
+        // Some were only downloaded half as fine.
+        if image.width == image.height && [SIDE, SIDE / 2].contains(&image.width) {
+            Ok(image.fitted(SIDE))
         } else {
             Err(format!("{} is not {SIDE} pixels wide", path.display()))
         }
     };
     let mut colours = read("Diffuse")?;
     // Red says how much light reaches each spot between its neighbours.
-    let open = read("arm")?;
-    let relief = read("Displacement")?;
+    let mut open = read("arm")?;
+    // Where nobody has measured the heights, what gets little light lies low.
+    let mut relief = if folder.join("Displacement.jpg").exists() { read("Displacement")? } else { open.clone() };
+    let mut normals = read("nor_gl")?;
+    if cracked {
+        let whole = whole(&colours);
+        [&mut colours, &mut open, &mut relief, &mut normals].into_iter().for_each(|it| mend(it, &whole));
+    }
 
     let count = f64::from(SIDE) * f64::from(SIDE);
     let mean = |image: &Image, value: &dyn Fn(&[u8; 4]) -> f32| {
@@ -340,7 +363,53 @@ fn textures(folder: &Path, material: &Material) -> Result<[Image; 2], String> {
         let height = 0.1 + 0.8 * (f32::from(relief[0]) - low) / (high - low);
         pixel[3] = (height * 255.0).round().clamp(0.0, 255.0) as u8;
     }
-    Ok([colours, read("nor_gl")?])
+    Ok([colours, normals])
+}
+
+/// What to put in place of the cracks of a scan: how much every pixel takes on of another one,
+/// and which one that is.
+fn whole(picture: &Image) -> Vec<(f32, usize)> {
+    let side = picture.width as usize;
+    let light: Vec<f32> = picture.pixels.iter().map(|it| it[..3].iter().map(|&it| f32::from(it)).sum()).collect();
+    let (fine, broad) = (blurred(&light, side, 5), blurred(&light, side, 60));
+    // A dark spot alone is only the gap between two stones. Along a crack there are many.
+    let dark: Vec<f32> = fine.iter().zip(&broad).map(|(fine, broad)| if *fine < 0.8 * broad { 1.0 } else { 0.0 }).collect();
+    let crack: Vec<f32> = blurred(&dark, side, 16).iter().map(|&many| if many > 0.12 { 1.0 } else { 0.0 }).collect();
+    let share: Vec<f32> = blurred(&crack, side, 14).iter().map(|it| (3.0 * it).min(1.0)).collect();
+    let found = share.iter().enumerate().map(|(index, &own)| {
+        let there = |[x, y]: [usize; 2]| (index / side + y) % side * side + (index + x) % side;
+        let places = [[613, 287], [1617, 811], [977, 1699], [251, 1123], [1271, 1445]].map(there);
+        // Where the picture is whole.
+        places.into_iter().find(|&it| own > 0.0 && share[it] <= 0.0).map_or((0.0, index), |it| (own, it))
+    });
+    found.collect()
+}
+
+fn mend(image: &mut Image, whole: &[(f32, usize)]) {
+    let before = image.pixels.clone();
+    for (pixel, &(share, from)) in image.pixels.iter_mut().zip(whole).filter(|it| it.1.0 > 0.0) {
+        for (value, other) in pixel.iter_mut().zip(before[from]) {
+            *value = (f32::from(*value) * (1.0 - share) + f32::from(other) * share).round() as u8;
+        }
+    }
+}
+
+/// The average of all values that are at most `reach` pixels away along and across. The picture
+/// goes on at the other side.
+fn blurred(values: &[f32], side: usize, reach: usize) -> Vec<f32> {
+    // Along the rows, and turned over, so that twice gives both directions.
+    let along = |values: &[f32]| {
+        let mut turned = vec![0.0; values.len()];
+        for (y, row) in values.chunks(side).enumerate() {
+            let mut sum: f32 = (0..=2 * reach).map(|it| row[(side + it - reach) % side]).sum();
+            for x in 0..side {
+                turned[x * side + y] = sum / (2 * reach + 1) as f32;
+                sum += row[(x + reach + 1) % side] - row[(side + x - reach) % side];
+            }
+        }
+        turned
+    };
+    along(&along(values))
 }
 
 fn brightness([r, g, b]: [f32; 3]) -> f32 {
@@ -370,6 +439,23 @@ fn span(relief: &Image) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crack_is_closed_and_the_stones_beside_it_stay() {
+        const WIDE: usize = 2048;
+        let stone = |x: usize, y: usize| 110 + ((x * 7 + y * 13) % 23) as u8;
+        let in_crack = |x: usize| (700..716).contains(&x);
+        let pixels = (0..WIDE * WIDE).map(|it| {
+            let (x, y) = (it % WIDE, it / WIDE);
+            [if in_crack(x) { 25 } else { stone(x, y) }; 4]
+        });
+        let mut picture = Image { width: WIDE as u32, height: WIDE as u32, pixels: pixels.collect() };
+        let whole = whole(&picture);
+        mend(&mut picture, &whole);
+        let at = |x: usize, y: usize| picture.pixels[y * WIDE + x][0];
+        assert!((0..WIDE).step_by(97).all(|y| (690..726).all(|x| at(x, y) >= 105)), "some of the crack is left");
+        assert!((0..WIDE).step_by(97).all(|y| (900..1100).all(|x| at(x, y) == stone(x, y))), "it changed what is whole");
+    }
 
     #[test]
     fn outliers_do_not_flatten_the_relief() {

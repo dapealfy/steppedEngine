@@ -3,15 +3,18 @@
 //! and lids are cut out of a body that is all of one piece, and which badges and
 //! number plates give way to invented ones. Cars that are built alike share one that
 //! looks at their pieces: see alike.rs. A scooter and boats are made in the same way:
-//! see others.rs.
+//! see others.rs. What the police has is made of some of them, and of a model of our own: see
+//! police.rs. A helicopter for tourists has the same model: see charter.rs.
 //!
 //! While a car is worked on, it stands on the road: y is the height above it, z
 //! counts ahead and x to the left, in metres. The finished one counts from the middle
 //! of its body.
 
 mod alike;
+mod charter;
 mod drawing;
 mod others;
+mod police;
 mod recipes;
 mod signs;
 
@@ -22,7 +25,7 @@ use std::path::{Path, PathBuf};
 use glam::{Mat3, Quat, Vec2, Vec3, Vec3Swizzles, Vec4, Vec4Swizzles, vec2, vec3};
 use serde::{Deserialize, Serialize};
 
-use crate::cars::{Class, Corner, Model, NO_PICTURE, Part, Role, divide, facing, share, stuff};
+use crate::cars::{Class, Corner, Model, NO_PICTURE, NOTHING, Part, Role, divide, facing, share, stuff};
 use crate::coarse::thinner;
 use crate::library::{forget, squeeze};
 use crate::{Content, Format, Image, Pack, PackWriter, linear, model, srgb};
@@ -307,7 +310,7 @@ pub fn prepare(
             continue;
         }
         let folder = downloads.join("cars");
-        let model = read(&folder.join(source.folder))?;
+        let model = read(&if source.ours { crate::vehicles() } else { folder.clone() }.join(source.folder))?;
         let recipe = (source.recipe)(&model, &folder)?;
         if asks("CARS_LIST") {
             for (it, _) in apart(&model, &recipe.stand) {
@@ -380,7 +383,7 @@ fn line_up(parts: &mut Parts, class: Class) -> Result<([Vec3; 4], f32, f32), Str
     let own: &[usize] = match class {
         Class::Car => &[0, 1, 2, 3],
         Class::Scooter => &[0, 2],
-        Class::Boat => &[],
+        Class::Boat | Class::Aircraft => &[],
     };
     let (mut wheels, mut radii, mut width) = ([Vec3::ZERO; 4], [0.0_f32; 4], 0.0_f32);
     for &which in own {
@@ -447,6 +450,8 @@ fn build(recipe: &Recipe, model: &model::Model, spot: &dyn Fn(usize) -> Spot) ->
         }
         Class::Scooter => std::array::from_fn(|which| goals[which].with_x(if which % 2 == 0 { TRACK } else { -TRACK }) - middle),
         Class::Boat => [Vec3::NEG_Y * half.y; 4],
+        // It stands on its skids.
+        Class::Aircraft => [Vec3::NEG_Y * middle.y; 4],
     };
     let size = Size {
         body: half,
@@ -463,7 +468,7 @@ fn build(recipe: &Recipe, model: &model::Model, spot: &dyn Fn(usize) -> Spot) ->
     let fine = match class {
         Class::Car => FINE * (high.z - low.z).max(4.0) / 4.0,
         Class::Scooter => 0.7 * FINE,
-        Class::Boat => BROAD,
+        Class::Boat | Class::Aircraft => BROAD,
     };
     let light = Light::around(&parts, class, half);
     let mut made = Model { name: recipe.name.into(), ..Model::default() };
@@ -473,7 +478,7 @@ fn build(recipe: &Recipe, model: &model::Model, spot: &dyn Fn(usize) -> Spot) ->
         if let Some(it) = other.filter(|it| it.off > 0.0 && role != Role::Lid) {
             (corners, indices) = thinner(&corners, &indices, it.off);
         }
-        if !wheel {
+        if !wheel && role != Role::Rotor {
             divide(&mut corners, &mut indices, fine);
         }
         let own = wheel.then(|| Light::inside(&faces));
@@ -499,15 +504,27 @@ fn build(recipe: &Recipe, model: &model::Model, spot: &dyn Fn(usize) -> Spot) ->
         let Some(part) = made.parts.last_mut() else { continue };
         match (role, other) {
             (Role::SteeringWheel, Some(Other { class: Class::Scooter, fork: [_, along], .. })) => part.axis = along.normalize(),
+            // The stick of a helicopter turns around its lower end.
+            (Role::SteeringWheel, Some(Other { class: Class::Aircraft, fork: [foot, _], .. })) => part.axis = *foot - middle,
             (Role::SteeringWheel, _) => part.axis = column(&faces),
             (Role::Motor, Some(it)) => part.axis = it.motors[usize::from(number)] - middle,
+            // The large one of a helicopter, and the one at its tail.
+            (Role::Rotor, _) => part.axis = if number % 2 == 0 { Vec3::Y } else { Vec3::X },
             _ => {}
         }
     }
     made.fix();
-    // The mirrors of a scooter stand on its handlebars.
+    // What a turning rotor looks like goes with its blades.
+    let whirls = |it: &Part| made.corners[made.indices[it.first as usize] as usize].look[0] == stuff::WHIRL;
+    let (discs, blades): (Vec<usize>, Vec<usize>) =
+        (0..made.parts.len()).filter(|&it| made.parts[it].role == Role::Rotor).partition(|&it| whirls(&made.parts[it]));
+    for disc in discs {
+        let own = blades.iter().find(|&&it| made.parts[it].axis == made.parts[disc].axis);
+        made.parts[disc].on = own.map_or(NOTHING, |&it| it as u8);
+    }
+    // The mirrors of a scooter stand on its handlebars, and so does a windscreen.
     if class == Class::Scooter && let Some(bars) = made.parts.iter().position(|it| it.role == Role::SteeringWheel) {
-        made.parts.iter_mut().filter(|it| it.role == Role::Mirror).for_each(|it| it.on = bars as u8);
+        made.parts.iter_mut().filter(|it| matches!(it.role, Role::Mirror | Role::Pane)).for_each(|it| it.on = bars as u8);
     }
     Ok((made, size))
 }
@@ -866,7 +883,11 @@ fn weld(faces: &[Face], spot: &dyn Fn(usize) -> Spot) -> (Vec<Corner>, Vec<u32>)
     let mut add = |face: &Face, spot: Option<Spot>| {
         let look = face.look;
         for point in &face.points {
-            let uv = spot.map_or([0; 2], |it| it.on_page(point.uv));
+            let uv = match spot {
+                Some(it) => it.on_page(point.uv),
+                None if look.stuff == stuff::WHIRL => point.uv.to_array().map(share),
+                None => [0; 2],
+            };
             let corner = Corner {
                 position: point.at.to_array(),
                 normal: facing(point.normal, 1.0),
@@ -990,9 +1011,9 @@ impl Light {
         let road = match class {
             Class::Car => Some(vec2(0.8, 2.1)),
             Class::Scooter => Some(vec2(half.x, half.z)),
-            Class::Boat => None,
+            Class::Boat | Class::Aircraft => None,
         };
-        Self::new(parts.0.iter().filter(|it| it.0.0 != Role::Lid).flat_map(|it| &it.1), road)
+        Self::new(parts.0.iter().filter(|it| !matches!(it.0.0, Role::Lid | Role::Rotor)).flat_map(|it| &it.1), road)
     }
 
     /// Among some faces only.
@@ -1005,8 +1026,8 @@ impl Light {
         let low = low - 2.0 * Self::CUBE;
         let size = ((high + 2.0 * Self::CUBE - low) / Self::CUBE).ceil().to_array().map(|it| it as usize);
         let mut full = vec![false; size.iter().product()];
-        // Light shines through glass.
-        for face in faces.into_iter().filter(|it| it.look.stuff != stuff::GLASS) {
+        // Light shines through glass, and through a rotor that turns.
+        for face in faces.into_iter().filter(|it| !matches!(it.look.stuff, stuff::GLASS | stuff::WHIRL)) {
             let [a, b, c] = face.points.map(|it| it.at);
             let longest = a.distance(b).max(b.distance(c)).max(c.distance(a));
             let steps = (longest / (0.45 * Self::CUBE)).ceil().max(1.0) as usize;
@@ -1089,6 +1110,8 @@ enum From {
     Number(usize, Painted),
     /// Something of our own: colours, normals and surfaces.
     Own(fn(u32) -> [Image; 3]),
+    /// A drawing in the repository, all of it as shiny as paint.
+    Drawn(&'static str),
 }
 
 /// Which pixels of a picture show the paint of the car, whose colour can change.
@@ -1117,6 +1140,13 @@ impl Picture {
     fn make(&self, model: &model::Model) -> Result<[Image; 3], String> {
         let (material, painted, own) = match self.from {
             From::Own(make) => return Ok(make(self.side)),
+            From::Drawn(file) => {
+                let drawn = Image::read(&crate::vehicles().join(file))?.fitted(self.side);
+                let even = |pixel| Image { pixels: vec![pixel; drawn.pixels.len()], ..drawn };
+                let rest = [even([128, 128, 255, 255]), even([255, 80, 0, 255])];
+                let [normals, surfaces] = rest;
+                return Ok([drawn, normals, surfaces]);
+            }
             From::Number(number, painted) => (&model.materials[number], painted, false),
             From::Material(name, painted) => {
                 let material = model.materials.iter().find(|it| it.name == name);

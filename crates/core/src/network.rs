@@ -454,6 +454,8 @@ impl Network {
 
     fn add(&mut self, road: &Road, mut course: Course, tapers: [Taper; 2], joints: [bool; 2]) {
         let half = 0.5 * road.width;
+        // The ramps of a highway are painted for one direction, and nobody drives against it.
+        let one_way = road.one_way || (road.kind == RoadKind::Highway && half < Road::TWO_WAY);
         let [first, last] = tapers;
         course.cut(first.over);
         course.cut(course.length - last.over);
@@ -498,7 +500,7 @@ impl Network {
             median: 0.5 * road.middle(),
             trees: road.trees(),
             damage: if cared { 0.0 } else { (1.25 * road.wear).min(1.0) },
-            one_way: road.one_way,
+            one_way,
         };
         for (index, piece) in way.course.pieces.iter().enumerate() {
             let course = &way.course;
@@ -510,7 +512,7 @@ impl Network {
             if way.damage <= 0.0 {
                 flags |= PackedPiece::CARED;
             }
-            if road.one_way {
+            if one_way {
                 flags |= PackedPiece::ONE_WAY;
             }
             if in_tunnel(piece) && !on_bridge(piece) {
@@ -1613,6 +1615,13 @@ mod tests {
         // Nobody crosses a roundabout on foot.
         assert!(network.marks.iter().all(|it| it & mark::ZEBRA == 0));
         assert!(marks(0).iter().all(|it| it & (mark::STOP | mark::STOP_BACK) == 0));
+    }
+
+    #[test]
+    fn the_ramps_of_a_highway_lead_one_way() {
+        let highway = |id: u32, width: f32| Road { width, ..road(id, RoadKind::Highway, &[(-200.0, 60.0 * id as f32), (200.0, 60.0 * id as f32)]) };
+        let network = Network::new(&[highway(1, 19.0), highway(2, 8.6)], 1024.0);
+        assert_eq!(network.ways.iter().map(|it| it.one_way).collect::<Vec<_>>(), [false, true]);
     }
 
     #[test]

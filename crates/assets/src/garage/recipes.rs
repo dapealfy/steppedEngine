@@ -24,14 +24,15 @@ pub struct Recipe {
     pub other: Option<Other>,
 }
 
-/// A scooter or a boat. Its places count like those of its recipe.
+/// A scooter, a boat or a helicopter. Its places count like those of its recipe.
 pub struct Other {
     pub class: Class,
     /// Where whoever rides it has their hips, and the middle between their feet.
     pub seat: [Vec3; 2],
-    /// A place on the axis that the handlebars turn around, and which way that points.
+    /// A place on the axis that the handlebars turn around, and which way that points. The lower
+    /// end of the stick of a helicopter.
     pub fork: [Vec3; 2],
-    /// What each outboard motor turns around.
+    /// What each outboard motor turns around, and the lever that lifts a helicopter.
     pub motors: Vec<Vec3>,
     /// Its model has more triangles than anybody could see. Some are left out, but nothing
     /// moves by more than this, in metres.
@@ -42,6 +43,8 @@ pub struct Other {
 /// the folder with all of them as well.
 pub struct Source {
     pub folder: &'static str,
+    /// Its model is our own, and part of the repository.
+    pub ours: bool,
     #[allow(clippy::type_complexity)]
     pub recipe: Box<dyn Fn(&model::Model, &Path) -> Result<Recipe, String>>,
 }
@@ -61,14 +64,17 @@ pub const STEERING: Home = (Role::SteeringWheel, 0);
 
 /// Every car, in the order in which the game has them.
 pub fn all() -> Vec<Source> {
-    let own = |folder, recipe: fn() -> Recipe| Source { folder, recipe: Box::new(move |_, _| Ok(recipe())) };
+    let own = |folder, recipe: fn() -> Recipe| Source { folder, ours: false, recipe: Box::new(move |_, _| Ok(recipe())) };
     let mut all = vec![own("rimba", rimba), own("penyu", penyu), own("semut", semut), own("jalak", jalak)];
     all.extend(alike::PLANS.iter().map(|plan| Source {
         folder: plan.folder,
+        ours: false,
         recipe: Box::new(move |model, _| alike::recipe(plan, model)),
     }));
     all.extend([own("lebah", others::lebah), own("torsk", others::torsk), own("ricciola", others::ricciola)]);
-    all.push(Source { folder: "camar", recipe: Box::new(|_, folder| others::camar(folder)) });
+    all.push(Source { folder: "camar", ours: false, recipe: Box::new(|_, folder| others::camar(folder)) });
+    all.extend([own("rimba", police::rimba), own("lebah", police::lebah), Source { ours: true, ..own("elang", police::elang) }]);
+    all.push(Source { ours: true, ..own("elang", charter::elang) });
     all
 }
 
@@ -106,7 +112,7 @@ pub fn mirrored(along: Vec3, half: &[(f32, f32)]) -> Vec<Vec4> {
 }
 
 /// A compact SUV of 2010, all of one piece.
-fn rimba() -> Recipe {
+pub fn rimba() -> Recipe {
     const BELOW: usize = 1;
     const WITHIN: usize = 2;
     const TYRES: usize = 3;
@@ -470,8 +476,8 @@ fn foremost(parts: &Parts, at: Vec2, out: Vec3) -> Option<(Home, f32)> {
 }
 
 /// A sheet over the foremost part at a place that takes its picture from an area of the
-/// signs. It follows the surface, or lies flat, this far above what sticks out the most.
-fn stick(parts: &mut Parts, area: signs::Area, at: Vec2, size: Vec2, out: Vec3, look: Look, flat: Option<f32>) {
+/// one that its look names. It follows the surface, or lies flat, this far above what sticks out the most.
+pub fn stick(parts: &mut Parts, area: signs::Area, at: Vec2, size: Vec2, out: Vec3, look: Look, flat: Option<f32>) {
     let Some((home, _)) = foremost(parts, at, out) else { return };
     let (across, down) = (24, 6);
     let right = Vec3::Y.cross(out);
@@ -502,7 +508,6 @@ fn stick(parts: &mut Parts, area: signs::Area, at: Vec2, size: Vec2, out: Vec3, 
             Point { at: spot.extend(far * out.z), normal, uv }
         })
         .collect();
-    let look = Look { picture: Some(SIGNS), ..look };
     for j in 0..down {
         for i in 0..across {
             let [a, b, c, d] = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| points[j * (across + 1) + i]);

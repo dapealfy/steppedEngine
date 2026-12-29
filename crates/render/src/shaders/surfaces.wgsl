@@ -19,7 +19,11 @@ const FRESH = 11u;
 const BROKEN = 12u;
 const PAVING = 13u;
 const CONCRETE = 14u;
-const KINDS = 15u;
+const RED_PAVING = 15u;
+const KINDS = 16u;
+
+// How bright an eye finds red, green and blue.
+const BRIGHTNESS = vec3f(0.2126, 0.7152, 0.0722);
 
 struct Material {
     // Its average, in linear light.
@@ -59,6 +63,12 @@ fn between(a: Grain, b: Grain, t: f32) -> Grain {
 // on the corners of a grid of triangles ("Procedural Stochastic Textures by
 // Tiling and Blending", Deliot and Heitz, 2019).
 fn scattered(layer: f32, metres: f32, at: Spot) -> Grain {
+    return scattered_by(layer, metres, at, vec2f(4096.0));
+}
+
+// The same for a picture with a pattern that comes back so often from side to side and from
+// top to bottom: the copies are only shifted by whole ones of it, so its lines meet.
+fn scattered_by(layer: f32, metres: f32, at: Spot, often: vec2f) -> Grain {
     let uv = at.p / metres;
     let dx = at.dx / metres;
     let dy = at.dy / metres;
@@ -81,7 +91,7 @@ fn scattered(layer: f32, metres: f32, at: Spot) -> Grain {
     for (var i = 0; i < 3; i++) {
         let weight = weights[i];
         if weight > 0.0 {
-            let there = uv + vec2f(hash(corners[i]), hash(corners[i] + 77));
+            let there = uv + floor(vec2f(hash(corners[i]), hash(corners[i] + 77)) * often) / often;
             let colour = textureSampleGrad(scan_colours, scan_sampler, there, u32(layer), dx, dy);
             let normal = textureSampleGrad(scan_normals, scan_sampler, there, u32(layer), dx, dy);
             sum.colour += weight * colour.rgb;
@@ -118,7 +128,6 @@ fn grain(kind: u32, at: Spot, away: f32) -> Grain {
     let close = scattered(it.scans.x, it.scans.y, at);
     // From further away the ground varies from place to place. Up close it has to as
     // well, but stones in the other scan must not turn into pale spots.
-    const BRIGHTNESS = vec3f(0.2126, 0.7152, 0.0722);
     let usual = max(dot(it.colour, BRIGHTNESS), 0.01);
     let varied = mix(1.0, clamp(dot(wide.colour, BRIGHTNESS) / usual, 0.55, 1.25), 0.7);
     let near = Grain(close.colour * varied, close.height, close.lean);
@@ -205,19 +214,25 @@ fn lay(kind: u32, at: Place) -> Covering {
 }
 
 // The colour of a lawn that somebody mows once in a while: `scan` is that of the
-// scanned grass there. Only its grain is kept, or its stones would show. Where
-// the sun burns longest it is dry, and in a few spots it is worn away.
+// picture of grass there. Where the sun burns longest it is dry, and in a few
+// spots it is worn away.
 fn mown(p: vec2f, scan: vec3f) -> vec3f {
-    const LUMA = vec3f(0.2126, 0.7152, 0.0722);
-    const GREEN = vec3f(0.088, 0.142, 0.026);
-    const STRAW = vec3f(0.250, 0.212, 0.088);
     const EARTH = vec3f(0.215, 0.158, 0.098);
-    let broad = patches(p / 27.0 + 4.3);
-    let middle = patches(p / 6.3 + 1.7);
-    let fine = patches(p / 1.1 + 8.8);
-    let grain = dot(scan, LUMA) / max(dot(materials[GRASS].colour, LUMA), 1e-3);
-    let dry = smoothstep(0.40, 0.78, 0.52 * broad + 0.28 * middle + 0.20 * fine);
-    let worn = smoothstep(0.70, 0.84, 0.30 * broad + 0.38 * middle + 0.32 * fine);
-    let colour = mix(mix(GREEN, STRAW, 0.62 * dry), EARTH, 0.55 * worn);
-    return colour * (0.84 + 0.32 * middle) * mix(1.0, clamp(grain, 0.5, 1.5), 0.55);
+    let sward = sward_at(p, 0.0, 1.0);
+    return mix(greens(scan, sward), EARTH, 0.6 * sward.bare);
+}
+
+// The water that rain leaves on a surface that lies open to the sky, from 0 to 1: `x` fills its pores, more in its hollows and
+// none on a wall, and `y` stands in puddles, where it is level. They shrink as everything dries.
+fn water_of_rain(world: vec3f, normal: vec3f) -> vec2f {
+    let wet = frame.weather.z;
+    if wet <= 0.0 {
+        return vec2f(0.0);
+    }
+    let hollow = patches(world.xz / 2.3 + 11.0) * 0.6 + patches(world.xz / 0.57 + 3.0) * 0.4;
+    let brim = mix(0.80, 0.57, wet);
+    return vec2f(
+        wet * smoothstep(0.35, 0.85, normal.y) * mix(0.55, 1.0, smoothstep(0.34, 0.66, hollow)),
+        smoothstep(0.05, 0.35, wet) * smoothstep(0.985, 0.998, normal.y) * smoothstep(brim, brim + 0.05, hollow),
+    );
 }

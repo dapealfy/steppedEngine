@@ -25,14 +25,9 @@ const SMALL: u32 = 360;
 /// So many of them it shows, the newest ones.
 const MOST: usize = 30;
 
-/// The hour of the day when the sun stands there: on this island it rises at six.
-fn hour(sun: Sun) -> f32 {
-    let from_noon = (90.0 - sun.elevation) / 15.0;
-    if sun.azimuth.rem_euclid(360.0) < 180.0 { 12.0 - from_noon } else { 12.0 + from_noon }
-}
-
-fn clock(hours: f32) -> String {
-    let minutes = (60.0 * hours).round().rem_euclid(1440.0) as u32;
+/// How the phone writes the hour of the day.
+fn clock(hour: f32) -> String {
+    let minutes = (60.0 * hour).round().rem_euclid(1440.0) as u32;
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
@@ -42,16 +37,15 @@ pub(super) fn town(scene: &Scene, at: Vec2) -> String {
     towns.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|it| it.0 < 1500.0).map_or("Nirwana".into(), |it| it.1.clone())
 }
 
-/// What there is to know about this moment, for somebody who is there. The story may know better than
-/// the sun what time it is.
-pub fn moment(scene: &Scene, at: Vec2, sun: Sun, hours: Option<f32>, weather: &Weather) -> Moment {
+/// What there is to know about this moment, for somebody who is there.
+pub fn moment(scene: &Scene, at: Vec2, sun: Sun, hour: f32, weather: &Weather) -> Moment {
     let sky = match (weather.rain > 0.05, weather.cover > 0.4) {
         (true, _) => Sky::Rain,
         (_, true) => Sky::Clouds,
         _ => Sky::Clear,
     };
     let warm = 26.0 + 6.0 * sun.elevation.to_radians().sin().max(0.0) - 3.0 * weather.rain;
-    Moment { clock: clock(hours.unwrap_or_else(|| hour(sun))), night: sun.elevation < -1.0, sky, degrees: warm.round() as i32, place: town(scene, at) }
+    Moment { clock: clock(hour), night: sun.elevation < -1.0, sky, degrees: warm.round() as i32, place: town(scene, at) }
 }
 
 /// Every place that RydeGo can take him to, and what all streets are called.
@@ -70,6 +64,7 @@ pub fn prepare(play: &mut Play, scene: &Scene) {
     // Without his motions he leaves his hand where it is.
     pocket.teach(&Acts::open(&library_folder().join(acts::FILE)).unwrap_or_default());
     if let Ok(sounds) = library::index(&library_folder().join(library::FILE)) {
+        play.learn_lines(&sounds);
         pocket.let_ring(sounds);
     }
     play.pocket = pocket;
@@ -236,14 +231,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_clock_goes_with_the_sun() {
-        let at = |azimuth, elevation| clock(hour(Sun { azimuth, elevation }));
-        assert_eq!(at(90.0, 0.0), "06:00");
-        assert_eq!(at(100.0, 45.0), "09:00");
-        assert_eq!(at(0.0, 90.0), "12:00");
-        assert_eq!(at(286.0, 4.8), "17:41");
-        assert_eq!(at(262.0, -30.0), "20:00");
-        assert_eq!(at(-90.0, -90.0), "00:00");
+    fn the_phone_writes_the_hour() {
+        assert_eq!([0.0, 6.0, 17.7, 23.99].map(clock), ["00:00", "06:00", "17:42", "23:59"]);
+        // Half a minute before midnight it is the next day.
+        assert_eq!(clock(23.995), "00:00");
     }
 
     #[test]

@@ -11,11 +11,16 @@ const EARS: f32 = 5.0;
 const TALK: usize = 2;
 /// Seconds after which they think again.
 const THINKS: f32 = 0.14;
+/// How often those who sit or stand together tell each other something, instead of what one shouts over
+/// the music.
+const TELLS: f32 = 0.45;
 
 pub(super) struct Words {
     mind: Mind,
     throat: Throat,
     speech: Option<Speech>,
+    /// What they are about to say to a friend who has told them something, and seconds until then.
+    replies: Option<(Cue, f32)>,
     /// Seconds since they thought last.
     clock: f32,
     /// Seconds for which they do not care any more who stands in front of them.
@@ -29,7 +34,7 @@ impl Words {
     pub fn new(voices: &Voices, look: &Look, luck: &mut Luck) -> Self {
         let throat = voices.throat(look, luck);
         let mind = Mind::new(Luck::new(luck.draw()));
-        Self { mind, throat, speech: None, clock: luck.between(0.0, THINKS), ignores: 0.0, shoved: 0.0, greeted: false }
+        Self { mind, throat, speech: None, replies: None, clock: luck.between(0.0, THINKS), ignores: 0.0, shoved: 0.0, greeted: false }
     }
 
     /// The player has walked into them, at a speed in metres a second.
@@ -47,7 +52,7 @@ impl Party {
     pub(super) fn converse(&mut self, player: &Player, voices: &mut Voices, seconds: f32) {
         let ears = player.feet + Vec3::Y * 1.6;
         let mut talking = self.guests.iter().filter(|it| it.words.speech.is_some()).count();
-        let mut minded = None;
+        let (mut minded, mut told) = (None, Vec::new());
         for (index, it) in self.guests.iter_mut().enumerate() {
             if !it.drawn {
                 it.words.speech = None;
@@ -59,14 +64,18 @@ impl Party {
                 let seconds = std::mem::take(&mut it.words.clock);
                 it.minds(player, away, seconds);
             }
-            let Words { mind, throat, speech, .. } = &mut it.words;
+            let Words { mind, throat, speech, replies, .. } = &mut it.words;
             if let Some(speech) = speech {
                 speech.since += seconds;
             }
             *speech = speech.filter(|it| !it.is_over());
+            *replies = replies.map(|(cue, left)| (cue, left - seconds));
+            if let Some((cue, _)) = replies.take_if(|it| it.1 <= 0.0) {
+                mind.say(cue);
+            }
             let mut begins = None;
             mind.speaks(|cue| {
-                let waits = !cue.is_urgent() && (talking >= TALK || speech.is_some());
+                let waits = !cue.is_urgent() && (talking >= TALK && !cue.is_reply() || speech.is_some());
                 if away > EARS || waits {
                     return None;
                 }
@@ -74,7 +83,8 @@ impl Party {
                 if matches!(cue, Cue::WhatAreYouDoing | Cue::WhatDoYouWant | Cue::LeaveMe) {
                     minded = Some((index, it.group, cue));
                 }
-                let said = voices.speak(*throat, cue, &mut it.luck);
+                let said = voices.speak(*throat, cue, &mut it.luck)?;
+                told.extend(cue.reply().map(|reply| (index, reply, said.lasts)));
                 *speech = Some(said);
                 begins = Some(said.lasts);
                 begins
@@ -91,6 +101,17 @@ impl Party {
                 None => 0.0,
             };
             [mien.brows, mien.gape] = mind.shows();
+        }
+        // The closest of their friends has something to say to what one of them tells.
+        for (teller, reply, lasts) in told {
+            let Guest { group, steering, words, .. } = &self.guests[teller];
+            let (group, place, throat) = (*group, steering.place, words.throat);
+            let far = |it: &Guest| it.steering.place.distance(place);
+            let friends = self.guests.iter_mut().filter(|it| group.is_some() && it.group == group && it.words.speech.is_none());
+            let friends = friends.filter(|it| !it.words.throat.sounds_like(throat));
+            if let Some(it) = friends.min_by(|a, b| far(a).total_cmp(&far(b))) {
+                it.words.replies = Some((reply, lasts + it.luck.between(0.15, 0.5)));
+            }
         }
         // One of them says it for all whom the player bothers, and their friends look, too.
         let Some((minded, group, cue)) = minded else { return };
@@ -161,7 +182,8 @@ impl Guest {
             _ => 0.0,
         };
         if away < EARS && self.luck.chance(often * seconds) {
-            words.mind.say(if self.luck.chance(0.6) { Cue::Party } else { Cue::Chat });
+            let tells = self.group.is_some() && !matches!(self.role, Role::Dances { .. }) && self.luck.chance(TELLS);
+            words.mind.say(if tells { *self.luck.pick(&Cue::TOLD) } else { Cue::Party });
         }
     }
 }

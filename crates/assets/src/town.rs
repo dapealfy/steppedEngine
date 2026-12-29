@@ -42,12 +42,17 @@ const SURFACES: [(&str, Source); RELIEFS] = [
     ("concrete_pavement", Source::Scan),
     ("carved bands", Source::Made(bands)),
     ("carved panel", Source::Made(panel)),
+    ("damaged_plaster", Source::Scan),
+    ("blue_plaster_weathered", Source::Scan),
+    ("rustic_stone_wall", Source::Scan),
+    ("worn_brick_floor", Source::Scan),
+    ("mossy_stone_wall", Source::Scan),
 ];
 
 /// Pages of signs, `signs-1` and so on, which come after all surfaces, and after them those
 /// of the stores and of the banknotes. The goods on the shelves of shops are the last layer.
 const SIGN_PAGES: usize = 41;
-const STORES: [&str; 4] = ["stores/cicak", "stores/nyala", "stores/suluh", "stores/goods"];
+const STORES: [&str; 6] = ["stores/cicak", "stores/nyala", "stores/suluh", "stores/goods", "stores/kilat", "stores/kilat-walls"];
 /// The banknotes, `notes-1` for a thousand rusos up to a hundred thousand: the front of each
 /// in the upper half of its page and the back in the lower one.
 pub const NOTE_PAGES: usize = 7;
@@ -73,7 +78,7 @@ pub struct TownIndex {
 
 /// How many layers there are, and how many of them have a relief. Those come first.
 pub const LAYERS: usize = RELIEFS + SIGN_PAGES + STORES.len() + NOTE_PAGES + 1;
-pub const RELIEFS: usize = 16;
+pub const RELIEFS: usize = 21;
 
 /// The pictures of a pack, for programs that cannot read it.
 pub struct Pictures(crate::Pack<TownIndex>);
@@ -199,7 +204,9 @@ fn print_levels(image: Image) -> Vec<Image> {
 fn scan(folder: &Path) -> Result<[Image; 2], String> {
     let read = |name: &str| Image::read(&folder.join(name).with_extension("jpg"));
     let mut colours = read("Diffuse")?;
-    let (open, relief) = (read("arm")?, read("Displacement")?);
+    let open = read("arm")?;
+    // Some came without their heights. What lies deep sees less of the sky, so that says it as well.
+    let relief = if folder.join("Displacement.jpg").exists() { read("Displacement")? } else { open.clone() };
     let count = colours.pixels.len() as f64;
     let mean = |image: &Image, value: &dyn Fn(&[u8; 4]) -> f32| {
         (image.pixels.iter().map(|it| f64::from(value(it))).sum::<f64>() / count) as f32

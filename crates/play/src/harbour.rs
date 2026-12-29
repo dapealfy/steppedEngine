@@ -6,10 +6,12 @@ use std::collections::HashMap;
 use glam::{IVec2, Vec2, Vec3, ivec2, vec2, vec3};
 use studio_assets::cars::Class;
 use studio_core::BuildingKind;
+use studio_core::surf::Spot;
 
 use crate::crowd::Luck;
 use crate::land::Land;
 use crate::math::heading_of;
+use crate::parked::Spot as Place;
 use crate::{Play, STEP};
 
 /// How large these squares are, in metres.
@@ -35,8 +37,8 @@ struct Berth {
 pub struct Harbour {
     /// What is known about each square so far.
     berths: HashMap<IVec2, Option<Berth>>,
-    /// The boats that are out there by their keys, and where they came from.
-    out: HashMap<IVec2, u32>,
+    /// Where boats lie at anchor around him, and what has become of them.
+    out: HashMap<IVec2, (Vec3, Place)>,
     rest: f32,
     begun: bool,
     /// How far the middle of the wake is behind the boat that the player steers.
@@ -73,6 +75,8 @@ impl Berth {
             let fits = (at / SQUARE).floor().as_ivec2() == square
                 && land.heights.contains(at.x, at.y)
                 && land.water(at) == Some(sea)
+                // Not where the waves break: they would throw it ashore.
+                && !(land.swell.coasts && Spot::at(at).is_some())
                 && (DEPTH[0]..DEPTH[1]).contains(&depth(0.0))
                 && (0.006..0.14).contains(&steep)
                 // A beach close by, but no cliff, and the open sea on the other side.
@@ -93,7 +97,7 @@ impl Play {
         let boat = self.driving.map(|it| &self.cars[it]).filter(|it| it.kind.class == Class::Boat);
         let wake = boat.map_or(Vec2::ZERO, |it| {
             let ahead = it.now.1 * Vec3::Z;
-            vec2(ahead.x, ahead.z).normalize_or_zero() * (0.55 * it.speed).clamp(0.0, 11.0)
+            vec2(ahead.x, ahead.z).normalize_or_zero() * (2.6 * it.speed).clamp(0.0, 32.0)
         });
         let trail = &mut self.harbour.trail;
         *trail += (wake - *trail).clamp_length_max(9.0 * STEP);
@@ -106,26 +110,18 @@ impl Play {
         self.harbour.rest = LOOK;
         let middle = self.focus().0;
         let middle = vec2(middle.x, middle.z);
-        let boards = self.boarding.as_ref().map(|it| it.key);
-        let driven = self.driving.map(|it| self.cars[it].key);
-        let away = |it: Vec3| vec2(it.x, it.z).distance(middle);
-        // Whatever is far away goes, wherever somebody has left it.
-        let leaves = |play: &Self, key: u32| {
-            let boat = play.cars.iter().find(|it| it.key == key);
-            boat.is_none_or(|it| away(it.now.0) > THERE[1] && ![boards, driven].contains(&Some(key)))
-        };
-        let gone: Vec<(IVec2, u32)> = self.harbour.out.iter().map(|it| (*it.0, *it.1)).filter(|it| leaves(self, it.1)).collect();
-        for (square, key) in gone {
-            self.harbour.out.remove(&square);
-            self.take_away(key);
-        }
+        let mut out = std::mem::take(&mut self.harbour.out);
+        out.retain(|_, (place, boat)| {
+            *boat = self.looks_after(*boat, *place, THERE[1]);
+            *boat != Place::New
+        });
         let land = self.around.land.clone();
         let reach = (THERE[0] / SQUARE).ceil() as i32;
         let home = (middle / SQUARE).floor().as_ivec2();
         let begun = std::mem::replace(&mut self.harbour.begun, true);
         for square in (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |y| home + ivec2(x, y))) {
             let berth = *self.harbour.berths.entry(square).or_insert_with(|| Berth::find(&land, square));
-            let Some(mut berth) = berth.filter(|_| !self.harbour.out.contains_key(&square)) else { continue };
+            let Some(mut berth) = berth.filter(|_| !out.contains_key(&square)) else { continue };
             let far = berth.place.distance(middle);
             let taken = self.cars.iter().any(|it| vec2(it.now.0.x, it.now.0.z).distance(berth.place) < 14.0);
             if far > THERE[0] || (begun && far < SEEN) || taken {
@@ -142,9 +138,10 @@ impl Play {
             let kind = self.makes[make].kind;
             let paint = *berth.luck.pick(kind.paints);
             let deep = kind.hull.map_or(0.0, |it| it.draft);
-            let key = self.put(make, vec3(berth.place.x, sea - deep, berth.place.y), berth.heading, paint);
-            self.harbour.out.insert(square, key);
+            let place = vec3(berth.place.x, sea - deep, berth.place.y);
+            out.insert(square, (place, Place::Holds(self.put(make, place, berth.heading, paint))));
         }
+        self.harbour.out = out;
     }
 
     /// The closest place to lie at anchor around another one, and which way the bow points.

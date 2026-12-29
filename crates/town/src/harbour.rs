@@ -7,6 +7,7 @@ mod entrance;
 mod goods;
 mod hall;
 mod letters;
+mod market;
 mod pier;
 mod quay;
 mod signs;
@@ -46,9 +47,8 @@ pub(crate) const SOIL: Paint = Paint::new(look::LAWN, [112, 128, 66]);
 pub(crate) const BULB: Paint = Paint::new(look::LAMP, [255, 196, 118]);
 const TILED: Paint = Paint::new(look::TILES, [156, 92, 68]).aged(0.55);
 
-/// What the harbour is built from. Each stands in a square of its own, so that what is far away
-/// from the eye is drawn coarsely though the rest of it is close.
-const PIECES: [fn(&mut Kit<'_>); 14] = [
+/// What the harbour is built from: see `Site`.
+pub(crate) const PIECES: [fn(&mut Kit<'_>); 14] = [
     entrance::gate,
     entrance::forecourt,
     drive,
@@ -77,28 +77,11 @@ pub fn ferry(mesh: &mut Mesh, detail: Detail, lot: &Lot, gone: f32) {
     pier::ferry(&mut Kit::new(mesh, detail, vec3(lot.front.x, lot.level, lot.front.y), lot.into), gone);
 }
 
-/// How many pieces there are.
-pub(crate) const COUNT: usize = PIECES.len();
-
 /// All of it.
 pub fn harbour(kit: &mut Kit<'_>) {
     for piece in PIECES {
         piece(kit);
     }
-}
-
-/// One piece of it, on its lot.
-pub(crate) fn draw(mesh: &mut Mesh, detail: Detail, lot: &Lot, piece: usize) {
-    let mut kit = Kit::new(mesh, detail, vec3(lot.front.x, lot.level, lot.front.y), lot.into);
-    PIECES[piece](&mut kit);
-}
-
-/// The corners of a box around a piece.
-pub(crate) fn bounds(lot: &Lot, piece: usize) -> (Vec3, Vec3) {
-    let mut mesh = Mesh::default();
-    draw(&mut mesh, Detail::Far, lot, piece);
-    let (low, high) = mesh.bounds();
-    (low - 0.5, high + 0.5)
 }
 
 /// How far a place in the world is from the paved ground of the harbour, or from its pier.
@@ -132,7 +115,11 @@ impl Kit<'_> {
     pub(crate) fn firm_slab(&mut self, from: Vec3, to: Vec3, wide: f32, deep: f32, soft: bool) {
         let along = (to - from).with_y(0.0).normalize_or(Vec3::X);
         let aside = vec3(-along.z, 0.0, along.x) * 0.5 * wide;
-        let ring = [from - aside, from + aside, to + aside, to - aside];
+        self.firm_sheet([from - aside, from + aside, to + aside, to - aside], deep, soft);
+    }
+
+    /// One with these corners around its upper side.
+    pub(crate) fn firm_sheet(&mut self, ring: [Vec3; 4], deep: f32, soft: bool) {
         self.firm(std::array::from_fn(|it| ring[it % 4] - Vec3::Y * if it < 4 { 0.0 } else { deep }), soft);
     }
 
@@ -240,7 +227,7 @@ impl Kit<'_> {
             let corners = [(-0.5, -0.42), (-0.1, -0.5), (0.38, -0.46), (0.5, -0.1), (0.47, 0.44), (0.05, 0.5), (-0.4, 0.45), (-0.5, 0.1)];
             let ring = corners.map(|(x, z)| {
                 let uneven = vec2(dice.range(-0.05, 0.05), dice.range(-0.05, 0.05));
-                middle + vec3((x + uneven.x) * size.x, 0.011, (z + uneven.y) * size.y)
+                middle + vec3((x + uneven.x) * size.x, 0.0085, (z + uneven.y) * size.y)
             });
             self.little().fan(&ring, Vec3::Y, 0.95, paint);
         }
@@ -265,8 +252,8 @@ impl Kit<'_> {
             (0..count).map(at).collect()
         };
         let mut kit = self.little();
-        kit.fan(&ring(0.16, 0.013), Vec3::Y, 0.95, SLABS.with([0, 0, 0]).shaded(0.66));
-        kit.fan(&ring(0.0, 0.017), Vec3::Y, 0.95, Paint::new(look::WATER, [104, 100, 90]).with([1, 0, 0]));
+        kit.fan(&ring(0.16, 0.0145), Vec3::Y, 0.95, SLABS.with([0, 0, 0]).shaded(0.66));
+        kit.fan(&ring(0.0, 0.018), Vec3::Y, 0.95, Paint::new(look::WATER, [104, 100, 90]).with([1, 0, 0]));
     }
 
     /// A lamp on a tall mast that leans over the ground in front of it.
@@ -424,7 +411,7 @@ fn slope(kit: &mut Kit<'_>) {
         for x in [16.2, 16.9] {
             kit.little().beam(vec3(x, height(a) + 0.04, a), vec3(x, height(b) + 0.04, b), 0.14, 0.22, CONCRETE);
         }
-        kit.little().beam(vec3(16.55, height(a) - 0.03, a), vec3(16.55, height(b) - 0.03, b), 0.6, 0.08, DAMP);
+        kit.little().beam(vec3(16.55, height(a) - 0.026, a), vec3(16.55, height(b) - 0.026, b), 0.6, 0.08, DAMP);
     }
 }
 
@@ -441,7 +428,7 @@ fn upper_terrace(kit: &mut Kit<'_>) {
     for (x, seed) in [(-25.2, 11), (-15.6, 26)] {
         stall(kit, vec3(x, UPPER, 32.5), vec2(8.6, 9.6), seed);
     }
-    kit.tables([-27.0, 35.0, -8.0, 40.5], UPPER, 6, &mut dice);
+    kit.tables([-27.0, 35.0, -8.0, 40.5], UPPER, 6, &dice);
     kit.bunting(vec3(-30.4, UPPER + 3.7, 40.2), vec3(-6.4, UPPER + 3.9, 41.6), 0.8, &mut dice);
     kit.bunting(vec3(-28.8, UPPER + 2.7, 33.4), vec3(-6.4, UPPER + 3.9, 41.6), 0.9, &mut dice);
     kit.street_lamp(vec3(-6.4, UPPER, 41.8), 0.0);
@@ -549,6 +536,7 @@ fn stall(kit: &mut Kit<'_>, front: Vec3, size: Vec2, seed: u32) {
         level: 0.0,
         low: 0.0,
         street: 0.0,
+        tilt: 0.0,
         uphill: Vec2::Y,
         manner: Manner { tradition: 0.4, floors: 1.0, urban: 0.3, mess: 0.4, signs: 0.0 },
         inner: false,
@@ -556,7 +544,7 @@ fn stall(kit: &mut Kit<'_>, front: Vec3, size: Vec2, seed: u32) {
         verge: 1.8,
         hand: seed * 7,
     };
-    crate::shop::warung(&mut kit.at(front + Vec3::Y * 0.03, std::f32::consts::PI), &lot);
+    crate::warung::warung(&mut kit.at(front + Vec3::Y * 0.03, std::f32::consts::PI), &lot);
     // Its cables and its door are nothing for the street.
     kit.mesh.facts.hooks.truncate(known[0]);
     kit.mesh.facts.ways_in.truncate(known[1]);
@@ -610,19 +598,8 @@ fn flagpole(kit: &mut Kit<'_>) {
         kit.post(vec3(0.0, step - 0.1, 0.0), vec3(wide, 0.32, wide), WHITE);
     }
     kit.tube(&[vec3(0.0, 0.6, 0.0), vec3(0.0, tall, 0.0)], &[0.055, 0.03], sides, WHITE_STEEL);
-    let steps = if kit.near() { 7 } else { 3 };
-    let at = |step: usize, y: f32| {
-        let t = step as f32 / steps as f32;
-        vec3(1.9 * t, y - 0.18 * t * t, 0.16 * (t * 5.5).sin() * t.sqrt())
-    };
-    for (low, high, colour) in [(tall - 0.72, tall - 0.12, [190, 30, 34]), (tall - 1.32, tall - 0.72, [232, 230, 222])] {
-        let cloth = Paint::new(look::CLOTH, colour);
-        for step in 0..steps {
-            let places = [at(step, low), at(step + 1, low), at(step + 1, high), at(step, high)];
-            let uvs = places.map(|it| vec2(it.x, it.y));
-            kit.quad(places, Vec3::NEG_Z, uvs, [0.95; 4], cloth);
-        }
-    }
+    let bands = [[190, 30, 34], [232, 230, 222]].map(|it| Paint::new(look::CLOTH, it));
+    kit.flies(Vec3::Y * (tall - 0.12), [1.9, 1.2], &bands);
 }
 
 #[cfg(test)]

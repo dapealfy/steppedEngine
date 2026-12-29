@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use glam::{UVec2, Vec2, uvec2, vec2, vec3};
 use studio_core::{Gpu, Lake, Network, Scene, Terrain, right_of};
-use studio_render::{Camera, Dip, GpuTimer, Renderer, Spray, Stir, View, World};
+use studio_render::{By, Camera, Dip, GpuTimer, Renderer, Settled, Spray, Stir, View, World};
 
 const FRAMES: usize = 240;
 
@@ -87,9 +87,12 @@ fn main() {
     terrain.flood(scene.sea);
     terrain.build(&gpu, &scene.layers);
     terrain.heights_now(&gpu);
-    let heights = terrain.heights();
-    let fill = |lake: &Lake| lake.fill(heights, scene.sea);
+    let fill = |lake: &Lake| lake.fill(terrain.heights(), scene.sea);
     let pools: Vec<_> = scene.lakes.iter().filter_map(fill).collect();
+    if let Some(levelled) = Settled::new(&scene, &roads, terrain.heights(), &pools).levelled() {
+        terrain.level(&gpu, levelled);
+    }
+    let heights = terrain.heights();
     watch("the ground");
     let world = World {
         scene: &scene,
@@ -391,6 +394,7 @@ impl Goes {
         let middle = self.to - self.way * (self.speed * left);
         let part = |key, ahead: f32, aside: f32, half, depth| Dip {
             key,
+            by: if self.car { By::Car } else { By::Somebody },
             middle: middle + self.way * ahead + right_of(self.way) * aside,
             way: self.way,
             half,
@@ -398,6 +402,7 @@ impl Goes {
             lean: Vec2::ZERO,
             most: 2.0 * depth,
             churns: 0.0,
+            motor: None,
         };
         let step = (left * 5.5).sin() * 0.3;
         let bodies = if self.car {
@@ -405,7 +410,7 @@ impl Goes {
         } else {
             vec![part(1, step, 0.1, Vec2::splat(0.07), 0.5), part(2, -step, -0.1, Vec2::splat(0.07), 0.5)]
         };
-        let stir = Stir { around: middle, bed: 3.0, current: Vec2::ZERO, bodies: &bodies, seconds: 1.0 / 30.0 };
+        let stir = Stir { around: middle, close: middle, bed: 3.0, bodies: &bodies, seconds: 1.0 / 30.0, ..Stir::default() };
         renderer.stir_water(gpu, &stir);
     }
 }

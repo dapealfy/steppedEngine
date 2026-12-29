@@ -7,9 +7,18 @@
 //! keeps a good metre away from that walks along the pavement and around the block. On
 //! a beach it is the height above the sea that people keep to in the same way.
 
+mod daily;
 mod deeds;
+mod encounter;
 mod falls;
+mod fires;
+mod folk;
+mod heed;
+mod officers;
+mod shots;
 pub mod stage;
+mod visit;
+mod watch;
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -20,25 +29,37 @@ use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::prelude::*;
 use studio_assets::crowd::{Clothes, Look, Passers, Sex};
 use studio_assets::voices::VoiceIndex;
-use studio_core::{Approach, BuildingKind, Light, Near, Pavement, RoadKind, mark, right_of, slipway};
+use studio_core::{Approach, BuildingKind, Light, Near, Pavement, RoadKind, Wind, mark, right_of, slipway};
 
-use super::keepers::Shop;
+use super::keepers::{SHOPS, Shop};
 use super::mind::{Cue, Deed, Mind, Wrong};
+use super::kecak::FireDance;
 use super::party::Party;
 use super::ragdoll::{FALLS, Thud};
 use super::seat::Driver;
 use super::tumble::Clear;
 use super::voice::{Speech, Throat, Voices};
-use super::{Bones, Doing, Figure, Gesture, Luck, Manner, Steering, dress};
+use super::wardrobe::{has_skirt, sarong};
+use super::{Bones, Doing, Figure, Gesture, Luck, Manner, Steering, Strides, dress};
 use crate::follow::View;
-use crate::land::{Land, Surroundings, kind};
+use crate::land::{Land, Surroundings, kind, no_door};
 use crate::math::{approach, heading_of, smoothing, to_physics, turn_between, way_of};
 use crate::rolling::Rolling;
 use crate::traffic::Walking;
 use falls::Down;
-pub(super) use falls::is_stirred;
 
 pub use deeds::Said;
+pub(super) use falls::is_stirred;
+pub(crate) use encounter::Boxing;
+pub use encounter::{Does, Social, StreetHud};
+pub(super) use officers::SeatedAs;
+pub(crate) use officers::{Officer, Order, Serving, is_deep};
+pub use watch::Incident;
+pub(crate) use watch::{Description, Report};
+pub use heed::{Prompt, Word};
+pub(crate) use heed::{CLOSE, sees_head};
+pub(super) use shots::goes_into;
+pub(crate) use shots::{Limb, Wound, meets};
 
 /// So many people are around at most.
 const MOST: usize = 46;
@@ -77,6 +98,10 @@ pub struct Player {
     pub on_foot: bool,
     /// The number of the car that they drive, or are about to.
     pub car: Option<u32>,
+    /// Where somebody stands who wants them out of it, once they drive it.
+    pub door: Option<Vec2>,
+    /// It stood in front of a shop, and belongs to somebody there.
+    pub parked: bool,
 }
 
 /// What somebody is up to.
@@ -118,6 +143,10 @@ pub(super) struct Passerby {
     luck: Luck,
     pace: f32,
     woman: bool,
+    /// What kind of person one takes them for.
+    kind: &'static str,
+    /// They have come to see the temple on the cliff.
+    visits: bool,
     /// Whether the road is to the right (1) or to the left (-1) of those who stroll, and
     /// how far off the usual line they like to walk.
     side: f32,
@@ -161,14 +190,25 @@ pub(super) struct Passerby {
     hurt: f32,
     /// They will not get up any more.
     gone: bool,
+    /// How much harm bullets have done to them, and seconds for which they still stand there with their hands up
+    /// because he aims at them.
+    pub(super) wounds: f32,
+    aimed_at: f32,
     /// A car moves right beside them while they lie there.
     near: bool,
     /// For so many seconds they have been between a car and a wall.
     pinned: f32,
-    /// What goes on in their head, whom they know, and which car is theirs.
+    /// What goes on in their head, what they have with the player, where the hour sends them,
+    /// whom they know, and which car is theirs.
     mind: Mind,
+    contact: encounter::Contact,
+    routine: daily::Routine,
     pub(super) friends: Vec<u32>,
     pub(super) owns: Option<u32>,
+    /// Something burns there, and so far away from it they are out of danger, in metres. And the number
+    /// of the last car that they have stopped for because it burnt.
+    heat: Option<(Vec2, f32)>,
+    saw: Option<u32>,
     /// Where the last thing happened that upset them, and what they turn to now.
     happened: Vec2,
     faces: Option<Vec2>,
@@ -181,8 +221,15 @@ pub(super) struct Passerby {
     shoved: f32,
     /// They have met the player.
     greeted: bool,
+    /// What they make of it that he turns to them, and speaks to them.
+    heed: heed::Heed,
     pub(super) throat: Throat,
     speech: Option<Speech>,
+    /// What they are about to say to somebody who has just told them something, and seconds until
+    /// then and until they tell something themselves. And how much they have told so far.
+    replies: Option<(Cue, f32)>,
+    turn: f32,
+    told: usize,
     /// How they held their arms and head in the last frame, what they were doing then, and what
     /// is left of that since they do something else.
     held: Gesture,
@@ -199,6 +246,10 @@ pub(super) struct Spot {
 }
 
 pub struct Streets {
+    /// What the player is up to with them, the hour and the weather, and what the police know.
+    encounter: encounter::Encounter,
+    day: daily::Day,
+    watch: watch::Watch,
     pub(super) looks: Arc<Vec<Look>>,
     pub(super) bones: Vec<Arc<Bones>>,
     /// Who is dressed for the street, and who for the beach.
@@ -223,9 +274,16 @@ pub struct Streets {
     /// for one again.
     pub(super) party: Option<Party>,
     pub(super) looks_around: f32,
-    /// The closest shop with whoever is in it, and the same seconds for that.
-    pub(super) shop: Option<Shop>,
+    /// Everybody at the stage of the temple, while that is close.
+    pub(crate) dance: Option<FireDance>,
+    /// The closest shops with whoever is in them, and the same seconds for that.
+    pub(super) shops: [Option<Shop>; SHOPS],
     pub(super) looks_for_shops: f32,
+    /// Who sits in some of the cars, if that is not left to chance, and in which of them sits somebody who is dead.
+    pub(super) seated_as: Vec<officers::SeatedAs>,
+    pub(super) slain: Vec<u32>,
+    /// Whose mouth somebody else moves, and how far that is open.
+    lent: Option<(u32, f32)>,
     /// Whoever was hit last, and how many have been hit so far.
     hit: Option<u32>,
     hits: usize,
@@ -241,6 +299,9 @@ impl Streets {
         // Those of the story only come when it calls them.
         let (beach, street) = (0..looks.len()).filter(|&it| looks[it].cast.is_none()).partition(|&it| looks[it].swims);
         Self {
+            encounter: Default::default(),
+            day: Default::default(),
+            watch: Default::default(),
             looks: Arc::new(looks),
             bones,
             street,
@@ -257,8 +318,12 @@ impl Streets {
             clears: Vec::new(),
             party: None,
             looks_around: 0.0,
-            shop: None,
+            dance: None,
+            shops: Default::default(),
             looks_for_shops: 0.0,
+            seated_as: Vec::new(),
+            slain: Vec::new(),
+            lent: None,
             hit: None,
             hits: 0,
             taken: None,
@@ -267,13 +332,28 @@ impl Streets {
         }
     }
 
+    /// Everybody walks, runs and stands like that, before anybody is there.
+    pub fn learn(&mut self, strides: Arc<Strides>) {
+        self.bones = self.looks.iter().map(|it| Arc::new(Bones::new(it).taught(strides.clone()))).collect();
+    }
+
     /// Gives everybody a voice, before anybody is there.
     pub fn let_speak(&mut self, voices: VoiceIndex) {
         self.voices = Voices::new(voices);
     }
 
+    /// The words of something that somebody says.
+    pub(crate) fn words(&self, speech: &Speech) -> Option<&str> {
+        self.voices.words(speech)
+    }
+
     pub fn count(&self) -> usize {
         self.people.len()
+    }
+
+    /// The wind of this moment gets to everybody in the streets.
+    pub(super) fn blow(&mut self, wind: Wind) {
+        self.people.iter_mut().for_each(|it| it.figure.blow(Some(wind)));
     }
 
     pub(super) fn strolling(&self) -> impl Iterator<Item = &Figure> {
@@ -287,7 +367,7 @@ impl Streets {
             place: it.steering.place,
             level: it.level,
             velocity: it.velocity(),
-            crosses: matches!(it.plan, Plan::Cross { going: true, .. }) || it.dodge.1 > 0.0,
+            crosses: matches!(it.plan, Plan::Cross { going: true, .. }) || it.dodge.1 > 0.0 || it.contact.hostile() || it.flees > 0.0,
             lies: it.down.is_some(),
         };
         self.people.iter().map(walking).collect()
@@ -335,6 +415,8 @@ impl Streets {
     /// The player is somewhere else all at once: the streets there are full from the beginning.
     pub fn begin_anew(&mut self) {
         self.begun = false;
+        self.encounter = Default::default();
+        self.watch = Default::default();
     }
 
     /// Moves everybody on by `seconds`. `time` is that of the traffic lights, and how far
@@ -352,7 +434,7 @@ impl Streets {
             return;
         }
         self.come_and_go(around, player, view);
-        self.mind_theft(player);
+        self.mind_theft(around, player);
         // Everybody sees where the others were before anybody moves.
         let others: Vec<Other> = (self.people.iter())
             .map(|it| Other {
@@ -375,12 +457,14 @@ impl Streets {
             }
             it.thinks -= seconds;
             if it.thinks <= 0.0 {
+                it.routine.update(&sight, &self.day, &it.plan, it.number, (it.steering.place, it.level), THINKS - it.thinks);
                 it.think(&sight, THINKS - it.thinks);
                 it.thinks = THINKS * (0.85 + 0.3 * it.luck.share());
             }
             it.act(&sight, seconds);
         }
         self.mind_drivers(player, cars, seconds);
+        self.hold_talks(&around.land, player, seconds);
         self.converse(player, seconds);
     }
 
@@ -393,7 +477,8 @@ impl Streets {
         order.iter().for_each(|(_, it)| it.figure.show(&mut passers));
         self.seated().for_each(|it| it.show(&mut passers));
         self.party.iter().for_each(|it| it.show(&mut passers));
-        self.shop.iter().for_each(|it| it.show(&mut passers));
+        self.dance.iter().for_each(|it| it.show(&mut passers));
+        self.shops.iter().flatten().for_each(|it| it.show(&mut passers));
         passers
     }
 
@@ -421,7 +506,10 @@ impl Streets {
         if let Some(party) = &mut self.party {
             party.bump(feet, wish, velocity);
         }
-        if let Some(shop) = &self.shop {
+        if let Some(dance) = &self.dance {
+            dance.bump(feet, wish, velocity);
+        }
+        for shop in self.shops.iter().flatten() {
             shop.bump(feet, wish, velocity);
         }
     }
@@ -445,10 +533,14 @@ impl Streets {
         };
         // Those who are too far away, or too many, are gone as soon as nobody sees it.
         let sees = |at: Vec3| visible(around, view, at + Vec3::Y);
-        let surplus = |people: &[Passerby], beach: bool| people.iter().filter(|it| it.is_at_the_sea() == beach).count();
+        let surplus = |people: &[Passerby], beach: bool| people.iter().filter(|it| it.is_at_the_sea() == beach && it.contact.order.is_none()).count();
         let mut over = [surplus(&self.people, false).saturating_sub(wanted[0]), surplus(&self.people, true).saturating_sub(wanted[1])];
         let leaves = &mut self.leaves;
         self.people.retain(|it| {
+            if it.contact.order.is_some() {
+                // The police know themselves when they are done.
+                return true;
+            }
             let away = it.steering.place.distance(place);
             let over = &mut over[usize::from(it.is_at_the_sea())];
             let unseen = away > NEAR && (away > UNSEEN || !sees(it.at()));
@@ -549,9 +641,12 @@ impl Streets {
     /// Somebody comes along, or several who know each other.
     fn arrive(&mut self, around: &Surroundings, spot: Spot, beach: bool) {
         let first = self.next;
-        let strolls = matches!(spot.plan, Plan::Stroll | Plan::Beach { .. });
+        let visits = matches!(spot.plan, Plan::Alley { .. }) && visit::is_visit(&around.land, spot.place);
+        let strolls = visits || matches!(spot.plan, Plan::Stroll | Plan::Beach { .. });
+        // How many of them stand together and talk, and how many stand about on their own.
+        let [talk, stand] = if visits { [0.14, 0.40] } else { [0.07, 0.17] };
         let kind = self.luck.share();
-        if strolls && kind < 0.07 {
+        if strolls && kind < talk {
             // Two or three stand together and talk.
             let count = if self.luck.chance(0.4) { 3 } else { 2 };
             let turn = self.luck.between(0.0, TAU);
@@ -577,12 +672,18 @@ impl Streets {
             self.befriend(first);
             return;
         }
-        if strolls && kind < 0.17 {
+        if strolls && kind < stand {
             // Somebody stands about on their own, with their back to the houses.
             let out = way_of(spot.heading);
             let facing = heading_of(out) + self.luck.between(-0.6, 0.6) + 0.5 * PI * if self.luck.chance(0.5) { 1.0 } else { -1.0 };
             let left = self.luck.between(20.0, 110.0);
-            self.add(around, Spot { plan: Plan::Stand { facing, left }, heading: facing, ..spot }, beach);
+            let (facing, (place, level)) = if visits {
+                let facing = visit::view(spot.place, self.luck.share());
+                (facing, visit::beside(around, &spot, facing))
+            } else {
+                (facing, (spot.place, spot.level))
+            };
+            self.add(around, Spot { place, level, heading: facing, plan: Plan::Stand { facing, left } }, beach);
             return;
         }
         let (place, level, heading) = (spot.place, spot.level, spot.heading);
@@ -601,11 +702,20 @@ impl Streets {
         }
     }
 
-    /// Everybody who has come since then came together.
+    /// Everybody who has come since then came together. No two of them sound the same, as long as
+    /// there are enough voices.
     fn befriend(&mut self, first: u32) {
         let own: Vec<u32> = self.people.iter().map(|it| it.number).filter(|it| *it >= first).collect();
+        let mut taken: Vec<Throat> = Vec::new();
         for it in self.people.iter_mut().filter(|it| it.number >= first) {
             it.friends = own.iter().copied().filter(|other| *other != it.number).collect();
+            for _ in 0..9 {
+                if !taken.iter().any(|other| other.sounds_like(it.throat)) {
+                    break;
+                }
+                it.throat = self.voices.throat(&self.looks[it.figure.look], &mut it.luck);
+            }
+            taken.push(it.throat);
         }
     }
 
@@ -624,9 +734,38 @@ impl Streets {
         if few.is_empty() {
             return;
         }
-        let index = *self.luck.pick(&few);
-        let clothes = dress(&self.looks[index], &mut self.luck);
+        // Most of those around offices, clubs and the harbour are dressed for it.
+        let district = district(&around.land, spot.place);
+        let fits = |look: &Look| match district {
+            Some(BuildingKind::Office | BuildingKind::Airport | BuildingKind::Hall) => crate::crowd::wardrobe::suits_staff(look),
+            Some(BuildingKind::NightClub | BuildingKind::Merak) => look.name.contains("dress") || look.name.contains("shirt"),
+            Some(BuildingKind::Harbour | BuildingKind::Quarry) => look.name.contains("jeans") || look.name.contains("polo"),
+            Some(BuildingKind::CliffTemple) => folk::is_on_holiday(look) || has_skirt(look),
+            _ => false,
+        };
+        let local: Vec<usize> = few.iter().copied().filter(|&it| fits(&self.looks[it])).collect();
+        let prefer = !local.is_empty() && self.luck.chance(0.68);
+        let index = *self.luck.pick(if prefer { &local } else { &few });
+        let mut clothes = dress(&self.looks[index], &mut self.luck);
+        if district == Some(BuildingKind::CliffTemple) && has_skirt(&self.looks[index]) {
+            clothes = sarong(clothes, &mut self.luck);
+        }
         self.appear(around, spot, (index, clothes), beach);
+    }
+
+    /// Somebody who visits the temple, and does not look like those before them if there are others left: what they look like,
+    /// and what they wear. Most are on a holiday or wear a skirt, and some are neither.
+    pub(super) fn a_visitor(&self, used: &mut HashMap<usize, usize>, luck: &mut Luck) -> Option<(usize, Clothes)> {
+        let fits = |it: &usize| folk::is_on_holiday(&self.looks[*it]) || has_skirt(&self.looks[*it]);
+        let dressed: Vec<usize> = self.street.iter().copied().filter(fits).collect();
+        let from = if dressed.is_empty() || luck.chance(0.3) { &self.street } else { &dressed };
+        let score = |it: usize| used.get(&it).copied().unwrap_or(0);
+        let least = from.iter().map(|&it| score(it)).min()?;
+        let few: Vec<usize> = from.iter().copied().filter(|&it| score(it) == least).collect();
+        let look = *luck.pick(&few);
+        *used.entry(look).or_default() += 1;
+        let clothes = dress(&self.looks[look], luck);
+        Some((look, if has_skirt(&self.looks[look]) { sarong(clothes, luck) } else { clothes }))
     }
 
     /// Somebody who looks like that is there from now on.
@@ -654,6 +793,9 @@ impl Streets {
             ..Steering::default()
         };
         let level = spot.level;
+        let stands = matches!(spot.plan, Plan::Stand { .. });
+        let district = district(&around.land, spot.place);
+        let kind = folk::kind(look, district, stands, self.day.hour);
         let throat = self.voices.throat(look, &mut luck);
         let mind = Mind::new(Luck::new(luck.draw()));
         let figure = Figure::new((index, look), self.bones[index].clone(), clothes, manner, &steering, |_| level);
@@ -673,6 +815,8 @@ impl Streets {
             plan: spot.plan,
             pace,
             woman,
+            kind,
+            visits: district == Some(BuildingKind::CliffTemple),
             side,
             aside: luck.between(-0.22, 0.20),
             wish: Vec2::ZERO,
@@ -698,11 +842,17 @@ impl Streets {
             down: None,
             hurt: 0.0,
             gone: false,
+            wounds: 0.0,
+            aimed_at: 0.0,
             near: false,
             pinned: 0.0,
             mind,
+            contact: encounter::Contact::default(),
+            routine: daily::Routine::new(spot.place),
             friends: Vec::new(),
             owns: None,
+            heat: None,
+            saw: None,
             happened: spot.place,
             faces: None,
             rounds: (0.0, 0.0),
@@ -710,8 +860,12 @@ impl Streets {
             hastes: 0.0,
             shoved: 0.0,
             greeted: false,
+            heed: heed::Heed::default(),
             throat,
             speech: None,
+            replies: None,
+            turn: 0.0,
+            told: 0,
             held: Gesture::default(),
             did: (Doing::Nothing, 0.0),
             fades: (Gesture::default(), 0.0),
@@ -772,7 +926,13 @@ impl Passerby {
         self.shoved -= seconds;
         let deed = self.consider(sight, seconds);
         self.faces = self.turns_round(sight.player, seconds);
-        let wish = deed.and_then(|deed| self.does(sight, deed));
+        // A fire comes before a quarrel, that before what else upsets them, and that before a talk and
+        // before what the hour has them do.
+        let wish = (self.escapes().filter(|_| self.contact.order.is_none()))
+            .or_else(|| self.engaged(sight))
+            .or_else(|| deed.and_then(|deed| self.does(sight, deed)))
+            .or_else(|| self.heeds(sight.player))
+            .or_else(|| self.errand(sight));
         self.wish = match self.plan {
             _ if let Some(wish) = wish => wish,
             Plan::Stroll => self.stroll(sight, heading),
@@ -789,12 +949,13 @@ impl Passerby {
                 Vec2::ZERO
             }
         };
-        self.flees -= seconds;
+        self.flees = if self.contact.order.is_some() { 0.0 } else { self.flees - seconds };
         if self.flees > 0.0 && wish.is_none() {
             self.wish = self.wish.normalize_or_zero() * self.runs;
         } else if self.hastes > 0.0 && wish.is_none() {
             self.wish = self.wish.normalize_or_zero() * self.pace * 1.35;
         }
+        self.wish *= self.loiters(sight.player);
         self.mind_others(sight, heading);
         self.mind_obstacles(sight, seconds);
         self.mind_cars(sight, heading, seconds);
@@ -814,7 +975,11 @@ impl Passerby {
             self.stares = self.luck.between(0.9, 2.4);
         }
         self.stares -= seconds;
-        if !self.pick_deed(sight) {
+        if let Some(activity) = self.activity() {
+            if self.doing != activity {
+                (self.doing, self.since, self.chance) = (activity, 0.0, self.luck.share());
+            }
+        } else if !self.pick_deed(sight) && !self.heed.talks() {
             self.pick_doing(sight);
             self.chat();
         }
@@ -1063,6 +1228,9 @@ impl Passerby {
             }
         }
         let next = way.course.at((along + 1.5 * toward).clamp(0.0, way.course.length));
+        if self.looks_about(next.height - way.course.at(along).height) {
+            return Vec2::ZERO;
+        }
         let aside = self.aside.clamp(-0.3, 0.3) * (way.half - 0.3).max(0.0);
         let goal = next.place + right_of(next.ahead) * aside;
         (goal - place).normalize_or(next.ahead * toward) * self.pace * 0.94
@@ -1123,6 +1291,7 @@ impl Passerby {
         }
         let way = self.wish / speed;
         let friend = match (self.mind.deed(), self.plan) {
+            _ if self.contact.hostile() => Some(0),
             // Nobody makes way for those whom they want to get to. The player is number 0.
             (Some(Deed::Confronts), _) => Some(0),
             (Some(Deed::Helps { whom }), _) => Some(whom),
@@ -1180,6 +1349,9 @@ impl Passerby {
         }
         let from = self.at() + Vec3::Y * 0.80;
         let reach = 0.55 + 0.75 * speed;
+        // On the way around something that has been found before only what comes before the next bend matters.
+        let bend = if let Some(Order::Passes(at, _)) = self.contact.order { at.distance(self.steering.place) + 0.2 } else { reach };
+        let reach = reach.min(bend);
         let way = self.wish / speed;
         let clear = |angle: f32| {
             let way = Vec2::from_angle(angle).rotate(way);
@@ -1384,11 +1556,13 @@ impl Passerby {
                     _ if luck < 0.92 => Doing::Hip,
                     _ => hair,
                 }
-            } else if luck < 0.72 {
+            } else if luck < 0.72 && self.turn <= 0.0 {
                 Doing::Talk
             } else {
                 Doing::Listen
             }
+        } else if self.visits && matches!(self.plan, Plan::Stand { .. }) {
+            Self::admires(luck)
         } else if matches!(self.plan, Plan::Stand { .. }) {
             match luck {
                 it if it < 0.26 => Doing::Phone,
@@ -1418,8 +1592,8 @@ impl Passerby {
     /// Those who talk want to be heard: to a friend, or into a phone.
     fn chat(&mut self) {
         match self.doing {
-            Doing::Talk if self.since > 0.4 => self.mind.say(Cue::Chat),
-            Doing::Listen if self.since > 1.2 && self.luck.chance(0.035) => self.mind.say(Cue::Reply),
+            // Something else each time, so that their friends have something new to say to it.
+            Doing::Talk if self.since > 0.4 && self.turn <= 0.0 => self.mind.say(Cue::TOLD[(self.number as usize + self.told) % 3]),
             Doing::Call if self.since > 1.0 && self.luck.chance(0.10) => self.mind.say(Cue::Phone),
             _ => {}
         }
@@ -1506,7 +1680,7 @@ impl Passerby {
         };
         let toward = if speed > 0.15 { Some(heading_of(vec3(wish.x, 0.0, wish.y))) } else { facing };
         let turn = toward.map_or(0.0, |it| turn_between(steering.heading, it));
-        let flees = self.flees > 0.0 || braces || matches!(self.mind.deed(), Some(Deed::Chases { .. } | Deed::Helps { .. }));
+        let flees = self.contact.busy() || self.flees > 0.0 || braces || matches!(self.mind.deed(), Some(Deed::Chases { .. } | Deed::Helps { .. }));
         let most = if flees { 5.5 } else if steering.speed > 0.4 { 2.6 } else { 2.2 };
         let rate = (turn * if flees { 5.0 } else { 3.2 }).clamp(-most, most);
         steering.turning += (rate - steering.turning) * smoothing(seconds, if flees { 0.07 } else { 0.13 });
@@ -1578,6 +1752,7 @@ impl Passerby {
         }
         self.fades.1 -= seconds / 0.28;
         let gesture = if self.fades.1 > 0.0 { self.fades.0.toward(&gesture, 1.0 - self.fades.1) } else { gesture };
+        let gesture = self.contact.pose(gesture);
         self.held = gesture;
         // Close by, every foot feels the ground on its own.
         let (level, around) = (self.level, sight.around);
@@ -1591,17 +1766,25 @@ impl Passerby {
     }
 }
 
+/// What kind of house the closest one to a place is, if any is close.
+fn district(land: &Land, place: Vec2) -> Option<BuildingKind> {
+    let close = land.settled.lots.iter().map(|it| (it.away(place), it.kind)).filter(|it| it.0 < 32.0);
+    close.min_by(|a, b| a.0.total_cmp(&b.0)).map(|it| it.1)
+}
+
 /// How many people belong in the streets around a place, and how many on its beaches.
 fn belong(land: &Land, place: Vec2) -> [usize; 2] {
     use BuildingKind::*;
     let busy: f32 = (land.settled.lots.iter())
-        .map(|it| (it.front.distance(place), it.kind))
+        .map(|it| (it.away(place), it.kind))
         .filter(|it| it.0 < 95.0)
         .map(|(away, kind)| {
             let draws = match kind {
-                Shophouses | MiniMart | GasStation | Cafe | NightClub | Harbour | Merak => 2.4,
+                Shophouses | MiniMart | ClothesShop | FastFood | GasStation | Cafe | NightClub | Harbour | Merak | FleaMarket => 2.4,
                 Warung | Komang | Pawnshop | Guesthouse | Office | Hall | Temple => 1.4,
                 Square | Park | Monument | Statue | Quarry | Airport | Field => 8.0,
+                // People from all over the world come here.
+                CliffTemple => 27.0,
                 Compound | House | Cottage | Unfinished | Parking | Rental | PickUp | Cinema => 0.75,
                 Villa => 0.45,
                 TollGate | Billboard | FieldBank | Slipway => 0.0,
@@ -1717,7 +1900,7 @@ pub(super) fn surface(around: &Surroundings, from: Vec3) -> Option<f32> {
 
 /// How far somebody can go from a place at the height of their hips, up to `reach`.
 pub(super) fn room(around: &Surroundings, from: Vec3, way: Vec3, reach: f32) -> f32 {
-    let queries = around.world.query_pipeline_with_filter(QueryFilter::default().exclude_sensors());
+    let queries = around.world.query_pipeline_with_filter(QueryFilter::default().exclude_sensors().predicate(&no_door));
     let options = ShapeCastOptions { max_time_of_impact: reach, stop_at_penetration: false, ..ShapeCastOptions::default() };
     let start = Pose::from_translation(to_physics(from));
     queries.cast_shape(&start, to_physics(way), &Ball::new(0.23), options).map_or(reach, |(_, hit)| hit.time_of_impact)
@@ -1731,7 +1914,7 @@ fn slide(around: &Surroundings, feet: Vec3, by: Vec2) -> Vec2 {
     if by.length() < 1e-5 {
         return by;
     }
-    let stands = |_: ColliderHandle, it: &Collider| it.user_data != kind::GROUND;
+    let stands = |_: ColliderHandle, it: &Collider| ![kind::GROUND, kind::DOORS].contains(&it.user_data);
     let filter = QueryFilter::only_fixed().exclude_sensors().predicate(&stands);
     let queries = around.world.query_pipeline_with_filter(filter);
     // From above the kerbs to the head.
@@ -1774,6 +1957,13 @@ fn fits_in(around: &Surroundings, place: Vec2, level: f32, filter: QueryFilter<'
     queries.intersect_shape(middle, &Capsule::new_y(0.45, 0.30)).next().is_none()
 }
 
+/// Whether nothing firm stands between two places.
+pub(crate) fn clear_between(around: &Surroundings, from: Vec3, to: Vec3) -> bool {
+    let way = to - from;
+    let ray = Ray::new(to_physics(from), to_physics(way.normalize_or(Vec3::Y)));
+    around.world.cast_ray(&ray, (way.length() - 0.1).max(0.0), true, QueryFilter::only_fixed().exclude_sensors()).is_none()
+}
+
 /// Whether the player could see somebody at a place, whose head is close to `at`.
 pub fn visible(around: &Surroundings, view: &View, at: Vec3) -> bool {
     let to = at - view.eye;
@@ -1784,6 +1974,7 @@ pub fn visible(around: &Surroundings, view: &View, at: Vec3) -> bool {
         return false;
     }
     let ray = Ray::new(to_physics(view.eye), to_physics(to / far.max(1e-3)));
-    let filter = QueryFilter::only_fixed().exclude_sensors();
+    // One looks through many doors.
+    let filter = QueryFilter::only_fixed().exclude_sensors().predicate(&no_door);
     around.world.cast_ray(&ray, far - 0.5, true, filter).is_none()
 }

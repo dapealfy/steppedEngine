@@ -5,7 +5,9 @@
 //! height of someone walking by, and `--above` looks down on them. With one or
 //! more `--from X,Y,Z,X,Y,Z` only the first is shown, from those places, looking
 //! at the places behind them: metres from its middle to the east, up and south.
-//! `--size 60x40` gives them so much land.
+//! `--size 60x40` gives them so much land, and `--play` the light that they have in Play.
+//! `--rooms` shows the first one from inside: from the middle of every room with a lamp to all four sides.
+//! `--sun 262,-12` puts the sun there: its azimuth and how high it stands, both in degrees.
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -20,9 +22,10 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 fn main() {
     let mut arguments = std::env::args().skip(1);
     let file = arguments.next().unwrap_or_else(|| "buildings.png".into());
-    let (mut kind, mut seed, mut street, mut above, mut count) = (None, 1, false, false, 6);
+    let (mut kind, mut seed, mut street, mut above, mut count, mut play) = (None, 1, false, false, 6, false);
     let mut views: Vec<(Vec3, Vec3)> = Vec::new();
-    let mut land: Option<(f32, f32)> = None;
+    let (mut land, mut rooms): (Option<(f32, f32)>, bool) = (None, false);
+    let mut sun = Sun { azimuth: 145.0, elevation: 42.0 };
     while let Some(word) = arguments.next() {
         match word.as_str() {
             "--seed" => seed = arguments.next().and_then(|it| it.parse().ok()).expect("a number"),
@@ -39,8 +42,15 @@ fn main() {
                 let (width, depth) = text.split_once('x').expect("--size needs WIDTHxDEPTH");
                 land = Some((width.parse().expect("a number"), depth.parse().expect("a number")));
             }
+            "--sun" => {
+                let text = arguments.next().unwrap_or_default();
+                let (azimuth, elevation) = text.split_once(',').expect("--sun needs AZIMUTH,ELEVATION");
+                sun = Sun { azimuth: azimuth.parse().expect("a number"), elevation: elevation.parse().expect("a number") };
+            }
             "--street" => street = true,
             "--above" => above = true,
+            "--play" => play = true,
+            "--rooms" => (rooms, count) = (true, 1),
             name => {
                 let found = serde_name(name);
                 kind = Some(found.unwrap_or_else(|| panic!("there is no kind {name}")));
@@ -55,7 +65,7 @@ fn main() {
     let gpu = Gpu::open().expect("a GPU");
     let mut scene = Scene::new(1024.0);
     scene.clouds = 0.1;
-    scene.sun = Sun { azimuth: 145.0, elevation: 42.0 };
+    scene.sun = sun;
     let mut shots = Vec::new();
     for (index, kind) in kinds.into_iter().enumerate() {
         let place = vec2(-380.0 + 190.0 * (index % 5) as f32, -300.0 + 190.0 * (index / 5) as f32);
@@ -85,7 +95,19 @@ fn main() {
     if !views.is_empty() {
         shots = vec![shots[0]; views.len()];
     }
-    let across = if shots.len() > 4 { 3 } else { 2 };
+    if rooms {
+        renderer.photo(&gpu, world, &View { camera: Camera::looking_at(vec3(0.0, 9.0, 9.0), Vec3::ZERO), ..Default::default() }, size, 1);
+        let middle = vec3(shots[0].0.x, 0.0, shots[0].0.y);
+        for lamp in renderer.settled().lamps.iter().filter(|it| it.haze == 0.0) {
+            println!("a room around {:?}", lamp.place - middle);
+            for way in [Vec3::NEG_Z, Vec3::X, Vec3::Z, Vec3::NEG_X] {
+                let eye = lamp.place - middle - 1.25 * way - 0.85 * Vec3::Y;
+                views.push((eye, eye + 3.0 * way - 0.75 * Vec3::Y));
+            }
+        }
+        shots = vec![shots[0]; views.len()];
+    }
+    let across = if rooms { 4 } else if shots.len() > 4 { 3 } else { 2 };
     let rows = shots.len().div_ceil(across);
     let (width, height) = (size.x as usize * across, size.y as usize * rows);
     let mut sheet = vec![0_u8; width * height * 3];
@@ -103,7 +125,12 @@ fn main() {
             let middle = vec3(place.x, 0.0, place.y);
             (middle + it.0, middle + it.1)
         });
-        let view = View { camera: Camera::looking_at(eye, target), ..Default::default() };
+        let mut camera = Camera::looking_at(eye, target);
+        if rooms {
+            camera.fov = 72_f32.to_radians();
+        }
+        // So much later that the eye is used to what it sees there.
+        let view = View { camera, sky_engine: play, time: 20.0 + 3.0 * index as f32, ..Default::default() };
         let pixels = renderer.photo(&gpu, world, &view, size, 6);
         let (column, row) = (index % across, index / across);
         for y in 0..size.y as usize {

@@ -23,7 +23,7 @@ use crate::purse::{Purse, written};
 use crate::rydego::Shift;
 use crate::hearing::Heard;
 use crate::story::{Band, Cue, Pin, What};
-use crate::{Controls, Mover, Play, Ride, Stage};
+use crate::{Controls, Mover, Play, Ride, Stage, dealer};
 pub(crate) use hand::{Finder, own_eyes};
 use hand::Hand;
 
@@ -44,6 +44,8 @@ const AFAR: f32 = 18.0;
 const RINGS: f32 = 9.0;
 const HANGS_UP: f32 = 4.2;
 const READS: f32 = 6.5;
+/// What RydeGo's app for drivers says once it is on his phone.
+const INSTALLED: &str = "Installed. Open it to take jobs.";
 /// So many messages are on the screen at once, and so many of everybody are kept.
 const AT_ONCE: usize = 2;
 const LETTERS: usize = 12;
@@ -62,7 +64,7 @@ const BEFORE: f32 = 70.0;
 const DARKENS: f32 = 0.4;
 /// Those who come for him, the ones that he knows first. Their names in the cast are small.
 const BIKERS: [&str; 7] = ["Udin", "Wayan", "Agus", "Ketut", "Rizal", "Made", "Yanto"];
-const DRIVERS: [&str; 6] = ["Bu Tini", "Pak Joko", "Putu", "Slamet", "Pak Dewa", "Hendra"];
+const DRIVERS: [&str; 6] = ["Tini", "Joko", "Putu", "Slamet", "Dewa", "Hendra"];
 
 /// Somewhere that RydeGo knows, and what it is called.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +91,24 @@ pub struct Kept {
     /// His own cars and his bike, with where they stand.
     #[serde(default)]
     pub vehicles: Vec<crate::owned::Vehicle>,
+    /// His fishing rod, and what he has caught with it.
+    #[serde(default)]
+    pub tackle: crate::fishing::Tackle,
+    /// What he owns to put on, and what of it he wears.
+    #[serde(default)]
+    pub closet: crate::closet::Closet,
+    /// His weapons, and the rounds for them.
+    #[serde(default)]
+    pub arsenal: crate::arms::Arsenal,
+    /// The one who sells them knows him.
+    #[serde(default)]
+    pub known: bool,
+    /// How he surfs.
+    #[serde(default)]
+    pub surfing: crate::surfing::Records,
+    /// How he races.
+    #[serde(default)]
+    pub races: crate::racing::Records,
 }
 
 impl Kept {
@@ -165,6 +185,17 @@ pub struct Pocket {
     pub purse: Purse,
     /// His own cars and his bike.
     pub fleet: Vec<crate::owned::Vehicle>,
+    /// His fishing rod, and what he has caught with it.
+    pub tackle: crate::fishing::Tackle,
+    /// What he owns to put on.
+    pub closet: crate::closet::Closet,
+    /// His weapons, and the rounds for them, and whether the one who sells them knows him.
+    pub arsenal: crate::arms::Arsenal,
+    pub known: bool,
+    /// The waves that he has ridden so far.
+    pub surfing: crate::surfing::Records,
+    /// The races that he has ridden so far.
+    pub races: crate::racing::Records,
     facts: Facts,
     /// All that RydeGo knows, and what it offers him where he is, in the order of its page.
     addresses: Vec<Address>,
@@ -180,8 +211,9 @@ pub struct Pocket {
     streets: HashMap<Id, String>,
     booked: Option<Booked>,
     calling: Option<Calling>,
-    /// What came up by itself, the newest first.
+    /// What came up by itself, the newest first, and whether something has since the last frame.
     told: Vec<Notice>,
+    rung: bool,
     /// Where his mark is on its map, the closest place on a road to that, for which place that is,
     /// and whether the last of the goals is what he has chosen like this.
     mark: Mark,
@@ -204,11 +236,13 @@ pub struct Pocket {
     /// The phone has come out by itself, where one waits for a ride.
     came_out: bool,
     hand: Hand,
+    /// Seconds until RydeGo's app for drivers is on his phone, while it is on its way there.
+    installs: Option<f32>,
 }
 
 /// Whose numbers he has.
 fn numbers() -> Vec<Contact> {
-    let known = [("Mama", "Lombok"), ("Mister Bobby", "Boss")];
+    let known = [("Mama", "Lombok"), ("Bobby", "Boss"), (dealer::NAME, dealer::ABOUT)];
     known.map(|(name, about)| Contact { name: name.into(), about: about.into(), letters: Vec::new() }).into()
 }
 
@@ -228,6 +262,13 @@ impl Pocket {
     /// Somebody comes for him, or takes him along, whom he has ordered himself.
     pub(crate) fn has_booked(&self) -> bool {
         self.booked.is_some()
+    }
+
+    /// Whoever comes has been ordered with the phone, for trying out such a trip.
+    #[cfg(test)]
+    pub(crate) fn has_ordered(&mut self, to: Vec3) {
+        let goal = Address { name: "There".into(), place: to.xz() };
+        self.booked = Some(Booked { name: "Joko".into(), bike: false, goal, rusos: 0, paid: false, greeted: true, sorry: true });
     }
 
     pub fn knows_places(&self) -> bool {
@@ -331,8 +372,8 @@ impl Pocket {
     }
 
     pub fn kept(&self) -> Kept {
-        let vehicles = self.fleet.clone();
-        Kept { rusos: self.purse.rusos(), wallpaper: self.phone.wallpaper, silent: self.phone.silent, earned: self.shift.earned, counts: self.counts, took: self.took, vehicles }
+        let (vehicles, tackle, closet, arsenal) = (self.fleet.clone(), self.tackle.clone(), self.closet.clone(), self.arsenal.clone());
+        Kept { rusos: self.purse.rusos(), wallpaper: self.phone.wallpaper, silent: self.phone.silent, earned: self.shift.earned, counts: self.counts, took: self.took, vehicles, tackle, closet, arsenal, known: self.known, surfing: self.surfing, races: self.races }
     }
 
     pub fn restore(&mut self, kept: Kept) {
@@ -342,8 +383,21 @@ impl Pocket {
         self.shift.earned = kept.earned;
         self.counts = kept.counts;
         self.fleet = kept.vehicles;
+        self.tackle = kept.tackle;
+        self.closet = kept.closet;
+        (self.arsenal, self.known) = (kept.arsenal, kept.known);
+        (self.surfing, self.races) = (kept.surfing, kept.races);
         if let Some(bike) = kept.took {
             self.rode_with(bike);
+        }
+    }
+
+    /// RydeGo takes him on as a driver, or has not done so yet. With `after`, its app for drivers
+    /// comes onto his phone that many seconds later and says so; without, it is there or not.
+    pub fn hire(&mut self, hired: bool, after: Option<f32>) {
+        match after.filter(|_| hired && !self.facts.hired) {
+            Some(seconds) => self.installs = Some(seconds),
+            None => (self.facts.hired, self.installs) = (hired, None),
         }
     }
 
@@ -351,7 +405,7 @@ impl Pocket {
     /// he has from then on.
     pub(crate) fn rode_with(&mut self, bike: bool) {
         self.took = Some(bike);
-        let (name, about) = if bike { ("Udin", "RydeGo, bike") } else { ("Bu Tini", "RydeGo, car") };
+        let (name, about) = if bike { ("Udin", "RydeGo, bike") } else { ("Tini", "RydeGo, car") };
         self.meets(name, about);
     }
 
@@ -376,12 +430,21 @@ impl Pocket {
     }
 
     pub(crate) fn sound(&mut self, name: &str, level: f32) {
-        if self.phone.silent && matches!(name, "ping" | "click") {
-            return;
+        if !self.phone.silent || !matches!(name, "ping" | "click") {
+            self.signals(name, level);
         }
+    }
+
+    /// The same for what does not come out of his phone, however silent that is.
+    pub(crate) fn signals(&mut self, name: &str, level: f32) {
         if let Some(band) = &mut self.band {
             band.sound(&Cue::simple(name, level), None);
         }
+    }
+
+    /// Whether his phone has told him something since it was asked the last time.
+    pub(crate) fn has_rung(&mut self) -> bool {
+        std::mem::take(&mut self.rung)
     }
 
     fn silence(&mut self, name: &str) {
@@ -404,6 +467,7 @@ impl Pocket {
 
     fn tell(&mut self, notice: Notice) {
         self.sound("ping", -6.0);
+        self.rung = true;
         self.told.insert(0, notice);
         let mut texts = 0;
         self.told.retain(|it| {
@@ -472,9 +536,16 @@ impl Pocket {
         if let Some(band) = &mut self.band {
             band.go_on(seconds);
         }
-        let filmed = play.story.as_ref().is_some_and(|it| it.leads());
+        let filmed = play.is_filmed();
         if filmed || play.is_down() {
             self.phone.put_away();
+        }
+        if let Some(left) = self.installs.filter(|_| !filmed) {
+            self.installs = Some(left - seconds).filter(|it| *it > 0.0);
+            if self.installs.is_none() {
+                self.facts.hired = true;
+                self.note(App::Driver, INSTALLED.to_owned());
+            }
         }
         if filmed {
             // Nobody in the film knows anything of this.
@@ -487,7 +558,7 @@ impl Pocket {
         }
         self.phone.go_on(&self.facts, seconds);
         play.hold_phone(self, controls, seconds);
-        self.call_on(seconds);
+        self.call_on(seconds, || play.calls_dealer());
         for it in &mut self.told {
             (it.since, it.left) = (it.since + seconds, it.left - seconds);
         }
@@ -632,10 +703,18 @@ impl Pocket {
         calls
     }
 
-    fn call_on(&mut self, seconds: f32) {
+    fn call_on(&mut self, seconds: f32, answers: impl FnOnce() -> Option<f32>) {
         let Some(calling) = &mut self.calling else { return };
         calling.since += seconds;
         let (name, since) = (calling.name.clone(), calling.since);
+        if name == dealer::NAME && (since - seconds..since).contains(&dealer::PICKS_UP) && let Some(lasts) = answers() {
+            self.calling = None;
+            self.silence("dial");
+            if let Some(it) = self.told.iter_mut().find(|it| it.about == About::Call) {
+                (it.text, it.left, it.asks) = ("On the phone".into(), lasts, false);
+            }
+            return;
+        }
         // Those who drive have both hands on something else.
         if self.facts.contacts.iter().any(|it| it.name == name && it.about.starts_with("RydeGo")) && since > HANGS_UP {
             self.hang_up();
@@ -745,7 +824,10 @@ impl Play {
     /// He takes the phone out, or puts it away. Not while the story has him, and not while he
     /// lies on the road.
     pub fn toggle_phone(&mut self) {
-        let hands = self.boarding.is_none() && !self.is_down() && !self.story.as_ref().is_some_and(|it| it.leads());
+        if !self.pocket.phone.is_out() && !self.frees_a_hand() {
+            return;
+        }
+        let hands = self.boarding.is_none() && !self.is_down() && !self.is_filmed();
         if self.pocket.phone.is_out() || hands && self.started {
             self.pocket.phone.toggle();
             let work = self.pocket.facts.work;
@@ -790,6 +872,11 @@ impl Play {
         let facts = std::mem::take(&mut self.pocket.facts);
         let wish = self.pocket.phone.press(press, &facts);
         self.pocket.facts = facts;
+        if !matches!(wish, Some(Wish::Deal(_))) {
+            // What the workshop said was about something else.
+            self.pocket.facts.answer.clear();
+            self.pocket.facts.refused = false;
+        }
         if self.pocket.phone.page() == Page::Mark && was == Page::RydeGo {
             // It begins where he stands.
             (self.pocket.mark, self.pocket.looked) = (Mark::at(self.focus().0.xz()), None);
@@ -816,8 +903,16 @@ impl Play {
             it @ Wish::Wallpaper(_) => return Some(it),
             Wish::Deal(deal) => {
                 let answer = self.deal(deal);
-                self.pocket.sound("ping", -10.0);
-                self.pocket.facts.answer = answer;
+                self.pocket.sound(if answer.is_ok() { "ping" } else { "hang" }, -10.0);
+                match (deal, &answer) {
+                    // The new one is the last of his own, and what he has sold is gone: the list
+                    // shows that.
+                    (crate::phone::Deal::Buy(_), Ok(_)) => self.pocket.phone.back_to(self.pocket.fleet.len().saturating_sub(1)),
+                    (crate::phone::Deal::Sell(which), Ok(_)) => self.pocket.phone.back_to(which.min(self.pocket.fleet.len().saturating_sub(1))),
+                    _ => {}
+                }
+                self.pocket.facts.refused = answer.is_err();
+                self.pocket.facts.answer = answer.unwrap_or_else(|no| no);
             }
         }
         None
@@ -886,7 +981,8 @@ impl Play {
         let own = self.pocket.pin().filter(|_| !self.story.as_ref().is_some_and(|it| it.leads()));
         // One goal is enough: his work is on top of what the story wants.
         let pins = own.iter().cloned().chain(told.filter(|it| own.is_none() || it.what != What::Goal));
-        pins.chain(self.driver_pin()).collect()
+        let lead=self.streets.as_ref().and_then(|s| s.lead_pin()).map(|(place,name)|Pin{place,what:What::Goal,name:name.into()});
+        pins.chain(self.driver_pin()).chain(self.dealer_pin()).chain(lead).collect()
     }
 
     /// Where his driver is, until he has got on.
@@ -930,15 +1026,18 @@ mod tests {
         pocket.phone.toggle();
         pocket.call(1);
         assert!(!pocket.phone.is_out(), "he does not need the whole phone for that");
-        assert!(pocket.notices().iter().any(|it| it.about == About::Call && it.asks && it.from == "Mister Bobby"));
-        (0..100).for_each(|_| pocket.call_on(0.1));
+        assert!(pocket.notices().iter().any(|it| it.about == About::Call && it.asks && it.from == "Bobby"));
+        (0..100).for_each(|_| pocket.call_on(0.1, || None));
         assert_eq!(pocket.notices().iter().map(|it| (it.text.as_str(), it.asks)).collect::<Vec<_>>(), [("No answer", false)]);
         assert!(!pocket.hang_up(), "it is over already");
-        pocket.rode_with(true);
         pocket.call(2);
-        (0..50).for_each(|_| pocket.call_on(0.1));
+        (0..50).for_each(|_| pocket.call_on(0.1, || Some(4.0)));
+        assert_eq!(pocket.notices().iter().map(|it| (it.text.as_str(), it.asks)).collect::<Vec<_>>(), [("On the phone", false)]);
+        pocket.rode_with(true);
+        pocket.call(3);
+        (0..50).for_each(|_| pocket.call_on(0.1, || None));
         assert!(pocket.notices().iter().all(|it| it.about == About::Text && it.from == "Udin"), "he writes instead");
-        assert_eq!(pocket.facts.contacts[2].letters.len(), 1, "and that can be read again");
+        assert_eq!(pocket.facts.contacts[3].letters.len(), 1, "and that can be read again");
     }
 
     #[test]

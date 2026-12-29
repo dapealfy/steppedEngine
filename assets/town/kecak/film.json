@@ -1,0 +1,203 @@
+{
+  "about": "How somebody with a ticket sees the fire dance. Places are written as in the films of the story. 'stage' is the middle of the stage, ahead is the gate and the sea, to the right the north; the seats begin 12.4 m behind it. 'rafael.head' stands still where his head is once he sits, and looks at the stage; 'rafael.face' goes along with him. Of rama, sita, ravana and hanoman there is a head as well while they are there. The seconds of all shots together are those of the show, which begins with the first one: when who comes and goes is in crates/play/src/crowd/kecak/.",
+  "flies": {
+    "about": "The camera leaves him at the counter, climbs above the car park and finds the temple, behind which the sun goes down.",
+    "seconds": 5.4, "ease": "both", "lag": 0.1, "lens_to": 26,
+    "eye": "here 0 0 0", "past": ["here 0.4 6 -1.0"], "eye_to": "-1121 +25 2985",
+    "look": "here.way 0 0 4", "look_to": "-1222 71 2986"
+  },
+  "shows": [
+    {
+      "about": "0.0 He comes to his seat, looks around and sits down, while the first men run in.",
+      "seconds": 4.8, "lens": 38, "blur": 0.7, "ease": "out", "lag": 0.22,
+      "eye": "rafael.head 1.25 -0.02 3.5", "eye_to": "rafael.head 0.7 0.0 3.0",
+      "look": "rafael.face 0 -0.24 0"
+    },
+    {
+      "about": "4.8 They run towards the camera out of the gate, with their hands up, against the last light.",
+      "seconds": 4.6, "lens": 28, "hand": 0.25,
+      "eye": "stage 0 0.85 2.35", "eye_to": "stage 0 1.0 1.9",
+      "look": "stage 0 1.55 15.5"
+    },
+    {
+      "about": "9.4 Over his shoulder: the stage fills.",
+      "seconds": 4.4, "lens": 32, "blur": 0.5,
+      "eye": "rafael.head 0.30 0.13 -1.0", "eye_to": "rafael.head 0.22 0.13 -0.95",
+      "look": "stage 0 0.7 0.5"
+    },
+    {
+      "about": "13.8 His face.",
+      "seconds": 3.9, "lens": 55, "blur": 1.0,
+      "eye": "rafael.head -0.55 -0.03 1.75", "eye_to": "rafael.head -0.42 -0.03 1.65",
+      "look": "rafael.face 0 -0.04 0"
+    },
+    {
+      "about": "17.7 Three rings of men around one lamp, from above the seats in the south.",
+      "seconds": 5.7, "lens": 32, "ease": "out",
+      "eye": "stage -9 4.6 -9", "eye_to": "stage -6.8 3.4 -10",
+      "look": "stage 0 0.6 0"
+    },
+    {
+      "about": "23.4 In the middle of them, as their arms go up and tremble.",
+      "seconds": 4.5, "lens": 35, "hand": 0.3,
+      "eye": "stage 0.9 1.2 -0.7",
+      "look": "stage 3.9 0.95 1.6", "look_to": "stage 2.6 0.95 3.4"
+    },
+    {
+      "about": "27.9 They lie back: from straight above a flower opens and shuts.",
+      "seconds": 6.5, "lens": 18, "ease": "both",
+      "eye": "stage 0.55 23 -1.7", "eye_to": "stage -0.55 19.5 -1.7",
+      "look": "stage 0 0 0"
+    },
+    {
+      "about": "34.4 Across their heads to the gate, through which Rama and Sita come.",
+      "seconds": 7.1, "lens": 38, "ease": "out",
+      "eye": "stage 1.9 1.75 -7.6", "eye_to": "stage 1.3 1.6 -7.0",
+      "look": "stage 0 1.35 12"
+    },
+    {
+      "about": "41.5 Both of them have come to the middle.",
+      "seconds": 5.3, "lens": 35, "blur": 0.4,
+      "eye": "stage -0.7 1.45 -5.7", "eye_to": "stage 0.5 1.45 -5.5",
+      "look": "rama.head>sita.head@0.5 0 -0.2 0", "lag": 0.25
+    },
+    {
+      "about": "46.8 Sita, close, while the men bow.",
+      "seconds": 5.0, "lens": 50, "blur": 0.8, "lag": 0.16,
+      "eye": "stage -0.2 1.45 -2.75", "eye_to": "stage -0.55 1.5 -2.6",
+      "look": "sita.head 0 -0.03 0"
+    },
+    {
+      "about": "51.8 Ravana comes through the gate, straight at the camera.",
+      "seconds": 5.7, "lens": 30, "hand": 0.3, "lag": 0.16,
+      "eye": "stage -1.6 0.45 6.6", "eye_to": "stage -1.8 0.5 6.0",
+      "look": "ravana.head 0 -0.25 0"
+    },
+    {
+      "about": "57.5 On the gate sits the white monkey.",
+      "seconds": 4.6, "lens": 50, "lens_to": 58,
+      "eye": "stage -0.6 1.0 10.2",
+      "look": "hanoman.head 0 -0.15 0", "lag": 0.2
+    },
+    {
+      "about": "62.1 Applause, and he claps as well.",
+      "seconds": 4.2, "lens": 35, "blur": 0.5,
+      "eye": "rafael.head 1.6 0.2 3.3", "eye_to": "rafael.head 1.2 0.2 3.1",
+      "look": "rafael.head 0 -0.2 0"
+    },
+    {
+      "about": "66.3 The monkey leaps down and runs past the camera.",
+      "seconds": 4.2, "lens": 28, "hand": 0.4, "lag": 0.14,
+      "eye": "stage -3.3 0.8 10.6",
+      "look": "hanoman.head 0 -0.2 0"
+    },
+    {
+      "about": "70.5 They ring him in with husks of coconuts, and move away from him.",
+      "seconds": 3.6, "lens": 32,
+      "eye": "stage 5.4 2.9 -3.2", "eye_to": "stage 4.7 2.3 -3.7",
+      "look": "stage 0 0.5 0.8"
+    },
+    {
+      "about": "74.1 Over his shoulder: it gets dark.",
+      "seconds": 2.9, "lens": 35, "blur": 0.4,
+      "eye": "rafael.head -0.26 0.12 -1.0", "eye_to": "rafael.head -0.22 0.12 -0.9",
+      "look": "stage 0 0.6 0"
+    },
+    {
+      "about": "77.0 The fire runs around him.",
+      "seconds": 4.0, "lens": 26, "ease": "out",
+      "eye": "stage -5.6 6.4 -6.8", "eye_to": "stage -4.4 5.4 -7.4",
+      "look": "stage 0 0.3 0"
+    },
+    {
+      "about": "81.0 Through the flames: he beats his chest.",
+      "seconds": 3.5, "lens": 40, "hand": 0.35,
+      "eye": "stage 1.2 0.75 -5.4", "eye_to": "stage 0.5 0.75 -5.2",
+      "look": "hanoman.head 0 -0.2 0"
+    },
+    {
+      "about": "84.5 The light of the fire on his face.",
+      "seconds": 2.6, "lens": 65, "blur": 1.1,
+      "eye": "rafael.head 0.45 -0.03 1.8",
+      "look": "rafael.face 0 -0.03 0"
+    },
+    {
+      "about": "87.1 The first kick, at 88.0, towards the camera.",
+      "seconds": 2.8, "lens": 32, "hand": 0.4,
+      "eye": "stage -4.4 0.7 -5.2",
+      "look": "stage -1.7 0.7 -2.0"
+    },
+    {
+      "about": "89.9 The second one, at 90.85.",
+      "seconds": 2.9, "lens": 32, "hand": 0.3,
+      "eye": "stage 3.2 1.15 4.4",
+      "look": "stage -1.7 0.7 0"
+    },
+    {
+      "about": "92.8 The third one, at 93.7, from above.",
+      "seconds": 2.8, "lens": 32,
+      "eye": "stage -6.4 3.4 -5.4", "eye_to": "stage -6.0 3.2 -5.0",
+      "look": "stage -0.8 0.5 1.2"
+    },
+    {
+      "about": "95.6 The fourth one, at 96.55, towards the gate.",
+      "seconds": 3.0, "lens": 35, "hand": 0.4,
+      "eye": "stage 0.1 0.75 7.4",
+      "look": "stage 0.5 0.7 2.6"
+    },
+    {
+      "about": "98.6 The fifth one, at 99.4, as he sees it.",
+      "seconds": 2.8, "lens": 45, "blur": 0.4,
+      "eye": "rafael.head 0.24 0.12 -1.0",
+      "look": "stage 0.8 0.6 0.2"
+    },
+    {
+      "about": "101.4 The sixth one, at 102.25.",
+      "seconds": 2.8, "lens": 30, "hand": 0.35,
+      "eye": "stage 6.0 0.75 -4.2",
+      "look": "stage 2.0 0.65 -0.9"
+    },
+    {
+      "about": "104.2 The last one, at 105.1, towards the seats.",
+      "seconds": 3.4, "lens": 30, "hand": 0.35,
+      "eye": "stage 1.9 0.75 -6.6",
+      "look": "stage 0.5 0.7 -2.4"
+    },
+    {
+      "about": "107.6 Everybody has got up, and behind them so has the applause: from the gate to the seats.",
+      "seconds": 6.2, "lens": 28, "ease": "both",
+      "eye": "stage -1.6 2.9 11.2", "eye_to": "stage 1.2 3.3 10.2",
+      "look": "stage 0 1.7 -14"
+    },
+    {
+      "about": "113.8 All four bow.",
+      "seconds": 4.8, "lens": 35,
+      "eye": "stage -1.7 3.4 -11.6", "eye_to": "stage 1.3 3.2 -11.6",
+      "look": "stage 0 1.15 -4.2"
+    },
+    {
+      "about": "118.6 He claps.",
+      "seconds": 5.2, "lens": 45, "blur": 0.8,
+      "eye": "rafael.head -1.0 0.05 2.5", "eye_to": "rafael.head -0.6 0.05 2.3",
+      "look": "rafael.face 0 -0.14 0"
+    },
+    {
+      "about": "123.8 The men go back through the gate, and the camera rises behind the seats.",
+      "seconds": 9.2, "lens": 28, "ease": "both",
+      "eye": "stage 3 9.5 -26", "eye_to": "stage 0 13.5 -30",
+      "look": "stage 0 1 5"
+    },
+    {
+      "about": "133.0 The dancers follow them.",
+      "seconds": 8.6, "lens": 35, "lag": 0.3,
+      "eye": "stage 3.4 1.3 8.6", "eye_to": "stage 3.0 1.4 9.6",
+      "look": "hanoman.head 0 -0.2 0"
+    },
+    {
+      "about": "141.6 He gets up. Then he stands at the counter again.",
+      "seconds": 8.4, "lens": 32, "blur": 0.3, "ease": "both", "lag": 0.35, "out": 0.7,
+      "eye": "rafael.head 1.0 0.1 3.4", "eye_to": "rafael.head 2.0 0.9 4.6",
+      "look": "rafael.face 0 -0.25 0"
+    }
+  ]
+}

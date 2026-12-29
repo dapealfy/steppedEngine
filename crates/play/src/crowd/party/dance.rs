@@ -42,26 +42,30 @@ impl Moment {
 }
 
 /// A dance that was recorded, of one or two people.
-struct Recorded {
+pub struct Recorded {
     people: Vec<Vec<[i16; NUMBERS]>>,
+    /// One more number that the file tells of it: how far it reaches, or when something happens in it.
+    pub tells: f32,
 }
 
 /// The dances of couples come first, and then those of people on their own.
 static RECORDED: LazyLock<Vec<Recorded>> = LazyLock::new(|| {
-    read(include_bytes!("../../../../../assets/town/club/dances.bin")).expect("the dances are whole")
+    read(include_bytes!("../../../../../assets/town/club/dances.bin")).expect("the dances are whole").0
 });
 /// How many of them are for couples.
 pub const COUPLES: usize = 3;
 
-fn read(bytes: &[u8]) -> Option<Vec<Recorded>> {
-    let number = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize);
+/// The dances in a file, and what comes after them there.
+pub fn read(bytes: &[u8]) -> Option<(Vec<Recorded>, &[u8])> {
+    let four = |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
+    let number = |at: usize| Some(u32::from_le_bytes(four(at)?) as usize);
     if bytes.get(..4)? != b"DNCE" || number(4)? != 1 {
         return None;
     }
     let mut at = 12;
     let mut dances = Vec::new();
     for _ in 0..number(8)? {
-        let (count, long) = (number(at)?, number(at + 4)?);
+        let (count, long, tells) = (number(at)?, number(at + 4)?, f32::from_le_bytes(four(at + 8)?));
         at += 12;
         let mut people = Vec::new();
         for _ in 0..count {
@@ -70,9 +74,22 @@ fn read(bytes: &[u8]) -> Option<Vec<Recorded>> {
             people.push(rows.map(|row| std::array::from_fn(|it| i16::from_le_bytes([row[2 * it], row[2 * it + 1]]))).collect());
             at += size;
         }
-        dances.push(Recorded { people });
+        dances.push(Recorded { people, tells });
     }
-    Some(dances)
+    Some((dances, bytes.get(at..)?))
+}
+
+impl Recorded {
+    /// How many pictures of its people there are.
+    pub fn pictures(&self) -> usize {
+        self.people[0].len()
+    }
+
+    /// How one of them holds themselves so far from one picture to another one.
+    pub fn between(&self, who: usize, [first, next]: [usize; 2], share: f32, bones: &Bones, placed: &mut Vec<Joint>) -> Moment {
+        let rows = &self.people[who];
+        told([&rows[first], &rows[next]], share, bones, placed)
+    }
 }
 
 /// How many people a recorded dance is for, and how many beats it takes.
@@ -84,10 +101,14 @@ fn about(dance: usize) -> (usize, f32) {
 
 /// What one of the people in a recorded dance does at a beat.
 pub fn recorded(dance: usize, who: usize, beat: f32, bones: &Bones, placed: &mut Vec<Joint>) -> Moment {
-    let rows = &RECORDED[dance].people[who];
-    let at = (beat * BEAT).rem_euclid(rows.len() as f32);
-    let (first, share) = (at as usize % rows.len(), at.fract());
-    let (a, b) = (&rows[first], &rows[(first + 1) % rows.len()]);
+    let (dance, count) = (&RECORDED[dance], RECORDED[dance].pictures());
+    let at = (beat * BEAT).rem_euclid(count as f32);
+    let first = at as usize % count;
+    dance.between(who, [first, (first + 1) % count], at.fract(), bones, placed)
+}
+
+/// What the numbers of two pictures say about somebody with these bones.
+fn told([a, b]: [&[i16; NUMBERS]; 2], share: f32, bones: &Bones, placed: &mut Vec<Joint>) -> Moment {
     let value = |it: usize| (f32::from(a[it]) + (f32::from(b[it]) - f32::from(a[it])) * share) / FINE;
     let place = |it: usize| vec3(value(it), value(it + 1), value(it + 2));
     let turn = |it: usize| {

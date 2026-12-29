@@ -1,6 +1,7 @@
 //! What the guests of a club do who do not dance, and those who work there: how they sit on
 //! chairs, stools and sofas, hold a glass and drink from it, lean on the bar, shake drinks
-//! and play the music. Everything is told by where hands, feet and hips are.
+//! and play the music. Those who eat somewhere sit the same way. Everything is told by where
+//! hands, feet and hips are.
 
 use std::f32::consts::{PI, TAU};
 
@@ -79,6 +80,22 @@ pub fn drinks(bones: &Bones, held: &mut Held, (side, glass): (usize, Glass), res
     held.hands[side] = gripping(bones, side, glass, up, fingers, bends);
 }
 
+/// Takes a bite from between the fingers of a hand, which lies on the table before and after that. `bite` goes from 0 to 1
+/// and back.
+fn eats(bones: &Bones, held: &mut Held, side: usize, bite: f32, placed: &mut Vec<Joint>) {
+    let (own, bite) = (SIDES[side], ease(bite));
+    // The head comes down to meet the hand.
+    held.chest = nod(4.0 * bite) * held.chest;
+    held.head = nod(5.0 * bite) * held.head;
+    held.trunk(bones, 0.0, placed);
+    let there = mouth(bones, placed) + held.head * vec3(0.0, -0.015, 0.03);
+    let hand = gripping(bones, side, there, vec3(0.25 * own, 0.95, 0.20).normalize(), vec3(-0.62 * own, 0.45, -0.64), vec3(0.75 * own, -0.70, -0.05));
+    let mut lifted = held.hands[side].toward(&hand, bite);
+    // On its way it goes ahead of the chest.
+    lifted.at += vec3(0.04 * own, 0.0, 0.07) * bones.measures.scale * (PI * bite).sin();
+    held.hands[side] = lifted;
+}
+
 /// What somebody sits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chair {
@@ -111,6 +128,8 @@ pub enum Act {
     /// Tells something, with their hands.
     Talks,
     Drinks,
+    /// Takes something from the table to the mouth.
+    Eats,
     /// Lets the music carry them.
     Nods,
     /// Behind the bar: wipes it, shakes a drink, pours one, and hands it over.
@@ -157,6 +176,11 @@ impl Mood {
     fn sip(&self) -> f32 {
         if self.act == Act::Drinks { (self.since / 1.05).min((self.lasts - self.since) / 1.15).clamp(0.0, 1.0) } else { 0.0 }
     }
+
+    /// The same for something to eat.
+    fn bite(&self) -> f32 {
+        if self.act == Act::Eats { (self.since / 0.85).min((self.lasts - self.since) / 0.95).clamp(0.0, 1.0) } else { 0.0 }
+    }
 }
 
 /// How high tables and bars are, in metres.
@@ -175,7 +199,7 @@ pub fn sits(bones: &Bones, seat: &Seat, mood: &Mood, [woman, long]: [bool; 2], p
     let breath = 0.7 * mood.wave(1.45, 0.0);
     let slow = mood.wave(0.23, 3.0);
     // Whoever talks or drinks sits up a little.
-    let busy = if matches!(mood.act, Act::Talks | Act::Drinks) { mood.fades(0.9) } else { 0.0 };
+    let busy = if matches!(mood.act, Act::Talks | Act::Drinks | Act::Eats) { mood.fades(0.9) } else { 0.0 };
     // What they do with their hands and legs in between. Some bend forward and lay their
     // arms on their thighs.
     let way = (chance * 5.39).fract();
@@ -274,6 +298,9 @@ pub fn sits(bones: &Bones, seat: &Seat, mood: &Mood, [woman, long]: [bool; 2], p
             _ => hips + vec3(0.17 * own, 0.185 + lap + 0.5 * glass.foot(), 0.31) * size,
         };
         drinks(bones, &mut held, (side, glass), rests, mood.sip(), placed);
+    } else if mood.act == Act::Eats {
+        // Most of them with their right hand.
+        eats(bones, &mut held, usize::from(chance > 0.12), mood.bite(), placed);
     }
     held
 }

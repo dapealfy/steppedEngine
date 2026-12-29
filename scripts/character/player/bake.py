@@ -1,6 +1,9 @@
-"""Tripo's colours, from the full model, where they belong in the new picture of the skin.
+"""The colours of the model as it came, from the full model, where they belong in the new picture of the skin.
 
-Reads cut.npz, colour.npy, rig.npz and layout.npz, writes baked.npy.
+    bake.py -- [PICTURE BAKED]
+
+Reads cut.npz, colour.npy, rig.npz and layout.npz, writes baked.npy; or reads PICTURE.npy, another picture of
+the same model with the same layout, and writes BAKED.npy.
 """
 
 import os
@@ -16,6 +19,7 @@ from places import WORK
 
 t0 = time.time()
 SIZE = 4096
+source, baked = sys.argv[sys.argv.index('--') + 1:] or ('colour', 'baked')
 R = np.load(WORK + '/rig.npz')
 L = np.load(WORK + '/layout.npz')
 F = np.load(WORK + '/cut.npz')
@@ -48,9 +52,10 @@ def mesh(V, T, uv, name):
 
 def picture(path, data):
     a = np.load(path)
-    im = bpy.data.images.new(path[-8:], 4096, 4096, alpha=False, is_data=data)
-    px = np.ones((4096, 4096, 4), 'f')
-    px[..., :3] = a / 255.0
+    im = bpy.data.images.new(path[-8:], a.shape[1], a.shape[0], alpha=False, is_data=data)
+    px = np.ones((*a.shape[:2], 4), 'f')
+    px[..., :3] = a
+    px[..., :3] /= 255.0
     im.pixels.foreach_set(px.ravel())
     im.update()
     return im
@@ -59,7 +64,7 @@ def picture(path, data):
 src, nt = mesh(F['V'], F['T'], F['uv'], 'full')
 out = next((n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'))
 x = nt.nodes.new('ShaderNodeTexImage')
-x.image = picture(WORK + '/colour.npy', True)
+x.image = picture(f'{WORK}/{source}.npy', True)
 e = nt.nodes.new('ShaderNodeEmission')
 nt.links.new(x.outputs[0], e.inputs[0])
 nt.links.new(e.outputs[0], out.inputs[0])
@@ -82,5 +87,5 @@ bpy.ops.object.bake(type='EMIT', **kw)
 px = np.empty(SIZE * SIZE * 4, 'f')
 im.pixels.foreach_get(px)
 a = (px.reshape(SIZE, SIZE, 4)[..., :3] * 255 + 0.5).astype('u1')
-np.save(WORK + '/baked.npy', a)
+np.save(f'{WORK}/{baked}.npy', a)
 print('baked', f'{time.time() - t0:.0f}s', a.reshape(-1, 3).mean(0))

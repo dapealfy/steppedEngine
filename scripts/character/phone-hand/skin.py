@@ -222,8 +222,9 @@ class Skin:
         return np.clip(colour, 0.0, 1.0), np.clip(rough, 0.05, 1.0)
 
     def nails(self, places, normals, follows, colour, rough, fine):
-        """Nails show the blood below them; at their root is a paler half moon, in front a white edge.
-        No line is drawn narrower than the pixels are wide, or it would come out as a row of stitches."""
+        """Nails show the blood below them: they are a little lighter than the skin around them and hardly redder.
+        At their root is a paler half moon, in front a pale edge. No line is drawn narrower than the pixels are
+        wide, or it would come out as a row of stitches."""
         relief = self.relief
         skin = colour.copy()
         for index, finger in enumerate(FINGERS):
@@ -233,15 +234,16 @@ class Skin:
             line_ = lambda far, own: bell(far, np.hypot(own, wide)) * own / np.hypot(own, wide)
             step = lambda far, own: smooth(np.maximum(own, wide), -np.maximum(own, wide), far)
             on = step(rim + 0.02, 0.10)
-            bed = SOFT(0.480, 0.245, 0.165) * (1.0 + 0.05 * cloudy(places[some] / 3.0, 500 + index, 2)[:, None])
+            around = np.median(skin[some], 0)
+            bed = around * SOFT(1.24, 1.22, 1.26) * (1.0 + 0.05 * cloudy(places[some] / 3.0, 500 + index, 2)[:, None])
             bed = bed * (1.0 - 0.10 * smooth(0.55, 0.95, np.abs(u))[:, None] * SOFT(0.6, 1.0, 1.0))
             moon = smooth(0.06, -0.06, v - (0.27 if finger == "thumb" else 0.17) * (1.0 - 1.15 * u * u)) * (0.6 if finger == "thumb" else 0.4)
-            bed = bed + moon[:, None] * (SOFT(0.58, 0.37, 0.275) - bed)
+            bed = bed + moon[:, None] * (around * SOFT(1.50, 1.55, 1.65) - bed)
             # A redder band where the nail comes off its bed, and then the edge.
             line = -front - (0.75 if finger == "thumb" else 0.50) - 0.10 * cloudy(flat[:, :1].repeat(3, 1) / 2.6, 510 + index, 2) + 0.25 * u * u
             bed = bed * (1.0 + (bell(line - 0.35, 0.40) * 0.5)[:, None] * SOFT(-0.05, -0.18, -0.16))
             edge = step(line, 0.14)
-            bed = bed + edge[:, None] * (SOFT(0.55, 0.41, 0.29) - bed)
+            bed = bed + edge[:, None] * (around * SOFT(1.70, 2.40, 3.10) - bed)
             stripes = cloudy(np.stack([flat[:, 0] / 0.5, flat[:, 1] / 25.0, np.full(len(some), 3.0 * index)], 1), 520, 2)
             bed = bed * (1.0 + 0.030 * stripes)[:, None]
             own = skin[some]
@@ -252,7 +254,7 @@ class Skin:
             own = own * (1.0 - (line_(rim - 0.05, 0.13) * beside)[:, None] * SOFT(0.42, 0.55, 0.60))
             own = own * (1.0 - (line_(front - 0.25, 0.22) * smooth(1.1, 0.9, np.abs(u)))[:, None] * SOFT(0.35, 0.48, 0.52))
             colour[some] = own + on[:, None] * (bed - own)
-            rough[some] += on * (0.27 + 0.04 * stripes + 0.10 * edge - rough[some])
+            rough[some] += on * (0.40 + 0.04 * stripes + 0.08 * edge - rough[some])
 
     def filled(self, values):
         picture = np.zeros((*self.known.shape, values.shape[1]), np.float32)
