@@ -209,6 +209,29 @@ def tokek():
 
 
 @sign
+def santai():
+    """Two who talk, and a coconut to go with it."""
+    ink, cream, mango, leaf = (28, 44, 40), (255, 246, 224), (255, 178, 58), (46, 150, 104)
+    ad = sheet(leaf)
+    ad.rays(50, 40, 16, (56, 164, 116), 1.0, twist=0.05)
+
+    def bubble(x, y, wide, high, tail, fill):
+        for grow, colour in ((1.8, ink), (0.0, fill)):
+            ad.box(x - wide / 2 - grow, y - high / 2 - grow, x + wide / 2 + grow, y + high / 2 + grow, colour, 9)
+            ad.shape([(tail[0] - 6 - grow, y + high / 2 - 2), (tail[0] + 6 + grow, y + high / 2 - 2), (tail[1], tail[2] + 1.6 * grow)], colour)
+
+    bubble(60, 23, 56, 24, (76, 88, 45), mango)
+    bubble(37, 41, 54, 26, (22, 11, 64), cream)
+    # The one laughs, the other thinks about it.
+    ad.text(61, 19.5, "HA HA", "archivo", ink, high=8.0)
+    for x in (24, 37, 50):
+        ad.ball(x, 41, 3.6, ink)
+    ad.text(50, 74, "Santai", "shrikhand", cream, wide=82, edge=ink, thick=1.7, deep=(1.0, 1.6, ink))
+    ad.text(50, 93, "TALK RADIO FM", "archivo", mango, high=5.6, space=0.8)
+    return ad
+
+
+@sign
 def off():
     """A loudspeaker with a line through it."""
     pale, back = (214, 214, 220), (44, 44, 52)

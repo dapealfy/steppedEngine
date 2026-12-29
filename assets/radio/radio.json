@@ -23,6 +23,13 @@
       "name": "Tokek Malam",
       "plays": "House, hip hop & night drives",
       "hosts": "With Bimo"
+    },
+    {
+      "id": "santai",
+      "name": "Santai FM",
+      "plays": "Santai Dulu, the island podcast",
+      "hosts": "With Jojo & Maya",
+      "alone": true
     }
   ],
   "songs": [
@@ -49,6 +56,34 @@
       "credit": "joshwoodward.com · CC BY 4.0",
       "source": "https://www.joshwoodward.com/song/ImLettingGo",
       "stations": ["nirwana"]
+    },
+    {
+      "file": "santai/1.mp3",
+      "title": "1. The Monkey Kicked a Fireball",
+      "artist": "Santai Dulu, with Jojo & Maya",
+      "source": "Written for the game, voices by ElevenLabs",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/lofi-a.mp3",
+      "title": "Bamboo Break",
+      "artist": "Santai FM",
+      "source": "Made for the game with ElevenLabs Music",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/2.mp3",
+      "title": "2. Five K to Go Slower",
+      "artist": "Santai Dulu, with Jojo & Maya",
+      "source": "Written for the game, voices by ElevenLabs",
+      "stations": ["santai"]
+    },
+    {
+      "file": "santai/lofi-b.mp3",
+      "title": "Sea Road Break",
+      "artist": "Santai FM",
+      "source": "Made for the game with ElevenLabs Music",
+      "stations": ["santai"]
     }
   ]
 }

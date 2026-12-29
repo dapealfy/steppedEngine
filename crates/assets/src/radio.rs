@@ -1,7 +1,7 @@
 //! What the radios in the cars play: the stations, and the songs of each. A song stays as packed as the file
 //! in which it came, and is only unpacked while somebody listens to it. `assets/radio/radio.json` says which
-//! stations there are and which songs they play. To add one, put its file into `assets/downloads/radio`, write
-//! it into that list, and run `prepare-assets -- radio`.
+//! stations there are and which songs they play. To add one, put its file into `assets/downloads/radio`, or into the
+//! folder of that list if it was made for the game, write it into the list, and run `prepare-assets -- radio`.
 
 use std::fs::{self, File};
 use std::path::Path;
@@ -83,6 +83,9 @@ struct Planned {
     name: String,
     plays: String,
     hosts: String,
+    /// What it plays is heard nowhere else, and it borrows nothing: people talk there.
+    #[serde(default)]
+    alone: bool,
 }
 
 #[derive(Deserialize)]
@@ -96,7 +99,7 @@ struct Sent {
     stations: Vec<String>,
 }
 
-/// Packs the songs of that list, whose files lie in a folder.
+/// Packs the songs of that list, whose files lie in a folder, or beside the list.
 pub fn prepare(list: &Path, from: &Path, to: &Path, tell: impl Fn(&str)) -> Result<(), String> {
     let wrong = |error: String| format!("{}: {error}", list.display());
     let text = fs::read_to_string(list).map_err(|error| wrong(error.to_string()))?;
@@ -112,7 +115,7 @@ pub fn prepare(list: &Path, from: &Path, to: &Path, tell: impl Fn(&str)) -> Resu
             let station = stations.iter().position(|it| it.id == *id);
             own[station.ok_or_else(|| wrong(format!("no station is called {id}, as {} wants it", sent.title)))?].push(about.songs.len());
         }
-        let path = from.join(&sent.file);
+        let path = [from.join(&sent.file), list.with_file_name(&sent.file)].into_iter().find(|it| it.is_file()).unwrap_or_else(|| from.join(&sent.file));
         let ending = path.extension().and_then(|it| it.to_str()).unwrap_or_default().to_lowercase();
         let problem = |error: String| format!("{}: {error}", path.display());
         let heard = Heard::of(&path, &ending).map_err(problem)?;
@@ -131,7 +134,11 @@ pub fn prepare(list: &Path, from: &Path, to: &Path, tell: impl Fn(&str)) -> Resu
         tell(&format!("{} by {}: {:.0} s, {:.1} LUFS, on {}", song.title, song.artist, song.seconds(), heard.level, sent.stations.join(", ")));
         about.songs.push(song);
     }
-    let programmes = (0..stations.len()).map(|it| programme(&own, it, about.songs.len()));
+    let alone: Vec<bool> = stations.iter().map(|it| it.alone).collect();
+    if let Some(station) = stations.iter().zip(&own).find(|(it, own)| it.alone && own.is_empty()) {
+        return Err(wrong(format!("{} has nothing to play", station.0.name)));
+    }
+    let programmes = (0..stations.len()).map(|it| programme(&own, &alone, it));
     let plan = |(it, songs): (Planned, Vec<usize>)| Station { id: it.id, name: it.name, plays: it.plays, hosts: it.hosts, songs };
     about.stations = stations.into_iter().zip(programmes.collect::<Vec<_>>()).map(plan).collect();
     pack.finish(about)
@@ -139,13 +146,21 @@ pub fn prepare(list: &Path, from: &Path, to: &Path, tell: impl Fn(&str)) -> Resu
 
 /// The songs that a station plays: its own, and as long as those are too few, some of the others. Every second
 /// station goes through those the other way round, or all of them would play the same songs in the same order.
-fn programme(own: &[Vec<usize>], station: usize, count: usize) -> Vec<usize> {
+/// Whoever is `alone` neither borrows nor lends.
+fn programme(own: &[Vec<usize>], alone: &[bool], station: usize) -> Vec<usize> {
     let mut songs = own[station].clone();
+    if alone[station] {
+        return songs;
+    }
+    let mut lent: Vec<usize> = own.iter().zip(alone).filter(|it| !it.1).flat_map(|it| it.0.iter().copied()).collect();
+    lent.sort_unstable();
+    lent.dedup();
+    let count = lent.len();
     for step in 0..count {
         if songs.len() >= ENOUGH {
             break;
         }
-        let other = (station + if station.is_multiple_of(2) { step } else { count - step }) % count;
+        let other = lent[(station + if station.is_multiple_of(2) { step } else { count - step }) % count];
         if !songs.contains(&other) {
             songs.push(other);
         }
@@ -199,15 +214,26 @@ mod tests {
     #[test]
     fn a_station_with_few_songs_borrows_some_until_it_has_enough() {
         let own = [vec![0], vec![1], vec![2], vec![]];
-        let all: Vec<Vec<usize>> = (0..4).map(|it| programme(&own, it, 3)).collect();
+        let all: Vec<Vec<usize>> = (0..4).map(|it| programme(&own, &[false; 4], it)).collect();
         assert!(all.iter().all(|it| it.len() == 3 && (0..3).all(|song| it.contains(&song))), "{all:?}");
         assert!(all[..3].iter().zip(0..).all(|(it, first)| it[0] == first), "its own ones come first");
         // What comes after the first song on the air is not the same everywhere.
         let next = |it: &Vec<usize>| it[(it.iter().position(|song| *song == 0).unwrap() + 1) % 3];
         assert_eq!(all.iter().map(next).collect::<Vec<_>>(), [1, 2, 1, 2]);
         // Once it has enough of its own, nobody hears the others there.
-        assert_eq!(programme(&[vec![4, 0, 2, 3], vec![1]], 0, 5), [4, 0, 2, 3]);
-        assert_eq!(programme(&[vec![0, 2, 3], vec![1, 4]], 1, 5).len(), 3);
+        assert_eq!(programme(&[vec![4, 0, 2, 3], vec![1]], &[false; 2], 0), [4, 0, 2, 3]);
+        assert_eq!(programme(&[vec![0, 2, 3], vec![1, 4]], &[false; 2], 1).len(), 3);
+    }
+
+    #[test]
+    fn a_podcast_stays_on_its_own_station() {
+        let own = [vec![0], vec![1], vec![2], vec![], vec![3, 4]];
+        let alone = [false, false, false, false, true];
+        assert_eq!(programme(&own, &alone, 4), [3, 4], "nobody sings between two episodes");
+        for station in 0..4 {
+            let songs = programme(&own, &alone, station);
+            assert!(songs.len() == 3 && songs.iter().all(|it| *it < 3), "{songs:?}");
+        }
     }
 
     #[test]
@@ -219,7 +245,7 @@ mod tests {
             assert!(!station.songs.is_empty() && station.songs.iter().all(|it| *it < songs.len()), "{}", station.name);
         }
         for song in songs {
-            assert!(song.seconds() > 30.0 && (0.0..=1.0).contains(&song.gain), "{}", song.title);
+            assert!(song.seconds() > 21.0 && (0.0..=1.0).contains(&song.gain), "{}", song.title);
             let mut reel = Reel::part(pack.part(song.block).unwrap(), &song.ending).unwrap();
             // The same place, once from the beginning and once at once.
             let place = song.from + 20.0;

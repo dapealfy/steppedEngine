@@ -26,7 +26,7 @@ macro_rules! signs {
 }
 
 /// The signs that `scripts/make-radio.py` has drawn, by the station, and how wide they are in pixels.
-const SIGNS: &[(&str, &[u8])] = signs!["ombak" "kopi" "nirwana" "tokek" "off"];
+const SIGNS: &[(&str, &[u8])] = signs!["ombak" "kopi" "nirwana" "tokek" "santai" "off"];
 const MADE: f32 = 512.0;
 /// The last place in the row, for whoever wants to hear none of them.
 const OFF: &str = "off";
