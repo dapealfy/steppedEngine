@@ -70,20 +70,6 @@
       "artist": "Santai FM",
       "source": "Made for the game with ElevenLabs Music",
       "stations": ["santai"]
-    },
-    {
-      "file": "santai/2.mp3",
-      "title": "2. Five K to Go Slower",
-      "artist": "Santai Dulu, with Jojo & Maya",
-      "source": "Written for the game, voices by ElevenLabs",
-      "stations": ["santai"]
-    },
-    {
-      "file": "santai/lofi-b.mp3",
-      "title": "Sea Road Break",
-      "artist": "Santai FM",
-      "source": "Made for the game with ElevenLabs Music",
-      "stations": ["santai"]
     }
   ]
 }

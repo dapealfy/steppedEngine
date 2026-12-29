@@ -1410,9 +1410,10 @@ The user, with a picture of the stations in GTA VI and three songs: "can we impl
 The user: "i want you to make 1 radio as a podcast radio using elevenlabs.. i wish it could contain like 30min of podcast and it will have episodes.. each episodes is contain 5 minutes, and the transition of each episodes should have an instrumental 30s music.. can be lofi", about whatever happens on the island, with jokes about life.
 
 - **A fifth station, Santai FM,** with the podcast Santai Dulu: Jojo tells stories, Maya doesn't believe them. The names, the hosts and the sign are my choice. They talk of what one finds in the game: the fire dance, RydeGo, the toll gates, surfing, the bike race, cicak and KILAT.
-- **Two of the six episodes are recorded,** with a lofi break after each. The account had credits for two; the other four are written, and [docs/radio.md](docs/radio.md) says how they get on the air.
+- **Maya's voice** is Roxy since the afternoon of that day. The user about the first one: "maya is like robotic quite a bit.. and the noise is weird on maya voice". It was: 25 dB more noise than Jojo's. They chose Roxy out of two; Jojo they like.
+- **One of the six episodes is on the air,** with a lofi break after it. Episode 2 waits until Maya's side is spoken again, 3 to 6 for both sides; all are written, and [docs/radio.md](docs/radio.md) says how they get on the air.
 - **`alone` in radio.json** keeps the podcast off the four stations that borrow songs, and their songs off this one. Files made for the game may lie in `assets/radio` instead of the downloads, so these come with the repository.
-- **State:** a program wrote down what it hears in both episodes, and that is what was written, in its order. Nobody has listened to them, neither alone nor in a car. It needs `prepare-assets -- radio` and a build, because of the sign.
+- **State:** a program wrote down what it hears, and that is what was written, in its order. Nobody has heard it in a car. It needs `prepare-assets -- radio` and a build, because of the sign.
 
 ### Toll gates that take money, and the right side of the highway (2026-12-28)
 

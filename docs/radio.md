@@ -9,7 +9,7 @@ They go on while nobody listens, so whoever turns to one lands in the middle of 
 | Kopi Pagi | Acoustic, folk & slow mornings | Cherubs |
 | Nirwana 101 | Pop hits & island news | I'm Letting Go |
 | Tokek Malam | House, hip hop & night drives | none yet |
-| Santai FM | Santai Dulu, the island podcast | two episodes of five minutes, with half a minute of lofi after each |
+| Santai FM | Santai Dulu, the island podcast | one episode of five minutes, with half a minute of lofi after it |
 
 A station with fewer than three songs of its own borrows some of the others, its own ones first. That ends by itself
 once it has three. Santai FM is `alone` in the list: it borrows nothing, and nobody borrows from it.
@@ -30,15 +30,16 @@ nothing has to be set by hand. A licence that wants credit also gets a section i
 ## The podcast on Santai FM
 
 Jojo and Maya talk about the island. What they say stands in `assets/radio/santai/1.txt` to `6.txt`: all six episodes
-are written, and **1 and 2 are recorded**. 3 to 6 wait for credits of ElevenLabs, about 2,450 each. An episode goes on
-the air like this:
+are written, and **1 is on the air**. Of 2 only Maya has to be spoken again, about 980 credits: her first voice
+was robotic and noisy, the user said. Jojo's side of it is good and lies in `assets/radio/santai/takes/2-jojo.mp3`.
+3 to 6 need both, about 2,400 credits each. An episode goes on the air like this:
 
 1. `python3 scripts/radio/podcast.py sides 3` shows what each of the two has to say. Eleven v4 speaks each side in one
    go, with the voices that stand at the top of that script.
 2. `python3 scripts/radio/podcast.py join 3 JOJO.mp3 MAYA.mp3` cuts both sides into their lines and puts them together
    as `assets/radio/santai/3.mp3`. It says which lines were not heard as they are written.
-3. Two entries at the end of `songs` in [radio.json](../assets/radio/radio.json), as those of episode 2: the episode, and
-   a break. They play in the order of the list. `lofi-a.mp3` and `lofi-b.mp3` can be used again.
+3. Two entries at the end of `songs` in [radio.json](../assets/radio/radio.json), as those of episode 1: the episode, and
+   a break, for which `lofi-b.mp3` is still free. They play in the order of the list.
 4. `cargo run --release --bin prepare-assets -- radio`
 
 ## To add a station

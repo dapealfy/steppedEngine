@@ -8,7 +8,7 @@ and M for Maya, with directions for the voice in square brackets. Eleven v4 of E
 the lines apart by an empty one, so that a voice stays the same for a whole episode:
 
     Jojo    Vic - Casual, Young and Natural     aa1BMrZvXka7UEkHy0z1
-    Maya    Therese                             yX1d4od5qd09pvOQx88H
+    Maya    Roxy, with a stability of 0.35      a1OczCXSqtrzJryFHE6V
 
 About 4,800 letters are five minutes, and cost 2,400 credits. `join` listens to both sides, finds where each line ends,
 and lets them answer each other. It says which lines were not heard as they are written: listen to those. It needs
