@@ -6,6 +6,7 @@ that `prepare-assets -- voices` finds them without a key and without paying for 
     python3 scripts/voices/more.py asks                      what there is to be spoken, go by go
     WHISPER=MODEL python3 scripts/voices/more.py cut FOLDER  cuts FOLDER/VOICE-GO.mp3 into lines, and lists them
 
+annika-calm-29 and -30, and misa-calm-24 and -25, were cut by hand: `cut` puts the border between them into a word.
 It needs numpy, ffmpeg and faster-whisper."""
 
 import json
