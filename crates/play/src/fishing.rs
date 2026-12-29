@@ -443,6 +443,11 @@ impl Fishing {
                 None
             }
             Doing::Casts => {
+                if since - STEP < RELEASES {
+                    if let Some(hearing) = &mut play.hearing {
+                        hearing.casts();
+                    }
+                }
                 let (from, seconds) = self.from;
                 let (flown, high) = ((since - RELEASES) / seconds, 0.6 + 0.09 * from.distance(self.spot.place));
                 let goal = surface(play, self.spot.place);
@@ -767,6 +772,11 @@ impl Play {
         let (feet, facing) = (self.person.feet, self.person.facing);
         let fist = self.body.as_ref().and_then(|it| Some(it.frame(feet, facing) * it.fist(None, 0)?));
         fist.map_or(feet + way_of(facing) * 0.35 + Vec3::Y * 1.35, |it| it.w_axis.truncate())
+    }
+
+    /// He turns the handle of his reel.
+    pub(crate) fn winds_in(&self) -> bool {
+        matches!(self.fishing.doing, Doing::Reels(_))
     }
 
     /// Something beats the water there: so many drops, as fast as that, and how loud and how high it sounds.

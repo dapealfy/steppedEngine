@@ -229,7 +229,8 @@ impl<B: Backend> Sounds<B> {
             manager.play(Ready(Box::new(voice))).map_err(|error| error.to_string())?;
             endless.insert(sound.name, Long { wishes, played, rate: sound.rate as f32 });
         }
-        for (name, voice) in made::all() {
+        // What is recorded takes the place of what is made here under the same name.
+        for (name, voice) in made::all().filter(|it| !endless.contains_key(it.0)).collect::<Vec<_>>() {
             let wishes = Arc::new(Wishes::new(Placing::SILENT.numbers()));
             manager.play(Ready(Box::new(Made::new(voice, wishes.clone())))).map_err(|error| error.to_string())?;
             endless.insert(name.to_owned(), Long { wishes, played: Arc::default(), rate: 1.0 });

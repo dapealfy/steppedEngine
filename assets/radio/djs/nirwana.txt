@@ -1,0 +1,25 @@
+# Nirwana 101. P is Putri, D is Dale. `=` begins a break: its file, and the song that comes after it.
+= nirwana-1 | songs/mise-alive-doing-it-right.mp3
+P: [excited] Nirwana one oh one! The island's hits! I'm Putri!
+D: And I'm Dale! Traffic news! There is some!
+P: That was fast!
+D: The traffic isn't! Here's Mise, with Alive! Doing It Right!
+= nirwana-2 | songs/caleb-lemond-kissing-scars.mp3
+P: [excited] Island news! Police are still looking for a man who drove straight through the toll gate!
+D: Five K, folks! It's five K! I have five K in my sock!
+P: [laughs] Why is it in your sock? This is Caleb Lemond, with Kissing Scars!
+= nirwana-3 | songs/elysian-bailey-every-time.mp3
+D: [excited] Caller number nine wins dinner for two at KILAT!
+P: We don't have phones, Dale.
+D: Then nobody wins, and that's how they get you! Elysian Bailey! Every Time!
+= nirwana-4 | songs/mahogany-marie-kick-back.mp3
+P: [excited] In showbiz, everybody who's anybody was at La Selva last night!
+D: I was there!
+P: You were in the car park, Dale.
+D: [proudly] I was SEEN in the car park! Here's Mahogany Marie. Kick Back!
+= nirwana-5 | songs/mark-castle-deprecate.mp3
+P: [excited] The weather! Sunny! Then for four minutes, the end of the world! Then sunny!
+D: Bring a hat, and a boat! It's Mark Castle, with Deprecate, on Nirwana one oh one!
+= nirwana-6 | JoshWoodward-TheSimpleLife-107-ImLettingGo.mp3
+D: [excited] The bikes are racing in Denpura! A hundred K for the winner, and a free ride in an ambulance for everybody else!
+P: [laughs] Drive safely! Or at least drive interestingly! This is Josh Woodward. I'm Letting Go!

@@ -1,0 +1,13 @@
+# Tokek Malam. B is Bimo. `=` begins a break: its file, and the song that comes after it.
+= tokek-1 | songs/cuzoh-landing-gear.mp3
+B: [deep voice] [slowly] Tokek Malam. The gecko that calls at night. I'm Bimo. If you're awake right now, you're either working, or you're running from something. Both are welcome. This is CuzOH. Landing Gear.
+= tokek-2 | songs/kaos-steve-be-yourself.mp3
+B: [smoothly] Count with me. One. Two. Three. That's the gecko behind the studio. If he gets to seven, you're lucky tonight. If he stops at six, go home. This is Kaos Steve. Be Yourself.
+= tokek-3 | songs/nangdo-1st-2-know.mp3
+B: [deep voice] To the man in the white van on the sea road. I see you. We all see you. Nice light. [chuckles] This is Nangdo. First to Know.
+= tokek-4 | songs/kellee-maize-belong.mp3
+B: [softly] Two in the morning. The noodle carts are packing up. The dogs have started their meeting. Everybody else, that's us. This is Kellee Maize. Belong.
+= tokek-5 | songs/cuzoh-black-feat-wordsmith-stronger-living-feat-wordsmith.mp3
+B: [smoothly] The police are out tonight. Slow down when you pass them. Smile. Not that much. [chuckles] CuzOH again, with Wordsmith. Stronger Living.
+= tokek-6 | songs/kellee-maize-j-glaze-productions-in-tune-j-glaze-remix.mp3
+B: [deep voice] [slowly] Windows down. Bass up. The whole island is asleep, and it's all yours. Kellee Maize, with J. Glaze on the remix. In Tune. Tokek Malam.

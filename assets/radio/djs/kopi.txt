@@ -1,0 +1,24 @@
+# Kopi Pagi. S is Sari, T is Tomas. `=` begins a break: its file, and the song that comes after it.
+= kopi-1 | songs/katy-kirby-come-back-to-nashville.mp3
+S: [softly] Good morning. It might not be morning where you are. Pour something warm anyway. This is Kopi Pagi, I'm Sari.
+T: And I'm Tomas. I've had four coffees, and I can hear colours.
+S: [chuckles] This is Katy Kirby. Come Back to Nashville.
+= kopi-2 | songs/finn-anderson-uncharted-lands.mp3
+T: [warmly] I got lost in the rice fields yesterday. I asked an old farmer the way, and he pointed, and then he walked with me for an hour.
+S: That's kind of him.
+T: He was lost too. [short pause] Here's Finn Anderson. Uncharted Lands.
+= kopi-3 | songs/ben-warga-lonesome-me.mp3
+S: [softly] Somebody wrote in to say they're eating breakfast alone today. So are we. So that's three of us.
+T: Four. There's a cat.
+S: [warmly] Four of us. This is Ben Warga, with Lonesome Me.
+= kopi-4 | songs/jeffrey-philip-nelson-trouble-will-come.mp3
+T: [calmly] A word of advice for the road up to Bukit Sejuk. Slowly. The fog doesn't care what car you drive.
+S: And the warung on the last bend has ginger tea.
+T: And no change. Ever. Here's Jeffrey Philip Nelson. Trouble Will Come.
+= kopi-5 | songs/ryan-sheeler-walk-across-the-room.mp3
+S: [warmly] My grandmother says that if you want to know somebody, you should watch how they stir their coffee.
+T: How do I stir mine?
+S: [chuckles] Like you've lost something in it. This is Ryan Sheeler. Walk Across the Room.
+= kopi-6 | JoshWoodward-Ashes-02-Cherubs.mp3
+T: [softly] If you're just getting home, sleep well. If you're just getting up, I'm sorry.
+S: You're both listening to Kopi Pagi. Here's Josh Woodward, with Cherubs.

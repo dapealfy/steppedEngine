@@ -1,0 +1,13 @@
+# Adverts between the songs. `=` begins one: its file, its title, and who is behind it. N is Johnny, D is Danny, R is Russ.
+= kilat | Think About It | KILAT
+N: [excited] Hungry? Broke? Making poor decisions? Come to KILAT! Fried chicken so fast, the chicken didn't see it coming! Try our new sauce, "Think About It". And you will! For hours! KILAT! [very fast] Do not operate a vehicle, a boat, or a family group chat after eating Think About It.
+= heli | Please Return the Helicopter | Langit Heli Tours
+N: [excited] See the whole island from the sky, with Langit Heli Tours! The temple! The volcano! Your ex's house! Three beautiful helicopters, waiting for you at the airport! [short pause] Two. Two beautiful helicopters. [sighs] Sir, if you're listening, we just want it back.
+= cicak | Do You Need a Bag? | cicak
+D: [warmly] It's three in the morning. You need noodles, a toothbrush, and one single candle. We don't ask. Cicak. Open all night, on every corner, right across from the other cicak. Cicak. Do you need a bag?
+= rydego | Hold On to the Rice | RydeGo
+D: [cheerfully] Why drive yourself, when a complete stranger could do it faster? RydeGo! Bike or car, any time, any road, and several things that are not roads. RydeGo. We're outside. We've been outside for a while. [very fast] RydeGo is not responsible for ramps.
+= suluh | The Little Orange Light | SULUH
+R: [warmly] The open road. The sea on your left. And that little orange light on your dashboard, that's been on since Tuesday. SULUH. Fuel for your car, coffee for you, and a man at the pump who will look at your engine, and sigh. [deadpan] SULUH. You're not going to make it to the next one.
+= gadai | We Never Ask | Gadai Jaya
+R: [softly] Some things have a memory. A watch. A ring. A drum kit your nephew plays at six in the morning. At Gadai Jaya, we give you cash, and we never ask where you got it. [deadpan] Really. Please stop telling us. Gadai Jaya, in Macanraja.

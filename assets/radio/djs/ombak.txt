@@ -1,0 +1,27 @@
+# Ombak FM. K is Kadek, J is June. `=` begins a break: its file, and the song that comes after it.
+= ombak-1 | songs/mike-b-fort-the-summer-is-gone.mp3
+K: [relaxed] Ombak FM, I'm Kadek. The waves at Canggala are head high, the wind's offshore, and I'm in a room with no windows.
+J: [laughs] He's being very brave about it. I'm June. Here's Mike B. Fort, with The Summer Is Gone.
+K: It's not gone. It's twenty nine degrees.
+J: It's a song, Kadek.
+= ombak-2 | songs/benjimanji-good-feeling.mp3
+J: [cheerfully] You're on Ombak FM. A listener wants to know how long it takes to learn to surf.
+K: Two weeks to stand up. Ten years to look like you didn't fall in on purpose.
+J: And how long have you been surfing?
+K: [short pause] This is Benjimanji. Good Feeling.
+= ombak-3 | songs/lamprey-happy.mp3
+K: [relaxed] Surf report. Kutara, small and friendly. Ulukarang, big and unfriendly. The car park, extremely unfriendly.
+J: Somebody reversed over a longboard this morning. We're thinking of him.
+K: We're thinking of the board. This is Lamprey, and it's called Happy.
+= ombak-4 | songs/benjimanji-the-limit.mp3
+J: [excited] It's nearly the weekend!
+K: It's Tuesday.
+J: On this island it's always nearly the weekend, Kadek. Anyway, here's Benjimanji again. The Limit.
+= ombak-5 | songs/the-new-valleys-run-away.mp3
+K: [mischievously] If you see a monkey wearing sunglasses at the temple, those are mine.
+J: Have you tried asking for them back?
+K: I have. He looked at me over the top of them. [laughs] Here's The New Valleys. Run Away.
+= ombak-6 | JoshWoodward-AThousandYears.mp3
+J: [warmly] That's the sun going down, or coming up. We honestly can't tell, there are no windows.
+K: Wherever you're driving, wind the window down. You can smell the salt from here.
+J: This is Josh Woodward, with A Thousand Years. Ombak FM.

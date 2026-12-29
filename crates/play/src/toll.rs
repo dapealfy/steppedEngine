@@ -235,6 +235,11 @@ impl Gate {
         let comes = |seconds: f32| (0..LANES.len()).filter_map(|lane| it.near(&lot, lane)).any(|it| it.comes(seconds));
         if self.fare == Fare::Owed && comes(SOON) && play.pocket.purse.pay("Toll", COSTS) {
             self.fare = Fare::Paid;
+            let next = (0..LANES.len()).find(|lane| it.near(&lot, *lane).is_some_and(|it| it.comes(SOON)));
+            if let (Some(lane), Some(hearing)) = (next, &mut play.hearing) {
+                let [from, to] = toll::barrier(&lot, lane, 0.0);
+                hearing.takes_toll(0.5 * (from + to));
+            }
         }
         // He is past them once he gets over the line on which the closest of them is, whether he opens it or not.
         let away = |lane: usize| (it.at.x - LANES[lane]).abs();

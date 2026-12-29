@@ -58,6 +58,174 @@
       "stations": ["nirwana"]
     },
     {
+      "file": "songs/mike-b-fort-the-summer-is-gone.mp3",
+      "title": "The Summer Is Gone",
+      "artist": "Mike B. Fort",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Mike_BFort/The_Single/The_Summer_Is_Gone",
+      "stations": ["ombak"]
+    },
+    {
+      "file": "songs/benjimanji-good-feeling.mp3",
+      "title": "Good Feeling",
+      "artist": "Benjimanji",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Benjimanji/Benjimanji/03_Good_Feeling",
+      "stations": ["ombak"]
+    },
+    {
+      "file": "songs/lamprey-happy.mp3",
+      "title": "Happy",
+      "artist": "Lamprey",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Lamprey/The_Greener_Grass/Happy",
+      "stations": ["ombak"]
+    },
+    {
+      "file": "songs/benjimanji-the-limit.mp3",
+      "title": "The Limit",
+      "artist": "Benjimanji",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Benjimanji/Benjimanji/08_The_Limit",
+      "stations": ["ombak"]
+    },
+    {
+      "file": "songs/the-new-valleys-run-away.mp3",
+      "title": "Run Away",
+      "artist": "The New Valleys",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/The_New_Valleys/Middle_of_Nowhere/01_Run_Away",
+      "stations": ["ombak"]
+    },
+    {
+      "file": "songs/katy-kirby-come-back-to-nashville.mp3",
+      "title": "Come Back to Nashville",
+      "artist": "Katy Kirby",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Katy_Kirby/Katy_Kirby/Katy_Kirby_-_3_-_02_Come_Back_to_Nashville",
+      "stations": ["kopi"]
+    },
+    {
+      "file": "songs/finn-anderson-uncharted-lands.mp3",
+      "title": "Uncharted Lands",
+      "artist": "Finn Anderson",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Finn_Anderson/Uncharted_Lands_EP/Finn_Anderson_-_Uncharted_Lands_EP_-_01_Uncharted_Lands",
+      "stations": ["kopi"]
+    },
+    {
+      "file": "songs/ben-warga-lonesome-me.mp3",
+      "title": "Lonesome Me",
+      "artist": "Ben Warga",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Ben_Warga/Franklin_Canyon_Comp/Lonesome_Me",
+      "stations": ["kopi"]
+    },
+    {
+      "file": "songs/jeffrey-philip-nelson-trouble-will-come.mp3",
+      "title": "Trouble Will Come",
+      "artist": "Jeffrey Philip Nelson",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Jeffrey_Philip_Nelson/Vocal_Vibe_Radio/Jeffrey_Philip_Nelson_10_Trouble_Will_Come",
+      "stations": ["kopi"]
+    },
+    {
+      "file": "songs/ryan-sheeler-walk-across-the-room.mp3",
+      "title": "Walk Across The Room",
+      "artist": "Ryan Sheeler",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Ryan_Sheeler/Skies_and_Shadows/05_Walk_Across_The_Room",
+      "stations": ["kopi"]
+    },
+    {
+      "file": "songs/mise-alive-doing-it-right.mp3",
+      "title": "Alive (Doing It Right)",
+      "artist": "Mise",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Mise/Alive_Doing_It_Right/MISE_-_Alive_Doing_It_Right_-_Single_-_01_Alive_Doing_It_Right",
+      "stations": ["nirwana"]
+    },
+    {
+      "file": "songs/caleb-lemond-kissing-scars.mp3",
+      "title": "Kissing Scars",
+      "artist": "Caleb Lemond",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Caleb_Lemond/The_Learning_Curve/Kissing_Scars",
+      "stations": ["nirwana"]
+    },
+    {
+      "file": "songs/elysian-bailey-every-time.mp3",
+      "title": "Every Time",
+      "artist": "Elysian Bailey",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Elysian_Bailey/Singles/Every_Time",
+      "stations": ["nirwana"]
+    },
+    {
+      "file": "songs/mahogany-marie-kick-back.mp3",
+      "title": "Kick Back",
+      "artist": "Mahogany Marie",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Mahogany_Marie/Kick_Back/Kick_Back",
+      "stations": ["nirwana"]
+    },
+    {
+      "file": "songs/mark-castle-deprecate.mp3",
+      "title": "Deprecate",
+      "artist": "Mark Castle",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Mark_Castle/Deprecate_Single/DEPRECATE_mastered",
+      "stations": ["nirwana"]
+    },
+    {
+      "file": "songs/cuzoh-landing-gear.mp3",
+      "title": "Landing Gear",
+      "artist": "CuzOH!",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/20160924170706370/Cuz_I_Can_EP/CuzOH_-_08_Landing_Gear",
+      "stations": ["tokek"]
+    },
+    {
+      "file": "songs/nangdo-1st-2-know.mp3",
+      "title": "1st 2 Know",
+      "artist": "Nangdo",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Nangdo/Chrome/15_1st_2_Know",
+      "stations": ["tokek"]
+    },
+    {
+      "file": "songs/kaos-steve-be-yourself.mp3",
+      "title": "Be Yourself",
+      "artist": "Kaos Steve",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Kaos_Steve/Believe_In_Yourself/Kaos_Steve_-_Be_Yourself_Prod_Dalen_Beats",
+      "stations": ["tokek"]
+    },
+    {
+      "file": "songs/cuzoh-black-feat-wordsmith-stronger-living-feat-wordsmith.mp3",
+      "title": "Stronger Living",
+      "artist": "CuzOH! Black feat. Wordsmith",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/CuzOH_Black_Feat_Wordsmith/FrostWire_Creative_Commons_Mixtape_Volume_4/05_Wordsmith_Stronger_Living_The_Backstage_EP_FROSTCLICK_FROSTWIRE_CREATIVE_COMMONS_MIXTAPE_VOL_4",
+      "stations": ["tokek"]
+    },
+    {
+      "file": "songs/kellee-maize-belong.mp3",
+      "title": "Belong",
+      "artist": "Kellee Maize",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Kellee_Maize/The_5th_Element/11_Belong",
+      "stations": ["tokek"]
+    },
+    {
+      "file": "songs/kellee-maize-j-glaze-productions-in-tune-j-glaze-remix.mp3",
+      "title": "In Tune (J. Glaze Remix)",
+      "artist": "Kellee Maize & J. Glaze",
+      "credit": "freemusicarchive.org · CC BY 4.0",
+      "source": "https://freemusicarchive.org/music/Kellee_Maize__J_Glaze_Productions/The_Remixes/In_Tune_J_Glaze_Remix",
+      "stations": ["tokek"]
+    },
+    {
       "file": "santai/1.mp3",
       "title": "1. The Monkey Kicked a Fireball",
       "artist": "Santai Dulu, with Jojo & Maya",
@@ -140,6 +308,188 @@
       "artist": "Santai FM",
       "source": "Made for the game with ElevenLabs Music",
       "stations": ["santai"]
+    }
+  ],
+  "talks": [
+    {
+      "file": "djs/kilat.mp3",
+      "title": "Think About It",
+      "artist": "KILAT, an advert",
+      "before": ["songs/benjimanji-the-limit.mp3", "songs/mahogany-marie-kick-back.mp3"]
+    },
+    {
+      "file": "djs/heli.mp3",
+      "title": "Please Return the Helicopter",
+      "artist": "Langit Heli Tours, an advert",
+      "before": ["JoshWoodward-AThousandYears.mp3", "songs/caleb-lemond-kissing-scars.mp3"]
+    },
+    {
+      "file": "djs/cicak.mp3",
+      "title": "Do You Need a Bag?",
+      "artist": "cicak, an advert",
+      "before": ["songs/jeffrey-philip-nelson-trouble-will-come.mp3", "songs/kaos-steve-be-yourself.mp3"]
+    },
+    {
+      "file": "djs/rydego.mp3",
+      "title": "Hold On to the Rice",
+      "artist": "RydeGo, an advert",
+      "before": ["songs/benjimanji-good-feeling.mp3", "JoshWoodward-TheSimpleLife-107-ImLettingGo.mp3"]
+    },
+    {
+      "file": "djs/suluh.mp3",
+      "title": "The Little Orange Light",
+      "artist": "SULUH, an advert",
+      "before": ["songs/finn-anderson-uncharted-lands.mp3", "songs/kellee-maize-j-glaze-productions-in-tune-j-glaze-remix.mp3"]
+    },
+    {
+      "file": "djs/gadai.mp3",
+      "title": "We Never Ask",
+      "artist": "Gadai Jaya, an advert",
+      "before": ["JoshWoodward-Ashes-02-Cherubs.mp3", "songs/kellee-maize-belong.mp3"]
+    },
+    {
+      "file": "djs/ombak-1.mp3",
+      "title": "Kadek & June",
+      "artist": "On the air at Ombak FM",
+      "before": ["songs/mike-b-fort-the-summer-is-gone.mp3"]
+    },
+    {
+      "file": "djs/ombak-2.mp3",
+      "title": "Kadek & June",
+      "artist": "On the air at Ombak FM",
+      "before": ["songs/benjimanji-good-feeling.mp3"]
+    },
+    {
+      "file": "djs/ombak-3.mp3",
+      "title": "Kadek & June",
+      "artist": "On the air at Ombak FM",
+      "before": ["songs/lamprey-happy.mp3"]
+    },
+    {
+      "file": "djs/ombak-4.mp3",
+      "title": "Kadek & June",
+      "artist": "On the air at Ombak FM",
+      "before": ["songs/benjimanji-the-limit.mp3"]
+    },
+    {
+      "file": "djs/ombak-5.mp3",
+      "title": "Kadek & June",
+      "artist": "On the air at Ombak FM",
+      "before": ["songs/the-new-valleys-run-away.mp3"]
+    },
+    {
+      "file": "djs/ombak-6.mp3",
+      "title": "Kadek & June",
+      "artist": "On the air at Ombak FM",
+      "before": ["JoshWoodward-AThousandYears.mp3"]
+    },
+    {
+      "file": "djs/kopi-1.mp3",
+      "title": "Sari & Tomas",
+      "artist": "On the air at Kopi Pagi",
+      "before": ["songs/katy-kirby-come-back-to-nashville.mp3"]
+    },
+    {
+      "file": "djs/kopi-2.mp3",
+      "title": "Sari & Tomas",
+      "artist": "On the air at Kopi Pagi",
+      "before": ["songs/finn-anderson-uncharted-lands.mp3"]
+    },
+    {
+      "file": "djs/kopi-3.mp3",
+      "title": "Sari & Tomas",
+      "artist": "On the air at Kopi Pagi",
+      "before": ["songs/ben-warga-lonesome-me.mp3"]
+    },
+    {
+      "file": "djs/kopi-4.mp3",
+      "title": "Sari & Tomas",
+      "artist": "On the air at Kopi Pagi",
+      "before": ["songs/jeffrey-philip-nelson-trouble-will-come.mp3"]
+    },
+    {
+      "file": "djs/kopi-5.mp3",
+      "title": "Sari & Tomas",
+      "artist": "On the air at Kopi Pagi",
+      "before": ["songs/ryan-sheeler-walk-across-the-room.mp3"]
+    },
+    {
+      "file": "djs/kopi-6.mp3",
+      "title": "Sari & Tomas",
+      "artist": "On the air at Kopi Pagi",
+      "before": ["JoshWoodward-Ashes-02-Cherubs.mp3"]
+    },
+    {
+      "file": "djs/nirwana-1.mp3",
+      "title": "Putri & Dale",
+      "artist": "On the air at Nirwana 101",
+      "before": ["songs/mise-alive-doing-it-right.mp3"]
+    },
+    {
+      "file": "djs/nirwana-2.mp3",
+      "title": "Putri & Dale",
+      "artist": "On the air at Nirwana 101",
+      "before": ["songs/caleb-lemond-kissing-scars.mp3"]
+    },
+    {
+      "file": "djs/nirwana-3.mp3",
+      "title": "Putri & Dale",
+      "artist": "On the air at Nirwana 101",
+      "before": ["songs/elysian-bailey-every-time.mp3"]
+    },
+    {
+      "file": "djs/nirwana-4.mp3",
+      "title": "Putri & Dale",
+      "artist": "On the air at Nirwana 101",
+      "before": ["songs/mahogany-marie-kick-back.mp3"]
+    },
+    {
+      "file": "djs/nirwana-5.mp3",
+      "title": "Putri & Dale",
+      "artist": "On the air at Nirwana 101",
+      "before": ["songs/mark-castle-deprecate.mp3"]
+    },
+    {
+      "file": "djs/nirwana-6.mp3",
+      "title": "Putri & Dale",
+      "artist": "On the air at Nirwana 101",
+      "before": ["JoshWoodward-TheSimpleLife-107-ImLettingGo.mp3"]
+    },
+    {
+      "file": "djs/tokek-1.mp3",
+      "title": "Bimo",
+      "artist": "On the air at Tokek Malam",
+      "before": ["songs/cuzoh-landing-gear.mp3"]
+    },
+    {
+      "file": "djs/tokek-2.mp3",
+      "title": "Bimo",
+      "artist": "On the air at Tokek Malam",
+      "before": ["songs/kaos-steve-be-yourself.mp3"]
+    },
+    {
+      "file": "djs/tokek-3.mp3",
+      "title": "Bimo",
+      "artist": "On the air at Tokek Malam",
+      "before": ["songs/nangdo-1st-2-know.mp3"]
+    },
+    {
+      "file": "djs/tokek-4.mp3",
+      "title": "Bimo",
+      "artist": "On the air at Tokek Malam",
+      "before": ["songs/kellee-maize-belong.mp3"]
+    },
+    {
+      "file": "djs/tokek-5.mp3",
+      "title": "Bimo",
+      "artist": "On the air at Tokek Malam",
+      "before": ["songs/cuzoh-black-feat-wordsmith-stronger-living-feat-wordsmith.mp3"]
+    },
+    {
+      "file": "djs/tokek-6.mp3",
+      "title": "Bimo",
+      "artist": "On the air at Tokek Malam",
+      "before": ["songs/kellee-maize-j-glaze-productions-in-tune-j-glaze-remix.mp3"]
     }
   ]
 }

@@ -677,6 +677,7 @@ impl Streets {
                         (contact.swing, contact.wait) = (None, contact.stun + 0.16);
                         it.steering.drift = way * if swing.heavy { 2.8 } else { 0.85 };
                         self.thuds.push(Thud { at: at + Vec3::Y * 1.35, hard: if swing.heavy { 5.2 } else { 3.4 } });
+                        self.punches.push((at + Vec3::Y * 1.35, if swing.heavy { 1.0 } else { 0.4 }));
                         it.mind.learns(Wrong::HitMe, true, 1.0);
                         it.mind.feels.fear = 0.0;
                         (own.combo, own.chain) = ((own.combo + 1) % 3, 0.95);
@@ -716,6 +717,7 @@ impl Streets {
                         own.stamina = (own.stamina - PARRY).max(0.0);
                         contact.wait = 1.2;
                     } else {
+                        self.punches.push((player.feet + Vec3::Y * 1.3, if swing.heavy { 0.9 } else { 0.35 }));
                         own.knock = -way * if contact.shoved { 3.2 } else { 6.3 };
                         own.hurt = if swing.heavy { 0.46 } else { 0.31 };
                         (own.swing, own.combo) = (None, 0);

@@ -266,6 +266,8 @@ pub struct Streets {
     /// Bodies that nobody needs any more, and what those of others sounded like.
     leaves: Vec<RigidBodyHandle>,
     thuds: Vec<Thud>,
+    /// Where a fist has just hit somebody, and how hard, from 0 to 1.
+    punches: Vec<(Vec3, f32)>,
     /// Those at the wheels of cars close by, and by their numbers those who have been thrown
     /// out and are not clear of theirs yet.
     pub(super) drivers: Vec<Driver>,
@@ -314,6 +316,7 @@ impl Streets {
             stay_away: false,
             leaves: Vec::new(),
             thuds: Vec::new(),
+            punches: Vec::new(),
             drivers: Vec::new(),
             clears: Vec::new(),
             party: None,

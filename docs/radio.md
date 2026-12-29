@@ -5,10 +5,10 @@ They go on while nobody listens, so whoever turns to one lands in the middle of 
 
 | Station | What it plays | Its own songs so far |
 |---|---|---|
-| Ombak FM | Indie, surf & salty guitars | A Thousand Years |
-| Kopi Pagi | Acoustic, folk & slow mornings | Cherubs |
-| Nirwana 101 | Pop hits & island news | I'm Letting Go |
-| Tokek Malam | House, hip hop & night drives | none yet |
+| Ombak FM | Indie, surf & salty guitars | 6, with Kadek & June |
+| Kopi Pagi | Acoustic, folk & slow mornings | 6, with Sari & Tomas |
+| Nirwana 101 | Pop hits & island news | 6, with Putri & Dale |
+| Tokek Malam | House, hip hop & night drives | 6, with Bimo |
 | Santai FM | Santai Dulu, the island podcast | six episodes of five minutes, with half a minute of lofi after each |
 
 A station with fewer than three songs of its own borrows some of the others, its own ones first. That ends by itself
@@ -26,6 +26,19 @@ once it has three. Santai FM is `alone` in the list: it borrows nothing, and nob
 The game needs no build for that, only a new start. How loud a song is and where its silence ends is measured, so
 nothing has to be set by hand. A licence that wants credit also gets a section in
 [MUSIC_CREDITS.md](../MUSIC_CREDITS.md).
+
+## What is said between the songs
+
+`talks` in [radio.json](../assets/radio/radio.json) are the hosts and six adverts. Each has the files of the songs that
+it comes right `before`, so a host always announces the song that one hears next, wherever that stands in the list. With
+two of them before the same song, the first in the list is heard first. A station that only borrows a song is silent
+about it. For a new song without anybody who announces it, nothing has to be done.
+
+What they say stands in `assets/radio/djs/STATION.txt` and `adverts.txt`, what each of them spoke in one go in
+`assets/radio/djs/takes`, with the jingle and the music below the voices of each station. After a change, the changed
+side is spoken again, and [djs.py](../scripts/radio/djs.py) puts all breaks of the station together:
+
+    python3 scripts/radio/djs.py join ombak K=KADEK.mp3 J=JUNE.mp3 --bed BED.mp3 --jingle JINGLE.mp3
 
 ## The podcast on Santai FM
 
@@ -69,4 +82,4 @@ speaks, on the phone as well, it is 9 dB quieter.
   is are at its top: `LEVEL` and `DUCKS`.
 - `crates/sound/src/radio.rs` plays that, 1.2 seconds ahead of what one hears, on a thread of its own.
 - `crates/app/src/play/radio.rs` is the row on the screen.
-- `scripts/radio/podcast.py` puts the podcast together.
+- `scripts/radio/podcast.py` puts the podcast together, and `djs.py` what is said on the other stations.

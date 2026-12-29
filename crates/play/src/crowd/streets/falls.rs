@@ -137,6 +137,11 @@ impl Streets {
         }
     }
 
+    /// Where fists have just hit somebody, and how hard.
+    pub fn take_punches(&mut self) -> Vec<(Vec3, f32)> {
+        std::mem::take(&mut self.punches)
+    }
+
     /// What the bodies of those who fell have just sounded like.
     pub fn take_thuds(&mut self) -> Vec<Thud> {
         std::mem::take(&mut self.thuds)

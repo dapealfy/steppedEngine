@@ -1,5 +1,5 @@
 //! What one hears of the police: the sirens of the two closest cars, the shots, and the blades of the
-//! helicopter, as well as those of one that he flies himself. Shots are the bang of an explosion, much shorter and higher, and houses throw them back.
+//! helicopter, as well as those of one that he flies himself. Houses throw shots back.
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use studio_assets::cars::Class;
@@ -7,8 +7,7 @@ use studio_assets::cars::Class;
 use super::{CLEAR, FIRST, Hearing, Noise, Placing, velocity_of};
 use crate::Play;
 
-/// The names of the sounds that go on. They are made in the sound engine: a siren comes out of an
-/// oscillator on the roof of a car as well.
+/// The names of the sounds that go on. Without them in the library, the sound engine makes its own.
 pub const SIRENS: [&str; 2] = ["siren", "siren2"];
 pub const ROTORS: [&str; 2] = ["rotor", "rotor2"];
 /// How loud they are from close by, in decibels, and so many metres away they have lost half of their
@@ -24,12 +23,13 @@ const HIDDEN: (f32, f32) = (-6.0, 1500.0);
 const GOES: f32 = 340.0;
 /// A shot of a pistol from close by, in decibels, how much faster than recorded it is played, how many decibels it
 /// loses in a second, and for how many seconds it is heard. Its echo comes later, quieter and duller.
-const BANG: (f32, f32, f32, f32) = (17.0, 2.5, 95.0, 0.55);
+pub const SHOT: &str = "shot";
+const BANG: (f32, f32, f32, f32) = (17.0, 1.0, 0.0, 1.5);
 const ECHO: (f32, f32, f32) = (0.24, -13.0, 1100.0);
 /// The same for one of a shotgun, which has a sound of its own: it is a boom, dies away by itself, and houses throw
 /// it back for longer.
 pub const BOOM: &str = "boom";
-const BOOMS: (f32, f32, f32, f32) = (20.0, 1.0, 0.0, 1.85);
+const BOOMS: (f32, f32, f32, f32) = (20.0, 1.0, 0.0, 2.15);
 const ROLLS: (f32, f32, f32) = (0.31, -11.0, 700.0);
 
 /// A shot that one hears, and seconds since then.
@@ -45,7 +45,7 @@ struct Bang {
 impl Bang {
     /// How it is played, how its echo is, and which sound it is.
     fn kind(&self) -> ((f32, f32, f32, f32), (f32, f32, f32), &'static str) {
-        if self.heavy { (BOOMS, ROLLS, BOOM) } else { (BANG, ECHO, "blast") }
+        if self.heavy { (BOOMS, ROLLS, BOOM) } else { (BANG, ECHO, SHOT) }
     }
 }
 

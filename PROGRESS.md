@@ -1405,6 +1405,17 @@ The user, with a picture of the stations in GTA VI and three songs: "can we impl
 - **Numbers to turn:** `LEVEL` (how loud) and `DUCKS` (how much less while somebody speaks) in [radio.rs](crates/play/src/radio.rs) of the play crate, `SLOW` and the measures of the row in [radio.rs](crates/app/src/play/radio.rs) of the app.
 - **State:** in the game since the build of 16:33 on 2026-12-28. The tests of the radio and of the controller pass, and all of `studio-assets` and `studio-sound`; one of them unpacks a real song out of the pack while it plays. Nobody has heard the radio in the game or seen the row there: how loud it is, whether the blur and the slow motion feel right, and all of it with a real controller are for the user to judge.
 
+### Real sounds, hosts on the radio and 21 songs (2026-12-29, in the cloud)
+
+The user, out of a list of what ElevenLabs could be used for: "i like 1 and 2 make it for me", which were sounds instead of those that were calculated, and hosts on the four stations with music; and "search for a cc4 songs with vocal? just download it and put it in the game.. make it at least 5 songs each radio".
+
+- **Sounds** (`assets/sounds`, `OURS` in [sounds.rs](crates/assets/src/sounds.rs)): four shots of a pistol and three of a shotgun, magazines, slide, pump, shells and brass, fists, which made no sound of their own before, two sirens, a helicopter, the horns, crumpling metal and glass, the barrier of a toll gate as it opens and as it breaks, and casting and winding in at the water. Siren, helicopter and horns of [made.rs](crates/sound/src/made.rs) are only heard any more if the library has none.
+- **The traffic has engines now:** the two closest cars and the two closest scooters, higher and louder the faster they are, with the pitch of somebody who drives past ([hired.rs](crates/play/src/hearing/hired.rs), `PURRS` is how loud).
+- **21 songs** with somebody singing or rapping, all CC BY 4.0, listed with their pages in [MUSIC_CREDITS.md](MUSIC_CREDITS.md). Every station with music has six, one of them by Josh Woodward but for Tokek Malam. A program has written down all lyrics, to keep out songs with slurs and strong swearing: two were left out for that. It may have misheard a word.
+- **The hosts talk:** 24 breaks and 6 adverts, one break before every song, which it announces, and an advert before every second one: see [docs/radio.md](docs/radio.md).
+- **It needs** `prepare-assets -- sounds`, `prepare-assets -- radio` and a build. **Without the first, weapons and crashes are partly silent.**
+- **State:** the tests of sounds, hearing, radio and fishing pass, and all of it compiles for the Mac. Nobody has heard any of it in the game: the sounds were chosen by their pictures and their numbers. How loud things are beside each other is for the user to judge. `every_recording_is_on_the_list_of_sources` failed before already: `kecak_chant` stands in `assets/sounds.json`, and that test does not know who uses it.
+
 ### A podcast on the radio (2026-12-29, in the cloud)
 
 The user: "i want you to make 1 radio as a podcast radio using elevenlabs.. i wish it could contain like 30min of podcast and it will have episodes.. each episodes is contain 5 minutes, and the transition of each episodes should have an instrumental 30s music.. can be lofi", about whatever happens on the island, with jokes about life.
@@ -1762,7 +1773,7 @@ How it gets there, on a MacBook Air with M2 at 2560 x 1600:
 - While he surfs nobody else is in the water: the three others in a heat are only names in the table. Nobody watches from the beach either.
 - The sounds were balanced by measuring, not by ear. Only the user has heard them so far.
 - At traffic lights people on foot have green while the road beside them has, too, so whoever turns has to watch out for them. There are no numbers that count down the seconds.
-- There is no echo in tunnels and between houses. The engines of the traffic are silent, and drivers who wait shout but have no horn.
+- There is no echo in tunnels and between houses. Of the traffic one hears four engines at most.
 - The voices of the people come from ElevenLabs. They were checked by measuring and by letting macOS write down what they say. How they sound, only the user can tell.
 - Small faults of the models from Tripo: a loose strand at the crown (`southasian-m-short`, `eastasian-f-short`), tips of long hair that come through thick shirts at the shoulder, and small tears at the armpits of the kaftan and the long dress when somebody holds both hands to their head.
 - The cars of the traffic wait behind a car that the player leaves in the middle of a narrow street, for as long as it stands there.

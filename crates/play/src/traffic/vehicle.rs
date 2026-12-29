@@ -329,6 +329,11 @@ impl Vehicle {
         vec2(way.x, way.z).normalize_or(Vec2::Y)
     }
 
+    /// Metres a second, and where to.
+    pub fn velocity(&self) -> Vec3 {
+        self.now.1 * Vec3::Z * self.speed
+    }
+
     /// It does not get anywhere, or has nowhere to go.
     pub fn is_lost(&self) -> bool {
         self.waits > 14.0 || (self.path.ends && self.path.length() - self.at < 30.0)

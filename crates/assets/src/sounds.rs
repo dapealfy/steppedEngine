@@ -211,15 +211,69 @@ const SOURCES: [Source; 38] = [
 /// starts over at its end without a seam.
 const MUSIC: (&str, &str) = ("party", "club/music.wav");
 
-/// The names of all sounds in the library.
-pub fn names() -> impl Iterator<Item = &'static str> {
-    SOURCES.iter().map(|it| it.name).chain(crashes::NAMES).chain([MUSIC.0])
+/// Sounds that were made for the game with ElevenLabs and lie in the repository, in `assets/sounds`: what each is
+/// called, how many takes there are of it, and none for one that goes on, whose end runs into its beginning. They
+/// take the place of what is cut out of recordings or worked out under the same name.
+const OURS: [(&str, usize); 27] = [
+    // Weapons.
+    ("shot", 4),
+    ("boom", 3),
+    ("mag_out", 2),
+    ("mag_in", 2),
+    ("slide", 2),
+    ("pump_back", 3),
+    ("pump_forth", 3),
+    ("shell_in", 3),
+    ("dry", 1),
+    ("brass", 4),
+    ("punch", 4),
+    // The police, and what flies.
+    ("siren", 0),
+    ("siren2", 0),
+    ("rotor", 0),
+    ("rotor2", 0),
+    // Traffic.
+    ("engine_car", 0),
+    ("engine_car2", 0),
+    ("engine_bike", 0),
+    ("engine_bike2", 0),
+    ("horn_car", 0),
+    ("horn_bike", 0),
+    // Crashes, and the toll gates.
+    ("crunch", 4),
+    ("shatter", 4),
+    ("snap", 2),
+    ("toll_open", 1),
+    // Fishing.
+    ("cast", 3),
+    ("reel", 0),
+];
+
+/// The files of one of them.
+fn files_of(name: &str, takes: usize) -> Vec<String> {
+    match takes {
+        // The same helicopter from somewhere else.
+        0 if name == "rotor2" => vec!["rotor.flac".into()],
+        0 => vec![format!("{name}.flac")],
+        _ => (0..takes).map(|it| format!("{name}-{it}.flac")).collect(),
+    }
 }
 
-/// Turns the downloaded recordings into one file. `copies` is a folder for the
+fn is_ours(name: &str) -> bool {
+    OURS.iter().any(|it| it.0 == name)
+}
+
+/// The names of all sounds in the library.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    let others = SOURCES.iter().map(|it| it.name).chain(crashes::NAMES).filter(|it| !is_ours(it));
+    others.chain(OURS.iter().map(|it| it.0)).chain([MUSIC.0])
+}
+
+/// Turns the downloaded recordings, and `ours`, into one file. `copies` is a folder for the
 /// same sounds as WAV files, for listening to them.
 pub fn prepare(
     downloads: &Path,
+    ours: &Path,
     to: &Path,
     copies: Option<&Path>,
     mut tell: impl FnMut(&str),
@@ -227,7 +281,7 @@ pub fn prepare(
     let mut pack = PackWriter::create(to)?;
     let mut sounds = Vec::new();
     let mut known: Option<(&str, Recording)> = None;
-    for source in &SOURCES {
+    for source in SOURCES.iter().filter(|it| !is_ours(it.name)) {
         if known.as_ref().is_none_or(|(name, _)| *name != source.recording) {
             let until = SOURCES.iter().filter(|it| it.recording == source.recording).map(|it| it.cut.end());
             let path = file_in(&downloads.join("sounds").join(source.recording))?;
@@ -239,10 +293,14 @@ pub fn prepare(
         let endless = matches!(source.cut, Cut::Endless { .. } | Cut::Widened { .. } | Cut::Spot { .. });
         sounds.push(made.write(source.name, short, endless, &mut pack, copies, &mut tell)?);
     }
-    for name in crashes::NAMES {
+    for name in crashes::NAMES.into_iter().filter(|it| !is_ours(it)) {
         let made = Made::crash(name);
         let goes_on = made.takes.len() == 1;
         sounds.push(made.write(name, !goes_on, goes_on, &mut pack, copies, &mut tell)?);
+    }
+    for (name, takes) in OURS {
+        let made = Made::ours(ours, &files_of(name, takes))?;
+        sounds.push(made.write(name, takes > 0, takes == 0, &mut pack, copies, &mut tell)?);
     }
     let (name, file) = MUSIC;
     let music = downloads.join(file);
@@ -368,6 +426,20 @@ impl Made {
             Piece { samples, ..Piece::default() }
         };
         Self { rate: crashes::RATE, channels: 1, takes: takes.into_iter().map(piece).collect() }
+    }
+
+    /// Files that need no more work, one for each take.
+    fn ours(folder: &Path, files: &[String]) -> Result<Self, String> {
+        let mut made = Self { rate: 0, channels: 1, takes: Vec::new() };
+        for file in files {
+            let recording = Recording::read(&folder.join(file), 600.0)?;
+            if made.rate != 0 && made.rate != recording.rate {
+                return Err(format!("{file} has another rate than the takes before it"));
+            }
+            made.rate = recording.rate;
+            made.takes.push(Piece { samples: recording.frames, ..Piece::default() });
+        }
+        Ok(made)
     }
 
     /// Measures how loud it is, and writes it into the pack.
@@ -729,6 +801,32 @@ mod tests {
         for pair in marks.windows(2) {
             assert!((pair[1] - pair[0]).abs_diff(538) < 25, "{pair:?}");
         }
+    }
+
+    #[test]
+    fn all_of_our_own_sounds_are_there_and_begin_at_once() {
+        let folder = crate::effects();
+        let mut files = 0;
+        for (name, takes) in OURS {
+            let made = Made::ours(&folder, &files_of(name, takes)).unwrap();
+            files += takes.max(usize::from(name != "rotor2"));
+            for take in &made.takes {
+                let samples = &take.samples;
+                let most = samples.iter().fold(0.0_f32, |most, it| most.max(it[0].abs()));
+                assert!((0.8..=1.0).contains(&most), "{name}: {most}");
+                let seconds = samples.len() as f32 / made.rate as f32;
+                if takes > 0 {
+                    let first = samples.iter().position(|it| it[0].abs() > 0.3 * most).unwrap() as f32 / made.rate as f32;
+                    assert!(first < 0.21 && seconds < 2.5, "{name} begins after {first} s and lasts {seconds} s");
+                } else {
+                    // Its end runs into its beginning without a jump.
+                    let steps = samples.windows(2).map(|it| (it[1][0] - it[0][0]).abs()).fold(0.0_f32, f32::max);
+                    let jump = (samples[0][0] - samples[samples.len() - 1][0]).abs();
+                    assert!(jump <= steps && seconds > 1.0, "{name}: {jump} of {steps}, {seconds} s");
+                }
+            }
+        }
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), files, "nothing uses one of the files");
     }
 
     #[test]

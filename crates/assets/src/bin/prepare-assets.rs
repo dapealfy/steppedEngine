@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use studio_assets::{
-    acts, blaze, characters, club, crowd, downloads, drawings, garage, ground, hand, library, library_folder, people, props, radio, screens, sounds, stations, story,
+    acts, blaze, characters, club, crowd, downloads, drawings, effects, garage, ground, hand, library, library_folder, people, props, radio, screens, sounds, stations, story,
     sward, town, voices,
 };
 
@@ -66,7 +66,7 @@ fn main() -> ExitCode {
             acts::prepare(&characters().join("acts"), to, tell)
         }),
         ("sounds", sounds::FILE, &|to| {
-            sounds::prepare(&downloads(), to, pictures.as_deref(), tell)
+            sounds::prepare(&downloads(), &effects(), to, pictures.as_deref(), tell)
         }),
         ("voices", voices::FILE, &|to| {
             voices::prepare(&downloads().join("voices"), to, tell)

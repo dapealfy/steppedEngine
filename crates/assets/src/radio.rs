@@ -75,6 +75,19 @@ pub fn index(file: &Path) -> Result<RadioIndex, String> {
 struct List {
     stations: Vec<Planned>,
     songs: Vec<Sent>,
+    /// What is said between the songs.
+    #[serde(default)]
+    talks: Vec<Talk>,
+}
+
+/// Somebody on the air says something right before some songs, on the stations whose own songs those are.
+#[derive(Deserialize)]
+struct Talk {
+    file: String,
+    title: String,
+    artist: String,
+    /// The files of those songs.
+    before: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -103,14 +116,20 @@ struct Sent {
 pub fn prepare(list: &Path, from: &Path, to: &Path, tell: impl Fn(&str)) -> Result<(), String> {
     let wrong = |error: String| format!("{}: {error}", list.display());
     let text = fs::read_to_string(list).map_err(|error| wrong(error.to_string()))?;
-    let List { stations, songs } = serde_json::from_str(&text).map_err(|error| wrong(error.to_string()))?;
+    let List { stations, songs, talks } = serde_json::from_str(&text).map_err(|error| wrong(error.to_string()))?;
     if stations.is_empty() || songs.is_empty() {
         return Err(wrong("there is nothing to hear".into()));
     }
     let mut pack = PackWriter::create(to)?;
     let mut about = RadioIndex::default();
     let mut own = vec![Vec::new(); stations.len()];
-    for sent in songs {
+    // The songs come first, so that what is said between them never counts as one.
+    let mut said: Vec<Vec<String>> = Vec::new();
+    let mut files = Vec::new();
+    let all = songs.into_iter().map(|it| (it, Vec::new())).chain(talks.into_iter().map(|it| {
+        (Sent { file: it.file, title: it.title, artist: it.artist, credit: String::new(), stations: Vec::new() }, it.before)
+    }));
+    for (sent, before) in all {
         for id in &sent.stations {
             let station = stations.iter().position(|it| it.id == *id);
             own[station.ok_or_else(|| wrong(format!("no station is called {id}, as {} wants it", sent.title)))?].push(about.songs.len());
@@ -120,6 +139,7 @@ pub fn prepare(list: &Path, from: &Path, to: &Path, tell: impl Fn(&str)) -> Resu
         let problem = |error: String| format!("{}: {error}", path.display());
         let heard = Heard::of(&path, &ending).map_err(problem)?;
         let bytes = fs::read(&path).map_err(|error| problem(error.to_string()))?;
+        let on = if sent.stations.is_empty() { format!("before {} songs", before.len()) } else { format!("on {}", sent.stations.join(", ")) };
         let song = Song {
             title: sent.title,
             artist: sent.artist,
@@ -131,14 +151,26 @@ pub fn prepare(list: &Path, from: &Path, to: &Path, tell: impl Fn(&str)) -> Resu
             until: heard.until,
             gain: 10_f32.powf((LOUDNESS - heard.level) / 20.0),
         };
-        tell(&format!("{} by {}: {:.0} s, {:.1} LUFS, on {}", song.title, song.artist, song.seconds(), heard.level, sent.stations.join(", ")));
+        tell(&format!("{} by {}: {:.0} s, {:.1} LUFS, {on}", song.title, song.artist, song.seconds(), heard.level));
         about.songs.push(song);
+        files.push(sent.file);
+        said.push(before);
+    }
+    for before in said.iter().flatten() {
+        if !files.contains(before) {
+            return Err(wrong(format!("nobody plays {before}, and somebody talks before it")));
+        }
     }
     let alone: Vec<bool> = stations.iter().map(|it| it.alone).collect();
     if let Some(station) = stations.iter().zip(&own).find(|(it, own)| it.alone && own.is_empty()) {
         return Err(wrong(format!("{} has nothing to play", station.0.name)));
     }
-    let programmes = (0..stations.len()).map(|it| programme(&own, &alone, it));
+    // What is said before a song, but nobody announces one that is only borrowed.
+    let introduced = |station: usize, song: usize| -> Vec<usize> {
+        let announced = |talk: &usize| own[station].contains(&song) && said[*talk].contains(&files[song]);
+        (0..said.len()).filter(announced).chain([song]).collect()
+    };
+    let programmes = (0..stations.len()).map(|it| programme(&own, &alone, it).into_iter().flat_map(|song| introduced(it, song)).collect::<Vec<_>>());
     let plan = |(it, songs): (Planned, Vec<usize>)| Station { id: it.id, name: it.name, plays: it.plays, hosts: it.hosts, songs };
     about.stations = stations.into_iter().zip(programmes.collect::<Vec<_>>()).map(plan).collect();
     pack.finish(about)
@@ -243,12 +275,15 @@ mod tests {
         let RadioIndex { stations, songs } = &pack.about;
         for station in stations {
             assert!(!station.songs.is_empty() && station.songs.iter().all(|it| *it < songs.len()), "{}", station.name);
+            // Whoever talks does so between songs, and there are enough of those.
+            let sung = station.songs.iter().filter(|it| songs[**it].seconds() > 100.0).count();
+            assert!(sung >= 5, "{} has only {sung} songs", station.name);
         }
         for song in songs {
-            assert!(song.seconds() > 21.0 && (0.0..=1.0).contains(&song.gain), "{}", song.title);
+            assert!(song.seconds() > 4.0 && (0.0..=1.0).contains(&song.gain), "{}", song.title);
             let mut reel = Reel::part(pack.part(song.block).unwrap(), &song.ending).unwrap();
             // The same place, once from the beginning and once at once.
-            let place = song.from + 20.0;
+            let place = song.from + (0.5 * song.seconds()).min(20.0);
             let mut whole = Vec::new();
             while whole.len() < ((place + 0.5) * song.rate as f32) as usize {
                 whole.extend_from_slice(reel.unpack().unwrap().expect("it is longer than that").1);

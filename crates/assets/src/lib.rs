@@ -80,6 +80,11 @@ pub fn stations() -> PathBuf {
     repository().join("radio/radio.json")
 }
 
+/// Where the sounds lie that were made for the game and are part of the repository.
+pub fn effects() -> PathBuf {
+    repository().join("sounds")
+}
+
 /// Where people from Blender lie, which are part of the repository, too.
 pub fn characters() -> PathBuf {
     repository().join("people")

@@ -185,6 +185,12 @@ impl Traffic {
             .map(|v| (v.place(), v.kind.class == Class::Scooter))
     }
 
+    /// Those whose engines run, but for the ones that are heard by themselves: one that he has called, and one that
+    /// somebody drives for their life.
+    pub(crate) fn running(&self) -> impl Iterator<Item = &Vehicle> {
+        self.vehicles.iter().filter(|it| it.whom.is_some() && !it.is_lost() && it.hired.is_none() && it.flight().is_none())
+    }
+
     pub fn count(&self) -> usize {
         self.vehicles.len() + self.shaken.len()
     }

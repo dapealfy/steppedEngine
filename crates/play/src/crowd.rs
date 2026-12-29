@@ -558,9 +558,12 @@ impl Play {
                 streets.alarm(&self.around.land, vec2(car.now.0.x, car.now.0.z), 7.0 + 1.5 * jolt);
             }
         }
-        let thuds = streets.take_thuds();
+        let (thuds, punches) = (streets.take_thuds(), streets.take_punches());
         if let Some(hearing) = &mut self.hearing {
             hearing.land(thuds.into_iter().map(landed));
+            for (at, hard) in punches {
+                hearing.punches(at, hard);
+            }
         }
     }
 

@@ -12,7 +12,7 @@ use crate::loose::Landed;
 use crate::math::smoothing;
 
 /// The names of its short sounds in the library, and of the one that goes on.
-pub const SHORT: [&str; 3] = ["crunch", "shatter", "clank"];
+pub const SHORT: [&str; 4] = ["crunch", "shatter", "clank", "snap"];
 pub const SCRAPE: &str = "scrape";
 /// Seconds after a crunch until the next one is heard, unless that is far harder.
 const APART: f32 = 0.16;
@@ -102,9 +102,8 @@ impl Hearing {
 
     /// The barrier of a toll gate that a car has just broken off: a short high crack, and the dull knock on the car.
     pub fn snaps(&mut self, at: Vec3) {
-        self.call_near("door", at, 7.0, CLEAR, 2.1, 1.0);
-        self.call_near("door", at, 5.0, CLEAR, 1.45, 1.0);
-        self.call_near("step_hard", at, 6.0, 2200.0, 0.7, 1.0);
+        self.call_near("snap", at, 10.0, CLEAR, 1.0, 1.5);
+        self.call_near("step_hard", at, 5.0, 2200.0, 0.7, 1.0);
     }
 
     /// Lets all of that be heard, `seconds` after the last time.
@@ -114,10 +113,13 @@ impl Hearing {
             // One crash goes on for a few steps, and gets worse in each of them.
             if self.blows.since > APART || speed > 1.5 * self.blows.speed {
                 (self.blows.since, self.blows.speed) = (0.0, speed);
-                // The slam of a car door, slowed down until it is as heavy as a whole car. The
-                // crunch and the clank that were worked out sound like bones (the user's remark),
-                // so they stay silent until there are recordings of the real thing.
+                // Metal that gives way, and below it the slam of a car door, slowed down until it is as heavy as a
+                // whole car. A soft one is only that slam.
                 let (level, clear, pitch) = thump(speed);
+                let bends = ((speed - 4.0) / 6.0).clamp(0.0, 1.0);
+                if bends > 0.0 {
+                    self.call_near("crunch", place, level + 1.0 - 9.0 * (1.0 - bends), 1.6 * clear, 0.45 + 0.75 * pitch, 1.8);
+                }
                 self.call_near("door", place, level, clear, pitch, 2.2);
                 self.call_near("door", place, level - 4.0, 1.4 * clear, 1.5 * pitch, 2.2);
                 self.call_near("step_hard", place, level, 2200.0, 0.8 * pitch, 1.0);

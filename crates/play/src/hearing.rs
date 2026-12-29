@@ -99,7 +99,7 @@ pub struct Heard {
 }
 
 /// Short sounds, by their names in the library.
-const SHORT: [&str; 12] = [
+const SHORT: [&str; 14] = [
     "step_hard",
     "step_sand",
     "step_grass",
@@ -112,16 +112,27 @@ const SHORT: [&str; 12] = [
     "stopping",
     "rooster",
     "tokay",
+    "cast",
+    "toll_open",
 ];
+
+/// He winds in his line.
+const REEL: &str = "reel";
 
 /// The blow with which the word comes that says that it is over with him.
 pub(crate) const TOLL: &str = "toll";
 
-/// The names of all sounds that Play may ask for from the library. What the police are heard with is
-/// made instead, see `patrols.rs`, and so is the noise between two stations of the radio.
+/// The horns of a car and of a scooter.
+const HORNS: [&str; 2] = ["horn_car", "horn_bike"];
+
+/// The names of all sounds that Play may ask for from the library. The noise between two stations of the radio is
+/// made instead.
 pub fn sound_names() -> impl Iterator<Item = &'static str> {
-    let short = SHORT.into_iter().chain(crashes::SHORT).chain(fires::SHORT).chain([patrols::BOOM, TOLL]);
-    Bed::ALL.into_iter().map(|it| it.sound().0).chain(short).chain([crashes::SCRAPE, fires::BURNS, tune::SOUND])
+    let short = SHORT.into_iter().chain(crashes::SHORT).chain(fires::SHORT).chain(arms::SHORT).chain([patrols::SHOT, patrols::BOOM, TOLL]);
+    let police = patrols::SIRENS.into_iter().chain(patrols::ROTORS);
+    let traffic = hired::MOTORS.into_iter().flatten().chain(HORNS);
+    let long = [crashes::SCRAPE, fires::BURNS, tune::SOUND, REEL].into_iter().chain(police).chain(traffic);
+    Bed::ALL.into_iter().map(|it| it.sound().0).chain(short).chain(long)
 }
 
 /// Seconds between two looks around.
@@ -189,6 +200,7 @@ pub struct Hearing {
     calm: f32,
     firm: f32,
     blows: crashes::Blows,
+    motors: [[hired::Motor; 2]; 2],
     bangs: fires::Bangs,
     breakers: breakers::Breakers,
     shots: patrols::Shots,
@@ -248,6 +260,7 @@ impl Hearing {
             calm: 0.0,
             firm: 0.0,
             blows: crashes::Blows::default(),
+            motors: Default::default(),
             bangs: fires::Bangs::default(),
             breakers: breakers::Breakers::default(),
             shots: patrols::Shots::default(),
@@ -328,6 +341,21 @@ impl Hearing {
         self.add_as("wash", -17.0, 2600.0, 1.3);
     }
 
+    /// His rod whips through the air, and the line runs off.
+    pub fn casts(&mut self) {
+        self.add("cast", -8.0);
+    }
+
+    /// Somebody hits somebody else there, so hard, from 0 to 1.
+    pub fn punches(&mut self, at: Vec3, hard: f32) {
+        self.call_near("punch", at, 1.0 + 6.0 * hard, CLEAR, 1.06 - 0.14 * hard, 0.5);
+    }
+
+    /// The toll gate there has taken his money, and opens.
+    pub fn takes_toll(&mut self, at: Vec3) {
+        self.call_near("toll_open", at, 0.0, CLEAR, 1.0, 1.6);
+    }
+
     /// Something small falls into the water over there, or beats it.
     pub fn drips(&mut self, place: Vec3, level: f32, pitch: f32) {
         self.call_near("plop", place, level, CLEAR, pitch, 1.5);
@@ -396,6 +424,7 @@ impl Hearing {
         let car = car.or_else(|| self.hired(play, eye, ahead, seconds)).or_else(|| self.races_by(play, eye, ahead, seconds));
         let burning = self.burning(play, (eye, ahead), Bed::ALL.len() as u64 + 1, seconds);
         let patrols = self.patrols(play, (eye, ahead), seconds);
+        let motors = self.motors(play, (eye, ahead), seconds);
         let breakers = self.breakers(play, (eye, ahead), seconds);
         let (music, kept) = self.tune.hear(eye, ahead, seconds);
         // The higher somebody flies above the ground, the less of it they hear.
@@ -450,7 +479,7 @@ impl Hearing {
             let placing = outside(sum.placing(5.0, ahead));
             let index = usize::from(bike);
             if placing.level > FAINT && horns[index].is_none_or(|old| old.placing.level < placing.level) {
-                horns[index] = Some(Noise { key: 800 + index as u64, sound: if bike { "horn_bike" } else { "horn_car" }, placing });
+                horns[index] = Some(Noise { key: 800 + index as u64, sound: HORNS[index], placing });
             }
         }
         if self.horn {
@@ -458,11 +487,15 @@ impl Hearing {
                 let bike = car.kind.class == Class::Scooter;
                 if matches!(car.kind.class, Class::Car | Class::Scooter) {
                     let index = usize::from(bike);
-                    horns[index] = Some(Noise { key: 800 + index as u64, sound: if bike { "horn_bike" } else { "horn_car" }, placing: Placing { level: 2.0, side: 0.0, width: 0.0, clear: CLEAR, pitch: 1.0 } });
+                    horns[index] = Some(Noise { key: 800 + index as u64, sound: HORNS[index], placing: Placing { level: 2.0, side: 0.0, width: 0.0, clear: CLEAR, pitch: 1.0 } });
                 }
             }
         }
         noises.extend(horns.into_iter().flatten());
+        noises.extend(motors.into_iter().map(|it| Noise { placing: outside(it.placing), ..it }));
+        if play.winds_in() {
+            noises.push(Noise { key: 0, sound: REEL, placing: Placing { level: -13.0, side: -0.1, width: 0.1, clear: CLEAR, pitch: 1.0 } });
+        }
         noises.extend(self.scraping(eye, ahead, Bed::ALL.len() as u64));
         noises.extend(burning);
         noises.extend(patrols);
