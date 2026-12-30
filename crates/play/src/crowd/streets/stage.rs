@@ -242,6 +242,9 @@ mod tests {
     use crate::land::{firm, kind};
     use crate::math::{to_physics, turn_between};
 
+    /// After so many steps whoever has seen something has called the police, and is done with it.
+    const LATER: usize = 800;
+
     /// Those of the library, once it has been prepared.
     fn looks() -> Option<Vec<Look>> {
         let file = studio_assets::library_folder().join(studio_assets::crowd::FILE);
@@ -353,11 +356,19 @@ mod tests {
         let Some((mut stage, player, view)) = face_to_face() else { return };
         stage.add(2, vec2(3.0, -1.0), -FRAC_PI_2, 0.0, 0.0);
         quarrel(&mut stage, &player, &view, 'p', 15);
-        assert!(stage.streets.hud().called && stage.streets.reports().is_empty());
+        assert!(!stage.streets.hud().called && stage.streets.reports().is_empty());
         quarrel(&mut stage, &player, &view, ' ', 46);
         assert!(stage.streets.footage(&stage.around).is_some());
         assert!(stage.streets.footage(&stage.around).is_none());
-        quarrel(&mut stage, &player, &view, ' ', 120);
+        // They only take out their phone after a while.
+        let mut waits = 61;
+        while !stage.streets.hud().called && waits < 1000 {
+            quarrel(&mut stage, &player, &view, ' ', 1);
+            waits += 1;
+        }
+        assert!((4.9..10.1).contains(&(waits as f32 * STEP)), "after {waits} steps");
+        assert!(stage.streets.people[1].contact.phone > 0.0 && stage.streets.reports().is_empty());
+        quarrel(&mut stage, &player, &view, ' ', 180);
         let number = stage.streets.people[0].number;
         assert!(stage.streets.reports().iter().any(|it| it.whom == number && it.weighs >= 1.0 && !it.seen));
     }
@@ -383,31 +394,57 @@ mod tests {
         let looked = stage.streets.described();
         quarrel(&mut stage, &player, &view, 'p', 15);
         stage.streets.describe(1, false, None, true, false);
-        quarrel(&mut stage, &player, &view, ' ', 160);
+        quarrel(&mut stage, &player, &view, ' ', LATER);
         let reports = stage.streets.reports();
         assert_eq!(reports.first().map(|it| it.who), Some(looked));
         assert!(!looked.matches(stage.streets.described()));
-        // Whoever calls it in has to get to the end of that call.
+        // Whoever calls it in has to get to the end of that call, but may go away before it.
+        for (stopped, reports) in [(true, 0), (false, 1)] {
+            let Some((mut stage, player, view)) = face_to_face() else { return };
+            stage.add(1, vec2(3.0, -1.0), -FRAC_PI_2, 0.0, 0.0);
+            quarrel(&mut stage, &player, &view, 'p', 15);
+            if stopped {
+                stage.streets.people[1].contact.attacks();
+                quarrel(&mut stage, &player, &view, ' ', 1);
+            }
+            stage.streets.people.pop();
+            quarrel(&mut stage, &player, &view, ' ', LATER);
+            assert!(!stage.streets.hud().called);
+            assert_eq!(stage.streets.reports().len(), reports);
+        }
+    }
+
+    #[test]
+    fn whoever_has_not_called_yet_tells_the_worst_of_it() {
         let Some((mut stage, player, view)) = face_to_face() else { return };
-        stage.add(1, vec2(3.0, -1.0), -FRAC_PI_2, 0.0, 0.0);
+        stage.add(2, vec2(3.0, -1.0), -FRAC_PI_2, 0.0, 0.0);
         quarrel(&mut stage, &player, &view, 'p', 15);
-        stage.streets.people.pop();
-        quarrel(&mut stage, &player, &view, ' ', 160);
-        assert!(!stage.streets.hud().called && stage.streets.reports().is_empty());
+        stage.streets.record(&stage.around, Incident::Shooting, 0, player.feet, &player);
+        stage.streets.record(&stage.around, Incident::Fight, 0, player.feet, &player);
+        quarrel(&mut stage, &player, &view, ' ', LATER);
+        let reports = stage.streets.reports();
+        assert_eq!(reports.iter().map(|it| it.weighs).collect::<Vec<_>>(), [3.0]);
     }
 
     #[test]
     fn nobody_looks_for_him_any_more_once_he_is_forgotten() {
-        // While somebody still calls the police, and once they have.
-        for (wait, calls) in [(1, true), (160, false)] {
+        // While somebody is about to call the police, while they do, and once they have.
+        for wait in [Some(1), None, Some(LATER)] {
             let Some((mut stage, player, view)) = face_to_face() else { return };
             stage.add(2, vec2(3.0, -1.0), -FRAC_PI_2, 0.0, 0.0);
             quarrel(&mut stage, &player, &view, 'p', 15);
-            quarrel(&mut stage, &player, &view, ' ', wait);
-            assert_eq!(stage.streets.hud().called, calls);
+            match wait {
+                Some(steps) => quarrel(&mut stage, &player, &view, ' ', steps),
+                None => (0..LATER).for_each(|_| {
+                    if !stage.streets.hud().called {
+                        quarrel(&mut stage, &player, &view, ' ', 1);
+                    }
+                }),
+            }
+            assert_eq!(stage.streets.hud().called, wait.is_none());
             stage.streets.forget_him();
-            quarrel(&mut stage, &player, &view, ' ', 170);
-            assert!(!stage.streets.hud().called && stage.streets.reports().is_empty(), "after {wait} steps");
+            quarrel(&mut stage, &player, &view, ' ', LATER);
+            assert!(!stage.streets.hud().called && stage.streets.reports().is_empty(), "after {wait:?} steps");
         }
     }
 

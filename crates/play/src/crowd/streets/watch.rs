@@ -13,12 +13,11 @@ use crate::crowd::{Shot, Subject};
 /// From so far away people see what happens, and him, in metres.
 const SEES: f32 = 24.0;
 const KNOWS_HIM: f32 = 27.0;
+/// Between so many seconds pass until somebody who has seen it gets over it and takes out their phone.
+const HESITATES: [f32; 2] = [5.0, 10.0];
 /// Seconds that a call to the police takes, and that somebody films for.
 const CALLS: f32 = 2.6;
 const FILMS: f32 = 5.0;
-/// Whoever has lost their car to him has called the police so many seconds after they have given up
-/// running after it, unless somebody else has done that.
-const MISSED: f32 = 7.5;
 /// From so close the place of a job counts as reached, in metres.
 const REACHED: f32 = 10.0;
 
@@ -88,10 +87,11 @@ impl Description {
     }
 }
 
-/// Somebody is on the phone to the police: who, where it happened, how he looked, how many
-/// seconds the call still takes, and how bad it was.
+/// Somebody is about to call the police, or on the phone to them: who, in how many seconds they
+/// begin, how many the call still takes after that, and what they tell.
 struct Call {
     caller: u32,
+    waits: f32,
     left: f32,
     tells: Report,
 }
@@ -118,7 +118,8 @@ pub(super) struct Watch {
     /// How he looks right now.
     pub(super) current: Description,
     call: Option<Call>,
-    /// Cars that he has taken, and that their owners will report in so many seconds.
+    /// Cars that he has taken, and that their owners have reported so many seconds after they have
+    /// given up running after them, unless somebody else has done that.
     missing: Vec<(f32, Report)>,
     /// What the police have yet to hear of.
     reports: Vec<Report>,
@@ -145,7 +146,7 @@ pub(super) struct Watch {
 impl Watch {
     /// Whether somebody is on the phone to the police because of him.
     pub(super) fn is_called(&self) -> bool {
-        self.call.is_some() || self.missing.iter().any(|it| it.0 < CALLS)
+        self.call.as_ref().is_some_and(|it| it.waits <= 0.0) || self.missing.iter().any(|it| it.0 < CALLS)
     }
 
     /// Somebody has got their car back, or cannot tell anybody any more.
@@ -278,17 +279,21 @@ impl Streets {
         reporters.sort_by(|a, b| b.1.total_cmp(&a.1));
         let tells = Report { weighs, whom: number, at: at.xz(), who: self.watch.current, seen: known };
         if what == Incident::Theft && !known {
-            self.watch.missing.push((MISSED, tells));
+            let waits = self.luck.between(HESITATES[0], HESITATES[1]);
+            self.watch.missing.push((waits + CALLS, tells));
         }
         if known {
             self.watch.reports.push(tells);
-        } else if grave
-            && self.watch.call.is_none()
-            && let Some(&(index, ..)) = reporters.first()
-        {
-            let witness = &mut self.people[index];
-            (witness.contact.phone, witness.thinks) = (4.5, 0.0);
-            self.watch.call = Some(Call { caller: witness.number, left: CALLS, tells });
+        } else if grave && let Some(&(index, ..)) = reporters.first() {
+            match &mut self.watch.call {
+                // Something worse has happened before anybody has called: they tell that instead.
+                Some(call) if call.waits > 0.0 && weighs > call.tells.weighs => call.tells = tells,
+                Some(_) => {}
+                None => {
+                    let waits = self.luck.between(HESITATES[0], HESITATES[1]);
+                    self.watch.call = Some(Call { caller: self.people[index].number, waits, left: CALLS, tells });
+                }
+            }
         }
         // Whoever cares least films it, from not too close.
         if self.watch.video.is_none()
@@ -323,8 +328,21 @@ impl Streets {
             }
         }
         if let Some(call) = &mut self.watch.call {
-            call.left -= seconds;
-            if !self.people.iter().any(|it| it.number == call.caller && it.down.is_none() && !it.contact.hostile()) {
+            // Whoever is not there any more, since he has gone away, calls all the same.
+            let caller = self.people.iter_mut().find(|it| it.number == call.caller);
+            let stopped = caller.as_ref().is_some_and(|it| it.down.is_some() || it.contact.hostile());
+            if call.waits > 0.0 {
+                call.waits -= seconds;
+                if call.waits <= 0.0
+                    && !stopped
+                    && let Some(it) = caller
+                {
+                    (it.contact.phone, it.thinks) = (4.5, 0.0);
+                }
+            } else {
+                call.left -= seconds;
+            }
+            if stopped {
                 // They never got to the end of it.
                 self.watch.call = None;
             } else if call.left <= 0.0 {
